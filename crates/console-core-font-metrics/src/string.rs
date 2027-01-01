@@ -201,7 +201,7 @@ impl<'a> LocalizedString<'a> {
   ) -> core::result::Result<Self, console_core_never::Never> {
     let Ok(language) = Language::new(name, record);
     let value = match record.string({
-      let value = name.string_data();
+      let Ok(value) = name.string_data();
       value
     }) {
       Ok(value) => Some(value),
@@ -224,7 +224,10 @@ impl<'a> LocalizedString<'a> {
   #[must_use]
   pub fn chars(&self) -> core::result::Result<Chars<'a>, console_core_never::Never> {
     Ok(Chars {
-      inner: self.value.map(|value| value.chars()),
+      inner: self.value.map(|value| {
+        let Ok(parsed) = value.chars();
+        parsed
+      }),
     })
   }
 }
@@ -297,7 +300,10 @@ fn language_string_at<'a>(
     Ok(explicit_value) => explicit_value,
     Err(_out_of_bounds) => return Ok(None),
   };
-  let language_string = match record_2.lang_tag(name.string_data()) {
+  let language_string = match record_2.lang_tag({
+    let Ok(parsed) = name.string_data();
+    parsed
+  }) {
     Ok(value) => Some(value),
     Err(_invalid_language_tag) => None,
   };
@@ -381,7 +387,9 @@ impl Language {
       }];
     let mut len = 0;
 
-    for ch in s.chars() {
+    let Ok(parsed_chars) = s.chars();
+
+    for ch in parsed_chars {
       let Ok(pushed) = Self::push_language_char(&mut buf, len, ch);
 
       match pushed {

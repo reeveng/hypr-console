@@ -1,6 +1,6 @@
 //! Where the pool is, said once.
 
-use console_core_places::Locations;
+use console_device_locations::Locations;
 use std::path::PathBuf;
 
 use std::fmt;
@@ -27,7 +27,7 @@ use console_core_effect::portable::Effect;
 pub fn socket<LocationService: Locations>() -> impl Effect<PathBuf, Sessionless, LocationService>
 {
   |locations: &mut LocationService| {
-    let Ok(configured) = console_core_places::application_runtime().run(locations);
+    let Ok(configured) = console_device_locations::application_runtime().run(locations);
     let runtime = configured.ok_or(Sessionless)?;
 
     Ok(runtime.join(SOCKET))

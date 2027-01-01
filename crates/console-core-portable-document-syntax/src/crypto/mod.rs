@@ -128,28 +128,11 @@ pub(crate) struct Password<'a>(pub(crate) &'a [u8]);
 pub(crate) struct RetainedPassword(pub(crate) Vec<u8>);
 
 impl Drop for RetainedPassword {
-  #[cfg_attr(
-    dylint_lib = "explicit058_contain_unsafe",
-    expect(
-      explicit058_contain_unsafe,
-      reason = "password erasure must use volatile writes so release builds preserve the stores"
-    )
-  )]
   fn drop(&mut self) {
-    for byte in &mut self.0 {
-      // SAFETY: each byte is borrowed exclusively from the live allocation until the write completes.
-      unsafe { core::ptr::write_volatile(byte, 0) };
-    }
+    let Ok(()) = console_core_secret_erasure::erase(&mut self.0);
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Encryption dictionary references are resolved by the indirect reader with bounded ancestry"
-  )
-)]
 pub(crate) fn get(
   dict: &Dict<'_>,
   id: &[u8],
@@ -416,13 +399,6 @@ pub(crate) struct DecryptorData {
 }
 
 impl DecryptorData {
-  #[cfg_attr(
-    dylint_lib = "explicit049_no_recursion",
-    expect(
-      explicit049_no_recursion,
-      reason = "Crypt filter dictionaries resolve through the bounded indirect-object reader"
-    )
-  )]
   fn from_dict(
     dict: &Dict<'_>,
     default_length: u16,
@@ -492,13 +468,6 @@ impl CryptDictionary {
     })
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit049_no_recursion",
-    expect(
-      explicit049_no_recursion,
-      reason = "Crypt filter dictionaries resolve through the bounded indirect-object reader"
-    )
-  )]
   fn from_dict(
     dict: &Dict<'_>,
     default_length: u16,
@@ -778,13 +747,6 @@ fn user_password_rev34(decryption_key: &[u8], id: &[u8]) -> Result<Vec<u8>, Decr
   Ok(encrypted)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "The document's selected encrypted key is looked up using bounded indirect resolution"
-  )
-)]
 fn decryption_key_rev56(
   dict: &Dict<'_>,
   revision: u8,

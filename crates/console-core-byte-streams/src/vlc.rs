@@ -80,13 +80,6 @@ pub trait CodebookEntry: Copy + Clone + Default {
   fn jump_len(&self) -> u32;
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "three packed codebook entries share seven bit-layout operations and differ only in width and flag values"
-  )
-)]
 macro_rules! decl_entry {
   ($name:ident, $value_type:ty, $offset_type:ty, $offset_max:expr, $jump_flag:expr) => {
     #[derive(Copy, Clone, Default)]

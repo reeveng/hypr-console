@@ -7,7 +7,7 @@
 //! device shows and what the nested desktop has nothing to show.
 //!
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
-use console_core_atomic_writes::LocalFiles;
+use console_operating_system_atomic_writes::LocalFiles;
 use console_core_geometry::Point;
 use console_core_iteration::reject::*;
 use console_core_never::Never;
@@ -39,7 +39,7 @@ pub fn picture_names() -> Result<Vec<String>, Unchecked> {
 
   let at = root.join("theme/sky.toml");
   let said =
-    LocalFiles::run(console_core_atomic_writes::read_text(&at)).map_err(Unchecked::Machine)?;
+    LocalFiles::run(console_operating_system_atomic_writes::read_text(&at)).map_err(Unchecked::Machine)?;
   let table: console_wallpaper::choose::Set =
     toml::from_str(&said).map_err(Unchecked::Unparsed)?;
   Ok(
@@ -179,7 +179,7 @@ fn picture_path(said: &str) -> Result<&str, Unchecked> {
 }
 
 fn desktop(stage: &mut Desktop) -> CheckResult {
-  let Ok(paper) = console_core_internal_programs::InternalProgram::Paper.name();
+  let Ok(paper) = console_device_internal_programs::InternalProgram::Paper.name();
   let Ok(installed) = stage.installed(paper);
 
   match installed {

@@ -92,13 +92,16 @@ fn read_outer(
     ::core::result::Result::Ok(value_) => value_,
     ::core::result::Result::Err(_unreadable_font_data) => return Ok(None),
   };
-  let ::core::result::Result::Ok(value) = ::console_core_number_conversion::nearest_f32_from_f64(
-    match variation_store.compute_float_delta(DeltaSetIndex { outer, inner }, coords) {
-      Ok(value) => value,
-      Err(_unavailable_delta) => Default::default(),
-    }
-    .to_f64(),
-  );
+  let ::core::result::Result::Ok(value) =
+    ::console_core_number_conversion::nearest_f32_from_f64({
+      let Ok(parsed) =
+        match variation_store.compute_float_delta(DeltaSetIndex { outer, inner }, coords) {
+          Ok(value) => value,
+          Err(_unavailable_delta) => Default::default(),
+        }
+        .to_f64();
+      parsed
+    });
 
   Ok(Some(value))
 }

@@ -38,32 +38,11 @@ pub(crate) mod text;
 
 pub use state::ActiveTransferFunction;
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "The public font resolver is shared by cached graphics states and deferred devices across threads"
-  )
-)]
 pub type FontResolverFn = Arc<dyn Fn(&FontQuery) -> Option<(FontData, u32)> + Send + Sync>;
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "The public character-map resolver is retained by independently interpreted device operations"
-  )
-)]
 pub type CMapResolverFn =
   Arc<dyn Fn(console_core_character_maps::CMapName<'_>) -> Option<&'static [u8]> + Send + Sync>;
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "The public warning sink is retained through deferred image decoding and is callable from device threads"
-  )
-)]
 pub type WarningSinkFn = Arc<dyn Fn(InterpreterWarning) + Send + Sync>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,24 +63,10 @@ pub struct InterpreterSettings {
 
   pub annotations: AnnotationRendering,
 
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "The public optional-content override list is shared by all contexts for the same reader"
-    )
-  )]
   pub ocg_overrides: Arc<Vec<(i32, i32, crate::Visibility)>>,
 }
 
 impl Default for InterpreterSettings {
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "Default settings initialize the public retained callbacks and overrides used by cloned contexts"
-    )
-  )]
   fn default() -> Self {
     Self {
       #[cfg(not(feature = "embed-fonts"))]
@@ -370,20 +335,6 @@ fn draw_non_stroke_alpha(
   Ok(())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit053_no_while",
-  expect(
-    explicit053_no_while,
-    reason = "TypedIter lends each operator from its content reader and reaches None when its input is exhausted"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Form and glyph dispatch reenter the interpreter only after consuming the context's bounded nesting budget"
-  )
-)]
 pub fn interpret<'a>(
   mut ops: TypedIter<'_>,
   resources: &Resources<'a>,
@@ -409,13 +360,6 @@ pub fn interpret<'a>(
   Ok(())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Every form operator that can reenter interpretation passes the fixed depth and shared paint accounting"
-  )
-)]
 fn execute_operation<'a>(
   op: TypedInstruction<'_, '_>,
   resources: &Resources<'a>,

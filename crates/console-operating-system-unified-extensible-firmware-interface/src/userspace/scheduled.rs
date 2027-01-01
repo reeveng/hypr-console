@@ -40,9 +40,9 @@ use console_core_computer_concepts::Equality;
 use core::fmt::{self, Write};
 use core::ops::Range;
 
-use console_concurrency::pair::{self, Completions};
 use console_core_effect::{Cause, Exit, acquire_release};
 use console_core_never::Never;
+use console_core_state_machine::pair::{self, Completions};
 use console_core_state_machine::portable::Effect;
 use console_kernel::handles::{
   Boot, Budget, ByteCount, ChannelHandle, CreatedProcess, HandleError, HandleValue, Kernel,
@@ -565,18 +565,20 @@ impl<'space> Runtime<'space> {
     stack: Address,
     controls: &mut RestrictedExecution,
   ) -> Result<(), Error> {
-    match &mut self.parent.installed {
+    let transfer = match &mut self.parent.installed {
       Some(installed) => {
         installed.verify_record(&mut self.kernel, Turn { stack, controls })?;
         match (self.observations.denied, &self.task_failure) {
-          (None, None) => installed.offer_transfer(&mut self.kernel, Turn { stack, controls })?,
-          _ => {}
+          (None, None) => installed.offer_transfer(&mut self.kernel, Turn { stack, controls }),
+          _ => Ok(()),
         }
       }
-      None => {}
-    }
+      None => Ok(()),
+    };
 
+    // An export failure still has to retire the mounted disk and job shares.
     self.finish()?;
+    transfer?;
 
     match (&self.parent.installed, self.observations.denied) {
       (Some(_), None) => self.check_children(stack, controls),

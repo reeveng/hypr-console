@@ -19,18 +19,16 @@ use crate::scrolling;
 use crate::shape;
 use crate::strip;
 use crate::tasks::{self, Tasks};
-use console_actor::Actor;
-use console_concurrency::{Worker, Workers};
 use console_core_arithmetic::{
   WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
 };
-use console_core_atomic_writes::LocalFiles;
 use console_core_color::Oklch;
+use console_core_concurrency_actors::Actor;
 use console_core_fonts::{EM, TextStyle};
 use console_core_geometry::{Bounds, Point, Rectangle, Size};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
-use console_core_places::LocalPlaces;
+use console_device_locations::LocalPlaces;
 use console_core_shapes::{Clip, Font, Shape, Text, Weight};
 use console_core_state_machine::SingleEffectMachine;
 use console_core_time::Duration;
@@ -44,6 +42,8 @@ use console_draw_surface::{
   Room, Surface, Under, Visible, Wanted, Window,
 };
 use console_input_text::{TextField, Typed};
+use console_operating_system_atomic_writes::LocalFiles;
+use console_operating_system_workers::{Worker, Workers};
 use console_panel_user_interface_theme::theme::{self, LocalPalette};
 use std::os::fd::OwnedFd;
 use std::path::Path;
@@ -273,30 +273,72 @@ pub(crate) struct Inks {
   words: Oklch,
 }
 
-console_core_state_machine::message_groups! {
-  #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-  pub(crate) enum Lands => enum HitTarget {
-    RowHit {
-      Row(at: u32),
-      Nudge { row: u32, step: i32 },
-      Else(row: u32),
-      ButtonPress { row: u32, which: u32 },
-    },
-    TrackHit {
-      Seek { row: u32, frame: Rectangle<i32> },
-      Slider { row: u32, frame: Rectangle<i32> },
-      Picker { row: u32, frame: Rectangle<i32> },
-    },
-    PageHit {
-      Tab(which: u32),
-      More(step: i32),
-      Search,
-    },
-    PanelHit {
-      Answer(which: u32),
-      Back,
-      Reveal,
-    },
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Lands {
+  Row(u32),
+  Nudge { row: u32, step: i32 },
+  Else(u32),
+  ButtonPress { row: u32, which: u32 },
+  Seek { row: u32, frame: Rectangle<i32> },
+  Slider { row: u32, frame: Rectangle<i32> },
+  Picker { row: u32, frame: Rectangle<i32> },
+  Tab(u32),
+  More(i32),
+  Search,
+  Answer(u32),
+  Back,
+  Reveal,
+}
+
+enum HitTarget {
+  RowHit(RowHit),
+  TrackHit(TrackHit),
+  PageHit(PageHit),
+  PanelHit(PanelHit),
+}
+
+enum RowHit {
+  Row(u32),
+  Nudge { row: u32, step: i32 },
+  Else(u32),
+  ButtonPress { row: u32, which: u32 },
+}
+
+enum TrackHit {
+  Seek { row: u32, frame: Rectangle<i32> },
+  Slider { row: u32, frame: Rectangle<i32> },
+  Picker { row: u32, frame: Rectangle<i32> },
+}
+
+enum PageHit {
+  Tab(u32),
+  More(i32),
+  Search,
+}
+
+enum PanelHit {
+  Answer(u32),
+  Back,
+  Reveal,
+}
+
+impl From<Lands> for HitTarget {
+  fn from(message: Lands) -> Self {
+    match message {
+      Lands::Row(at) => Self::RowHit(RowHit::Row(at)),
+      Lands::Nudge { row, step } => Self::RowHit(RowHit::Nudge { row, step }),
+      Lands::Else(row) => Self::RowHit(RowHit::Else(row)),
+      Lands::ButtonPress { row, which } => Self::RowHit(RowHit::ButtonPress { row, which }),
+      Lands::Seek { row, frame } => Self::TrackHit(TrackHit::Seek { row, frame }),
+      Lands::Slider { row, frame } => Self::TrackHit(TrackHit::Slider { row, frame }),
+      Lands::Picker { row, frame } => Self::TrackHit(TrackHit::Picker { row, frame }),
+      Lands::Tab(which) => Self::PageHit(PageHit::Tab(which)),
+      Lands::More(step) => Self::PageHit(PageHit::More(step)),
+      Lands::Search => Self::PageHit(PageHit::Search),
+      Lands::Answer(which) => Self::PanelHit(PanelHit::Answer(which)),
+      Lands::Back => Self::PanelHit(PanelHit::Back),
+      Lands::Reveal => Self::PanelHit(PanelHit::Reveal),
+    }
   }
 }
 
@@ -728,13 +770,6 @@ enum AfterClose {
   Work(crate::page::Handoff),
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  allow(
-    explicit081_no_shared_ownership,
-    reason = "the page keeps its handler for a future opening while the close effect owns a separate callback to run after this surface is gone"
-  )
-)]
 fn after_close(work: &crate::page::Handoff) -> Result<AfterClose, Never> {
   Ok(AfterClose::Work(work.clone()))
 }
@@ -907,7 +942,7 @@ pub fn run<'drawing, Dependency: Workers>(
   start: Option<&'drawing str>,
   drawing: HostedDrawing,
   tells: Option<String>,
-) -> impl console_concurrency::Effect<(Close, Worker), Dependency::StartError, Dependency> {
+) -> impl console_operating_system_workers::Effect<(Close, Worker), Dependency::StartError, Dependency> {
   move |workers: &mut Dependency| {
     let Ok((handle_shut, shut)) = CloseWatch::pair();
 
@@ -1164,7 +1199,7 @@ fn card_on(surface: &Size<i32>, opened: Opened, framing: Framing) -> Result<Card
 fn covering(whose: String, requested: Keyboard) -> Result<Wanted, Never> {
   use console_core_schema::{Equivalence, Identity, Schema};
 
-  let Ok(settings) = console_core_internal_programs::InternalProgram::SettingsPanel.name();
+  let Ok(settings) = console_device_internal_programs::InternalProgram::SettingsPanel.name();
   let Ok(owner) = Identity::SCHEMA.equivalent(&whose.as_str(), &settings);
   let keyboard = match (requested, owner) {
     (Keyboard::OnDemand, Equivalence::Equal) => Keyboard::Takes,
@@ -1278,7 +1313,7 @@ enum Down {
 fn with_tasks_of_its_own(
   drawing: impl FnOnce(Actor<Tasks>) -> Result<(), Never>,
 ) -> Result<(), Never> {
-  let booted = match crate::background_work::PROCESS_JOBS.run(console_actor::boot::<Tasks, _>(()))
+  let booted = match crate::background_work::PROCESS_JOBS.run(console_core_concurrency_actors::boot::<Tasks, _>(()))
   {
     Ok(booted) => booted,
     Err(fault) => {
@@ -1289,7 +1324,7 @@ fn with_tasks_of_its_own(
       return Ok(());
     }
   };
-  let console_actor::Booted {
+  let console_core_concurrency_actors::Booted {
     actor,
     scope,
     effects: _nothing_runs_before_a_press,
@@ -1419,7 +1454,7 @@ fn in_front(page: Option<&Page>) -> Result<(), Never> {
   };
 
   match console_core_state_machine::portable::Effect::run(
-    console_onscreen::write_tab(title),
+    console_device_visibility::write_tab(title),
     &mut (LocalPlaces, LocalFiles),
   ) {
     Ok(()) => {}
@@ -1432,7 +1467,7 @@ fn in_front(page: Option<&Page>) -> Result<(), Never> {
 }
 
 fn settings_tab<'a>(owner: &str, title: Option<&'a str>) -> Result<Option<&'a str>, Never> {
-  let Ok(settings) = console_core_internal_programs::InternalProgram::SettingsPanel.name();
+  let Ok(settings) = console_device_internal_programs::InternalProgram::SettingsPanel.name();
 
   Ok((owner == settings).then_some(title).flatten())
 }

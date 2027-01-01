@@ -3,7 +3,9 @@
 //! A probe never waits for a new event or discards an immediate reply.
 
 use console_core_arithmetic::WithinLimitsSubtract;
-use console_core_state_machine::{Never, SingleEffectMachine, SingleTransition, effect_services};
+use console_core_state_machine::{
+  EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
+};
 
 const BURST: u8 = 32;
 
@@ -29,10 +31,12 @@ pub(super) enum Probe {
   Timers,
 }
 
-effect_services! {
-  Probe {
-    Self::Inbox => [Events],
-    Self::Timers => [Clock],
+impl EffectDependencies for Probe {
+  fn services(&self) -> Result<&'static [Service], Never> {
+    Ok(match self {
+      Self::Inbox => &[Service::Events],
+      Self::Timers => &[Service::Clock],
+    })
   }
 }
 

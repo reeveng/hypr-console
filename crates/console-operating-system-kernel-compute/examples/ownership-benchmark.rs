@@ -10,7 +10,7 @@ use console_core_state_machine::SingleEffectMachine;
 use console_kernel::interprocess_communication::{
   Call, Effect, Event, Outcome, Packet, QueueCleanup, Receipt, RequestIdentifier, State,
 };
-use console_waiting::clock::SystemMonotonicClock;
+use console_operating_system_waiting::clock::SystemMonotonicClock;
 use std::hint::black_box;
 use std::io;
 

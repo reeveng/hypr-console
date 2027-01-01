@@ -85,6 +85,16 @@ Each selected column must be unique. For a single column,
 accessors for allocation-free translations to static words. See the
 [gamepad vocabulary](../console-input-gamepad/src/vocabulary.rs).
 
+## TOML tables
+
+[console-core-schema-documents](../console-core-schema-documents/src/lib.rs)
+wraps a schema that encodes a map of strings or string lists. Use
+`Toml { table: "timers", schema: Map(Unsigned(1..=600)) }` to read or write
+a named table. The inner schema still checks every delay. Use `merge` for
+a partial edit that retains unrelated TOML and checks the resulting table.
+The [shortcut codecs](../console-input-bindings/src/moved.rs) use the
+same assignment schema for portable data and the local TOML table.
+
 ## Comparing and selecting values
 
 The schema owns equality and order. The defaults use Rust's `PartialEq`
@@ -164,7 +174,7 @@ a bounded integer or a sparse record of these fields. A record supplies a
 function that renders ordered assignments in its own file format. The same
 description drives both exports. Use `let Ok(shape) = levels.shape()`, then
 `shape.json_schema()` or `shape.standard_schema_v1()`. Override `pretty` for display
-labels. See the [desktop implementation](../console-defaults/src/input/structure.rs).
+labels. See the [desktop implementation](../console-device-preferences/src/input/structure.rs).
 
 `arbitrary` accepts an iterator of `u32` words and decodes the resulting
 sample through the schema. Each field consumes one word in declaration
@@ -176,7 +186,7 @@ uses the same machine to collect legacy reads before committing a file.
 
 Keep Kani proofs local to the fields involved in a decision. A symbolic word
 can cover a scalar domain without combining it with unrelated settings.
-Run `cargo kani -p console-core-schema -p console-defaults --lib` to check
+Run `cargo kani -p console-core-schema -p console-device-preferences --lib` to check
 integer generation and pointer precedence.
 
 ## Composing schemas
@@ -224,7 +234,7 @@ For a fieldless enum with an existing `Words` derive, add `#[schema(key)]`
 after the derive. The argument selects a column from the variants' `#[words]`
 attributes. The derive emits `SCHEMA` and a fixed-size `SCHEMA_VARIANTS`
 table and rejects duplicate spellings at compile time. See
-[Clock](../console-default-applications/src/clock.rs) and
+[Clock](../console-device-default-applications/src/clock.rs) and
 [Night Light](../console-night-light-client/src/lib.rs). Only consumers that
 opt in need the schema crate.
 

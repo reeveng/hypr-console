@@ -21,30 +21,31 @@ path = "src/bin/console-compositor.rs"
 toplevel-mapping = ["console-operating-system/wayland-thumbnails"]
 
 [dependencies]
-console-defaults.workspace = true
+console-device-preferences.workspace = true
 console-core-arithmetic.workspace = true
 console-compositor-commands.workspace = true
+console-compositor-configuration = { path = "../console-compositor-configuration" }
 console-compositor-events.workspace = true
 console-core-failures.workspace = true
-console-monitor = { workspace = true, features = ["serde"] }
+console-core-display-modes.workspace = true
 console-program-lifetime.workspace = true
 console-compositor-core.workspace = true
-console-applications.workspace = true
-console-concurrency.workspace = true
-console-core-atomic-writes.workspace = true
+console-compositor-cursor.workspace = true
+console-device-applications.workspace = true
+console-operating-system-workers.workspace = true
+console-operating-system-atomic-writes.workspace = true
 console-core-bounded-reads.workspace = true
 console-core-color.workspace = true
 console-core-computer-concepts.workspace = true
 console-operating-system-palette.workspace = true
-console-palette.workspace = true
-console-core-effect = { workspace = true, features = ["host"] }
-console-core-external-programs.workspace = true
-console-core-internal-programs.workspace = true
+console-device-palette.workspace = true
+console-core-effect-hosted.workspace = true
+console-device-external-programs.workspace = true
+console-device-internal-programs.workspace = true
 console-core-geometry.workspace = true
 console-core-iteration.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }
-console-core-motion.workspace = true
-console-core-places.workspace = true
+console-device-locations.workspace = true
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true
 console-core-screen-orientation.workspace = true
@@ -53,19 +54,19 @@ console-core-time.workspace = true
 console-core-text-encodings.workspace = true
 console-core-words.workspace = true
 console-operating-system = { workspace = true, features = ["keyboard"] }
-console-waiting.workspace = true
+console-operating-system-waiting.workspace = true
 serde_json = "1"
 serde = { version = "1", features = ["derive"] }
 console-operating-system-descriptors.workspace = true
 
 [build-dependencies]
 console-program-lifetime.workspace = true
-console-core-atomic-writes.workspace = true
-console-core-external-programs.workspace = true
+console-operating-system-atomic-writes.workspace = true
+console-device-external-programs.workspace = true
 console-core-never.workspace = true
 
 [lints]
 workspace = true
 
 [dev-dependencies]
-console-core-temporary-directories.workspace = true
+console-operating-system-temporary-directories.workspace = true

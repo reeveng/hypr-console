@@ -360,7 +360,7 @@ mod tests {
   #[test]
   #[ignore = "requires procfs and loopback sockets"]
   fn observe_local_connections_without_recording_traffic() -> io::Result<()> {
-    use console_core_atomic_writes::LocalFiles;
+    use console_operating_system_atomic_writes::LocalFiles;
     let (tcp, _client, _accepted) = tcp_pair()?;
     let (udp, _socket, _other) = udp_pair()?;
     let Ok(pid) = crate::current_number();

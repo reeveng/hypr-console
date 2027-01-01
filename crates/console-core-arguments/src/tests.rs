@@ -172,14 +172,14 @@ fn a_verbatim_command_hands_on_what_follows_its_first_word_as_it_is()
 -> Result<(), ValidationError> {
   let line = read(
     &TASKS,
-    &["rules", "--locked", "-p", "console-waiting", "--help"],
+    &["rules", "--locked", "-p", "console-core-waiting", "--help"],
   )?;
 
   let Ok(operands) = line.operands();
 
   assert_eq!(
     operands,
-    ["rules", "--locked", "-p", "console-waiting", "--help"]
+    ["rules", "--locked", "-p", "console-core-waiting", "--help"]
   );
 
   Ok(())

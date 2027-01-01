@@ -1,14 +1,14 @@
 //! EXPLICIT026: an environment variable is read in one place, and the place is
 //! the crate that understands what it means.
 //!
-//! `console-core-places` exists because two crates read `HOME` and both
+//! `console-device-locations` exists because two crates read `HOME` and both
 //! answered `/root` when it was unset, which succeeds against the wrong
 //! person's dotfiles rather than failing. That was fixed once, in one place,
 //! for one variable, and the rule it implies was never written down.
 //!
 //! It is the format rule this workspace already keeps, said about ambient
 //! state rather than about file syntax. A `.desktop` file is read in
-//! `console-applications` and `desktop.conf` in `console-manifest-engine`
+//! `console-device-applications` and `desktop.conf` in `console-manifest-engine`
 //! because a second reading of one thing drifts quietly, and drift surfaces as
 //! a feature behaving differently in two places rather than as an argument in
 //! the code. A name read from the environment is the same shape with less
@@ -107,7 +107,7 @@ impl<'tcx> LateLintPass<'tcx> for Explicit026EnvReadOnce {
             format!("`{named}` reads {harm}"),
             None,
             "a name from the environment is read in one crate -- the one that knows what the name means \
-             and what an absent one implies -- and handed on from there. `console_core_places` is that \
+             and what an absent one implies -- and handed on from there. `console_device_locations` is that \
              crate for `HOME`, and its `home` is an `Option` because the alternative was two crates \
              answering `/root`. Where this crate is the owner, allow this rule here and let the reason \
              name the variable",

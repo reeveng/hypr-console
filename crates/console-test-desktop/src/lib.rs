@@ -24,21 +24,21 @@ pub mod session;
 pub mod staging;
 
 use console_core_computer_concepts::Equality;
-use console_core_places::LocalPlaces;
+use console_device_locations::LocalPlaces;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
 use console_core_never::Never;
-use console_repository::RelativePath;
+use console_operating_system_relative_paths::RelativePath;
 
 console_core_failures::failure! {
   #[derive(Debug)]
   pub enum Unnested {
     Machine(cause: std::io::Error) => "{cause}",
     Read(at: PathBuf, cause: std::io::Error) => ("{}: {cause}", at.display()),
-    Undeclared(cause: console_screen::Undeclared) => "{cause}",
+    Undeclared(cause: console_device_screen::Undeclared) => "{cause}",
     Staging(what: &'static str, cause: std::io::Error) => "{what}: {cause}",
-    Unwritten(what: &'static str, cause: console_core_atomic_writes::Unwritten) =>
+    Unwritten(what: &'static str, cause: console_operating_system_atomic_writes::Unwritten) =>
       "{what}: {cause}",
     Wearing(cause: console_operating_system_palette::wear::WearError) =>
       "wearing the theme: {cause}",
@@ -73,19 +73,12 @@ impl fmt::Display for MissingArgument {
 
 impl std::error::Error for Unnested {}
 
-impl From<console_screen::Undeclared> for Unnested {
-  fn from(fault: console_screen::Undeclared) -> Self {
+impl From<console_device_screen::Undeclared> for Unnested {
+  fn from(fault: console_device_screen::Undeclared) -> Self {
     Unnested::Undeclared(fault)
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit026_env_read_once",
-  allow(
-    explicit026_env_read_once,
-    reason = "CONSOLE_STAGE names which stage tree this run is using, and a stage is what this crate is. What it used to read as well -- PATH, the runtime directory, the compositor's signature -- belongs to other crates and is asked of them now"
-  )
-)]
 pub(crate) fn env_var(name: &str) -> Result<Option<String>, Never> {
   Ok(match std::env::var(name) {
     Ok(said) => Some(said),
@@ -113,16 +106,16 @@ pub fn root() -> Result<PathBuf, Never> {
   )
 }
 
-pub fn screen() -> Result<console_screen::Screen, Unnested> {
+pub fn screen() -> Result<console_device_screen::Screen, Unnested> {
   let Ok(root) = root();
 
-  let at = root.join(console_screen::CONFIGURATION);
-  let said = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_text(&at),
+  let at = root.join(console_device_screen::CONFIGURATION);
+  let said = console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_text(&at),
   )
   .map_err(|why| Unnested::Read(at.clone(), why))?;
 
-  console_screen::Screen::read(&said).map_err(Unnested::Undeclared)
+  console_device_screen::Screen::read(&said).map_err(Unnested::Undeclared)
 }
 
 pub fn stages() -> Result<PathBuf, Never> {
@@ -186,8 +179,8 @@ pub(crate) fn open_regular(at: &Path) -> std::io::Result<(std::fs::File, std::fs
   use console_operating_system::files::LocalFileDescriptors;
 
   let file = LocalFileDescriptors::run(open_nonblocking_read(at, LinkResolution::Follow))?;
-  let metadata = console_core_atomic_writes::run_shared(
-    console_core_atomic_writes::filesystem::file_metadata(),
+  let metadata = console_operating_system_atomic_writes::run_shared(
+    console_operating_system_atomic_writes::filesystem::file_metadata(),
     &file,
   )?;
 
@@ -210,14 +203,14 @@ pub fn scope_of(stage: &Path) -> Result<Option<String>, Never> {
 }
 
 pub fn runtime() -> Result<PathBuf, Never> {
-  let told = LocalPlaces::run(console_core_places::runtime())?;
+  let told = LocalPlaces::run(console_device_locations::runtime())?;
 
   Ok(match told {
     Some(told_2) => told_2,
     None => {
       let uid = {
         let Ok(user) =
-          console_core_places::Locations::user_id(&mut console_core_places::LocalPlaces);
+          console_device_locations::Locations::user_id(&mut console_device_locations::LocalPlaces);
         user
       };
 

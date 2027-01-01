@@ -8,13 +8,6 @@ use core::ops::{Add, Div, Mul, Neg, Sub};
 
 use crate::{Rect, Size};
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  allow(
-    explicit067_no_unit_less_quantity,
-    reason = "Kurbo clients supply Insets coordinates and curve parameters as f64"
-  )
-)]
 #[derive(Clone, Copy, Default, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Insets {
@@ -24,34 +17,6 @@ pub struct Insets {
   pub y1: f64,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  allow(
-    explicit002_infallible_result,
-    reason = "Insets preserves its signature because Kurbo clients use its return values directly"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit007_no_bool_return",
-  allow(
-    explicit007_no_bool_return,
-    reason = "Insets preserves its signature because Kurbo callers use these predicates directly in iterator adapters and geometric tests"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit024_no_swappable_params",
-  allow(
-    explicit024_no_swappable_params,
-    reason = "Kurbo clients call Insets with the upstream positional argument order"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  allow(
-    explicit067_no_unit_less_quantity,
-    reason = "Kurbo clients supply Insets coordinates and curve parameters as f64"
-  )
-)]
 impl Insets {
   pub const ZERO: Insets = Insets::uniform(0.);
 

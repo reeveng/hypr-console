@@ -329,13 +329,6 @@ fn read_more<B: ReadBytes + SeekBuffered>(
   let Ok(next) = index(next_end);
   let Ok(from) = index(scan.end);
 
-  #[cfg_attr(
-    dylint_lib = "explicit088_no_arriving_length",
-    expect(
-      explicit088_no_arriving_length,
-      reason = "the scan returns at SEARCHED_ENOUGH; the next read grows the measured buffer by at most one READ_CHUNK beyond that ceiling"
-    )
-  )]
   scan.buf.resize(scan.buf.len().max(next), 0);
   scan.pos = scan.end.within_limits_subtract(MAX_FRAME_HEADER_SIZE);
 
@@ -543,13 +536,6 @@ impl PacketParser {
       .within_limits_add(MAX_FRAME_HEADER_SIZE);
     let Ok(size) = index(init_read_size);
 
-    #[cfg_attr(
-      dylint_lib = "explicit088_no_arriving_length",
-      expect(
-        explicit088_no_arriving_length,
-        reason = "the initial read is capped at 32768 bytes plus MAX_FRAME_HEADER_SIZE before converting to an allocation index"
-      )
-    )]
     let mut buf: Vec<u8> = vec![0; size];
 
     let end = read_count(reader, &mut buf)?;

@@ -9,7 +9,6 @@ use crate::xref::XRef;
 use alloc::rc::Rc;
 use alloc::vec::Vec;
 use console_core_never::Never;
-use console_core_number_conversion::index;
 #[cfg(feature = "std")]
 use std::sync::Arc;
 
@@ -36,13 +35,12 @@ pub trait ReaderExt<'a> {
 impl<'a> ReaderExt<'a> for Reader<'a> {
   #[inline]
   fn read<T: Readable<'a>>(&mut self, ctx: &ReaderContext<'a>) -> Option<T> {
-    let Ok(old_offset) = self.fixed_offset();
+    let Ok(old_offset) = self.offset();
 
     match T::read(self, ctx) {
       Some(object) => Some(object),
       None => {
-        let Ok(offset) = index(old_offset);
-        let Ok(()) = self.jump(offset);
+        let Ok(()) = self.jump(old_offset);
         None
       }
     }
@@ -62,13 +60,15 @@ impl<'a> ReaderExt<'a> for Reader<'a> {
 
   #[inline]
   fn skip<T: Skippable>(&mut self, mode: ObjectReadMode) -> Option<&'a [u8]> {
-    let Ok(old_offset) = self.fixed_offset();
-    let Ok(start) = index(old_offset);
+    let Ok(old_offset) = self.offset();
 
     match Advance::from(T::skip(self, mode)) {
-      Advance::Complete => self.data.get(start..self.offset),
+      Advance::Complete => {
+        let Ok(bytes) = self.range(old_offset..self.offset);
+        bytes
+      }
       Advance::Incomplete => {
-        let Ok(()) = self.jump(start);
+        let Ok(()) = self.jump(old_offset);
         None
       }
     }
@@ -151,13 +151,6 @@ struct ReaderContextData<'a> {
 }
 
 #[derive(Clone, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "Parsed objects share an immutable reader snapshot and keep their compact public sizes"
-  )
-)]
 pub struct ReaderContext<'a> {
   mode: ObjectReadMode,
   data: cfg_select! {
@@ -167,13 +160,6 @@ pub struct ReaderContext<'a> {
 }
 
 impl<'a> ReaderContext<'a> {
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "Parsed objects share an immutable reader snapshot without cloning its reference chain"
-    )
-  )]
   pub(crate) fn new(xref: &'a XRef, mode: ObjectReadMode) -> Result<Self, Never> {
     let data = ReaderContextData {
       xref,
@@ -236,13 +222,6 @@ impl<'a> ReaderContext<'a> {
   }
 
   #[inline]
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "Copy-on-write changes the local snapshot without modifying the containing object"
-    )
-  )]
   pub(crate) fn set_obj_number(&mut self, id: ObjectIdentifier) -> Result<(), Never> {
     match &mut self.data {
       Some(data) => cfg_select! {
@@ -262,13 +241,6 @@ impl<'a> ReaderContext<'a> {
   }
 
   #[inline]
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "Copy-on-write changes storage for this nested reader only"
-    )
-  )]
   pub(crate) fn set_object_storage(&mut self, storage: ObjectStorage) -> Result<(), Never> {
     match &mut self.data {
       Some(data) => cfg_select! {
@@ -282,13 +254,6 @@ impl<'a> ReaderContext<'a> {
   }
 
   #[inline]
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "Copy-on-write preserves the containing snapshot while adding one bounded parent"
-    )
-  )]
   pub(crate) fn push_parent(
     &mut self,
     id: ObjectIdentifier,

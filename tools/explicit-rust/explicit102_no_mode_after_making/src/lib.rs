@@ -18,7 +18,7 @@
 //!
 //! Both have one answer and the standard library has it. A mode is said in
 //! the call that makes the file, `OpenOptions::mode` beside `create_new`, so
-//! there is no moment at which it is wrong; `console-core-atomic-writes` is
+//! there is no moment at which it is wrong; `console-operating-system-atomic-writes` is
 //! where a write is made whole and is where that belongs. And a mode that
 //! really must change later is changed on the thing that was opened --
 //! `File::set_permissions`, which is `fchmod` -- rather than on its name.

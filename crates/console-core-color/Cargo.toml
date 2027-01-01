@@ -5,6 +5,9 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[package.metadata.console]
+freestanding = "core"
+
 [features]
 default = ["std"]
 std = [
@@ -13,9 +16,11 @@ std = [
   "dep:console-core-finite-numbers",
   "dep:console-core-iteration",
   "dep:console-core-logging",
+  "dep:console-core-schema",
 ]
 
 [dependencies]
+console-core-schema = { workspace = true, optional = true }
 console-core-iteration = { workspace = true, optional = true }
 console-core-arithmetic = { workspace = true, optional = true }
 console-core-logging = { workspace = true, features = ["std"], optional = true }

@@ -6,14 +6,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
 
-use console_applications::{DesktopFiles, LocalDesktopFiles};
-pub use console_core_atomic_writes::LocalFiles;
-use console_core_atomic_writes::filesystem::FileSystem;
-use console_core_atomic_writes::{Effect, Reader, Writer, filesystem};
+use console_device_applications::{DesktopFiles, LocalDesktopFiles};
+pub use console_operating_system_atomic_writes::LocalFiles;
+use console_operating_system_atomic_writes::filesystem::FileSystem;
+use console_operating_system_atomic_writes::{Effect, Reader, Writer, filesystem};
 use console_core_computer_concepts::Equality;
 use console_core_never::Never;
-pub use console_core_places::LocalPlaces;
-use console_core_places::{Base, Locations};
+pub use console_device_locations::LocalPlaces;
+use console_device_locations::{Base, Locations};
 use console_operating_system::run_shared;
 
 use crate::socket::Connection;
@@ -127,7 +127,7 @@ pub fn load_workspaces<Dependency: Reader>(
 }
 
 fn read_workspaces(at: &Path, files: &mut impl Reader) -> io::Result<Workspaces> {
-  let saved = match console_core_atomic_writes::read_text(at).run(files) {
+  let saved = match console_operating_system_atomic_writes::read_text(at).run(files) {
     Ok(saved) => saved,
     Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
       Ordering::Equal => return Ok(BTreeMap::new()),
@@ -288,7 +288,7 @@ fn prepared_assignment(
     None => {}
   }
 
-  let lock = console_core_atomic_writes::open_lock_file(&at.with_extension("lock")).run(files)?;
+  let lock = console_operating_system_atomic_writes::open_lock_file(&at.with_extension("lock")).run(files)?;
   run_shared(filesystem::try_lock(), &lock).map_err(io::Error::from)?;
 
   Ok(lock)
@@ -304,7 +304,7 @@ fn written_workspaces(
   let mut workspaces = load_workspaces(at).run(files)?;
   let Ok(()) = applied_assignment(&mut workspaces, named, valid_classes, selection);
   let Ok(saved) = serialize(&workspaces);
-  console_core_atomic_writes::whole(at, saved.as_bytes())
+  console_operating_system_atomic_writes::whole(at, saved.as_bytes())
     .run(files)
     .map_err(io::Error::other)
 }
@@ -495,7 +495,7 @@ fn opened_toggle(
   windows: &[Window],
   services: &mut impl WorkspaceServices,
 ) -> Result<DispatchResult, Never> {
-  let Ok(roots) = console_core_places::applications().run(services.places());
+  let Ok(roots) = console_device_locations::applications().run(services.places());
   let Ok(effects) = opening_apps(target, selected, windows, &roots, services.desktop());
   let Ok(script) = opening_script(name, &effects);
 
@@ -582,7 +582,7 @@ fn native_opened(
   let windows = open.windows;
   let target = open.target;
   let at = open.at;
-  let Ok(roots) = console_core_places::applications().run(services.places());
+  let Ok(roots) = console_device_locations::applications().run(services.places());
   let Ok(effects) = opening_apps(target, selected, windows, &roots, services.desktop());
 
   native_effects(effects, at, target)
@@ -624,9 +624,9 @@ fn native_effect(
 }
 
 fn launched_app(entry: PathBuf) -> Result<DispatchResult, Never> {
-  use console_applications::service::Launcher;
+  use console_device_applications::service::Launcher;
   use console_operating_system::gio::Gio;
-  let mut launcher = Gio(console_core_external_programs::LocalPrograms);
+  let mut launcher = Gio(console_device_external_programs::LocalPrograms);
 
   Ok(match launcher.launch(&entry, None) {
     Ok(()) => DispatchResult::Success,
@@ -679,7 +679,7 @@ fn opening_apps(
   roots: &[PathBuf],
   desktop: &mut impl DesktopFiles,
 ) -> Result<Vec<AppEffect>, Never> {
-  let Ok(entries) = console_applications::entry::files(roots).run(desktop);
+  let Ok(entries) = console_device_applications::entry::files(roots).run(desktop);
   let mut effects = Vec::new();
 
   for entry in entries {
@@ -829,7 +829,7 @@ fn opening_script(name: &str, effects: &[AppEffect]) -> Result<String, Never> {
 
         match words {
           Some(arguments) => {
-            let Ok(command) = console_core_external_programs::shell::join(arguments);
+            let Ok(command) = console_device_external_programs::shell::join(arguments);
             let Ok(quoted) = lua::quote(&command);
             script.push_str(&format!(
               "hl.exec_cmd({quoted}, {{ workspace = {quoted_target} }})\n"
@@ -923,7 +923,7 @@ fn toggle_music(
     None => {}
   }
 
-  let Ok(command_2) = console_core_external_programs::shell::join([command]);
+  let Ok(command_2) = console_device_external_programs::shell::join([command]);
   let Ok(command_3) = lua::quote(&command_2);
 
   request(
@@ -1072,7 +1072,7 @@ fn music_missing(
   match native::run_steps(at, steps) {
     Err(fault) => native::result(Err(fault)),
     Ok(()) => {
-      let Ok(program) = console_core_external_programs::command_for(Path::new(command));
+      let Ok(program) = console_device_external_programs::command_for(Path::new(command));
       native::start(program)
     }
   }
@@ -1083,7 +1083,7 @@ mod tests {
   use super::*;
   use std::ffi::OsString;
 
-  use console_core_atomic_writes::Stored;
+  use console_operating_system_atomic_writes::Stored;
 
   struct Reload {
     folder: PathBuf,
@@ -1159,8 +1159,8 @@ mod tests {
   #[test]
   fn an_unsaved_assignment_skips_reload_and_a_reload_error_keeps_the_saved_assignment()
   -> Result<(), Box<dyn std::error::Error>> {
-    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("quick-workspace-reload"),
+    let folder = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("quick-workspace-reload"),
     )?;
     let saved_at = folder.join("console/quick-workspace");
     let mut services = WorkspaceFixture {
@@ -1210,11 +1210,11 @@ mod tests {
 
   fn prepared_named_workspaces()
   -> Result<(PathBuf, PathBuf, Assignment, Assignment), Box<dyn std::error::Error>> {
-    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("quick-workspaces"),
+    let folder = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("quick-workspaces"),
     )?;
     let at = folder.join("quick-workspace");
-    LocalFiles::run(console_core_atomic_writes::whole(
+    LocalFiles::run(console_operating_system_atomic_writes::whole(
       &at,
       b"console-music.desktop\tmusic\n",
     ))?;
@@ -1263,7 +1263,7 @@ mod tests {
     notes: &mut Assignment,
     loaded: &Workspaces,
   ) -> Result<(), Box<dyn std::error::Error>> {
-    let lock = LocalFiles::run(console_core_atomic_writes::open_lock_file(
+    let lock = LocalFiles::run(console_operating_system_atomic_writes::open_lock_file(
       &at.with_extension("lock"),
     ))?;
     lock.try_lock()?;
@@ -1320,8 +1320,8 @@ mod tests {
   #[test]
   fn opening_brings_in_running_apps_and_starts_missing_apps_in_a_partly_filled_workspace()
   -> Result<(), Box<dyn std::error::Error>> {
-    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("opening-quick-workspace"),
+    let folder = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("opening-quick-workspace"),
     )?;
     let installed = [
       folder.join("browser.desktop"),
@@ -1331,7 +1331,7 @@ mod tests {
     ];
 
     for path in &installed {
-      LocalFiles::run(console_core_atomic_writes::whole(path, b""))?;
+      LocalFiles::run(console_operating_system_atomic_writes::whole(path, b""))?;
     }
 
     let selected = Applications::from(

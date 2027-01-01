@@ -1,0 +1,23 @@
+[package]
+name = "console-manifest-records"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+console-core-failures.workspace = true
+console-core-initialization-files.workspace = true
+console-core-never.workspace = true
+console-core-schema.workspace = true
+console-core-words.workspace = true
+console-manifest-migrations.workspace = true
+console-operating-system-atomic-writes.workspace = true
+console-operating-system-relative-paths.workspace = true
+console-repository.workspace = true
+
+[dev-dependencies]
+console-operating-system-temporary-directories.workspace = true
+
+[lints]
+workspace = true

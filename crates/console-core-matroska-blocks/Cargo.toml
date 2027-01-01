@@ -6,6 +6,9 @@ rust-version.workspace = true
 license.workspace = true
 description = "Read Matroska block framing and shared container elements."
 
+[package.metadata.console]
+freestanding = "alloc"
+
 [lints]
 workspace = true
 

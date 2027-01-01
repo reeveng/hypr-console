@@ -6,53 +6,18 @@ use super::converter;
 use super::svgtree::{AId, EId, SvgNode};
 use crate::{ClipPath, Group, NonEmptyString, NonZeroRect, Transform, Units};
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "A compiled immutable clip can be reused by any group and by the parser cache"
-  )
-)]
 type SharedClip = Arc<ClipPath>;
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "A compiled immutable clip can be reused by any group and by the parser cache"
-  )
-)]
 fn share_clip(clip: ClipPath) -> core::result::Result<SharedClip, console_core_never::Never> {
   Ok(Arc::new(clip))
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "A compiled immutable clip can be reused by any group and by the parser cache"
-  )
-)]
 fn share_clip_again(
   clip: &SharedClip,
 ) -> core::result::Result<SharedClip, console_core_never::Never> {
   Ok(clip.clone())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Every linked or nested clip enters Cache::descend before walking its referenced elements"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "A compiled immutable clip can be reused by any group and by the parser cache"
-  )
-)]
 pub(crate) fn convert(
   node: SvgNode,
   state: &converter::State,
@@ -81,13 +46,6 @@ struct ClipFrame {
   units: Units,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Linked clips enter Cache::descend in convert and each child subtree is guarded by convert_clip_path_elements"
-  )
-)]
 fn convert_clip_path(
   node: SvgNode,
   state: &converter::State,
@@ -151,13 +109,6 @@ fn reuse_or_fresh(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Linked clips enter Cache::descend in convert and each child subtree is guarded by convert_clip_path_elements"
-  )
-)]
 fn render_fresh_clip(
   node: SvgNode,
   state: &converter::State,
@@ -219,13 +170,6 @@ enum LinkedClip {
   Ready(Option<SharedClip>),
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Linked clips enter Cache::descend in convert and each child subtree is guarded by convert_clip_path_elements"
-  )
-)]
 fn compose_clip(
   node: SvgNode,
   state: &converter::State,
@@ -261,13 +205,6 @@ struct StoredClip {
   clip_path: Option<SharedClip>,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Every linked or nested clip enters Cache::descend before walking its referenced elements"
-  )
-)]
 fn linked_clip_path(
   node: SvgNode,
   state: &converter::State,
@@ -327,13 +264,6 @@ fn disambiguate_clip_id(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Linked clips enter Cache::descend in convert and each child subtree is guarded by convert_clip_path_elements"
-  )
-)]
 fn store_clip(
   node: SvgNode,
   state: &converter::State,

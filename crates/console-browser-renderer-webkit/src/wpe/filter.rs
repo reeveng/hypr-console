@@ -10,22 +10,15 @@ use std::ptr::{self, NonNull};
 use std::rc::{Rc, Weak};
 
 use console_browser_renderer::tracking;
-use console_core_atomic_writes::filesystem::TemporaryPath;
+use console_operating_system_atomic_writes::filesystem::TemporaryPath;
 use console_core_never::Never;
-use console_core_temporary_directories::{self, LocalTemporaryDirectories};
+use console_operating_system_temporary_directories::{self, LocalTemporaryDirectories};
 
 use super::{GError, Handle, MainLoop, Object, error, g_main_loop_quit, g_main_loop_run};
 
 const ALL_FRAMES: c_int = 0;
 const DOCUMENT_START: c_int = 0;
 
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "GLib gsize is the platform size_t"
-  )
-)]
 unsafe extern "C" {
   fn g_bytes_new(data: *const u8, size: usize) -> Handle;
 
@@ -104,13 +97,6 @@ struct Compilation {
   )
 )]
 #[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "The callback can arrive after the startup loop exits and only a live compilation may quit that loop"
-  )
-)]
-#[cfg_attr(
   dylint_lib = "explicit096_no_unchecked_memory",
   expect(
     explicit096_no_unchecked_memory,
@@ -167,15 +153,8 @@ fn rules() -> Result<String, Never> {
     reason = "The store copies a terminated path, GBytes copies the JSON, and WebKit takes the callback handle until completion"
   )
 )]
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "Only compile owns the pending state and the asynchronous callback must detect an early return from the main loop"
-  )
-)]
 fn compile(main_loop: &MainLoop) -> io::Result<Filter> {
-  let path = LocalTemporaryDirectories::run(console_core_temporary_directories::private(
+  let path = LocalTemporaryDirectories::run(console_operating_system_temporary_directories::private(
     "browser-webkit-filter",
   ))
   .map_err(io::Error::other)?;

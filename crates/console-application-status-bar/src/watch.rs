@@ -1,0 +1,137 @@
+//! What wakes a reading up.
+//!
+//! Each of these has something that says when it changed, and every one of them
+//! is asked through `console-events` rather than opened here: the sound is told
+//! by pipewire, the network by NetworkManager, Bluetooth by bluetoothd on the
+//! system bus, the battery by the kernel when a supply changed, and every one
+//! of them by the compositor when a panel opens over it. The battery was the
+//! last to open its own `udevadm monitor`, on the argument that no other
+//! program would ask about this machine's supplies; the pool holds a source
+//! only while somebody listens, so an event group with one listener costs what
+//! the bar's own process cost, and the bar stops being the one program with a
+//! subscription nobody else can see.
+//!
+//! **A reading its source tells about is never read on a clock.** Bluetooth
+//! was read every ten seconds by two `bluetoothctl`s with nothing telling it,
+//! and the sound and the network every ten seconds beside a source that
+//! already did. That was the net for a machine with no pool, and the pool's
+//! own reconnection is the better one: getting in again is said as *ask
+//! again*, so a pool that was down leaves a reading stale for as long as it
+//! is down rather than for ever.
+//!
+//! Two keep a clock, each for something its source does not say. The battery's
+//! uevent is raised when the firmware notifies, which it does for the cable
+//! and need not do for a percent -- on the laptop this was written on the
+//! charge fell two points in two minutes with the monitor silent -- and the
+//! last of what `dwindling` watches for stops the machine. The network's
+//! `nmcli monitor` says a device connected and never how strong the signal
+//! is; the bus does say that, for every access point in range, which on a busy
+//! street is a reading a second to learn about one of them.
+//!
+//! **A reading whose own asking is heard as a change never stops.** `pactl
+//! subscribe` says a client appeared, changed, and went away; reading the
+//! volume with `wpctl` *is* a client appearing, changing and going away. Handed
+//! the line whole, this woke, asked, and was woken by its own asking: measured
+//! on the device it stood at forty-seven readings a second with no one
+//! touching the machine, and the sound server answering those connections was
+//! most of what the desktop did while it was idle. The bell had the same shape
+//! and only its settle kept it off the same cliff, back when what it read was
+//! a program it had to run: `busctl monitor` showed that asking as traffic on
+//! the bus, which is what it was woken by. It reads a file now and the shape
+//! is gone. Rejecting unrelated events would also have stopped that loop.
+//!
+//! So no source's line is a reason to look until someone says it is. Each watch
+//! carries what its own reading comes from, decided on this side of the socket the
+//! way `console-wallpaper` decides what is worth waking for, and the ones that want
+//! every line say `always` rather than say nothing. Bluetooth is one of those
+//! because the pool already decided: what bluez says is a bus message, read
+//! where it arrives, and a line reaches the bar only when the radio was
+//! switched, something connected or went, or bluez itself came back. Getting that wrong in the
+//! careful direction is a reading late until the next change, where a line no
+//! one rejected costs the machine.
+//!
+//! Workspace and panel changes arrive together through the desktop watch.
+
+use console_core_time::Duration;
+
+use console_core_never::Never;
+use console_device_events_client::again::{self, Worthwhile, always};
+use console_program_contract::EventGroup;
+
+use crate::reading::StatusItem;
+
+pub fn tick(item: StatusItem) -> Result<Option<Duration>, Never> {
+  Ok(match item {
+    StatusItem::Battery => Some(Duration::from_secs(30)),
+    StatusItem::Network => Some(Duration::from_secs(60)),
+    StatusItem::Bluetooth | StatusItem::Sound => None,
+  })
+}
+
+pub fn change_source(item: StatusItem) -> Result<(EventGroup, Worthwhile), Never> {
+  Ok(match item {
+    StatusItem::Battery => (EventGroup::Battery, always),
+    StatusItem::Bluetooth => (EventGroup::Bluetooth, always),
+    StatusItem::Network => (EventGroup::Network, always),
+    StatusItem::Sound => (EventGroup::Sound, again::sound),
+  })
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  const EVERY: [StatusItem; 4] = [
+    StatusItem::Battery,
+    StatusItem::Bluetooth,
+    StatusItem::Network,
+    StatusItem::Sound,
+  ];
+
+  #[test]
+  fn every_reading_is_told_by_the_pool_rather_than_by_a_program_of_its_own() {
+    let told: Vec<EventGroup> = EVERY
+      .iter()
+      .map(|item| {
+        let Ok((event_group, _worth)) = change_source(*item);
+
+        event_group
+      })
+      .collect();
+
+    assert_eq!(
+      told,
+      [
+        EventGroup::Battery,
+        EventGroup::Bluetooth,
+        EventGroup::Network,
+        EventGroup::Sound
+      ]
+    );
+  }
+
+  #[test]
+  fn a_reading_its_source_tells_about_every_change_is_never_read_on_a_clock() {
+    for item in [StatusItem::Bluetooth, StatusItem::Sound] {
+      let Ok(every) = tick(item);
+
+      assert_eq!(every, None, "{item:?} is still polled");
+    }
+  }
+
+  #[test]
+  fn what_no_source_says_is_read_on_a_long_clock_and_never_a_short_one() {
+    for item in [StatusItem::Battery, StatusItem::Network] {
+      let Ok(every) = tick(item);
+
+      assert!(
+        every.is_some(),
+        "{item:?} has something no source says and nothing to read it"
+      );
+      assert!(
+        every >= Some(Duration::from_secs(30)),
+        "{item:?} every {every:?}"
+      );
+    }
+  }
+}

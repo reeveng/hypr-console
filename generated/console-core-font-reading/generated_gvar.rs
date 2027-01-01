@@ -507,10 +507,6 @@ impl<'a> FontReadWithArgs<'a> for SharedTuples<'a> {
 }
 
 impl<'a> SharedTuples<'a> {
-    #[cfg_attr(
-      dylint_lib = "explicit024_no_swappable_params",
-      expect(explicit024_no_swappable_params, reason = "the published `SharedTuples::read` method retains the positional argument order for `data`, `shared_tuple_count`, `axis_count`")
-    )]
     pub fn read(
         data: FontData<'a>,
         shared_tuple_count: u16,

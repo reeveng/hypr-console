@@ -30,8 +30,8 @@ impl Apply for CursivePosFormat1<'_> {
       Err(_unreadable_font_data) => return Ok(None),
     };
     let index_this = match coverage.get(this) {
-      Some(index) => u64::from(index),
-      None => return Ok(None),
+      Ok(Some(index)) => u64::from(index),
+      Ok(None) => return Ok(None),
     };
     let Ok(records) = self.entry_exit_record();
     let Ok(offset_data) = self.offset_data();
@@ -74,8 +74,8 @@ impl Apply for CursivePosFormat1<'_> {
     .as_glyph();
     let index_prev = {
       let checked_value_3 = match coverage.get(prev) {
-        Some(explicit_value) => explicit_value,
-        None => return Ok(None),
+        Ok(Some(explicit_value)) => explicit_value,
+        Ok(None) => return Ok(None),
       };
       let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(checked_value_3);
       migrated_value

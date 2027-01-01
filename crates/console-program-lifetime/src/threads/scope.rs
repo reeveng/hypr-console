@@ -8,7 +8,7 @@ use std::sync::mpsc::{RecvTimeoutError, SyncSender, sync_channel};
 use std::thread::{self, JoinHandle};
 
 use console_core_never::Never;
-use console_waiting::clock::SystemMonotonicClock;
+use console_operating_system_waiting::clock::SystemMonotonicClock;
 
 use super::{LocalThreads, ThreadService, spawn};
 use crate::{Cause, Defect, Effect, Exit};
@@ -16,7 +16,7 @@ use crate::{Cause, Defect, Effect, Exit};
 #[derive(Clone, Copy, Debug, Eq, PartialEq, PartialOrd, Ord, Hash)]
 pub enum FiberInstance {}
 
-pub type FiberId = console_concurrency::Uuid<FiberInstance>;
+pub type FiberId = console_operating_system_workers::Uuid<FiberInstance>;
 
 pub type WorkerExits<Name, Value, Failure> = Vec<(Name, Exit<Value, Failure>)>;
 
@@ -129,13 +129,6 @@ impl<Stop, Value, Failure: fmt::Display> Fiber<Stop, Value, Failure> {
       Phase::Stopping(worker) => (None, worker),
       Phase::Joined => return Ok(None),
     };
-    #[cfg_attr(
-      dylint_lib = "explicit057_no_unbounded_wait",
-      expect(
-        explicit057_no_unbounded_wait,
-        reason = "a separate shutdown watchdog aborts the process if the join or thread-local cleanup hangs"
-      )
-    )]
     let ended = worker.join();
     drop(signal);
 
@@ -180,13 +173,6 @@ pub fn join_scoped_within<Value>(
 ) -> thread::Result<Value> {
   let Ok(_shutdown) = Shutdown::start(remaining.within_limits_add(DEFAULT_SHUTDOWN));
 
-  #[cfg_attr(
-    dylint_lib = "explicit057_no_unbounded_wait",
-    expect(
-      explicit057_no_unbounded_wait,
-      reason = "the shutdown watchdog bounds the join and thread-local teardown"
-    )
-  )]
   {
     worker.join()
   }
@@ -226,13 +212,6 @@ impl Shutdown {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit042_no_leaving_early",
-  expect(
-    explicit042_no_leaving_early,
-    reason = "a stuck worker prevents process cleanup, so terminate for supervised recovery"
-  )
-)]
 fn abort_shutdown() -> ! {
   std::process::abort()
 }

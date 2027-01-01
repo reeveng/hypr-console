@@ -33,8 +33,8 @@ use console_core_number_conversion::{fitted, toward_zero_i32, whole_u32};
 use console_core_shapes::{Edge, Font, Line, Panel, Round, Shape, Text, Weight};
 use console_draw_painting::{Cannot, Frame, Run, measure_text, onto, over, wrapped};
 use console_login_pattern::{DOTS, LOGIN, LOGIN_SIZE, ROOM, Target, dot};
-use console_screen::DRAWN_AT;
-use console_status_bar::showing::{self, Rendered};
+use console_device_screen::DRAWN_AT;
+use console_application_status_bar::showing::{self, Rendered};
 
 use crate::greeting::{FINGERPRINT_BUTTON, FINGERPRINT_SIZE, Fingerprint, FingerprintFocus};
 
@@ -83,13 +83,6 @@ pub struct RenderedFrame {
   pub bar: Rendered,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "scale is the ratio of canvas pixels to logical room units"
-  )
-)]
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Placed {
   origin: Point<f64>,
@@ -207,13 +200,6 @@ pub fn painted(
   let Ok(long) = console_core_number_conversion::index(bytes);
   let mut pixels = into;
 
-  #[cfg_attr(
-    dylint_lib = "explicit088_no_arriving_length",
-    expect(
-      explicit088_no_arriving_length,
-      reason = "the total frame size is limited to MAX_FRAME_BYTES before it is passed to the allocator"
-    )
-  )]
   let allocation = pixels.try_reserve_exact(long.within_limits_subtract(pixels.len()));
 
   match allocation {
@@ -228,13 +214,6 @@ pub fn painted(
     }
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit088_no_arriving_length",
-    expect(
-      explicit088_no_arriving_length,
-      reason = "the frame size is bounded and its storage has already been reserved"
-    )
-  )]
   pixels.resize(long, 0);
 
   let Ok(shapes) = under_the_bar(state, worn.ring, canvas, LOGGING_IN);
@@ -664,8 +643,8 @@ mod tests {
 
   use console_core_color::Oklch;
   use console_login_pattern::Pattern;
-  use console_status_bar::lock_screen::{LockScreenBar, Menu};
-  use console_status_bar::showing::BarAction;
+  use console_application_status_bar::lock_screen::{LockScreenBar, Menu};
+  use console_application_status_bar::showing::BarAction;
 
   use crate::turn::{Rows, changed, drawn_at};
 

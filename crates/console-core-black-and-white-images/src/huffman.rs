@@ -235,13 +235,6 @@ fn assign(lines: &[Line]) -> Result<Vec<u32>, DecodeError> {
   let longest = assign_longest(lines)?;
 
   let Ok(width) = index(longest.within_limits_add(1));
-  #[cfg_attr(
-    dylint_lib = "explicit088_no_arriving_length",
-    expect(
-      explicit088_no_arriving_length,
-      reason = "the measured prefix length is checked against LONGEST_PREFIX before allocating one count per length including zero"
-    )
-  )]
   let mut counts = vec![0u32; width];
 
   let codes = assign_for_codes(lines, longest, &mut counts)?;

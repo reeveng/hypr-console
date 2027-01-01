@@ -12,14 +12,14 @@ console-core-effect.workspace = true
 console-core-iteration.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }
 console-core-never.workspace = true
-console-core-places.workspace = true
+console-device-locations.workspace = true
 console-core-state-machine.workspace = true
 console-core-time.workspace = true
-console-events-wire.workspace = true
+console-device-events-wire.workspace = true
 console-operating-system-linux-interprocess-communication.workspace = true
 console-program-contract.workspace = true
 console-program-lifetime.workspace = true
-console-waiting.workspace = true
+console-operating-system-waiting.workspace = true
 
 [lints]
 workspace = true

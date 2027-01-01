@@ -34,6 +34,7 @@ license = "AGPL-3.0-or-later"
 repository = "https://github.com/RazrFalcon/roxmltree"
 
 [package.metadata.console]
+freestanding = "alloc"
 host-services = []
 test-host-services = ["Scheduler"]
 
@@ -66,7 +67,6 @@ workspace = true
 workspace = true
 
 [dependencies]
-console-core-application-programming-interface-compatibility.workspace = true
 console-core-failures.workspace = true
 console-core-iteration.workspace = true
 console-core-arithmetic.workspace = true

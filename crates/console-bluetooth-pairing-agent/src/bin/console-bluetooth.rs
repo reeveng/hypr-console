@@ -47,7 +47,7 @@
 //! the program goes with it. Ten minutes is the length bluetoothctl was asked
 //! for when the tab ran it, and longer than anybody stands over a tab waiting
 //! for a pair of headphones to appear. The elapsing is what was asked for, so
-//! it is `console-waiting`'s patience rather than a sleep.
+//! it is `console-operating-system-waiting`'s patience rather than a sleep.
 //!
 //! The tab runs a search as its watch, for as long as it is the tab in front,
 //! and that is most of the searches there are -- including every time the tab
@@ -77,16 +77,16 @@ use console_bluetooth_pairing_agent::errors::Error;
 use console_bluetooth_pairing_agent::introduction::{
   self, Effect, Input, Introduction, Method, Outcome, Request, State,
 };
-use console_bus::connection::{Bus, ConnectionError, Dispatched, Dispatcher};
-use console_bus::messages::Message;
-use console_bus::properties::ObjectPath;
+use console_bus_freedesktop::connection::{Bus, ConnectionError, Dispatched, Dispatcher};
+use console_bus_freedesktop::messages::Message;
+use console_bus_freedesktop::properties::ObjectPath;
 use console_core_iteration::{Endless, Step, iterate};
 use console_core_media_access_control_addresses::Address;
 use console_core_never::Never;
 use console_core_randomness::{Randomness, SystemRandomness};
 use console_core_state_machine::{MultiEffectMachine, Transition};
 use console_notifications_client::saying::journal;
-use console_waiting::{Ready, Schedule, until_handed};
+use console_operating_system_waiting::{Ready, Schedule, until_handed};
 
 const AGENT: &str = "/console/bluetooth/agent";
 
@@ -120,11 +120,11 @@ fn send(bus: &mut Dispatcher<Method>, effect: Effect) -> Result<(), ConnectionEr
   match effect {
     Effect::Call { method, message } => {
       let Ok(timeout) = call_timeout(method);
-      console_bus::connection::Effect::run(Dispatcher::call(method, &message, timeout), bus)
+      console_bus_freedesktop::connection::Effect::run(Dispatcher::call(method, &message, timeout), bus)
         .map(drop)
     }
     Effect::Reply(message) => {
-      console_bus::connection::Effect::run(Dispatcher::say(&message), &mut &*bus).map(drop)
+      console_bus_freedesktop::connection::Effect::run(Dispatcher::say(&message), &mut &*bus).map(drop)
     }
     Effect::ShowCode(line) => {
       println!("{line}");
@@ -166,7 +166,7 @@ fn turn_running(running: Running) -> Result<Step<Running, Outcome>, Never> {
 
   let request = match lost {
     Some(why) => Request::Lost(why),
-    None => match console_bus::connection::Effect::run(Dispatcher::receive(), &mut bus) {
+    None => match console_bus_freedesktop::connection::Effect::run(Dispatcher::receive(), &mut bus) {
       Ok(Dispatched::Message(received)) => Request::Received(received),
       Ok(Dispatched::TimedOut(_method)) => Request::Lost(ConnectionError::TimedOut),
       Err(disconnected) => Request::Lost(disconnected.reason),
@@ -252,7 +252,7 @@ fn called_for(
   bus: &mut Bus,
   message: &Message,
 ) -> Result<Result<Message, console_bluetooth_client::errors::Error>, ConnectionError> {
-  let answer = console_bus::connection::Effect::run(Bus::call(message), bus)?;
+  let answer = console_bus_freedesktop::connection::Effect::run(Bus::call(message), bus)?;
 
   Ok(match &answer.fault {
     Some(_named) => {
@@ -358,7 +358,7 @@ fn search_with_radios(bus: Bus, radios: &[String]) -> Result<Outcome, Never> {
   };
 
   let Ok(patience) = Schedule::asking_every(SEARCH, BETWEEN_LOOKS);
-  let Ok(_ended_either_way) = console_waiting::clock::LiveClock::run(until_handed(
+  let Ok(_ended_either_way) = console_operating_system_waiting::clock::LiveClock::run(until_handed(
     patience,
     &mut searching,
     still_searching,
@@ -390,9 +390,9 @@ fn main() -> ExitCode {
     }
   };
 
-  let bus = match console_bus::connection::Effect::run(
+  let bus = match console_bus_freedesktop::connection::Effect::run(
     Bus::system(),
-    &mut console_bus::connection::LocalBus,
+    &mut console_bus_freedesktop::connection::LocalBus,
   ) {
     Ok(bus) => bus,
     Err(why) => {

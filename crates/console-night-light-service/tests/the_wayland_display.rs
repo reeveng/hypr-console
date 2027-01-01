@@ -1,10 +1,3 @@
-#![cfg_attr(
-  dylint_lib = "explicit037_no_native_byte_order",
-  expect(
-    explicit037_no_native_byte_order,
-    reason = "the Wayland socket protocol uses host byte order, and both peers run on this machine"
-  )
-)]
 
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply};
 use std::error::Error;
@@ -13,30 +6,24 @@ use std::os::unix::net::{UnixDatagram, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
-use console_concurrency::for_each;
-use console_core_atomic_writes::LocalFiles;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
 use console_core_time::Duration;
 use console_night_light_client::NightShift;
 use console_operating_system::descriptor_wait::{self, LocalPolling, Wake};
 use console_operating_system::processor_budget::{SystemProcessorBudget, cores};
+use console_operating_system::run_shared;
 use console_operating_system::unix_datagram::{self, LocalDatagrams};
 use console_operating_system::unix_stream::{self, LocalSocket};
+use console_operating_system_atomic_writes::LocalFiles;
 use console_operating_system_descriptors::{Conditions, WatchSource};
+use console_operating_system_waiting::{Schedule, clock::LiveClock, until_some_handed_result};
+use console_operating_system_workers::for_each;
 use console_program_lifetime::{Detached, Effect, LocalChildren, let_go};
-use console_waiting::{Schedule, clock::LiveClock, until_some_handed_result};
 
 type Failure = Box<dyn Error + Send + Sync>;
 const LIMIT: Duration = Duration::from_secs(5);
 
-#[cfg_attr(
-  dylint_lib = "explicit026_env_read_once",
-  expect(
-    explicit026_env_read_once,
-    reason = "each independent test captures the binary that the VM or Cargo supplied before starting children"
-  )
-)]
 fn binary() -> Result<PathBuf, Never> {
   Ok(match std::env::var_os("CONSOLE_WARM_TEST_BINARY") {
     Some(installed) => PathBuf::from(installed),
@@ -46,7 +33,7 @@ fn binary() -> Result<PathBuf, Never> {
 
 fn preference(home: &Path, value: &str) -> io::Result<()> {
   let Ok(setting) = console_night_light_client::at(home);
-  LocalFiles::run(console_core_atomic_writes::whole_with_folders(
+  LocalFiles::run(console_operating_system_atomic_writes::whole_with_folders(
     &setting,
     value.as_bytes(),
   ))
@@ -54,15 +41,53 @@ fn preference(home: &Path, value: &str) -> io::Result<()> {
 }
 
 fn command(binary: &Path, home: &Path) -> Result<Command, Never> {
-  let Ok(mut command) = console_core_external_programs::command_for(binary);
+  let Ok(mut command) = console_device_external_programs::command_for(binary);
   command
     .env("HOME", home)
+    .env_remove("XDG_CONFIG_HOME")
     .env("XDG_RUNTIME_DIR", home)
+    .env_remove(console_compositor::native::CONTROL_ENV)
     .env_remove("NOTIFY_SOCKET")
     .env_remove("WAYLAND_SOCKET")
     .env_remove("WAYLAND_DISPLAY");
 
   Ok(command)
+}
+
+fn custom_home(label: &str, mode: NightShift) -> Result<PathBuf, Failure> {
+  let home = configured_home(label, mode)?;
+  let Ok(defaults) = console_device_preferences::under(&home);
+  LocalFiles::run(console_operating_system_atomic_writes::whole(
+    &defaults,
+    b"night-light-schedule=5500 1801 75 40 4 20:10 06:45\n",
+  ))?;
+  Ok(home)
+}
+
+#[test]
+fn curve_uses_the_saved_schedule_including_partial_steps() -> Result<(), Failure> {
+  let home = custom_home("night-light-curve", NightShift::Scheduled)?;
+  let Ok(executable) = binary();
+  let Ok(mut curve) = command(&executable, &home);
+  let output = console_program_lifetime::capture_output().run(curve.arg("curve"))?;
+  assert_eq!(output.status.code(), Some(0));
+  let text = String::from_utf8(output.stdout)?;
+  assert_eq!(
+    text.matches("time = 20:10\n    temperature = 5500").count(),
+    1
+  );
+  assert_eq!(text.matches("time = 20:14\n").count(), 1);
+  assert_eq!(
+    text.matches("time = 21:25\n    temperature = 1801").count(),
+    1
+  );
+  assert_eq!(text.matches("time = 06:09\n").count(), 1);
+  assert_eq!(
+    text.matches("time = 06:45\n    temperature = 5500").count(),
+    1
+  );
+  assert_eq!(text.matches("profile {").count(), 30);
+  Ok(())
 }
 
 #[test]
@@ -92,8 +117,8 @@ fn validates_options_and_skips_wayland_when_ordinary_is_selected() -> Result<(),
 }
 
 fn ordinary_home() -> Result<PathBuf, Failure> {
-  let home = console_core_temporary_directories::LocalTemporaryDirectories::run(
-    console_core_temporary_directories::fresh("night-light-ordinary"),
+  let home = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+    console_operating_system_temporary_directories::fresh("night-light-ordinary"),
   )?;
   preference(&home, "ordinary\n")?;
 
@@ -138,9 +163,9 @@ enum Control {
 fn manages_output_hotplug_and_reports_an_existing_ctm_owner() -> Result<(), Failure> {
   let Ok(cores) = SystemProcessorBudget::run(cores());
   let Ok(executable) = binary();
-  let results = for_each(cores, &[Control::Available, Control::Busy], |control| {
+  let results = cores.run(for_each(&[Control::Available, Control::Busy], |control| {
     exercise(&executable, *control)
-  })?;
+  }))?;
 
   for result in results {
     result?;
@@ -191,13 +216,6 @@ impl TestConnection {
     self.0.write_all(bytes)
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit057_no_unbounded_wait",
-    expect(
-      explicit057_no_unbounded_wait,
-      reason = "every test connection has a socket read timeout set before it is handed to the fixture"
-    )
-  )]
   fn read_frame_bytes(&mut self, bytes: &mut [u8]) -> io::Result<()> {
     self.0.read_exact(bytes)
   }
@@ -224,13 +242,6 @@ impl TestConnection {
 
     let length = framed.checked_sub(8).ok_or("short Wayland message")?;
     let Ok(bytes) = index(u32::from(length));
-    #[cfg_attr(
-      dylint_lib = "explicit088_no_arriving_length",
-      expect(
-        explicit088_no_arriving_length,
-        reason = "the Wayland frame length is a 16-bit field, so this read requests at most 65527 bytes"
-      )
-    )]
     let mut payload = vec![0; bytes];
     self.read_frame_bytes(&mut payload)?;
 
@@ -245,13 +256,6 @@ impl TestConnection {
     payload.extend_from_slice(&length.to_ne_bytes());
     payload.extend_from_slice(global.interface.as_bytes());
     let Ok(aligned) = index(8_u32.within_limits_add(length.next_multiple_of(4)));
-    #[cfg_attr(
-      dylint_lib = "explicit088_no_arriving_length",
-      expect(
-        explicit088_no_arriving_length,
-        reason = "Global is private to this fixture and every interface name is a literal in one of its three declarations"
-      )
-    )]
     payload.resize(aligned, 0);
     payload.extend_from_slice(&global.version.to_ne_bytes());
     self.send(registry, 0, &payload)?;
@@ -319,8 +323,12 @@ fn home_for(control: Control) -> Result<PathBuf, Failure> {
     Control::Available => ("night-light-available", NightShift::On),
     Control::Busy => ("night-light-busy", NightShift::Scheduled),
   };
-  let home = console_core_temporary_directories::LocalTemporaryDirectories::run(
-    console_core_temporary_directories::fresh(label),
+  configured_home(label, setting)
+}
+
+fn configured_home(label: &str, setting: NightShift) -> Result<PathBuf, Failure> {
+  let home = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+    console_operating_system_temporary_directories::fresh(label),
   )?;
   let Ok(written) = setting.written();
   preference(&home, written)?;
@@ -344,8 +352,17 @@ fn start_daemon(
   binary_path: &Path,
   home: &Path,
   readiness_path: &Path,
+  control: Option<&Path>,
 ) -> Result<Running, Failure> {
   let Ok(mut daemon) = command(binary_path, home);
+
+  match control {
+    Some(at) => {
+      daemon.env(console_compositor::native::CONTROL_ENV, at);
+    }
+    None => {}
+  }
+
   daemon
     .args(["daemon", "--gamma", "50"])
     .env("WAYLAND_DISPLAY", "wayland-warm")
@@ -393,12 +410,70 @@ fn finish(
 fn exercise(binary_path: &Path, control: Control) -> Result<(), Failure> {
   let home = home_for(control)?;
   let (readiness, listener, readiness_path) = listen(&home)?;
-  let mut child = start_daemon(binary_path, &home, &readiness_path)?;
+  let mut child = start_daemon(binary_path, &home, &readiness_path, None)?;
   let stream = accept_client(&listener)?;
   let mut wire = TestConnection(stream);
   let display_objects = handshake(&mut wire, control)?;
 
   finish(control, &mut wire, display_objects, &readiness, &mut child)
+}
+
+#[test]
+fn a_missing_native_reply_retries_the_same_gains_before_reporting_ready() -> Result<(), Failure> {
+  let Ok(executable) = binary();
+  let home = custom_home("night-light-native", NightShift::On)?;
+  let (readiness, listener, readiness_path) = listen(&home)?;
+  let at = home.join("control");
+  let socket = native_socket(&at)?;
+  let _child = start_daemon(&executable, &home, &readiness_path, Some(&at))?;
+  let stream = accept_client(&listener)?;
+
+  confirm_retry(TestConnection(stream), &socket, &readiness)
+}
+
+fn native_socket(at: &Path) -> io::Result<UnixDatagram> {
+  let socket = LocalDatagrams::run(unix_datagram::bind(at))?;
+  socket.set_read_timeout(Some(LIMIT))?;
+  socket.set_write_timeout(Some(LIMIT))?;
+
+  Ok(socket)
+}
+
+fn native_handshake(wire: &mut TestConnection) -> Result<(), Failure> {
+  let registry = wire.client_id((1, 1))?;
+  wire.announce(registry, &FIRST_OUTPUT)?;
+  wire.sync()?;
+  let _first = wire.bind(registry, &FIRST_OUTPUT)?;
+  wire.sync()
+}
+
+#[cfg(test)]
+fn confirm_retry(
+  mut wire: TestConnection,
+  socket: &UnixDatagram,
+  readiness: &UnixDatagram,
+) -> Result<(), Failure> {
+  native_handshake(&mut wire)?;
+  let mut first = [0; 256];
+  let _unanswered = run_shared(unix_datagram::receive_from(&mut first), socket)?;
+  let mut retry = [0; 256];
+  let (_, peer) = run_shared(unix_datagram::receive_from(&mut retry), socket)?;
+  let expected = br#"{"version":1,"request":{"action":"set_color_gains","gains":[128,63,0]}}"#;
+  assert_eq!(first.first_chunk(), Some(expected));
+  assert_eq!(first, retry);
+  still_waiting(readiness)?;
+  acknowledge_gains(&mut wire, socket, &peer)?;
+  readiness_byte(readiness)
+}
+
+fn acknowledge_gains(
+  wire: &mut TestConnection,
+  socket: &UnixDatagram,
+  peer: &std::os::unix::net::SocketAddr,
+) -> Result<(), Failure> {
+  let applied = br#"{"version":1,"reply":{"status":"applied"}}"#;
+  run_shared(unix_datagram::send_to_address(applied, peer), socket)?;
+  wire.sync()
 }
 
 struct DisplayObjects {
@@ -523,7 +598,7 @@ fn notification(socket: &UnixDatagram, within: Duration) -> io::Result<Wake> {
 fn refused(child: &mut Detached) -> Result<(), Failure> {
   let Ok(schedule) = Schedule::of(LIMIT);
   let Ok(mut clock) = LiveClock::started();
-  let ended = console_waiting::Effect::run(
+  let ended = console_operating_system_waiting::Effect::run(
     until_some_handed_result(schedule, child, |running| {
       LocalChildren::run(running.try_wait())
     }),
@@ -534,13 +609,6 @@ fn refused(child: &mut Detached) -> Result<(), Failure> {
   let Ok(stderr_pipe) = child.take_stderr();
   let pipe = stderr_pipe.ok_or("console-warm stderr was not captured")?;
   let mut report = pipe.take(16_384);
-  #[cfg_attr(
-    dylint_lib = "explicit057_no_unbounded_wait",
-    expect(
-      explicit057_no_unbounded_wait,
-      reason = "the fixture waits for the only writer of this pipe to exit before reading its bounded diagnostic"
-    )
-  )]
   report.read_to_string(&mut stderr)?;
   assert!(!status.success(), "{stderr}");
   assert!(stderr.contains("another client controls"), "{stderr}");

@@ -244,13 +244,6 @@ impl Written {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  allow(
-    explicit080_macro_budget,
-    reason = "A single list keeps the built-in key types, their positions and their XKB names together."
-  )
-)]
 macro_rules! built_in_keytypes {
   ($($kind:ident => ($position:literal, $name:literal)),+ $(,)?) => {
     #[derive(Copy, Clone, Debug, Eq, PartialEq)]

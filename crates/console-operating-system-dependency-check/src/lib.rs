@@ -9,7 +9,8 @@ use std::process::{Command, ExitCode, ExitStatus, Stdio};
 
 use console_core_never::Never;
 
-use console_core_external_programs::{
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::{
   EVERY, Effect, Installed, LocalPrograms, Origin, Program, Programs, provide,
 };
 
@@ -201,7 +202,7 @@ pub trait DependencyProbe: Programs {
 
 impl DependencyProbe for LocalPrograms {
   fn wait(&mut self, command: &mut Command) -> io::Result<ExitStatus> {
-    console_core_processes::Effect::run(console_core_processes::wait_for_exit(), command)
+    console_operating_system_processes::Effect::run(console_operating_system_processes::wait_for_exit(), command)
   }
 }
 

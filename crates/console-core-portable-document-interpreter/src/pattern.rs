@@ -74,13 +74,6 @@ impl<'a> Pattern<'a> {
     })
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "Each pattern transforms an owned clip via copy on write while sharing the unchanged cached geometry"
-    )
-  )]
   pub(crate) fn pre_concat_transform(
     &mut self,
     transform: Affine,
@@ -120,21 +113,7 @@ impl CacheKey for Pattern<'_> {
 }
 
 #[derive(Clone, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "The existing public pattern opacity is a normalized float consumed directly by rendering devices"
-  )
-)]
 pub struct ShadingPattern {
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "The public shading field lets independently transformed device patterns share immutable geometry"
-    )
-  )]
   pub shading: Arc<Shading>,
 
   pub matrix: Affine,
@@ -145,13 +124,6 @@ pub struct ShadingPattern {
 }
 
 impl ShadingPattern {
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "This constructor initializes the public shading handle for cloned device patterns"
-    )
-  )]
   pub(crate) fn from_shading(
     shading: Shading,
     matrix: Affine,
@@ -282,13 +254,6 @@ enum PatternColor {
 }
 
 #[derive(Clone)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "The existing public x_step and y_step fields represent signed distances in PDF pattern space"
-  )
-)]
 pub struct TilingPattern<'a> {
   cache_key: u128,
   ctx_bbox: Rect,

@@ -33,9 +33,9 @@ use std::error::Error;
 use console_input_event_devices::{EventType, KeyCode, RelativeAxisCode};
 
 use console_core_geometry::Point;
-use console_input_controller::effect::{CompositorAction, Payload, WorkspaceTarget};
-use console_input_controller::mode::Mode;
-use console_onscreen::PadInput;
+use console_input_actions::effect::{CompositorAction, Payload, WorkspaceTarget};
+use console_input_actions::mode::Mode;
+use console_input_home_screen::PadInput;
 use console_test_flows::screens;
 use console_test_stages::device::Ready;
 use console_test_stages::here::{Here, TURNS};

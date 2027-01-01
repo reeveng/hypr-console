@@ -26,18 +26,18 @@
 //! it, and held until it has been written again.
 //!
 //! Every picture asked for is decoded at once, one per core, through
-//! `console_concurrency`: a list of sixty is sixty SVGs rasterised, none of them
+//! `console_operating_system_workers`: a list of sixty is sixty SVGs rasterised, none of them
 //! reading another. The store is still written once, after the last of them.
 //!
 //! `console_panel_user_interface::pictures` is the file's shape, who reads it and why.
 
 use console_core_arguments::{Command, Operands, Reason, ValidationError, read};
-use console_core_atomic_writes::{Effect, LocalFiles, filesystem};
 use console_core_geometry::Size;
 use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_operating_system::processor_budget::{SystemProcessorBudget, cores};
+use console_operating_system_atomic_writes::{Effect, LocalFiles, filesystem};
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::path::Path;
@@ -76,7 +76,9 @@ fn main() -> ExitCode {
 
 fn generate(side: pictures::Side, wanted: &[String]) -> Result<Written, Never> {
   let Ok(cores) = SystemProcessorBudget::run(cores());
-  let every = console_concurrency::map(cores, wanted, |of| decode(of, side));
+  let every = cores.run(console_operating_system_workers::map(wanted, |of| {
+    decode(of, side)
+  }));
 
   match every {
     Ok(decoded) => update_store(side, wanted, decoded),
@@ -202,8 +204,8 @@ fn load_store() -> Result<BTreeMap<String, Picture>, Never> {
     None => return Ok(BTreeMap::new()),
   };
 
-  let bytes = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read(store_3),
+  let bytes = match console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read(store_3),
   ) {
     Ok(bytes) => bytes,
     Err(_unreadable) => return Ok(BTreeMap::new()),
@@ -249,7 +251,7 @@ fn existing_source(named: &str) -> Result<Option<&str>, Never> {
 
 fn decode(of: &str, side: pictures::Side) -> Result<Option<Picture>, Never> {
   let Ok(cores) = SystemProcessorBudget::run(cores());
-  let read = console_pictures::LocalPictureSources::run(console_pictures::decoded(
+  let read = console_media_pictures::LocalPictureSources::run(console_media_pictures::decoded(
     cores,
     Path::new(of),
     Size {
@@ -301,9 +303,8 @@ fn save_serialize(
   at_3: &std::path::PathBuf,
   above: &Path,
 ) -> Result<Written, Never> {
-  match LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
-    above,
-  )) {
+  match LocalFiles::run(console_operating_system_atomic_writes::filesystem::create_folders(above))
+  {
     Ok(_) => {}
     Err(fault) => {
       eprintln!("panel-pictures: {}: {fault}", above.display());
@@ -315,7 +316,7 @@ fn save_serialize(
   let Ok(said) = pictures::serialize(pictures);
 
   Ok(
-    match LocalFiles::run(console_core_atomic_writes::whole(at_3, &said)) {
+    match LocalFiles::run(console_operating_system_atomic_writes::whole(at_3, &said)) {
       Ok(()) => Written::Yes,
 
       Err(fault) => {

@@ -187,13 +187,6 @@ struct EdgeSamples<'source, Pixel> {
   midpoint: i32,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "The reconstruction source presents a native stride at this boundary"
-  )
-)]
 fn fixed_pixel_pitch<BD: BitDepth>(
   source: &ReconSrc<'_>,
 ) -> Result<i64, console_core_never::Never> {

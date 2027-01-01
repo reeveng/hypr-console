@@ -76,7 +76,7 @@ use console_core_arithmetic::WithinLimits;
 #[path = "console-notify/host.rs"]
 mod host;
 
-use console_waiting::clock::Instant;
+use console_operating_system_waiting::clock::Instant;
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io;
@@ -87,14 +87,14 @@ use std::os::unix::net::{UnixDatagram, UnixStream};
 use std::process::ExitCode;
 use std::sync::mpsc::{self, SyncSender, TryRecvError, TrySendError};
 
-use console_bus::connection::{
+use console_bus_freedesktop::connection::{
   Bus, ConnectionError, Connector, NameRequestResult, Receiver, Sender,
 };
-use console_bus::connection::{Effect, LocalBus};
-use console_bus::messages::Message;
+use console_bus_freedesktop::connection::{Effect, LocalBus};
+use console_bus_freedesktop::messages::Message;
 use console_compositor::socket::Connection;
 use console_compositor::{DispatchResult, LocalCompositor};
-use console_concurrency::{Failed, HostWorkers, WorkQueue, Worker, Workers};
+use console_operating_system_workers::{Failed, HostWorkers, WorkQueue, Worker, Workers};
 use console_core_color::palette::WearingError;
 use console_core_geometry::{Point, Size};
 use console_core_iteration::Step;
@@ -110,18 +110,18 @@ use console_notifications_service::activation::{Opened, Origin};
 use console_notifications_service::serving::delivery::{Delivery, Event, Host, Pointer};
 use console_notifications_service::serving::{self, Holding, Target};
 use console_notifications_service::showing::{self, CardContent, Measured, Stack, Wearing};
-use console_onscreen::focus;
+use console_device_visibility::focus;
 use console_operating_system::latch::{self, Wakeups};
 use console_operating_system::{run_shared, unix_stream};
 use console_operating_system_palette::LocalPalette;
-use console_palette::{Sources, worn};
+use console_device_palette::{Sources, worn};
 use console_panel_user_interface::layer_input;
 
 use host::{Desktop, LocalDesktop, Services};
 
 #[derive(Debug)]
 enum Cannot {
-  ConnectionError(console_bus::connection::ConnectionError),
+  ConnectionError(console_bus_freedesktop::connection::ConnectionError),
   NameTaken,
   Palette(WearingError),
   Startup(Startup, io::Error),
@@ -163,8 +163,8 @@ impl std::fmt::Display for Cannot {
 
 impl std::error::Error for Cannot {}
 
-impl From<console_bus::connection::ConnectionError> for Cannot {
-  fn from(why: console_bus::connection::ConnectionError) -> Cannot {
+impl From<console_bus_freedesktop::connection::ConnectionError> for Cannot {
+  fn from(why: console_bus_freedesktop::connection::ConnectionError) -> Cannot {
     Cannot::ConnectionError(why)
   }
 }
@@ -583,7 +583,7 @@ fn run(
   asked: &Context<'_>,
   desktop: &mut impl Desktop,
 ) -> Result<(), Cannot> {
-  let Ok(controls) = layer_input::Controls::for_application(console_onscreen::NOTIFICATION);
+  let Ok(controls) = layer_input::Controls::for_application(console_device_visibility::NOTIFICATION);
   let running = Running {
     controls,
     surface,

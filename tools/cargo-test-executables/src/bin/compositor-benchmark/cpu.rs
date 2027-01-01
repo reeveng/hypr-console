@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Instant;
 
-fn ticks(stat: &str) -> Result<u64> {
+pub(super) fn ticks(stat: &str) -> Result<u64> {
   let (_, fields) = stat.rsplit_once(')').ok_or("Malformed /proc stat")?;
   let mut fields = fields.split_whitespace().skip(11);
   let user: u64 = fields.next().ok_or("Missing user CPU")?.parse()?;

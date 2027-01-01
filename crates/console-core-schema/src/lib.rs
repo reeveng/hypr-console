@@ -265,13 +265,6 @@ pub trait Schema {
   }
 
   #[doc = "Equality policy for two checked values. Use equivalent at input boundaries."]
-  #[cfg_attr(
-    dylint_lib = "explicit019_no_if",
-    expect(
-      explicit019_no_if,
-      reason = "PartialEq reports exactly the equality relation as a bool. This primitive implements that relation for schema values without requiring an order."
-    )
-  )]
   fn equivalence_of_valid(
     &self,
     left: &Self::Value,

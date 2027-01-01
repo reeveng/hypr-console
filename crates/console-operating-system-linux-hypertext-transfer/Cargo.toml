@@ -11,12 +11,12 @@ host-services = ["Network", "Process", "FileSystem", "Clock"]
 
 [target.'cfg(target_os = "linux")'.dependencies]
 console-core-effect.workspace = true
-console-core-external-programs.workspace = true
+console-device-external-programs.workspace = true
 console-core-interprocess-communication = { workspace = true, features = ["std"] }
 console-core-never.workspace = true
-console-core-processes.workspace = true
+console-operating-system-processes.workspace = true
 console-core-time.workspace = true
-console-hypertext-transfer-client = { path = "../console-hypertext-transfer-client" }
+console-network-hypertext-transfer-client = { path = "../console-network-hypertext-transfer-client" }
 console-operating-system-linux-interprocess-communication.workspace = true
 
 [lints]

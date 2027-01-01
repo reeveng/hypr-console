@@ -24,13 +24,6 @@ enum FocalOrder {
 }
 
 #[derive(Copy, Clone, PartialEq, Debug, Default)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "radius and focal position are normalized to the distance between gradient centers"
-  )
-)]
 struct FocalData {
   r1: f32,
   focal_x: f32,
@@ -193,20 +186,6 @@ impl RadialGradient {
   #[expect(
     clippy::new_ret_no_self,
     reason = "a degenerate gradient can be represented by a solid-color shader"
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "the public constructor takes a radius after each center in start and end order"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "each public radius argument is measured in path coordinate units"
-    )
   )]
   pub fn new(
     start_point: Point,

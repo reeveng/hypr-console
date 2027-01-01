@@ -64,11 +64,11 @@ use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
 use console_program_contract::{Change, EventGroup};
 use console_program_lifetime::threads::{Exit, Fiber, LocalThreads};
-use console_waiting::clock::{Clock, LiveClock};
+use console_operating_system_waiting::clock::{Clock, LiveClock};
 use std::ops::ControlFlow;
 
 use super::place;
-use console_events_wire::Message;
+use console_device_events_wire::Message;
 
 #[doc = "Uses no services."]
 mod lifecycle;
@@ -81,13 +81,6 @@ pub struct Subscriber {
   receiver: Receiver<Received>,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "Subscriptions is the sole permanent owner of the desired groups and writer. The reconnect worker keeps a weak handle and only borrows this state for bounded operations"
-  )
-)]
 pub struct Subscriptions {
   #[doc = "Drop the shared writer first so closing the socket wakes a blocked reader. The reader can temporarily own Wanted, but must never own its own join handle."]
   desired: Arc<Mutex<Wanted>>,
@@ -123,7 +116,7 @@ impl Wanted {
   }
 
   fn change_send(&mut self, message: &Message) -> Result<Option<Work<UnixStream>>, Never> {
-    let Ok(spelled) = console_events_wire::encoded(message);
+    let Ok(spelled) = console_device_events_wire::encoded(message);
     let stream = match &mut self.state.connection {
       Connection::Established(stream) => stream,
       Connection::Dormant | Connection::Reconnecting | Connection::Closed => return Ok(None),
@@ -142,13 +135,6 @@ impl Wanted {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "the reconnect worker must notice when the sole Subscriptions owner is gone without extending that owner's lifetime"
-  )
-)]
 type Reconnect = Weak<Mutex<Wanted>>;
 
 const WRITE_DEADLINE: Duration = Duration::from_millis(150);
@@ -202,13 +188,6 @@ impl Subscriptions {
       _ => return Ok(()),
     };
 
-    #[cfg_attr(
-      dylint_lib = "explicit081_no_shared_ownership",
-      expect(
-        explicit081_no_shared_ownership,
-        reason = "the reconnect worker holds a weak observation of the sole Subscriptions owner"
-      )
-    )]
     let owner = Arc::downgrade(&self.desired);
     let at_2 = at.clone();
     let destination = match wanted.destination.take() {
@@ -238,7 +217,7 @@ impl Subscriptions {
         },
       );
 
-      match subscription.provide_service(output).run(&mut ()) {
+      match subscription.provide(output).run(&mut ()) {
         Ok(()) => Exit::Success(()),
         Err(error) => Exit::Failure(Cause::Die(Defect::Iteration(error))),
       }
@@ -318,7 +297,7 @@ impl LocalSubscriptions {
   pub fn run<Value, Failure>(
     effect: impl Effect<Value, Failure, Self>,
   ) -> Result<Value, Failure> {
-    effect.provide_service(Self).run(&mut ())
+    effect.provide(Self).run(&mut ())
   }
 }
 
@@ -377,7 +356,7 @@ pub fn connect<ServiceProvider: Service>(
 fn socket(endpoint: Endpoint<'_>) -> Result<Option<PathBuf>, Never> {
   Ok(match endpoint {
     Endpoint::Path(at) => Some(at.to_path_buf()),
-    Endpoint::Default => match console_core_places::LocalPlaces::run(place::socket()) {
+    Endpoint::Default => match console_device_locations::LocalPlaces::run(place::socket()) {
       Ok(at) => Some(at),
       Err(fault) => {
         console_core_logging::warn!("console-events: {fault}, so there is no pool to ask");
@@ -420,13 +399,6 @@ fn started(
   event_groups: &[EventGroup],
   destination: Destination,
 ) -> Result<Subscriptions, Never> {
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "the subscriptions owner needs a weak reference for its reconnect worker and retains the only permanent strong reference"
-    )
-  )]
   let subscriptions = Subscriptions {
     desired: Arc::new(Mutex::new(Wanted {
       state: State::default(),
@@ -437,13 +409,6 @@ fn started(
   };
 
   for event_group in event_groups {
-    #[cfg_attr(
-      dylint_lib = "explicit043_no_unmatched_listen",
-      allow(
-        explicit043_no_unmatched_listen,
-        reason = "the event groups the connection is opened with, which it is stopped listening by being dropped -- the pair this rule is about is an event group added part way through a life that goes on"
-      )
-    )]
     let Ok(()) = subscriptions.subscribe(event_group);
   }
 
@@ -627,7 +592,8 @@ fn subscribed(desired: &Reconnect, mut stream: UnixStream) -> Result<SubscribeRe
   }
 
   for event_group in &wanted.state.groups {
-    let Ok(spelled) = console_events_wire::encoded(&Message::Subscribe(event_group.clone()));
+    let Ok(spelled) =
+      console_device_events_wire::encoded(&Message::Subscribe(event_group.clone()));
 
     match writeln!(stream, "{spelled}") {
       Ok(()) => {}
@@ -658,13 +624,6 @@ fn close_connection(work: Option<Work<UnixStream>>) -> Result<(), Never> {
   Ok(())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit057_no_unbounded_wait",
-  expect(
-    explicit057_no_unbounded_wait,
-    reason = "the two owners never invoke caller code under the guard. Each section updates the desired groups or performs socket writes with a write timeout"
-  )
-)]
 fn lock(wanted: &Mutex<Wanted>) -> Result<MutexGuard<'_, Wanted>, Never> {
   Ok(match wanted.lock() {
     Ok(held) => held,

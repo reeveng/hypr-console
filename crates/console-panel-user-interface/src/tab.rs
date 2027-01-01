@@ -11,7 +11,7 @@
 //! first tab rather than nothing at all.
 
 use crate::notes::{self, Note, PanelStorage};
-use console_core_atomic_writes::Effect;
+use console_operating_system_atomic_writes::Effect;
 use console_core_never::Never;
 
 const TAB: &str = "tab";

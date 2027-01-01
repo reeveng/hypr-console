@@ -5,10 +5,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
 
-use console_core_atomic_writes::filesystem::FileSystem;
-use console_core_atomic_writes::{Effect, Reader, Stored, Writer, filesystem, run_shared};
+use console_operating_system_atomic_writes::filesystem::FileSystem;
+use console_operating_system_atomic_writes::{Effect, Reader, Stored, Writer, filesystem, run_shared};
 use console_core_never::Never;
-use console_core_places::{Base, Locations};
+use console_device_locations::{Base, Locations};
 
 #[derive(Debug, Default)]
 pub struct Selection(BTreeMap<PathBuf, Visibility>);
@@ -44,7 +44,7 @@ impl Selection {
   }
 
   fn load_from(path: &Path, files: &mut impl Reader) -> io::Result<Self> {
-    let Ok(stored) = console_core_atomic_writes::read(path).run(files);
+    let Ok(stored) = console_operating_system_atomic_writes::read(path).run(files);
 
     match stored {
       Stored::Absent => Ok(Self::default()),
@@ -62,7 +62,7 @@ impl Selection {
         Some(("hide", url)) => (Visibility::Hidden, url),
         Some(_) | None => return Err(io::Error::other("invalid Music Library selection")),
       };
-      let Ok(decoded) = console_core_file_uniform_resource_locators::path(url);
+      let Ok(decoded) = console_operating_system_file_uniform_resource_locators::path(url);
       let path =
         decoded.ok_or_else(|| io::Error::other("invalid file URL in Music Library selection"))?;
       let _old = paths.insert(path, visibility);
@@ -182,7 +182,7 @@ fn lock_selection(
     .ok_or_else(|| io::Error::other("Music Library state has no directory"))?;
   filesystem::create_folders(parent).run(files)?;
   let locked =
-    console_core_atomic_writes::open_lock_file(&path.with_extension("lock")).run(files)?;
+    console_operating_system_atomic_writes::open_lock_file(&path.with_extension("lock")).run(files)?;
   run_shared(filesystem::lock(), &locked)?;
 
   Ok(locked)
@@ -197,7 +197,7 @@ fn record_change(
   match changed {
     Change::Recorded => {
       let Ok(text) = selection.encoded();
-      console_core_atomic_writes::whole_with_folders(path, text.as_bytes())
+      console_operating_system_atomic_writes::whole_with_folders(path, text.as_bytes())
         .run(files)
         .map_err(io::Error::other)
     }
@@ -211,7 +211,7 @@ impl Selection {
     let mut text = String::new();
 
     for (track, visibility) in &self.0 {
-      let Ok(url) = console_core_file_uniform_resource_locators::url(track);
+      let Ok(url) = console_operating_system_file_uniform_resource_locators::url(track);
       let word = match visibility {
         Visibility::Included => "include",
         Visibility::Hidden => "hide",

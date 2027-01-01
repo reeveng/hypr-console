@@ -16,7 +16,7 @@ and presents the questions that produce editor events.
    keyboard modifiers preserves the chord. The original spelling remains
    available to the compositor.
 3. [Application registration](../console-input-configuration/src/bindings.rs)
-   and [controller bindings](../console-input-controller/src/binds.rs)
+   and [controller bindings](../console-input-actions/src/binds.rs)
    consume the same projection. Each owns its action and conflict policy.
 4. Saving uses the same schemas in reverse. An invalid edit fails before
    the writer receives any bytes.

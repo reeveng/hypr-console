@@ -24,10 +24,10 @@
 //! On a machine that has never applied, historical sweeps are remembered and
 //! setup migrations wait for the first installation to finish.
 
-use console_core_atomic_writes::{Effect, LocalFiles};
+use console_operating_system_atomic_writes::{Effect, LocalFiles};
 use std::path::{Path, PathBuf};
 
-use console_core_external_programs::Program;
+use console_device_external_programs::Program;
 use console_manifest_migrations::done::{self, KEPT, Outstanding};
 use console_manifest_migrations::history::EVERY;
 use console_manifest_migrations::sweeping::{
@@ -47,7 +47,7 @@ pub fn attic() -> Result<PathBuf, Unapplied> {
   let said = console_program_lifetime::Effect::run(
     console_program_lifetime::capture_output(),
     {
-      let Ok(prepared_command) = console_core_external_programs::command_for(date);
+      let Ok(prepared_command) = console_device_external_programs::command_for(date);
       prepared_command
     }
     .args(["+%Y%m%d-%H%M%S"]),
@@ -229,8 +229,8 @@ fn carried_out_for_remove_package(package: &&str, outcome: Removal) -> Result<()
 }
 
 fn remove_if_empty(on: String) -> Result<(), Unapplied> {
-  match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::remove_directory(&on),
+  match console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::remove_directory(&on),
   ) {
     Ok(()) => {
       println!("  {on} was left empty");
@@ -276,8 +276,8 @@ enum Found {
 }
 
 fn probe(at: &Path) -> Result<Found, Unapplied> {
-  match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::link_metadata(at),
+  match console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::link_metadata(at),
   ) {
     Ok(_metadata) => Ok(Found::There),
     Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
@@ -291,8 +291,8 @@ fn probe(at: &Path) -> Result<Found, Unapplied> {
 
 fn every_one(under: &Path, named: &str, attic: &Path) -> Result<(), Unapplied> {
   let named_file = pruning::AtticEntry::from_live(Path::new(named))?;
-  let entries = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_directory(under),
+  let entries = match console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_directory(under),
   ) {
     Ok(entries) => entries,
     Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
@@ -311,8 +311,8 @@ fn every_one(under: &Path, named: &str, attic: &Path) -> Result<(), Unapplied> {
 }
 
 fn read(at: &Path) -> Result<Option<String>, Unapplied> {
-  match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_text(at),
+  match console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_text(at),
   ) {
     Ok(said) => Ok(Some(said)),
     Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
@@ -346,7 +346,7 @@ fn rewritten_continued(
 ) -> Result<(), Unapplied> {
   match becomes {
     Some(updated) => {
-      LocalFiles::run(console_core_atomic_writes::whole(at, updated.as_bytes()))?;
+      LocalFiles::run(console_operating_system_atomic_writes::whole(at, updated.as_bytes()))?;
 
       println!("  {} now says {}", at.display(), rewrite.becomes);
 
@@ -388,7 +388,7 @@ fn copied_setting(
 
   copied_parent(into_2)?;
 
-  LocalFiles::run(console_core_atomic_writes::whole(
+  LocalFiles::run(console_operating_system_atomic_writes::whole(
     into_2,
     format!("{setting}\n", setting = setting_3).as_bytes(),
   ))?;
@@ -405,7 +405,7 @@ fn copied_setting(
 
 fn copied_parent(into_2: &Path) -> Result<(), Unapplied> {
   match into_2.parent() {
-    Some(holding) => LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+    Some(holding) => LocalFiles::run(console_operating_system_atomic_writes::filesystem::create_folders(
       holding,
     ))
     .map_err(|fault| Unapplied::Making(holding.to_path_buf(), fault))?,
@@ -416,7 +416,7 @@ fn copied_parent(into_2: &Path) -> Result<(), Unapplied> {
 }
 
 fn remember_sweeps(directory: &Path, migrations: &[Migration]) -> Result<(), Unapplied> {
-  LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+  LocalFiles::run(console_operating_system_atomic_writes::filesystem::create_folders(
     directory,
   ))
   .map_err(|fault| Unapplied::Directory(directory.to_path_buf(), fault))?;
@@ -454,7 +454,7 @@ mod tests {
       .collect();
 
     assert_eq!(pending, Outstanding::Run(setup));
-    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+    LocalFiles::run(console_operating_system_atomic_writes::filesystem::remove_folder_tree(
       &machine,
     ))?;
 
@@ -483,13 +483,13 @@ mod tests {
       "{} is still where it was",
       on.display()
     );
-    let archived = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::metadata(attic.join(inside)),
+    let archived = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::metadata(attic.join(inside)),
     )?;
 
     assert!(archived.is_file(), "nothing reached the attic");
 
-    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+    LocalFiles::run(console_operating_system_atomic_writes::filesystem::remove_folder_tree(
       &machine,
     ))?;
 
@@ -508,7 +508,7 @@ mod tests {
 
     assert!(notifications.is_file(), "the live store went too");
 
-    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+    LocalFiles::run(console_operating_system_atomic_writes::filesystem::remove_folder_tree(
       &machine,
     ))?;
 
@@ -525,8 +525,8 @@ mod tests {
     let second = probe(&run.join("1001/console/notices.json"))?;
 
     assert_eq!((first, second), (Found::Absent, Found::Absent));
-    let notifications = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::metadata(
+    let notifications = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::metadata(
         run.join("1001/console/notifications.json"),
       ),
     )?;
@@ -543,7 +543,7 @@ mod tests {
       &machine.join("attic"),
     )?;
 
-    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+    LocalFiles::run(console_operating_system_atomic_writes::filesystem::remove_folder_tree(
       &machine,
     ))?;
 

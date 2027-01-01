@@ -2,10 +2,10 @@
 //! can clear on read, so only temperatures, limits and totals belong here.
 
 use super::{AMDGPU, SENSORS, kernel_count, kernel_device, kernel_word};
-use console_core_atomic_writes::{LocalFiles, filesystem, read_bounded_text};
+use console_operating_system_atomic_writes::{LocalFiles, filesystem, read_bounded_text};
 use console_core_never::Never;
 use console_core_number_conversion::index;
-use console_resource_usage::hardware::{Component, Counters, Hardware, Millidegrees, Thermal};
+use console_core_resource_usage::hardware::{Component, Counters, Hardware, Millidegrees, Thermal};
 use std::path::Path;
 
 pub(super) const SENSOR_LIMIT: u32 = 64;

@@ -14,13 +14,10 @@
 //! asked of it twice and answered the same way.
 
 pub mod binds;
-pub mod buttons;
 pub mod clock;
 pub mod closing;
-pub mod effect;
+pub use console_input_actions::{actions, buttons, effect, mode};
 pub use console_input_gamepad::finding;
-pub mod actions;
-pub mod mode;
 pub mod profile;
 pub mod reading;
 pub mod returning;

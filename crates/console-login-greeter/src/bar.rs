@@ -26,9 +26,9 @@ use console_core_never::Never;
 use console_operating_system::battery::LocalBattery;
 use console_operating_system_battery::charge;
 use console_program_lifetime::{Effect, wait_for_exit};
-use console_status_bar::clock::{self, Standing};
-use console_status_bar::lock_screen::{LockScreenBarEffect, LockScreenBarEvent, READ};
-use console_status_bar::reading::{Reading, StatusItem, read_level};
+use console_application_status_bar::clock::{self, Standing};
+use console_application_status_bar::lock_screen::{LockScreenBarEffect, LockScreenBarEvent, READ};
+use console_application_status_bar::reading::{Reading, StatusItem, read_level};
 
 use crate::greeting::GreeterEvent;
 
@@ -46,7 +46,7 @@ pub struct LocalBar;
 
 impl LocalBar {
   pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
-    effect.provide_service(Self).run(&mut ())
+    effect.provide(Self).run(&mut ())
   }
 }
 
@@ -119,13 +119,6 @@ pub fn again<Dependency: GreeterBar>(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit093_no_inherited_environment",
-  allow(
-    explicit093_no_inherited_environment,
-    reason = "the volume command reaches the person's sound server through the environment the greeter was started with, so a cleared environment would leave it unable to find one"
-  )
-)]
 fn ran(mut command: Command, bar: &mut impl GreeterBar) -> Result<(), Never> {
   command.stdin(Stdio::null()).stdout(Stdio::null());
 

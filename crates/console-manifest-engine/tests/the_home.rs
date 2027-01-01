@@ -8,7 +8,7 @@
 //! written by someone who had the same thought in a different file on a
 //! different day. That is not a mistake a reviewer catches twice.
 //!
-//! So `console_core_places::home` is an `Option` and the crates that want a
+//! So `console_device_locations::home` is an `Option` and the crates that want a
 //! home meet the `None`, and this is what keeps the next one from writing the
 //! read out again. It is the literal that is looked for rather than
 //! `env::var`, because the site that hid longest was one that had wrapped the
@@ -33,7 +33,7 @@ mod reading;
 use reading::{Failure, missing, naming, read};
 
 const EXCUSED: [&str; 3] = [
-  "console-core-places",
+  "console-device-locations",
   "console-login-window",
   "console-test-desktop",
 ];
@@ -45,7 +45,7 @@ fn one_crate_asks_where_a_person_lives() -> Result<(), Failure> {
   assert!(
     asking.is_empty(),
     "these work out where a person's home is for themselves; ask \
-         console_core_places::home and meet the None: {asking:?}"
+         console_device_locations::home and meet the None: {asking:?}"
   );
 
   Ok(())
@@ -57,7 +57,7 @@ fn nobody_asks_a_toolkit_where_a_person_lives_either() -> Result<(), Failure> {
 
   assert!(
     asking.is_empty(),
-    "a toolkit is asked where a person's home is; ask console_core_places::home \
+    "a toolkit is asked where a person's home is; ask console_device_locations::home \
          and meet the None: {asking:?}"
   );
 
@@ -66,7 +66,7 @@ fn nobody_asks_a_toolkit_where_a_person_lives_either() -> Result<(), Failure> {
 
 #[test]
 fn the_crate_that_answers_still_carries_the_absence() -> Result<(), Failure> {
-  let said = read("crates/console-core-places/src/lib.rs")?;
+  let said = read("crates/console-device-locations/src/lib.rs")?;
 
   for part in [
     "impl Effect<Option<PathBuf>, Never, LocationService>",

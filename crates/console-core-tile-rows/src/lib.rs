@@ -37,6 +37,14 @@
 //! keeps the row in its view keeps the badge too, and it is never narrower than
 //! it is tall, so one digit is a disc and four are a pill.
 
+#![no_std]
+#![forbid(unsafe_code)]
+
+extern crate alloc;
+
+#[cfg(test)]
+use alloc::vec;
+use alloc::vec::Vec;
 use console_core_arithmetic::{
   WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
 };
@@ -279,7 +287,7 @@ impl TileRow {
     at: Point<i32>,
     (view, scroll): (Rectangle<i32>, Scroll),
   ) -> Result<Answer<u32>, Never> {
-    let Ok(in_view) = under(at, std::slice::from_ref(&view));
+    let Ok(in_view) = under(at, core::slice::from_ref(&view));
     let Ok(laid) = self.laid(view, scroll);
     let frames: Vec<Rectangle<i32>> = laid.tiles.iter().map(|tile| tile.frame).collect();
     let Ok(under_finger) = under(at, &frames);

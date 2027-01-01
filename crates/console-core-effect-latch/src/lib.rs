@@ -22,13 +22,6 @@ impl<F: Fn()> Wake for Notify<F> {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "the safe Waker::from adapter requires Arc<impl Wake> and takes the callback's only handle"
-  )
-)]
 #[doc = "Give the standard Waker sole control of the callback's lifetime. Each wake must be nonblocking and safe after driver shutdown."]
 pub fn notifying(notify: impl Fn() + Send + Sync + 'static) -> Result<Waker, Never> {
   Ok(Waker::from(Arc::new(Notify(notify))))

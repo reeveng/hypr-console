@@ -1,34 +1,37 @@
 use super::*;
+use console_core_schema::Codec;
 
-pub(super) const NAMES: [&str; 3] = ["delay", "zram", "watches"];
+mod presets;
+use presets::{Preset, SCHEMA};
+pub(super) use presets::{items, review_label};
+
 const SAVED: &str = "/var/lib/console-host-presets";
 
-fn preset(name: &str) -> Result<(&'static str, &'static str)> {
-  match name {
-    "delay" => Ok((
-      "systemd/logind.conf.d/50-console-delay.conf",
-      "[Login]\nInhibitDelayMaxSec=15\n",
-    )),
-    "zram" => Ok((
-      "systemd/zram-generator.conf.d/60-console.conf",
-      "[zram0]\nzram-size = ram\ncompression-algorithm = zstd\nswap-priority = 100\n",
-    )),
-    "watches" => Ok((
-      "sysctl.d/60-console-watches.conf",
-      "fs.inotify.max_user_watches = 524288\n",
-    )),
-    _ => Err(Box::<dyn std::error::Error>::from(format!(
-      "Unknown host preset {name}"
-    ))),
-  }
+fn preset(name: &str) -> Result<&'static Preset> {
+  SCHEMA
+    .decode(name)
+    .map_err(|_| Box::<dyn std::error::Error>::from(format!("Unknown host preset {name}")))
 }
 
 pub(super) fn validate(names: &[String]) -> Result<()> {
-  for name in names {
-    preset(name)?;
+  selection(names).map(drop)
+}
+
+fn selection(names: &[String]) -> Result<BTreeMap<&'static str, &'static Preset>> {
+  match names {
+    [] => return Err(Box::<dyn std::error::Error>::from("Choose a host preset")),
+    [_, ..] => {}
   }
 
-  (!names.is_empty()).require("Choose a host preset")
+  let mut selected = BTreeMap::new();
+
+  for name in names {
+    let chosen = preset(name)?;
+    let Ok(key) = chosen.key();
+    selected.insert(key, chosen);
+  }
+
+  Ok(selected)
 }
 
 pub(super) enum Operation {
@@ -109,13 +112,16 @@ fn conflicting_setting(candidates: Vec<PathBuf>, key: &str) -> Result<Option<Str
   Ok(None)
 }
 
-fn watch_limit(path: &Path) -> Result<Option<String>> {
+fn watch_limit(path: &Path, per_user: u64) -> Result<Option<String>> {
   let raw = text("/proc/sys/fs/inotify/max_user_watches")?;
   let count = raw.trim().parse::<u64>()?;
 
-  match count {
-    524288.. => Ok(Some(format!("current limit {count}"))),
-    _ => conflicts(path, "fs.inotify.max_user_watches="),
+  match count.cmp(&per_user) {
+    std::cmp::Ordering::Less => conflicts(path, "fs.inotify.max_user_watches="),
+    std::cmp::Ordering::Equal => Ok(Some(format!("current limit {count}"))),
+    std::cmp::Ordering::Greater => Ok(Some(format!(
+      "current limit {count} exceeds preset {per_user}"
+    ))),
   }
 }
 
@@ -178,12 +184,11 @@ fn zram_files(path: &Path) -> Result<Option<String>> {
   Ok(None)
 }
 
-fn availability(path: &Path, name: &str) -> Result<Option<String>> {
-  match name {
-    "delay" => conflicts(path, "InhibitDelayMaxSec="),
-    "watches" => watch_limit(path),
-    "zram" => zram(path),
-    _ => Err(Box::<dyn std::error::Error>::from("Unknown preset")),
+fn availability(path: &Path, chosen: &Preset) -> Result<Option<String>> {
+  match chosen {
+    Preset::Delay { .. } => conflicts(path, "InhibitDelayMaxSec="),
+    Preset::Watches { per_user } => watch_limit(path, *per_user),
+    Preset::Zram { .. } => zram(path),
   }
 }
 
@@ -193,32 +198,33 @@ fn settings(bytes: &[u8]) -> Result<Vec<String>> {
   Ok(lines)
 }
 
-fn state(path: &Path, name: &str) -> Result<Option<String>> {
+fn state(path: &Path, chosen: &Preset) -> Result<Option<String>> {
   let item = current(path)?;
 
   match item {
-    Entry::Absent => availability(path, name),
+    Entry::Absent => availability(path, chosen),
     Entry::Link(_) => Ok(Some(String::from("existing symlink preserved"))),
-    Entry::Data(data) => compare(path, name, &data),
+    Entry::Data(data) => compare(path, chosen, &data),
   }
 }
 
-fn compare(path: &Path, name: &str, data: &[u8]) -> Result<Option<String>> {
-  let (_, desired) = preset(name)?;
-  let Ok(expected) = active(desired);
+fn compare(path: &Path, chosen: &Preset, data: &[u8]) -> Result<Option<String>> {
+  let Ok(desired) = chosen.contents();
+  let Ok(expected) = active(&desired);
   let lines = settings(data)?;
 
   match (lines.as_slice(), lines == expected) {
-    ([], _) => availability(path, name),
+    ([], _) => availability(path, chosen),
     (_, true) => Ok(Some(String::from("configured"))),
     (_, false) => Ok(Some(String::from("custom settings preserved"))),
   }
 }
 
 pub(super) fn status(name: &str) -> Result<Option<String>> {
-  let (rel, _) = preset(name)?;
+  let chosen = preset(name)?;
+  let Ok(rel) = chosen.relative_path();
   let path = under(Path::new("/etc"), rel)?;
-  state(&path, name)
+  state(&path, chosen)
 }
 
 fn save_original(original: &Entry, folder: &Path) -> Result<()> {
@@ -311,13 +317,16 @@ fn permissions(path: &Path) -> Result<()> {
   (meta.mode() & 0o7777 == 0o644).require("Review preset permissions")
 }
 
-fn apply(path: &Path, backup: &Path, name: &str) -> Result<()> {
-  let reason = state(path, name)?;
+fn apply(path: &Path, backup: &Path, chosen: &Preset) -> Result<()> {
+  let reason = state(path, chosen)?;
+  let Ok(name) = chosen.key();
 
   match reason {
     Some(why) => println!("{name} — {why}"),
     None => {
-      write_preset(path, backup, name)?;
+      let Ok(desired) = chosen.contents();
+      permissions(path)?;
+      enable(path, backup, &desired)?;
       println!("Updated {} for the next boot", path.display());
     }
   }
@@ -325,36 +334,23 @@ fn apply(path: &Path, backup: &Path, name: &str) -> Result<()> {
   Ok(())
 }
 
-fn write_preset(path: &Path, backup: &Path, name: &str) -> Result<()> {
-  let (_, desired) = preset(name)?;
-  permissions(path)?;
-  enable(path, backup, desired)
-}
-
-fn update(name: &str, operation: &Operation, saved: &Path) -> Result<()> {
-  let (rel, desired) = preset(name)?;
+fn update(chosen: &Preset, operation: &Operation, saved: &Path) -> Result<()> {
+  let Ok(name) = chosen.key();
+  let Ok(rel) = chosen.relative_path();
   let path = under(Path::new("/etc"), rel)?;
   let backup = under(saved, name)?;
   prepare(&path)?;
-  perform(operation, &path, &backup, (name, desired))
-}
-
-fn perform(
-  operation: &Operation,
-  path: &Path,
-  backup: &Path,
-  preset: (&str, &str),
-) -> Result<()> {
-  let (name, desired) = preset;
 
   match operation {
-    Operation::Restore => {
-      trusted(backup)?;
-      restore(path, backup, desired)?;
-    }
-    Operation::Apply => return apply(path, backup, name),
+    Operation::Restore => restore_preset(&path, &backup, chosen),
+    Operation::Apply => apply(&path, &backup, chosen),
   }
+}
 
+fn restore_preset(path: &Path, backup: &Path, chosen: &Preset) -> Result<()> {
+  let Ok(desired) = chosen.contents();
+  trusted(backup)?;
+  restore(path, backup, &desired)?;
   println!("Restored {} for the next boot", path.display());
   Ok(())
 }
@@ -367,13 +363,12 @@ fn prepare_backups(saved: &Path) -> Result<()> {
 }
 
 pub(super) fn change(names: &[String], operation: Operation) -> Result<()> {
-  validate(names)?;
+  let selected = selection(names)?;
   let saved = Path::new(SAVED);
   prepare_backups(saved)?;
-  let distinct: std::collections::BTreeSet<_> = names.iter().collect();
 
-  for name in distinct {
-    update(name, &operation, saved)?;
+  for chosen in selected.into_values() {
+    update(chosen, &operation, saved)?;
   }
 
   Ok(())
@@ -382,6 +377,54 @@ pub(super) fn change(names: &[String], operation: Operation) -> Result<()> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn presets_preserve_the_installed_paths_and_restore_bytes() -> Result<()> {
+    let expected = [
+      (
+        "delay",
+        "systemd/logind.conf.d/50-console-delay.conf",
+        "[Login]\nInhibitDelayMaxSec=15\n",
+      ),
+      (
+        "zram",
+        "systemd/zram-generator.conf.d/60-console.conf",
+        "[zram0]\nzram-size = ram\ncompression-algorithm = zstd\nswap-priority = 100\n",
+      ),
+      (
+        "watches",
+        "sysctl.d/60-console-watches.conf",
+        "fs.inotify.max_user_watches = 524288\n",
+      ),
+    ];
+    let Ok(menu) = items();
+
+    for (item, (name, path, body)) in menu.into_iter().zip(expected) {
+      let chosen = preset(name)?;
+      assert_eq!(item.key(), Ok(name));
+      assert_eq!(SCHEMA.encode(&chosen).as_deref(), Ok(name));
+      assert_eq!(chosen.relative_path(), Ok(path));
+      assert_eq!(chosen.contents().as_deref(), Ok(body));
+    }
+
+    Ok(())
+  }
+
+  #[test]
+  fn only_complete_registered_presets_are_accepted() -> Result<()> {
+    assert!(matches!(selection(&[]), Err(_empty)));
+
+    for invalid in ["login", "../delay", "delay=20", "zram\n", "watches "] {
+      let names = ["delay".to_owned(), invalid.to_owned()];
+      assert!(matches!(selection(&names), Err(_unknown)));
+    }
+
+    let selected = selection(&["delay".to_owned(), "delay".to_owned()])?;
+    assert_eq!(selected.len(), 1);
+    const CUSTOM: Preset = Preset::Delay { seconds: 20 };
+    assert!(matches!(SCHEMA.encode(&&CUSTOM), Err(_modified)));
+    Ok(())
+  }
 
   fn verify_template(desired: &str) -> Result<()> {
     for line in desired.lines() {
@@ -399,9 +442,10 @@ mod tests {
     let tree = crate::tests::scratch()?;
     let path = tree.join("delay.conf");
     let backup = tree.join("backup");
-    let (_, desired) = preset("delay")?;
-    verify_template(desired)?;
-    check_recovery(&path, &backup, desired)
+    let delay = preset("delay")?;
+    let Ok(desired) = delay.contents();
+    verify_template(&desired)?;
+    check_recovery(&path, &backup, &desired)
   }
 
   fn check_recovery(path: &Path, backup: &Path, desired: &str) -> Result<()> {
@@ -412,7 +456,8 @@ mod tests {
       restore(path, backup, desired),
       Err(_changed_setting)
     ));
-    let reason = state(path, "delay")?;
+    let delay = preset("delay")?;
+    let reason = state(path, delay)?;
     assert!(reason.is_some());
     finish(path, backup, desired)
   }

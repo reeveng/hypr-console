@@ -15,7 +15,7 @@ pub(crate) fn decode(
     match control {
       Some(128) => return Ok(Some(decoded)),
       Some(length @ 0..=127) => {
-        let Ok(count) = index(u16::from(length).wrapping_add(1));
+        let count = u64::from(length).wrapping_add(1);
         let Ok(literal) = reader.read_bytes(count);
 
         match literal {

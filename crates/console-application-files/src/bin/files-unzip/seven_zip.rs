@@ -11,8 +11,9 @@ use std::path::Path;
 use std::process::Command;
 
 use console_application_files::paths::ChildName;
-use console_core_atomic_writes::{LocalFiles, filesystem, whole_in_new_file_with_folders};
-use console_core_external_programs::{Effect, Program, Programs};
+use console_operating_system_atomic_writes::{LocalFiles, filesystem, whole_in_new_file_with_folders};
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::{Effect, Program, Programs};
 use console_core_number_conversion::fixed_index;
 
 const ARCHIVE_BYTES: u64 = 8 * 1024 * 1024 * 1024;
@@ -110,8 +111,8 @@ fn regular(metadata: &std::fs::Metadata) -> io::Result<()> {
 }
 
 fn file_meta(input: &std::fs::File) -> io::Result<std::fs::Metadata> {
-  let metadata = console_core_atomic_writes::run_shared(
-    console_core_atomic_writes::filesystem::file_metadata(),
+  let metadata = console_operating_system_atomic_writes::run_shared(
+    console_operating_system_atomic_writes::filesystem::file_metadata(),
     input,
   )?;
   regular(&metadata)?;
@@ -131,13 +132,6 @@ fn within_limit(len: u64) -> io::Result<()> {
 
 fn write_snapshot(snapshot: &Path, input: std::fs::File) -> io::Result<()> {
   let mut options = std::fs::OpenOptions::new();
-  #[cfg_attr(
-    dylint_lib = "explicit040_no_torn_write",
-    expect(
-      explicit040_no_torn_write,
-      reason = "this new file is scratch inside the private extraction directory and is read only after the copy completes"
-    )
-  )]
   options.write(true).create_new(true);
   let mut output = LocalFiles::run(filesystem::open(snapshot, &options))?;
   let copied = io::copy(
@@ -384,13 +378,6 @@ fn read_member(
   programs: &mut impl Programs,
 ) -> io::Result<Vec<u8>> {
   let Ok(mut seven) = Program::SevenZip.command();
-  #[cfg_attr(
-    dylint_lib = "explicit107_no_unconfined_archive_extraction",
-    expect(
-      explicit107_no_unconfined_archive_extraction,
-      reason = "7z writes one checked member to bounded stdout and the caller owns every filesystem write in the private stage"
-    )
-  )]
   seven
     .args(["x", "-so", "-spd", "-ssc", "-bsp0", "-p", "--"])
     .arg(archive)
@@ -413,13 +400,6 @@ fn output(command: &mut Command, programs: &mut impl Programs) -> io::Result<Vec
   match done.status.code() {
     Some(0) => Ok(done.stdout),
     Some(_) | None => {
-      #[cfg_attr(
-        dylint_lib = "explicit089_no_lossy_text",
-        expect(
-          explicit089_no_lossy_text,
-          reason = "7z stderr is displayed only as a diagnostic"
-        )
-      )]
       let said = String::from_utf8_lossy(&done.stderr);
       let last = said.lines().rev().find(|line| !line.trim().is_empty());
 

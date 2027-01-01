@@ -3,13 +3,14 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use console_applications::service::{self, Trash};
+use console_device_applications::service::{self, Trash};
 use console_browser_downloads::DownloadServices;
-use console_core_external_programs::LocalPrograms;
-use console_core_internal_programs::{InternalProgram, LocalInternalPrograms};
-use console_default_applications::opening;
+use console_device_external_programs::LocalPrograms;
+use console_device_internal_programs::InternalCommand as _;
+use console_device_internal_programs::{InternalProgram, LocalInternalPrograms};
+use console_device_default_applications::opening;
 use console_operating_system::{Effect, gio::Gio};
-use console_waiting::clock::SystemMonotonicClock;
+use console_operating_system_waiting::clock::SystemMonotonicClock;
 
 #[cfg(test)]
 pub(crate) use console_browser_downloads::Staging;
@@ -70,7 +71,7 @@ impl DownloadActions for LocalDownloadActions {
   }
 
   fn open(&mut self, path: &Path) -> io::Result<()> {
-    use console_core_atomic_writes::{LocalFiles, filesystem};
+    use console_operating_system_atomic_writes::{LocalFiles, filesystem};
     let target = LocalFiles::run(filesystem::link_metadata(path))?;
     path
       .is_absolute()
@@ -82,9 +83,9 @@ impl DownloadActions for LocalDownloadActions {
       .ok_or(io::ErrorKind::NotADirectory)?;
     let Ok(mut command) = LocalInternalPrograms::run(InternalProgram::Files.command());
     command.arg(path);
-    let child = console_program_lifetime::let_go().run(&mut command)?;
-    let Ok(()) = console_operating_system::program_runtime::commands::reap_in_background(child);
-    Ok(())
+    console_operating_system::program_runtime::commands::spawn_in_background()
+      .run(&mut command)
+      .map(drop)
   }
 }
 

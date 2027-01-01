@@ -23,13 +23,6 @@ impl From<bool> for CodePointMatch {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit014_no_index_slice",
-  allow(
-    explicit014_no_index_slice,
-    reason = "a byte indexes a table with exactly 256 entries"
-  )
-)]
 pub fn decode(code: u8) -> Result<u16, Never> {
   let Ok(slot) = index(code);
 

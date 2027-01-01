@@ -24,7 +24,7 @@
 //! is in. It is deliberately not an `idle` lock: hypridle reads those once for
 //! the whole of its config, so an idle lock would hold the panel lit as well,
 //! and the panel is what a handheld actually spends its battery on.
-//! `console-awake` is the rest of that argument.
+//! `console-operating-system-sleep-inhibition` is the rest of that argument.
 //!
 //! What is kept is what was heard rather than what was written. The samples in
 //! the pipe and in the playback buffer go with the stream, so folding the raw
@@ -94,19 +94,19 @@ use crate::Seconds;
 use crate::decoding::{self, Block, Decoding, Format};
 use crate::loudness::{self, AlbumGain, Analysis, LocalLoudness};
 use crate::stretching::Stretching;
-pub use console_audio_streams::PlaybackApp;
-use console_audio_streams::{
+pub use console_media_audio_streams::PlaybackApp;
+use console_media_audio_streams::{
   LocalAudio, Media, Pcm, PlaybackStream, Sample, play_stream, run_shared,
 };
-use console_awake::{Effect, InhibitReason, InhibitResult, Inhibitor, LocalInhibitor, Staying};
+use console_operating_system_sleep_inhibition::{Effect, InhibitReason, InhibitResult, Inhibitor, LocalInhibitor, Staying};
 use console_core_audio_decoding::soundtrack::Soundtrack;
 use console_core_iteration::{Endless, Step};
 use console_core_never::Never;
 use console_core_number_conversion::{Float, index};
 use console_core_state_machine::SingleEffectMachine;
 use console_core_time::{Duration, DurationArithmetic};
-use console_response_times::{LocalTiming, Wait, Waiting};
-use console_waiting::clock::{Clock, LiveClock};
+use console_program_response_times::{LocalTiming, Wait, Waiting};
+use console_operating_system_waiting::clock::{Clock, LiveClock};
 use output::{Observation, Output, Work};
 use std::cmp::Ordering;
 use std::io::{self, ErrorKind};
@@ -115,7 +115,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Weak;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
-use console_concurrency::{HostWorkers, Worker, Workers};
+use console_operating_system_workers::{HostWorkers, Worker, Workers};
 
 const LATENCY: Duration = Duration::from_millis(50);
 
@@ -169,13 +169,6 @@ enum Reached {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "tempo is a dimensionless playback rate ratio"
-  )
-)]
 pub struct Tempo(pub f64);
 
 impl Default for Tempo {
@@ -262,13 +255,6 @@ struct Playback {
   woken: Condvar,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "Sounding owns the worker and closes its rendezvous before joining; both endpoints need to observe playback position and requests until shutdown"
-  )
-)]
 pub struct Sounding {
   telling: Arc<Playback>,
   worker: AudioWorker,
@@ -287,7 +273,7 @@ impl LocalPlayback {
   pub fn run<Value, Failure>(
     effect: impl Effect<Value, Failure, Self>,
   ) -> Result<Value, Failure> {
-    effect.provide_service(Self::default()).run(&mut ())
+    effect.provide(Self::default()).run(&mut ())
   }
 }
 
@@ -313,13 +299,6 @@ impl Inhibitor for LocalPlayback {
 }
 
 #[derive(Clone)]
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "the video clock reads a weak view of playback and cannot keep its Sounding owner or worker alive"
-  )
-)]
 pub struct PositionReader {
   playback: Weak<Playback>,
 }
@@ -373,13 +352,6 @@ impl Sounding {
     move |workers: &mut Dependency| Self::start(app, telling_progress, workers)
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "only the Sounding owner and its joined worker hold the two endpoints of this private rendezvous"
-    )
-  )]
   fn start<TellProgress>(
     app: PlaybackApp,
     telling_progress: TellProgress,
@@ -635,13 +607,6 @@ impl Sounding {
     }))
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "downgrading the playback rendezvous gives video a clock while keeping shutdown with Sounding"
-    )
-  )]
   pub fn position_reader(&self) -> Result<PositionReader, Never> {
     Ok(PositionReader {
       playback: Arc::downgrade(&self.telling),
@@ -736,7 +701,7 @@ impl Playback {
   }
 
   fn inhibit_sleep(&self, inhibitor: &mut impl Inhibitor) -> Result<(), Never> {
-    let Ok(asked) = console_awake::inhibit(InhibitReason::FromSleeping).run(inhibitor);
+    let Ok(asked) = console_operating_system_sleep_inhibition::inhibit(InhibitReason::FromSleeping).run(inhibitor);
 
     match asked {
       InhibitResult::Acquired(staying) => self.keep_inhibit(staying),
@@ -884,13 +849,6 @@ fn played_position(state: &State, Seconds(ahead): Seconds) -> Result<Seconds, Ne
   ))
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit057_no_unbounded_wait",
-  expect(
-    explicit057_no_unbounded_wait,
-    reason = "the mutex guards only the short playback state updates and is released before callbacks, blocking I/O, and waiting for the worker"
-  )
-)]
 fn lock<T>(what: &Mutex<T>) -> Result<MutexGuard<'_, T>, Never> {
   recovered(what.lock())
 }
@@ -1190,7 +1148,7 @@ fn one(
 fn open_decoding(source: &Source, from: Seconds) -> Result<Option<Decoding>, Never> {
   let opened = match source {
     Source::Song(song) => {
-      console_core_atomic_writes::LocalFiles::run(decoding::opened(song, from))
+      console_operating_system_atomic_writes::LocalFiles::run(decoding::opened(song, from))
     }
     Source::Movie { source, .. } => decoding::soundtrack(Arc::clone(source), from),
   };

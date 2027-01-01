@@ -2,23 +2,9 @@ use crate::explicit_answers::{Flag, LowerBound, Minimum, Orientation};
 use crate::hb::face::FontUnits;
 
 #[derive(Clone, Copy)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "PointSize is the unit boundary for fractional typographic points"
-  )
-)]
 struct PointSize(f32);
 
 #[derive(Clone, Copy)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "The tracking level is a dimensionless interpolation coordinate"
-  )
-)]
 struct TrackingLevel(f32);
 
 use console_core_font_reading::FontData;

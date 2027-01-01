@@ -31,10 +31,11 @@ use std::sync::mpsc::sync_channel;
 
 use console_application_settings::wifi::{self, DEVICES, IN_RANGE, KNOWN, Left, Receiving, Why};
 use console_application_settings_network::command;
-use console_core_external_programs::{Effect, LocalPrograms, Program, Programs};
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::{Effect, LocalPrograms, Program, Programs};
 use console_core_never::Never;
-use console_events_client::again::{scanned, subscribe};
-use console_events_client::subscription::{CallbackService, LocalSubscriptions};
+use console_device_events_client::again::{scanned, subscribe};
+use console_device_events_client::subscription::{CallbackService, LocalSubscriptions};
 use console_notifications_client::LocalNotifications;
 use console_notifications_client::saying::{Delivery, journal};
 use console_program_contract::EventGroup;
@@ -85,13 +86,6 @@ fn listen<Events: CallbackService, Commands: Programs, Journal: Delivery>(
   let Ok(initial) = Roaming::initialize(&(), None);
   let mut state = initial.state;
 
-  #[cfg_attr(
-    dylint_lib = "explicit055_no_unbounded_loop",
-    expect(
-      explicit055_no_unbounded_loop,
-      reason = "the Wi-Fi service receives until its event subscription disconnects; timers cannot trigger scans or cause the service to expire"
-    )
-  )]
   for () in heard.iter() {
     let Ok(next) = advance(state, programs, delivery);
     state = next;

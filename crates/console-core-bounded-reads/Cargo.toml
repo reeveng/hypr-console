@@ -13,7 +13,6 @@ console-core-never.workspace = true
 console-core-state-machine.workspace = true
 
 [dev-dependencies]
-console-core-application-programming-interface-compatibility.workspace = true
 
 [lints]
 workspace = true

@@ -5,13 +5,6 @@ use console_core_never::Never;
 
 #[doc = "Declare a stable panel item list with one wire name, label and icon per entry."]
 #[macro_export]
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "One entry per panel item keeps its wire name, title, icon and position together across four exhaustive lists."
-  )
-)]
 macro_rules! panel_items {
   ($item:ident, $column:ident, $($tab:ident => ($word:literal, $title:literal, $icon:ident)),+ $(,)?) => {
     #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, ::serde::Serialize, ::serde::Deserialize, ::console_core_words::Words)]

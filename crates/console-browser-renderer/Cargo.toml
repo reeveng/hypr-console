@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+console-core-number-conversion.workspace = true
 console-core-iteration.workspace = true
 console-core-geometry.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }

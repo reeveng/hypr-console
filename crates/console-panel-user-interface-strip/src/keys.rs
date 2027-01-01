@@ -757,10 +757,10 @@ pub fn for_application(name: &str) -> Result<panel::Keys, Never> {
 
 pub fn with_registry<Value>(
   name: &str,
-  configure: impl console_core_atomic_writes::Effect<Value, Never, application::Registry>,
+  configure: impl console_operating_system_atomic_writes::Effect<Value, Never, application::Registry>,
 ) -> Result<Value, Never> {
-  use console_core_atomic_writes::{Effect, LocalFiles};
-  use console_core_places::LocalPlaces;
+  use console_operating_system_atomic_writes::{Effect, LocalFiles};
+  use console_device_locations::LocalPlaces;
   let mut services = (LocalPlaces, LocalFiles);
   let Ok(mut registry) = application::Registry::open(name).run(&mut services);
   let Ok(keys) = configure.run(&mut registry);

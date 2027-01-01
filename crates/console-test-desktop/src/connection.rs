@@ -7,7 +7,7 @@
 //! handle: it is bound to this process, and stopped and reaped before the
 //! compositor. A socket disappearing is not proof that its process exited.
 
-use console_core_atomic_writes::LocalFiles;
+use console_operating_system_atomic_writes::LocalFiles;
 use console_core_computer_concepts::Equality;
 use console_core_time::Duration;
 use std::collections::BTreeSet;
@@ -15,14 +15,14 @@ use std::path::Path;
 use std::process::Command;
 
 use console_compositor::{ActiveWorkspace, Clients, Layers, Monitors, Query, Question, Request};
-use console_core_external_programs::{Effect, LocalPrograms, Programs};
-use console_core_internal_programs::InternalProgram;
+use console_device_external_programs::{Effect, LocalPrograms, Programs};
+use console_device_internal_programs::InternalProgram;
 use console_core_never::Never;
 use console_operating_system::program_lifetime::{BoundToParent, alongside};
 use console_program_lifetime::Still;
-use console_screen::Screen;
-use console_waiting::clock::{Clock, LiveClock};
-use console_waiting::{Ready, Schedule, until, until_handed};
+use console_device_screen::Screen;
+use console_operating_system_waiting::clock::{Clock, LiveClock};
+use console_operating_system_waiting::{Ready, Schedule, until, until_handed};
 
 use crate::{Process, nested, process_presence};
 
@@ -61,7 +61,7 @@ fn capture_output(names: &BTreeSet<String>) -> Result<CaptureOutput, Never> {
   })
 }
 
-pub use console_waiting::Outcome;
+pub use console_operating_system_waiting::Outcome;
 
 fn still_there(pid: i32) -> Result<Process, Never> {
   match std::num::NonZeroI32::new(pid) {
@@ -98,7 +98,7 @@ impl Inside {
 
   pub fn command(&self, program: &str) -> Result<Command, Never> {
     self.in_environment({
-      let Ok(prepared_command) = console_core_external_programs::command_for(program);
+      let Ok(prepared_command) = console_device_external_programs::command_for(program);
       prepared_command
     })
   }
@@ -123,7 +123,7 @@ impl Inside {
     let Ok(asking) = self.control();
 
     Ok(
-      match console_core_external_programs::LocalPrograms::run(console_compositor::query_text(
+      match console_device_external_programs::LocalPrograms::run(console_compositor::query_text(
         asking, query,
       )) {
         Ok(text) => text.trim().to_string(),
@@ -162,7 +162,7 @@ impl Inside {
   ) -> Result<console_compositor::DispatchResult, Never> {
     let Ok(telling) = self.control();
 
-    console_core_external_programs::LocalPrograms::run(console_compositor::request_with(
+    console_device_external_programs::LocalPrograms::run(console_compositor::request_with(
       telling, what, lua,
     ))
   }
@@ -201,7 +201,7 @@ impl Inside {
   fn wait_for_monitors(&self, ready: impl Fn(CaptureOutput) -> bool) -> Result<Outcome, Never> {
     let Ok(patience) = Schedule::asking_every(A_MONITOR, Duration::from_millis(50));
 
-    console_waiting::clock::LiveClock::run(until(patience, || {
+    console_operating_system_waiting::clock::LiveClock::run(until(patience, || {
       let Ok(monitors) = self.monitor_names();
 
       let Ok(state) = capture_output(&monitors);
@@ -227,7 +227,7 @@ impl Inside {
 
   fn create_headless(&self) -> Result<(), Never> {
     let Ok(control) = self.control();
-    let Ok(created) = console_core_external_programs::LocalPrograms::run(
+    let Ok(created) = console_device_external_programs::LocalPrograms::run(
       console_compositor::session::create_headless(control),
     );
 
@@ -297,7 +297,7 @@ impl Inside {
     let (wide, tall) = (screen.mode.width, screen.mode.height);
     let Ok(patience) = Schedule::asking_every(A_MONITOR, Duration::from_millis(50));
 
-    console_waiting::clock::LiveClock::run(until(patience, || {
+    console_operating_system_waiting::clock::LiveClock::run(until(patience, || {
       let Ok(monitors) = self.monitors();
 
       let took = monitors.iter().any(|monitor| {
@@ -434,7 +434,7 @@ impl Inside {
     let Ok(_focused) = self.request(Request::Dispatch, &lua);
     let Ok(patience) = Schedule::asking_every(A_GOODBYE, Duration::from_millis(50));
     let Ok(there) =
-      console_waiting::clock::LiveClock::run(until_handed(patience, programs, |commands| {
+      console_operating_system_waiting::clock::LiveClock::run(until_handed(patience, programs, |commands| {
         workspace_ready(self, commands, workspace)
       }));
 
@@ -505,7 +505,7 @@ impl Inside {
   }
 
   pub fn stop_the_bar(&self) -> Result<(), Never> {
-    let Ok(bars) = self.talking_to(console_onscreen::BAR);
+    let Ok(bars) = self.talking_to(console_device_visibility::BAR);
 
     for bar in &bars {
       let Ok(()) = console_operating_system::program_lifetime::LocalSignals::run(
@@ -517,7 +517,7 @@ impl Inside {
     }
 
     let Ok(patience) = Schedule::asking_every(A_GOODBYE, Duration::from_millis(50));
-    let Ok(_went) = console_waiting::clock::LiveClock::run(until(patience, || {
+    let Ok(_went) = console_operating_system_waiting::clock::LiveClock::run(until(patience, || {
       let left = bars.iter().any(|bar| {
         let Ok(there) = still_there(*bar);
 
@@ -543,8 +543,8 @@ impl Inside {
       program,
       variable: format!("WAYLAND_DISPLAY={}", socket.1),
     };
-    let all = match console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_directory("/proc"),
+    let all = match console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read_directory("/proc"),
     ) {
       Ok(all) => all,
       Err(_unreadable) => return Ok(Vec::new()),
@@ -570,7 +570,7 @@ impl Inside {
   ) -> impl Effect<Option<BoundToParent>, Never, TimeSource> {
     move |clock: &mut TimeSource| {
       let Ok(settings) =
-        console_operating_system_palette::LocalPalette::run(console_palette::current_settings());
+        console_operating_system_palette::LocalPalette::run(console_device_palette::current_settings());
 
       self.start_wallpaper_with(palette, &settings, programs, clock)
     }
@@ -755,7 +755,7 @@ impl DisplayProcess<'_> {
   }
 
   fn named_process(&self, at: &Path, pid: i32) -> Result<Option<i32>, Never> {
-    let named = match LocalFiles::run(console_core_atomic_writes::filesystem::read_text(
+    let named = match LocalFiles::run(console_operating_system_atomic_writes::filesystem::read_text(
       at.join("comm"),
     )) {
       Ok(named) => named,
@@ -769,7 +769,7 @@ impl DisplayProcess<'_> {
   }
 
   fn on_display(&self, at: &Path, pid: i32) -> Result<Option<i32>, Never> {
-    let held = match LocalFiles::run(console_core_atomic_writes::filesystem::read(
+    let held = match LocalFiles::run(console_operating_system_atomic_writes::filesystem::read(
       at.join("environ"),
     )) {
       Ok(held) => held,
@@ -789,7 +789,7 @@ fn wallpaper_ground(
   palette: &Path,
   settings: &console_core_color::palette::ThemeSettings,
 ) -> Result<Option<String>, Never> {
-  let text = match LocalFiles::run(console_core_atomic_writes::read_text(palette)) {
+  let text = match LocalFiles::run(console_operating_system_atomic_writes::read_text(palette)) {
     Ok(text) => text,
     Err(cause) => {
       console_core_logging::warn!("console-desktop: {}: {cause}", palette.display());
@@ -884,7 +884,7 @@ mod tests {
   }
 
   fn executable(at: &Path, script: &str) -> Result<(), Failure> {
-    LocalFiles::run(console_core_atomic_writes::whole_with_permissions(
+    LocalFiles::run(console_operating_system_atomic_writes::whole_with_permissions(
       at,
       script.as_bytes(),
       std::fs::Permissions::from_mode(0o755),
@@ -915,7 +915,7 @@ esac
 "#,
     )?;
     let palette = here.join("palette.sh");
-    LocalFiles::run(console_core_atomic_writes::whole(
+    LocalFiles::run(console_operating_system_atomic_writes::whole(
       &palette,
       b"night=191724\n",
     ))?;
@@ -937,14 +937,14 @@ esac
   }
 
   fn wallpaper_files(here: &std::path::Path) -> Result<(String, String, String), Failure> {
-    let display = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(here.join("display")),
+    let display = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read_text(here.join("display")),
     )?;
-    let ground = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(here.join("ground")),
+    let ground = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read_text(here.join("ground")),
     )?;
-    let exited = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(here.join("exited")),
+    let exited = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read_text(here.join("exited")),
     )?;
 
     Ok((display, ground, exited))
@@ -952,8 +952,8 @@ esac
 
   #[test]
   fn the_wallpaper_process_exits_before_its_compositor_can_be_stopped() -> Result<(), Failure> {
-    let here = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("wallpaper-exit"),
+    let here = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("wallpaper-exit"),
     )?;
     let palette = paper_script(&here)?;
     let Ok(inside) = Inside::new(
@@ -982,8 +982,8 @@ esac
 
   #[test]
   fn a_session_without_a_wallpaper_never_sends_a_kill_to_another_daemon() -> Result<(), Failure> {
-    let here = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("wallpaper-absent"),
+    let here = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("wallpaper-absent"),
     )?;
     executable(
       &here.join("console-paper"),
@@ -1002,8 +1002,8 @@ esac
 
     LiveClock::run(inside.stop_the_wallpaper(None, &mut LocalPrograms))?;
 
-    match console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read(here.join("called")),
+    match console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read(here.join("called")),
     ) {
       Ok(_) => return Err(Box::from("a wallpaper daemon was unexpectedly called")),
       Err(fault) => assert_eq!(fault.kind(), std::io::ErrorKind::NotFound),

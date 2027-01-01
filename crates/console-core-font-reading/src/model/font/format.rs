@@ -16,53 +16,29 @@ pub enum FontContainer {
 }
 
 impl FontFormat {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `FontFormat::new` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn new(data: &[u8]) -> Option<Self> {
-    match sfnt_format(data) {
+  pub fn new(data: &[u8]) -> Result<Option<Self>, console_core_never::Never> {
+    Ok(match sfnt_format(data) {
       Ok(Some(format)) => Some(format),
       Ok(None) => {
         let Ok(answer) = standalone_format(data);
 
         answer
       }
-    }
+    })
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `FontFormat::container` method returns `FontContainer` directly in the existing parser interface"
-    )
-  )]
-  pub fn container(&self) -> FontContainer {
-    match self {
+  pub fn container(&self) -> Result<FontContainer, console_core_never::Never> {
+    Ok(match self {
       Self::Sfnt(_) => FontContainer::Sfnt,
       Self::Type1 | Self::Cff(_) => FontContainer::Standalone,
-    }
+    })
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `FontFormat::num_fonts` method returns `u32` directly in the existing parser interface"
-    )
-  )]
-  pub fn num_fonts(&self) -> u32 {
-    match self {
+  pub fn num_fonts(&self) -> Result<u32, console_core_never::Never> {
+    Ok(match self {
       Self::Sfnt(n) | Self::Cff(n) => *n,
       Self::Type1 => 1,
-    }
+    })
   }
 }
 
@@ -115,7 +91,8 @@ fn cff_format(data: &[u8]) -> Result<Option<FontFormat>, console_core_never::Nev
 
   Ok(match crate::ps::cff::v1::Cff::read(font_data) {
     Ok(cff) => {
-      let Ok(count) = cff.top_dicts().count();
+      let Ok(parsed_top_dicts) = cff.top_dicts();
+      let Ok(count) = parsed_top_dicts.count();
       Some(FontFormat::Cff(u32::from(count)))
     }
     Err(_unreadable_cff_header) => None,
@@ -129,22 +106,25 @@ mod tests {
 
   #[test]
   fn check_formats() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let Ok(pure_cff) =
-      match match FontRef::new(console_core_font_fixtures::MATERIAL_ICONS_SUBSET) {
-        ::core::result::Result::Ok(read_value) => read_value,
-        ::core::result::Result::Err(read_error) => {
-          return ::core::result::Result::Err(crate::test_support::Failure::from(read_error));
+    let Ok(pure_cff) = {
+      let Ok(parsed) =
+        match match FontRef::new(console_core_font_fixtures::MATERIAL_ICONS_SUBSET) {
+          ::core::result::Result::Ok(read_value) => read_value,
+          ::core::result::Result::Err(read_error) => {
+            return ::core::result::Result::Err(crate::test_support::Failure::from(read_error));
+          }
         }
-      }
-      .cff()
-      {
-        ::core::result::Result::Ok(read_value) => read_value,
-        ::core::result::Result::Err(read_error) => {
-          return ::core::result::Result::Err(crate::test_support::Failure::from(read_error));
+        .cff()
+        {
+          ::core::result::Result::Ok(read_value) => read_value,
+          ::core::result::Result::Err(read_error) => {
+            return ::core::result::Result::Err(crate::test_support::Failure::from(read_error));
+          }
         }
-      }
-      .offset_data()
-      .as_bytes();
+        .offset_data();
+      parsed
+    }
+    .as_bytes();
     use FontFormat::*;
 
     #[rustfmt::skip]
@@ -163,12 +143,18 @@ mod tests {
     pairs: [(&[u8], FontFormat); 5],
   ) -> ::core::result::Result<(), crate::test_support::Failure> {
     for (data, expected_format) in pairs {
-      let fixture_value =
-        crate::test_support::fixture_value(FontFormat::new(data), "fixture value")?;
+      let Ok(parsed_new) = FontFormat::new(data);
+      let fixture_value = crate::test_support::fixture_value(parsed_new, "fixture value")?;
       assert_eq!(fixture_value, expected_format);
     }
 
-    assert!(FontFormat::new(b"I'm not a font").is_none());
+    assert!(
+      {
+        let Ok(parsed) = FontFormat::new(b"I'm not a font");
+        parsed
+      }
+      .is_none()
+    );
     ::core::result::Result::Ok(())
   }
 }

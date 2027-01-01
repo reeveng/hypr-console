@@ -7,6 +7,7 @@ license.workspace = true
 description = "Portable wall-clock observations and effects."
 
 [package.metadata.console]
+freestanding = "core"
 portable = true
 host-services = []
 

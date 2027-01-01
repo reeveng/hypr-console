@@ -1,12 +1,5 @@
 //! Operators share a portable SIMD implementation and a lane-wise fallback.
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "keeps scalar and portable SIMD implementations together for each lane operator"
-  )
-)]
 macro_rules! lane_operator {
   ($vector:ident, $trait:ident, $op:ident, $symbol:tt, $scalar:expr) => {
     impl core::ops::$trait for $vector {

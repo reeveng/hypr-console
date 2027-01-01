@@ -958,7 +958,7 @@ mod tests {
     let actions: Vec<_> = stack.touching.iter().map(|region| region.target).collect();
     let mut selected = Selection::Idle;
     let Ok(now) =
-      console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
+      console_operating_system_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
     let Ok(()) = selected.enter(&actions, now);
     let Ok(()) = selected.observe(KeyboardFocus::Here, now);
     assert_eq!(selected.pressed(Command::Next, &actions), Ok(None));

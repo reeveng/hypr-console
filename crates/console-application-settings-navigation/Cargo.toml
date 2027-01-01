@@ -7,7 +7,8 @@ license.workspace = true
 
 [dependencies]
 console-core-arithmetic.workspace = true
-console-actor.workspace = true
+console-core-concurrency-actors.workspace = true
+console-core-effect.workspace = true
 console-application-settings-controls = { path = "../console-application-settings-controls" }
 console-compositor.workspace = true
 console-core-logging.workspace = true
@@ -15,7 +16,7 @@ console-core-media-access-control-addresses.workspace = true
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true
 console-core-state-machine.workspace = true
-console-home-screen.workspace = true
+console-application-home-screen.workspace = true
 console-panel-user-interface.workspace = true
 console-program-contract.workspace = true
 

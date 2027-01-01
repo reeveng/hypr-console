@@ -9,7 +9,7 @@
 //!
 //! It was spelled four times before it was spelled here. The wallpaper held a
 //! list of eight event names it wanted waking for, the home screen held a list
-//! of eight it wanted to ask after, `console-onscreen` spelled two inline, and
+//! of eight it wanted to ask after, `console-device-visibility` spelled two inline, and
 //! the session held six and the rule for reading an address out of them. Two of
 //! those lists were the same list in a different order and had already drifted:
 //! one carries `workspacev2>>` and not `focusedmon>>`, the other the reverse,
@@ -31,8 +31,12 @@
 //! questions twice for one press of a shoulder, and a few presses in a row were
 //! a queue of `hyprctl` processes the screen waited behind.
 
+#![no_std]
 #![forbid(unsafe_code)]
 
+extern crate alloc;
+
+use alloc::{borrow::ToOwned, format, string::String};
 use console_core_never::Never;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -137,6 +141,7 @@ fn read_line(line_2: &str) -> Result<CompositorEvent, Never> {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use alloc::string::ToString;
 
   #[test]
   fn a_window_opening_is_the_address_the_rest_of_the_line_belongs_to() {

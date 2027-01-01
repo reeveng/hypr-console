@@ -1264,7 +1264,10 @@ mod tests {
     for (i, flag) in { flags.get(..10).required()? }.iter().enumerate() {
       assert_eq!(
         matches!(
-          flag.curve_membership(),
+          {
+            let Ok(parsed) = flag.curve_membership();
+            parsed
+          },
           console_core_font_reading::tables::glyf::CurveMembership::OnCurve
         ),
         i & 1 != 0
@@ -1319,7 +1322,10 @@ mod tests {
 
     for flag in visible_flags {
       assert!(!matches!(
-        flag.curve_membership(),
+        {
+          let Ok(parsed) = flag.curve_membership();
+          parsed
+        },
         console_core_font_reading::tables::glyf::CurveMembership::OnCurve
       ));
     }
@@ -1343,7 +1349,10 @@ mod tests {
     for (i, flag) in glyph_zone.flags.iter().enumerate() {
       assert_eq!(
         matches!(
-          flag.curve_membership(),
+          {
+            let Ok(parsed) = flag.curve_membership();
+            parsed
+          },
           console_core_font_reading::tables::glyf::CurveMembership::OnCurve
         ),
         (10..=20).contains(&i)
@@ -1368,7 +1377,10 @@ mod tests {
     for (i, flag) in glyph_zone_2.flags.iter().enumerate() {
       assert_eq!(
         matches!(
-          flag.curve_membership(),
+          {
+            let Ok(parsed) = flag.curve_membership();
+            parsed
+          },
           console_core_font_reading::tables::glyf::CurveMembership::OnCurve
         ),
         matches!(i, 10..=11 | 16..=20)
@@ -1397,7 +1409,10 @@ mod tests {
 
     for flag in glyph_zone.flags.iter() {
       assert!(!matches!(
-        flag.curve_membership(),
+        {
+          let Ok(parsed) = flag.curve_membership();
+          parsed
+        },
         console_core_font_reading::tables::glyf::CurveMembership::OnCurve
       ));
     }
@@ -1405,7 +1420,7 @@ mod tests {
     let Ok(glyph_zone_2) = engine.graphics.zone_mut(ZonePointer::Glyph);
 
     for flag in glyph_zone_2.flags.iter_mut() {
-      flag.set_on_curve();
+      let Ok(()) = flag.set_on_curve();
     }
 
     check_engine(&mut engine)
@@ -1425,7 +1440,10 @@ mod tests {
 
     for flag in glyph_zone_3.flags.iter() {
       assert!(matches!(
-        flag.curve_membership(),
+        {
+          let Ok(parsed) = flag.curve_membership();
+          parsed
+        },
         console_core_font_reading::tables::glyf::CurveMembership::OnCurve
       ));
     }
@@ -1458,7 +1476,7 @@ mod tests {
       let flag = zone.flags.get(point_index).required()?;
       assert_eq!(
         flag.marker_presence(marker),
-        console_core_font_reading::Presence::Present
+        Ok(console_core_font_reading::Presence::Present)
       );
 
       interpreter.graphics.freedom_vector.x = fx;
@@ -1470,7 +1488,7 @@ mod tests {
       let flag_after = updated_zone.flags.get(point_index).required()?;
       assert_eq!(
         flag_after.marker_presence(marker),
-        console_core_font_reading::Presence::Absent
+        Ok(console_core_font_reading::Presence::Absent)
       );
       Ok(())
     };

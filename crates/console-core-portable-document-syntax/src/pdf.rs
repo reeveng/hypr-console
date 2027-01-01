@@ -35,13 +35,6 @@ impl Pdf {
     Self::new_with_password(data, "")
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit094_no_plain_secret",
-    expect(
-      explicit094_no_plain_secret,
-      reason = "the existing public API borrows the caller-owned password and immediately hands it to the typed decryption path"
-    )
-  )]
   pub fn new_with_password(
     data: impl Into<PdfData>,
     password: &str,
@@ -78,15 +71,9 @@ impl Pdf {
     })
   }
 
-  pub fn len(
-    &self,
-  ) -> core::result::Result<
-    ::console_core_application_programming_interface_compatibility::NativeSize,
-    console_core_never::Never,
-  > {
+  pub fn len(&self) -> core::result::Result<u64, console_core_never::Never> {
     let Ok(xref) = self.xref();
-    let Ok(length) = xref.len();
-    console_core_number_conversion::index(length)
+    xref.len()
   }
 
   pub fn objects(

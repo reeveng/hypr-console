@@ -40,8 +40,8 @@ fn started(config: &std::ffi::OsStr) -> Result<ExitCode, Never> {
     }
   }
 
-  let Err(fault) = console_core_external_programs::Effect::run(
-    console_core_external_programs::replace_process(),
+  let Err(fault) = console_device_external_programs::Effect::run(
+    console_device_external_programs::replace_process(),
     &mut start,
   );
   console_core_logging::warn!("console-compositor: {fault}");
@@ -272,9 +272,9 @@ fn configured_music(
 }
 
 fn music_panel(panel: &OsStr) -> Result<ExitCode, Never> {
-  let Ok(mut command) = console_core_external_programs::command_for(panel);
-  let Err(fault) = console_core_external_programs::Effect::run(
-    console_core_external_programs::replace_process(),
+  let Ok(mut command) = console_device_external_programs::command_for(panel);
+  let Err(fault) = console_device_external_programs::Effect::run(
+    console_device_external_programs::replace_process(),
     &mut command,
   );
   console_core_logging::warn!("could not open the Music panel: {fault}");

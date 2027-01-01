@@ -39,16 +39,16 @@ use console_core_arithmetic::{
 use console_core_iteration::reject::*;
 use std::path::{Path, PathBuf};
 
-use console_core_atomic_writes::{Effect, Reader, Stored, Unwritten, Writer};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
+use console_core_schema::{Codec, Schema, Unsigned};
+pub use console_device_preferences::brightness::{FOLLOW, Following, following};
+use console_operating_system_atomic_writes::{Effect, Reader, Stored, Unwritten, Writer};
 
 use crate::light::Lit;
 use crate::screen::{BRIGHTEST, DARKEST};
 
 pub const NAMED: &str = "learned-brightness";
-
-pub const ASKED: &str = "follow-light";
 
 pub const EDGES: [i64; 10] = [1, 3, 10, 30, 100, 300, 1000, 3000, 10000, 30000];
 
@@ -61,7 +61,7 @@ pub struct Band(pub u32);
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Levels {
-  pub bands: Vec<Option<i64>>,
+  bands: [Option<i64>; 11],
 }
 
 pub fn band(lit: Lit) -> Result<Band, Never> {
@@ -99,9 +99,7 @@ fn interpolate(under: (u32, i64), over: (u32, i64), which: u32) -> Result<i64, N
 
 impl Levels {
   pub fn empty() -> Result<Self, Never> {
-    Ok(Levels {
-      bands: (0..BANDS).map(|_| None).collect(),
-    })
+    Ok(Levels { bands: [None; 11] })
   }
 
   fn under(&self, which: u32) -> Result<Option<(u32, i64)>, Never> {
@@ -146,7 +144,7 @@ impl Levels {
     let Band(which) = band;
     let Ok(at) = index(which);
 
-    let mut bands = self.bands.clone();
+    let mut bands = self.bands;
 
     let slot = match bands.get_mut(at) {
       Some(slot) => slot,
@@ -195,9 +193,52 @@ impl Levels {
   }
 
   pub fn read(held: &str) -> Result<Self, Never> {
-    let Ok(nothing) = Levels::empty();
+    match Curve.decode(held) {
+      Ok(levels) => Ok(levels),
+      Err(_damaged_row) => {
+        let Ok(mut levels) = Self::empty();
 
-    held.lines().try_fold(nothing, read_line)
+        for line in held.lines() {
+          match levels.insert_line(line) {
+            Ok(()) => {}
+            Err(_invalid_sample) => continue,
+          }
+        }
+
+        Ok(levels)
+      }
+    }
+  }
+
+  fn insert_line(&mut self, line: &str) -> Result<(), InvalidCurve> {
+    let mut words = line.split_whitespace();
+    let band = words.next().ok_or(InvalidCurve::Columns)?;
+    let raw = words.next().ok_or(InvalidCurve::Columns)?;
+    let checked = raw
+      .parse::<i64>()
+      .map_err(|_| InvalidCurve::Level)
+      .and_then(checked_level)?;
+
+    match words.next() {
+      Some(_extra_column) => Err(InvalidCurve::Columns),
+      None => self.insert_band(band, checked),
+    }
+  }
+
+  fn insert_band(&mut self, band: &str, checked: i64) -> Result<(), InvalidCurve> {
+    let which = Unsigned(0..=BANDS.within_limits_subtract(1))
+      .decode(band)
+      .map_err(|_| InvalidCurve::Band)?;
+    let Ok(at) = index(which);
+    let slot = self.bands.get_mut(at).ok_or(InvalidCurve::Band)?;
+
+    match slot {
+      Some(_earlier_sample) => Err(InvalidCurve::Duplicate),
+      None => {
+        *slot = Some(checked);
+        Ok(())
+      }
+    }
   }
 
   pub fn serialize(&self) -> Result<String, Never> {
@@ -212,58 +253,61 @@ impl Levels {
   }
 }
 
-fn whole_number(word: Option<&str>) -> Result<Option<u32>, Never> {
-  Ok(match word.map(str::parse::<u32>) {
-    Some(Ok(value)) => Some(value),
-    None => None,
-    Some(Err(_not_a_number)) => None,
-  })
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum InvalidCurve {
+  Columns,
+  Band,
+  Duplicate,
+  Level,
 }
 
-fn signed_number(word: Option<&str>) -> Result<Option<i64>, Never> {
-  Ok(match word.map(str::parse::<i64>) {
-    Some(Ok(value)) => Some(value),
-    None => None,
-    Some(Err(_not_a_number)) => None,
-  })
+fn checked_level(level: i64) -> Result<i64, InvalidCurve> {
+  match level {
+    DARKEST..=BRIGHTEST => Ok(level),
+    _ => Err(InvalidCurve::Level),
+  }
 }
 
-fn read_pair(line: &str) -> Result<Option<(u32, i64)>, Never> {
-  let mut said = line.split_whitespace();
+#[doc = "One local calibration, with at most one sample per ambient light band."]
+pub struct Curve;
 
-  let which = match whole_number(said.next()) {
-    Ok(Some(which)) => which,
-    Ok(None) => return Ok(None),
-  };
+impl Schema for Curve {
+  type Value = Levels;
+  type Encoded = str;
+  type Requirements = ();
+  type Error = InvalidCurve;
+  type Description = (u32, std::ops::RangeInclusive<i64>);
 
-  let Ok(number) = signed_number(said.next());
+  fn describe(&self) -> Result<Self::Description, Never> {
+    Ok((BANDS, DARKEST..=BRIGHTEST))
+  }
 
-  Ok(number.map(|level| (which, level)))
-}
-
-fn stored_level(levels: Levels, which: u32, level: i64) -> Result<Levels, Never> {
-  let mut bands = levels.bands.clone();
-  let Ok(which_2) = index(which);
-
-  Ok(match bands.get_mut(which_2) {
-    Some(slot) => {
-      *slot = Some(level.clamp(DARKEST, BRIGHTEST));
-
-      Levels { bands }
+  fn check(&self, value: &Levels) -> Result<(), InvalidCurve> {
+    for &level in value.bands.iter().flatten() {
+      checked_level(level)?;
     }
-    None => levels,
-  })
-}
 
-fn read_line(levels: Levels, line: &str) -> Result<Levels, Never> {
-  match read_pair(line) {
-    Ok(Some((which, level))) => stored_level(levels, which, level),
-    Ok(None) => Ok(levels),
+    Ok(())
+  }
+
+  fn read(&self, encoded: &str, _: &mut ()) -> Result<Levels, InvalidCurve> {
+    let Ok(mut levels) = Levels::empty();
+
+    for line in encoded.lines() {
+      levels.insert_line(line)?;
+    }
+
+    Ok(levels)
+  }
+
+  fn write(&self, value: &Levels, _: &mut ()) -> Result<String, InvalidCurve> {
+    let Ok(text) = value.serialize();
+    Ok(text)
   }
 }
 
 pub fn at(home: &Path) -> Result<PathBuf, Never> {
-  let Ok(ours) = console_core_places::Base::Configuration.application_under(home);
+  let Ok(ours) = console_device_locations::Base::Configuration.application_under(home);
 
   Ok(ours.join(NAMED))
 }
@@ -278,7 +322,7 @@ pub enum Standing {
 pub fn load<Files: Reader>(home: &Path) -> impl Effect<Standing, Never, Files> {
   move |files: &mut Files| {
     let Ok(at) = at(home);
-    let Ok(held) = console_core_atomic_writes::read(&at).run(files);
+    let Ok(held) = console_operating_system_atomic_writes::read(&at).run(files);
 
     Ok(match held {
       Stored::Text(said) => {
@@ -296,56 +340,38 @@ pub fn load<Files: Reader>(home: &Path) -> impl Effect<Standing, Never, Files> {
   }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, console_core_words::Words)]
-pub enum Following {
-  #[words(as_str = "yes")]
-  Yes,
-  #[words(as_str = "no")]
-  No,
-}
-
-impl Following {
-  pub fn read(held: &str) -> Result<Self, Never> {
-    let Ok(value) = Self::from_as_str(held.trim());
-    Ok(match value {
-      Some(following) => following,
-      None => Self::Yes,
-    })
-  }
-
-  pub fn other(self) -> Result<Self, Never> {
-    Ok(match self {
-      Following::Yes => Following::No,
-      Following::No => Following::Yes,
-    })
-  }
-}
-
-pub fn asked_at(home: &Path) -> Result<PathBuf, Never> {
-  let Ok(ours) = console_core_places::Base::Configuration.application_under(home);
-
-  Ok(ours.join(ASKED))
-}
-
-#[must_use = "this effect does nothing until it is run"]
-pub fn following<Files: Reader>(home: &Path) -> impl Effect<Following, Never, Files> {
-  move |files: &mut Files| {
-    let Ok(at) = asked_at(home);
-    let Ok(held) = console_core_atomic_writes::read(&at).run(files);
-
-    match held {
-      Stored::Text(said) => Following::read(&said),
-      Stored::Absent | Stored::Failed(_) => Ok(Following::Yes),
-    }
-  }
-}
-
 #[must_use = "this effect does nothing until it is run"]
 pub fn keep<Files: Writer>(home: &Path, levels: &Levels) -> impl Effect<(), Unwritten, Files> {
   move |files: &mut Files| {
     let Ok(at) = at(home);
-    let Ok(written) = levels.serialize();
+    let written = Curve.encode(levels).map_err(|fault| {
+      Unwritten::Filling(
+        at.clone(),
+        std::io::Error::other(format!("invalid calibration: {fault:?}")),
+      )
+    })?;
 
-    console_core_atomic_writes::whole(&at, written.as_bytes()).run(files)
+    console_operating_system_atomic_writes::whole_with_folders(&at, written.as_bytes()).run(files)
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn the_curve_round_trips_sparse_bands_and_rejects_bad_samples() -> Result<(), InvalidCurve> {
+    let held = "0 49\n4 389\n10 977\n";
+    let levels = Curve.decode(held)?;
+    let encoded = Curve.encode(&levels)?;
+    assert_eq!(encoded.as_str(), held);
+    assert_eq!(Curve.decode("11 49"), Err(InvalidCurve::Band));
+    assert_eq!(Curve.decode("0 48"), Err(InvalidCurve::Level));
+    assert_eq!(Curve.decode("4 978"), Err(InvalidCurve::Level));
+    assert_eq!(Curve.decode("4 123 567"), Err(InvalidCurve::Columns));
+    assert_eq!(Curve.decode("4 123\n4 567"), Err(InvalidCurve::Duplicate));
+    let Ok(intact) = Levels::read("0 49\n11 345\n4 389\n3 2 3\n10 977\n");
+    assert_eq!(intact, levels);
+    Ok(())
   }
 }

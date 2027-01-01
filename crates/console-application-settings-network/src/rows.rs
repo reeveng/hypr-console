@@ -9,7 +9,7 @@ use console_bluetooth_client::device::{Connection, Device, Pairing};
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsDivide};
 use console_core_controls::Switch;
 #[cfg(test)]
-use console_core_external_programs::Program;
+use console_device_external_programs::Program;
 use console_core_never::Never;
 use console_panel_user_interface::page::{
   ActionOutcome, AnswerError, Aside, Handler, NOW, Row, Showing, Subject, YET, validated_answer,

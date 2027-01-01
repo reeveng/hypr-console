@@ -1,6 +1,6 @@
 //! What the compositor is asked, and what its answers mean.
 //!
-//! The program is `console_core_external_programs::Program::Hyprctl`, and that
+//! The program is `console_device_external_programs::Program::Hyprctl`, and that
 //! was the only part of this anyone owned. What came back was read wherever
 //! it landed: the home screen and the wallpaper each counted the windows on
 //! the workspace in front, the nested desktop read the monitors wherever it
@@ -35,7 +35,7 @@
 //! What is not here is which surfaces belong to the system, which namespace the home
 //! screen draws under, and what a window on the workspace in front means for
 //! the wallpaper. This crate walks the shape of an answer;
-//! `console-onscreen` spells this desktop's words over the walk.
+//! `console-device-visibility` spells this desktop's words over the walk.
 //!
 //! ## What a lua config changes about hyprctl
 //!
@@ -77,12 +77,13 @@
 use std::fmt;
 use std::process::Command;
 
-pub use console_core_effect::portable::Effect;
-use console_core_external_programs::Programs;
+pub use console_core_effect_hosted::portable::Effect;
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::Programs;
 #[cfg(test)]
 use console_core_geometry::Size;
 use console_core_never::Never;
-use console_core_places::Locations;
+use console_device_locations::Locations;
 use console_core_text_encodings::decode;
 use console_core_words::Words;
 
@@ -92,6 +93,13 @@ pub mod desktop_visibility;
 
 pub mod events {
   pub use console_compositor_events::*;
+}
+
+/// Display preferences that can be shared without executable configuration.
+pub mod hardware {
+  pub use console_compositor_configuration::{
+    ADAPTIVE_SYNC, HARDWARE, HDR, Hardware, HardwareSchema, MAX_FILE_BYTES, VirtualOutput,
+  };
 }
 
 pub mod input_preferences;
@@ -256,14 +264,6 @@ fn fmt_console(query: Query, fault: &native::Error, to: &mut fmt::Formatter<'_>)
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-#[allow(
-  unknown_lints,
-  reason = "the input rule checks serde before cfg_attr expands"
-)]
-#[expect(
-  explicit064_no_unvalidated_input,
-  reason = "the versioned event client limits the complete snapshot frame before deserializing this record"
-)]
 pub struct Workspace {
   pub id: i64,
   pub named: String,
@@ -303,13 +303,6 @@ pub trait Question: Copy {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "one row pairs each of the nine question types with its reply and parser. The macro supplies the marker type and Question implementation for each row"
-  )
-)]
 macro_rules! questions {
     ($($question:ident => $said:ty, $parse:ident $(, $console:ident)?;)*) => {
         $(
@@ -433,7 +426,7 @@ pub fn ask_with<RequestedQuestion: Question, ProgramService: Programs>(
 pub fn query_live_text<ProgramService: Programs>(
   query: Query,
 ) -> impl Effect<String, HyprctlError, ProgramService> {
-  let Ok(command) = console_core_external_programs::Program::Hyprctl.command();
+  let Ok(command) = console_device_external_programs::Program::Hyprctl.command();
 
   query_text(command, query)
 }
@@ -492,13 +485,6 @@ pub fn read_value(text: &str) -> Result<serde_json::Value, HyprctlError> {
   read_json(text).map_err(HyprctlError::Json)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit098_no_walked_json",
-  expect(
-    explicit098_no_walked_json,
-    reason = "Question is public and each implementation validates its own reply shape; the separate read_value API also supports callers that choose the question later"
-  )
-)]
 fn read_json(text: &str) -> Result<serde_json::Value, serde_json::Error> {
   serde_json::from_str(text)
 }
@@ -1710,7 +1696,7 @@ fn both_numbers(across: Option<i64>, down: Option<i64>) -> Result<Option<(i64, i
   })
 }
 
-pub use console_monitor::Monitor;
+pub use console_core_display_modes::Monitor;
 
 pub fn monitors(monitors: &serde_json::Value) -> Result<Vec<Monitor>, Never> {
   Ok(
@@ -1761,14 +1747,6 @@ pub enum Filling {
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-#[allow(
-  unknown_lints,
-  reason = "the input rule checks serde before cfg_attr expands"
-)]
-#[expect(
-  explicit064_no_unvalidated_input,
-  reason = "the versioned event client limits the complete snapshot frame before deserializing this record"
-)]
 pub struct Window {
   pub address: String,
   pub title: String,
@@ -2637,8 +2615,8 @@ mod tests {
     answer: &[u8],
     ask: impl FnOnce(&std::path::Path) -> T,
   ) -> Result<(T, String), Failure> {
-    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::private("compositor"),
+    let folder = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::private("compositor"),
     )?;
     let at = folder.join("compositor.sock");
     let listener = bound_listener(&at)?;
@@ -2676,11 +2654,11 @@ mod tests {
   }
 
   fn removed_socket(at: &std::path::Path, folder: &std::path::Path) -> Result<(), Failure> {
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::remove_file(at),
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::remove_file(at),
     )?;
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::remove_directory(folder),
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::remove_directory(folder),
     )?;
 
     Ok(())
@@ -2842,8 +2820,8 @@ mod tests {
 
   #[test]
   fn nobody_listening_is_a_failure_rather_than_an_answer() -> Result<(), Failure> {
-    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("compositor-nobody"),
+    let folder = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("compositor-nobody"),
     )?;
     let at = folder.join("compositor-nobody.sock");
     let asked = LocalCompositor::run(ask_at(&at, Layers));

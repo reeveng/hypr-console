@@ -9,13 +9,14 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
-use console_core_atomic_writes::{LocalFiles, filesystem, open_lock_file, run_shared};
-use console_core_external_programs::{
+use console_operating_system_atomic_writes::{LocalFiles, filesystem, open_lock_file, run_shared};
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::{
   Effect, Installed, LocalPrograms, Program, Programs, installed,
 };
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
-use console_core_places::{Base, LocalPlaces, Locations};
+use console_device_locations::{Base, LocalPlaces, Locations};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
@@ -502,7 +503,7 @@ fn command() -> core::result::Result<Command, Never> {
 }
 
 fn checked(response: Output) -> io::Result<Vec<u8>> {
-  console_core_external_programs::checked_bytes(response)
+  console_device_external_programs::checked_bytes(response)
 }
 
 #[must_use = "this effect does nothing until it is run"]

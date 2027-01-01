@@ -42,24 +42,10 @@ use super::instance::{LocationRef, NormalizedCoord, Size};
 #[doc = " Type for a bounding box with single precision floating point coordinates."]
 pub type BoundingBox = console_core_font_reading::types::BoundingBox<f32>;
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "MetricLength stores one fractional distance in the output coordinate system selected by Size"
-  )
-)]
 #[doc = "A length in pixels at the requested size or in font units for unscaled metrics."]
 #[derive(Debug, Default, PartialEq, Clone, Copy)]
 pub struct MetricLength(pub f32);
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "Degrees is the unit boundary for the signed italic angle from the post table"
-  )
-)]
 #[doc = "A signed angle in degrees."]
 #[derive(Debug, Default, PartialEq, Clone, Copy)]
 pub struct Degrees(pub f32);
@@ -93,13 +79,6 @@ pub struct Decoration {
 #[doc = " For variable fonts, deltas are computed using the  [MVAR](https://learn.microsoft.com/en-us/typography/opentype/spec/MVAR)"]
 #[doc = " table."]
 #[derive(Copy, Clone, PartialEq, Default, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  expect(
-    explicit048_no_unreal_state,
-    reason = "Fixed pitch is independent of which optional measurements and decorations the font supplies"
-  )
-)]
 pub struct Metrics {
   #[doc = " Number of font design units per em unit."]
   pub units_per_em: u16,
@@ -710,7 +689,8 @@ impl GlyphMetrics<'_> {
           Ok(value) => value,
           Err(_unreadable_outline) => return Ok(None),
         });
-        pen.bounding_box()
+        let Ok(parsed_bounding_box) = pen.bounding_box();
+        parsed_bounding_box
       }
       None => None,
     })

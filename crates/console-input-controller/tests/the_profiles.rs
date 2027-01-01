@@ -28,7 +28,10 @@ fn every_word() -> Result<Vec<(&'static str, Option<String>)>, Never> {
       .iter()
       .map(|named| {
         let Ok(word) = named.word();
-        let Ok(which) = ProfileState::of(Some(*named));
+        let Ok(which) = ProfileState::of(
+          Some(*named),
+          &console_device_preferences::Profile::default(),
+        );
         let Ok(file) = which.file();
 
         (word, file)
@@ -55,13 +58,6 @@ fn every_profile_the_switcher_names_is_one_of_these() -> Result<(), Box<dyn Erro
   Ok(())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit086_no_climbing_join",
-  expect(
-    explicit086_no_climbing_join,
-    reason = "the relative profile path is checked for normal components before joining it to the fixture root"
-  )
-)]
 fn check_profile(root: &Path, path: &str) -> Result<(), Box<dyn Error>> {
   let relative = Path::new(path).strip_prefix("/")?;
 
@@ -77,8 +73,8 @@ fn check_profile(root: &Path, path: &str) -> Result<(), Box<dyn Error>> {
   }
 
   let held = root.join("files").join(relative);
-  let metadata = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::metadata(held),
+  let metadata = console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::metadata(held),
   )?;
 
   metadata.is_file().then_some(()).ok_or_else(|| {
@@ -103,7 +99,7 @@ fn the_switcher_knows_the_profile_that_is_made_rather_than_kept() {
 #[test]
 fn a_word_no_one_defined_is_refused_and_no_word_loads_nothing() {
   let keyboard = read_with::<ProfileName, &str>(&COMMAND, &["keyboard"]);
-  let Ok(nothing) = ProfileState::of(None);
+  let Ok(nothing) = ProfileState::of(None, &console_device_preferences::Profile::default());
 
   assert_eq!(
     keyboard.map(drop).map_err(|refusal| refusal.reason),

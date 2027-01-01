@@ -1,9 +1,9 @@
 //! Files describes the safe launch arguments. The shared writer handles
 //! coalescing, revision order, publication and lifecycle acknowledgments.
 
-use console_concurrency::HostWorkers;
+use console_operating_system_workers::HostWorkers;
 use console_core_never::Never;
-use console_core_places::session::LocalSessions;
+use console_device_locations::session::LocalSessions;
 use console_operating_system::recovery::Listener;
 use console_panel_user_interface::window::{
   Policy,
@@ -19,12 +19,12 @@ impl Address {
   pub(super) fn save(&self, revision: u64, view: String) -> Result<(), Never> {
     let offered = match &self.0 {
       Some(target) => target.offer(revision, (view.len() < 65_536).then_some(view)),
-      None => Err(console_concurrency::WorkerStopped),
+      None => Err(console_operating_system_workers::WorkerStopped),
     };
 
     match offered {
       Ok(()) => {}
-      Err(console_concurrency::WorkerStopped) => {
+      Err(console_operating_system_workers::WorkerStopped) => {
         console_core_logging::warn!("files: the position writer is unavailable")
       }
     }

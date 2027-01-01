@@ -1,4 +1,4 @@
-//! The compositor's compute pipeline and its two storage bindings.
+//! The compositor's compute pipeline and its scene, output and two optional client buffers.
 
 use super::{
   device::{Buffer, Device},
@@ -8,7 +8,7 @@ use ash::{util::read_spv, vk};
 use console_core_never::Never;
 use std::io::{self, Cursor};
 
-const PUSH_BYTES: u32 = 20;
+const PUSH_BYTES: u32 = 32;
 
 pub(super) struct Pipeline {
   raw: ash::Device,
@@ -21,7 +21,7 @@ pub(super) struct Pipeline {
 
 impl Pipeline {
   pub(super) fn open(device: &Device) -> io::Result<Self> {
-    let bindings = [0, 1].map(|binding| {
+    let bindings = [0, 1, 2, 3].map(|binding| {
       vk::DescriptorSetLayoutBinding::default()
         .binding(binding)
         .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
@@ -30,7 +30,7 @@ impl Pipeline {
     });
     let sizes = [vk::DescriptorPoolSize::default()
       .ty(vk::DescriptorType::STORAGE_BUFFER)
-      .descriptor_count(2)];
+      .descriptor_count(4)];
     let words = read_spv(&mut Cursor::new(include_bytes!("composite.spv")))?;
 
     let binding_info = vk::DescriptorSetLayoutCreateInfo::default().bindings(&bindings);
@@ -151,27 +151,41 @@ impl Pipeline {
     input: &Buffer,
     output: &Buffer,
     target: [u32; 5],
+    display: Option<&super::display::Buffers>,
   ) -> Result<(), Never> {
-    let input_binding = [vk::DescriptorBufferInfo::default()
-      .buffer(input.handle)
-      .range(input.bytes)];
-    let output_binding = [vk::DescriptorBufferInfo::default()
-      .buffer(output.handle)
-      .range(output.bytes)];
-    let writes = [
+    let [width, height, left, top, layers] = target;
+    let packed = [[width, height, left, top, layers, 0, 1, width]];
+    let (dispatches, sources, transfers) = match display {
+      Some(buffers) => {
+        let Ok(transfers) = buffers.transfers();
+        (
+          buffers.dispatches.as_slice(),
+          buffers.sources.as_slice(),
+          transfers,
+        )
+      }
+      None => (packed.as_slice(), &[][..], (Vec::new(), Vec::new())),
+    };
+    let (acquire, release) = transfers;
+    let clients = match sources {
+      [first, second, ..] => [&first.buffer, &second.buffer],
+      [first] => [&first.buffer, input],
+      [] => [input, input],
+    };
+    let [one, two] = clients;
+    let bindings = [input, output, one, two].map(|buffer| {
+      [vk::DescriptorBufferInfo::default()
+        .buffer(buffer.handle)
+        .range(buffer.bytes)]
+    });
+    let [scene, image, first, second] = &bindings;
+    let writes = [(0, scene), (1, image), (2, first), (3, second)].map(|(binding, info)| {
       vk::WriteDescriptorSet::default()
         .dst_set(self.set)
-        .dst_binding(0)
+        .dst_binding(binding)
         .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
-        .buffer_info(&input_binding),
-      vk::WriteDescriptorSet::default()
-        .dst_set(self.set)
-        .dst_binding(1)
-        .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
-        .buffer_info(&output_binding),
-    ];
-    let [width, height, _, _, _] = target;
-    let push = target.map(u32::to_ne_bytes);
+        .buffer_info(info)
+    });
     let expose = [vk::MemoryBarrier::default()
       .src_access_mask(vk::AccessFlags::SHADER_WRITE)
       .dst_access_mask(vk::AccessFlags::HOST_READ)];
@@ -179,6 +193,17 @@ impl Pipeline {
     // SAFETY: The pipeline and buffers belong to this idle queue. Target validation bounds shader accesses to these buffers.
     unsafe {
       self.raw.update_descriptor_sets(&writes, &[]);
+      if !acquire.is_empty() {
+        self.raw.cmd_pipeline_barrier(
+          command,
+          vk::PipelineStageFlags::TOP_OF_PIPE,
+          vk::PipelineStageFlags::COMPUTE_SHADER,
+          vk::DependencyFlags::empty(),
+          &[],
+          &acquire,
+          &[],
+        );
+      }
       self
         .raw
         .cmd_bind_pipeline(command, vk::PipelineBindPoint::COMPUTE, self.pipeline);
@@ -190,16 +215,32 @@ impl Pipeline {
         &[self.set],
         &[],
       );
-      self.raw.cmd_push_constants(
-        command,
-        self.layout,
-        vk::ShaderStageFlags::COMPUTE,
-        0,
-        push.as_flattened(),
-      );
-      self
-        .raw
-        .cmd_dispatch(command, width.div_ceil(8), height.div_ceil(8), 1);
+      for &dispatch in dispatches {
+        let [columns, rows, ..] = dispatch;
+        let push = dispatch.map(u32::to_ne_bytes);
+        self.raw.cmd_push_constants(
+          command,
+          self.layout,
+          vk::ShaderStageFlags::COMPUTE,
+          0,
+          push.as_flattened(),
+        );
+        self
+          .raw
+          .cmd_dispatch(command, columns.div_ceil(8), rows.div_ceil(8), 1);
+      }
+      if !release.is_empty() {
+        self.raw.cmd_pipeline_barrier(
+          command,
+          vk::PipelineStageFlags::COMPUTE_SHADER,
+          vk::PipelineStageFlags::BOTTOM_OF_PIPE,
+          vk::DependencyFlags::empty(),
+          &[],
+          &release,
+          &[],
+        );
+        return Ok(());
+      }
       self.raw.cmd_pipeline_barrier(
         command,
         vk::PipelineStageFlags::COMPUTE_SHADER,

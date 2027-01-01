@@ -8,14 +8,14 @@ use crate::descriptor_wait::{Conditions, LocalPolling, Polling, Wake, WatchSourc
 use crate::latch::{self, LocalWakeups, Ready};
 use crate::unix_datagram::{self, LocalDatagrams};
 use crate::wall_clock::measurements;
-use console_core_atomic_writes::{LocalFiles, filesystem, run_shared};
 use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
-use console_core_places::{LocalPlaces, Locations};
 use console_core_randomness::{Randomness, SystemRandomness};
 use console_core_time::{Duration, DurationArithmetic};
+use console_device_locations::{LocalPlaces, Locations};
+use console_operating_system_atomic_writes::{LocalFiles, filesystem, run_shared};
+use console_operating_system_waiting::clock::{Instant, SystemMonotonicClock};
 use console_program_lifetime::threads::{Cause, Exit, Fiber, LocalThreads};
-use console_waiting::clock::{Instant, SystemMonotonicClock};
 use std::cmp::Ordering;
 use std::fs::{File, TryLockError};
 use std::io;
@@ -164,7 +164,7 @@ impl Outcome {
 }
 
 fn directory() -> io::Result<PathBuf> {
-  let Ok(root) = LocalPlaces::run(console_core_places::runtime());
+  let Ok(root) = LocalPlaces::run(console_device_locations::runtime());
   let runtime = root.ok_or_else(|| io::Error::other("no private session runtime directory"))?;
   require_private_directory(&runtime)?;
   let registry = runtime.join("console-checkpoints");
@@ -294,7 +294,13 @@ impl Participant {
   pub fn poll(&self) -> io::Result<Option<Prepare>> {
     let mut buffer = RECEIVE_BUFFER;
     let (bytes, peer) = match run_shared(unix_datagram::receive_from(&mut buffer), &self.socket) {
-      Ok((count, peer)) => (buffer.get(..count), peer),
+      Ok((count, peer)) => (
+        {
+          let Ok(end) = console_core_number_conversion::index(count);
+          buffer.get(..end)
+        },
+        peer,
+      ),
       Err(fault) => return read_fault(fault),
     };
     let received = bytes.ok_or(io::ErrorKind::InvalidData)?;
@@ -635,7 +641,10 @@ fn read_fault<T>(fault: io::Error) -> io::Result<Option<T>> {
 fn receive(socket: &UnixDatagram, expected: u64) -> io::Result<Option<Outcome>> {
   let mut buffer = RECEIVE_BUFFER;
   let bytes = match run_shared(unix_datagram::receive(&mut buffer), socket) {
-    Ok(count) => buffer.get(..count),
+    Ok(count) => {
+      let Ok(end) = console_core_number_conversion::index(count);
+      buffer.get(..end)
+    }
     Err(fault) => return read_fault(fault),
   };
   let received = bytes.ok_or(io::ErrorKind::InvalidData)?;
@@ -647,7 +656,7 @@ fn receive(socket: &UnixDatagram, expected: u64) -> io::Result<Option<Outcome>> 
 #[cfg(test)]
 mod tests {
   use super::*;
-  use console_core_temporary_directories::{LocalTemporaryDirectories, private};
+  use console_operating_system_temporary_directories::{LocalTemporaryDirectories, private};
 
   pub(super) fn with_runtime(check: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()> {
     let root = LocalTemporaryDirectories::run(private("checkpoint")).map_err(io::Error::other)?;

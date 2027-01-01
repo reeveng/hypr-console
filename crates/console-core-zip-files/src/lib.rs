@@ -212,13 +212,6 @@ fn central_directory_entry(bytes: &[u8], at: u32) -> Result<(Entry, u32), ZipErr
     .within_limits_add(u32::from(extra))
     .within_limits_add(u32::from(comment));
 
-  #[cfg_attr(
-    dylint_lib = "explicit089_no_lossy_text",
-    expect(
-      explicit089_no_lossy_text,
-      reason = "the public entry list uses UTF-8 names and has historically kept archives containing non-UTF-8 names by substituting U+FFFD; extraction uses the entry's byte offset"
-    )
-  )]
   let name_2 = String::from_utf8_lossy(name).into_owned();
 
   Ok((

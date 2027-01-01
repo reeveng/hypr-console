@@ -7,13 +7,6 @@ use console_core_path_rasterizer::{
   Color, CoverageMode, FillRule, Mask, MaskType, PathBuilder, Pixmap, Transform,
 };
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Each nested mask and its rendered children reuse the depth budget decremented at this entry"
-  )
-)]
 pub(super) fn apply(
   mask: &console_core_scalable_vector_graphics::Mask,
   context: &Context<'_>,

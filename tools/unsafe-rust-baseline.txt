@@ -93,7 +93,7 @@ crates/console-browser-renderer-webkit/src/wpe.rs	1	unsafe { | wpe_view_event ( 
 crates/console-browser-renderer-webkit/src/wpe.rs	1	unsafe { | wpe_view_set_visible ( state . view , 1 ) ;
 crates/console-core-font-types/src/point.rs	1	unsafe impl < T > bytemuck : : NoUninit for Point < T > where T : bytemuck : : NoUninit { }
 crates/console-core-font-types/src/raw.rs	1	unsafe impl < T > bytemuck : : AnyBitPattern for BigEndian < T > where T : Scalar + Copy + 'static { }
-crates/console-core-portable-document-syntax/src/crypto/mod.rs	1	unsafe { core : : ptr : : write_volatile ( byte , 0 ) } ;
+crates/console-core-secret-erasure/src/lib.rs	1	unsafe { | core : : ptr : : write_volatile ( byte , 0 ) ;
 crates/console-core-single-instruction-multiple-data-aarch64/src/floats.rs	1	unsafe { affine ( samples , coefficients ) }
 crates/console-core-single-instruction-multiple-data-aarch64/src/floats.rs	1	unsafe { color : : < REVERSIBLE > ( planes , offset_bits , gains , limit ) }
 crates/console-core-single-instruction-multiple-data-aarch64/src/floats.rs	1	unsafe { interleave ( first , second , output ) }
@@ -364,7 +364,6 @@ crates/console-login-session/src/lib.rs	1	unsafe { pam : : free ( entry . cast :
 crates/console-login-session/src/lib.rs	1	unsafe { pam : : free ( list . cast : : < c_void > ( ) ) } ;
 crates/console-login-session/src/lib.rs	1	unsafe { pam : : strdup ( conversation . person . as_ptr ( ) ) }
 crates/console-login-session/src/lib.rs	1	unsafe { pam : : strdup ( secret . as_ptr ( ) . cast : : < c_char > ( ) ) }
-crates/console-login-session/src/lib.rs	1	unsafe { std : : ptr : : write_volatile ( byte , 0 ) } ;
 crates/console-login-session/src/pam.rs	1	unsafe extern "C" fn ( c_int , * mut * const Message , * mut * mut Response , * mut c_void ) - > c_int ;
 crates/console-login-session/src/pam.rs	1	unsafe extern "C" { | # [ cfg_attr (
 crates/console-login-session/src/pam.rs	1	unsafe extern "C" { | pub fn pam_start_confdir (
@@ -381,15 +380,15 @@ crates/console-operating-system-linux-input/src/kernel.rs	1	unsafe fn output_fro
 crates/console-operating-system-linux-input/src/kernel.rs	1	unsafe impl Ioctl for Call < '_ > { | type Output = ( ) ;
 crates/console-operating-system-linux-input/src/kernel.rs	1	unsafe { ioctl ( file , self ) } . map_err ( io : : Error : : from )
 crates/console-operating-system-linux-process-supervision/src/hooks.rs	1	unsafe { | command . pre_exec ( move | | {
-crates/console-operating-system-signals/src/lib.rs	1	let installed = unsafe { install_handler ( & [ Signal : : USR2 ] , record_signal ) } ;
-crates/console-operating-system-signals/src/lib.rs	1	let refused = unsafe { install_handler ( & [ Signal : : KILL ] , record_signal ) } ;
-crates/console-operating-system-signals/src/lib.rs	1	let was = unsafe { signal ( i32 : : from ( which ) , disposition ) } ;
-crates/console-operating-system-signals/src/lib.rs	1	pub unsafe fn install_handler ( signals : & [ Signal ] , by : Handler ) - > Result < ( ) , SignalError > { | for which in signals {
-crates/console-operating-system-signals/src/lib.rs	1	unsafe extern "C" { | fn signal ( number : c_int , disposition : Option < Handler > ) - > * const u8 ;
-crates/console-operating-system-signals/src/lib.rs	1	unsafe fn set ( which : Signal , disposition : Option < Handler > ) - > Result < ( ) , SignalError > { | let was = unsafe { signal ( i32 : : from ( which ) , disposition ) } ;
-crates/console-operating-system-signals/src/lib.rs	1	unsafe { install_handler ( & STOPPING , on_stop ) }
-crates/console-operating-system-signals/src/lib.rs	1	unsafe { set ( * which , Some ( by ) ) } ? ;
-crates/console-operating-system-signals/src/lib.rs	1	unsafe { set ( which , DEFAULT ) }
+crates/console-operating-system-unix-signals/src/lib.rs	1	let installed = unsafe { install_handler ( & [ Signal : : USR2 ] , record_signal ) } ;
+crates/console-operating-system-unix-signals/src/lib.rs	1	let refused = unsafe { install_handler ( & [ Signal : : KILL ] , record_signal ) } ;
+crates/console-operating-system-unix-signals/src/lib.rs	1	let was = unsafe { signal ( i32 : : from ( which ) , disposition ) } ;
+crates/console-operating-system-unix-signals/src/lib.rs	1	pub unsafe fn install_handler ( signals : & [ Signal ] , by : Handler ) - > Result < ( ) , SignalError > { | for which in signals {
+crates/console-operating-system-unix-signals/src/lib.rs	1	unsafe extern "C" { | fn signal ( number : c_int , disposition : Option < Handler > ) - > * const u8 ;
+crates/console-operating-system-unix-signals/src/lib.rs	1	unsafe fn set ( which : Signal , disposition : Option < Handler > ) - > Result < ( ) , SignalError > { | let was = unsafe { signal ( i32 : : from ( which ) , disposition ) } ;
+crates/console-operating-system-unix-signals/src/lib.rs	1	unsafe { install_handler ( & STOPPING , on_stop ) }
+crates/console-operating-system-unix-signals/src/lib.rs	1	unsafe { set ( * which , Some ( by ) ) } ? ;
+crates/console-operating-system-unix-signals/src/lib.rs	1	unsafe { set ( which , DEFAULT ) }
 forks/console-core-mermaid/benches/native_memory/allocator.rs	1	let new_pointer = unsafe { System . realloc ( pointer , layout , new_size ) } ;
 forks/console-core-mermaid/benches/native_memory/allocator.rs	1	let pointer = unsafe { System . alloc ( layout ) } ;
 forks/console-core-mermaid/benches/native_memory/allocator.rs	1	let pointer = unsafe { System . alloc_zeroed ( layout ) } ;
@@ -431,7 +430,7 @@ tools/explicit-rust/explicit012_safety_doc/ui/main.rs	4	unsafe { * p }
 tools/explicit-rust/explicit013_breathing_room/ui/main.rs	1	unsafe { | * p = n ;
 tools/explicit-rust/explicit015_no_bare_arithmetic/ui_wrapping/review.rs	2	unsafe fn pointer ( value : * mut u32 , amount : u32 ) { unsafe { * value + = amount ; } }
 tools/explicit-rust/explicit020_no_comment/ui/main.rs	3	unsafe { * p }
-tools/explicit-rust/explicit051_no_machine_width/ui_compat/public.rs	1	unsafe extern "C" { pub fn consume_pixels ( ptr : * const u8 , len : usize ) ; }
+tools/explicit-rust/explicit051_no_machine_width/ui/public.rs	1	unsafe extern "C" { pub fn consume_pixels ( ptr : * const u8 , len : usize ) ; }
 tools/explicit-rust/explicit052_no_libc/examples/main.rs	1	unsafe { libc : : kill ( pid , 15 ) }
 tools/explicit-rust/explicit058_contain_unsafe/examples/main.rs	1	unsafe fn held_at ( held : * const u8 ) - > u8 { | unsafe { * held }
 tools/explicit-rust/explicit058_contain_unsafe/examples/main.rs	2	unsafe { * held }

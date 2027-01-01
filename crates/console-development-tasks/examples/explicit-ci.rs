@@ -9,25 +9,31 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, ExitStatus};
 
 use cargo_metadata::MetadataCommand;
-use console_architecture::ConsoleMetadata;
-use console_concurrency::for_each;
-use console_core_external_programs::Program;
+use console_development_architecture_metadata::{ConsoleMetadata, Freestanding};
 use console_core_number_conversion::index;
-use console_core_state_machine::{Never, SingleEffectMachine, SingleTransition, effect_services};
+use console_core_state_machine::{
+  EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
+};
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::Program;
 use console_operating_system::processor_budget::{SystemProcessorBudget, cores};
+use console_operating_system_relative_paths::RelativePath;
+use console_operating_system_workers::for_each;
 
 type Failure = Box<dyn std::error::Error + Send + Sync>;
 const TOOLCHAIN: &str = "nightly-2026-05-28";
 const RULES: &str = "tools/explicit-rust";
 const COLLECTOR: &str = "tools/explicit-rust/migration-collector/Cargo.toml";
-const HELP: &str = "explicit-ci audit BASE | explicit-ci portable BUILD_DIR";
+const HELP: &str =
+  "explicit-ci audit BASE | explicit-ci portable BUILD_DIR | explicit-ci freestanding BUILD_DIR";
 
 fn main() -> ExitCode {
   let words: Vec<_> = std::env::args_os().skip(1).collect();
   let subcommand = words.first().and_then(|word| word.to_str());
   let result = match (subcommand, words.as_slice()) {
     (Some("audit"), [_, base]) => audit(base),
-    (Some("portable"), [_, folder]) => portable(Path::new(folder)),
+    (Some("portable"), [_, folder]) => portable(Path::new(folder), Checks::All),
+    (Some("freestanding"), [_, folder]) => portable(Path::new(folder), Checks::Freestanding),
     (Some("--help" | "-h"), [_]) => {
       println!("{HELP}");
       return ExitCode::SUCCESS;
@@ -52,8 +58,8 @@ fn workspace() -> Result<PathBuf, Failure> {
     .parent()
     .and_then(Path::parent)
     .ok_or_else(|| io::Error::other("the development tasks crate has no workspace parent"))?;
-  let root = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::canonicalize(&above),
+  let root = console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::canonicalize(&above),
   )?;
 
   Ok(root)
@@ -135,13 +141,23 @@ impl HostServices {
   }
 }
 
-fn portable(build: &Path) -> Result<(), Failure> {
+enum Checks {
+  All,
+  Freestanding,
+}
+
+fn portable(build: &Path, checks: Checks) -> Result<(), Failure> {
   let root = workspace()?;
   let metadata = MetadataCommand::new()
     .current_dir(&root)
     .no_deps()
     .other_options(vec!["--locked".to_owned()])
     .exec()?;
+  check_freestanding(&root, build, &metadata)?;
+  match checks {
+    Checks::Freestanding => return Ok(()),
+    Checks::All => {}
+  }
   let services = portable_services(&metadata)?;
 
   let packages = &services.portable;
@@ -156,6 +172,76 @@ fn portable(build: &Path) -> Result<(), Failure> {
   }
 
   portable_with_packages(build, &root, &services, packages)
+}
+
+#[derive(Default)]
+struct LibraryBuild<'a> {
+  packages: Vec<&'a str>,
+  features: Vec<String>,
+}
+
+impl<'a> LibraryBuild<'a> {
+  fn include(&mut self, package: &'a cargo_metadata::Package) -> Result<(), Never> {
+    let name = package.name.as_str();
+    self.packages.push(name);
+    let math = ["no-std-float", "libm"]
+      .into_iter()
+      .find(|feature| package.features.contains_key(*feature));
+    self
+      .features
+      .extend(math.map(|feature| format!("{name}/{feature}")));
+
+    Ok(())
+  }
+
+  #[doc = "Build the target libraries from source. Omitting alloc also rejects heap use in dependencies."]
+  fn check(&self, root: &Path, build: &Path, libraries: &str) -> Result<(), Failure> {
+    match self.packages.as_slice() {
+      [] => return Err(format!("no freestanding libraries selected for {libraries}").into()),
+      [_, ..] => {}
+    }
+
+    for target in ["x86_64-unknown-none", "thumbv7em-none-eabi"] {
+      let Ok(mut check) = cargo(root);
+      checked(
+        check
+          .env("CARGO_TARGET_DIR", build.join("freestanding"))
+          .args(["check", "--locked", "--lib", "--no-default-features"])
+          .args(["--target", target])
+          .arg(format!("-Zbuild-std={libraries}"))
+          .args(self.packages.iter().flat_map(|&name| ["-p", name]))
+          .args(
+            self
+              .features
+              .iter()
+              .flat_map(|feature| ["--features", feature.as_str()]),
+          ),
+      )?;
+    }
+
+    Ok(())
+  }
+}
+
+fn check_freestanding(
+  root: &Path,
+  build: &Path,
+  metadata: &cargo_metadata::Metadata,
+) -> Result<(), Failure> {
+  let mut core = LibraryBuild::default();
+  let mut alloc = LibraryBuild::default();
+
+  for package in metadata.workspace_packages() {
+    let contract = ConsoleMetadata::read(package.name.as_str(), &package.metadata)?;
+    let Ok(()) = match contract.freestanding {
+      None => continue,
+      Some(Freestanding::Core) => core.include(package),
+      Some(Freestanding::Alloc) => alloc.include(package),
+    };
+  }
+
+  core.check(root, build, "core")?;
+  alloc.check(root, build, "core,alloc")
 }
 
 fn portable_services(metadata: &cargo_metadata::Metadata) -> Result<HostServices, Failure> {
@@ -208,9 +294,8 @@ fn portable_with_packages(
           "run",
           "--locked",
           "--quiet",
-          "--no-default-features",
           "-p",
-          "console-architecture",
+          "console-development-architecture",
           "--",
           "--check-portable",
         ])
@@ -238,8 +323,8 @@ impl Checkout {
 
     match removed {
       Ok(()) => {}
-      Err(fault) => match console_core_atomic_writes::LocalFiles::run(
-        console_core_atomic_writes::filesystem::metadata(&self.baseline),
+      Err(fault) => match console_operating_system_atomic_writes::LocalFiles::run(
+        console_operating_system_atomic_writes::filesystem::metadata(&self.baseline),
       ) {
         Err(absent) => match absent.kind().cmp(&io::ErrorKind::NotFound) {
           std::cmp::Ordering::Equal => {}
@@ -249,8 +334,8 @@ impl Checkout {
       },
     }
 
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::remove_folder_tree(&self.scratch),
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::remove_folder_tree(&self.scratch),
     )?;
 
     Ok(())
@@ -350,7 +435,7 @@ fn packages(root: &Path, paths: &[PathBuf]) -> Result<Vec<String>, Failure> {
         _ => return None,
       }
 
-      let name = match console_repository::RelativePath::new(Path::new(package.name.as_str())) {
+      let name = match RelativePath::new(Path::new(package.name.as_str())) {
         Ok(name) => name,
         Err(_invalid_package_name) => return None,
       };
@@ -428,9 +513,9 @@ fn prepare_results(
   }
 
   let Ok(cores) = SystemProcessorBudget::run(cores());
-  let results = for_each(cores, &[&checkout.baseline, &checkout.root], |root| {
+  let results = cores.run(for_each(&[&checkout.baseline, &checkout.root], |root| {
     packages(root, paths)
-  })?;
+  }))?;
   Ok(results)
 }
 
@@ -512,7 +597,7 @@ fn run_audit(
   packages: &[String],
   baseline: Option<&Path>,
 ) -> Result<ExitStatus, Failure> {
-  let Ok(mut run) = console_core_external_programs::command_for(command);
+  let Ok(mut run) = console_device_external_programs::command_for(command);
   run
     .env("RUSTUP_TOOLCHAIN", TOOLCHAIN)
     .current_dir(root)
@@ -543,12 +628,13 @@ fn baseline(checkout: &Checkout, packages: &[String]) -> Result<PathBuf, Failure
 
   let entries = baseline_entries(&destination, status)?;
   let mut reports = entries.collect::<Result<Vec<_>, _>>()?;
-  reports.sort_by_key(console_core_atomic_writes::filesystem::DirectoryEntry::file_name);
+  reports
+    .sort_by_key(console_operating_system_atomic_writes::filesystem::DirectoryEntry::file_name);
   let located = reports
     .into_iter()
     .reject(|entry| !entry.file_name().as_encoded_bytes().starts_with(b"run-"))
     .map(|entry| entry.path().join("remaining.json"))
-    .find(|path| matches!(console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::filesystem::metadata(path)), Ok(metadata) if metadata.is_file()))
+    .find(|path| matches!(console_operating_system_atomic_writes::LocalFiles::run(console_operating_system_atomic_writes::filesystem::metadata(path)), Ok(metadata) if metadata.is_file()))
     .ok_or_else(|| io::Error::other("baseline audit produced no remaining.json"))?;
 
   Ok(located)
@@ -557,7 +643,7 @@ fn baseline(checkout: &Checkout, packages: &[String]) -> Result<PathBuf, Failure
 fn baseline_entries(
   destination: &PathBuf,
   status: ExitStatus,
-) -> Result<console_core_atomic_writes::filesystem::ReadDir, Failure> {
+) -> Result<console_operating_system_atomic_writes::filesystem::ReadDir, Failure> {
   match status.code() {
     Some(0 | 2) => {}
     Some(_) | None => {
@@ -568,8 +654,8 @@ fn baseline_entries(
     }
   }
 
-  let entries = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_directory(destination),
+  let entries = console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_directory(destination),
   )?;
   Ok(entries)
 }
@@ -641,8 +727,8 @@ impl Diagnostic {
 }
 
 fn diagnostics(root: &Path, kind: Diagnostic) -> Result<(), Failure> {
-  let Ok(files) = console_core_directory_listing::LocalDirectories::run(
-    console_core_directory_listing::files(root),
+  let Ok(files) = console_operating_system_directory_listing::LocalDirectories::run(
+    console_operating_system_directory_listing::files(root),
   );
 
   for path in files {
@@ -651,8 +737,8 @@ fn diagnostics(root: &Path, kind: Diagnostic) -> Result<(), Failure> {
     match matching {
       DiagnosticFile::Matching => {
         eprintln!("{}", path.display());
-        let file = console_core_atomic_writes::LocalFiles::run(
-          console_core_atomic_writes::filesystem::open_read_only(path),
+        let file = console_operating_system_atomic_writes::LocalFiles::run(
+          console_operating_system_atomic_writes::filesystem::open_read_only(path),
         )?;
         kind.print(file)?;
       }
@@ -711,9 +797,13 @@ enum Reply {
   Compared(Result<(), Failure>),
 }
 
-effect_services! {
-  Effect {
-    Self::Prepare | Self::Baseline(_) | Self::Compare(..) => [Process, FileSystem, Console],
+impl EffectDependencies for Effect {
+  fn services(&self) -> Result<&'static [Service], Never> {
+    Ok(match self {
+      Self::Prepare | Self::Baseline(_) | Self::Compare(..) => {
+        &[Service::Process, Service::FileSystem, Service::Console]
+      }
+    })
   }
 }
 
@@ -809,20 +899,23 @@ fn audit(base: &OsStr) -> Result<(), Failure> {
 }
 
 fn audit_scratch(root: &PathBuf) -> Result<PathBuf, Failure> {
-  let Ok(configured) = console_core_temporary_directories::LocalTemporaryDirectories::run(
-    console_core_temporary_directories::configured_root(),
-  );
+  let Ok(configured) =
+    console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::configured_root(),
+    );
   Ok(match configured {
-    Some(parent) => console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::private_under(&parent, "explicit-ci"),
-    )?,
+    Some(parent) => {
+      console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+        console_operating_system_temporary_directories::private_under(&parent, "explicit-ci"),
+      )?
+    }
     None => {
       let parent = root.join("target/explicit-ci-worktrees");
-      console_core_atomic_writes::LocalFiles::run(
-        console_core_atomic_writes::filesystem::create_folders(&parent),
+      console_operating_system_atomic_writes::LocalFiles::run(
+        console_operating_system_atomic_writes::filesystem::create_folders(&parent),
       )?;
-      console_core_temporary_directories::LocalTemporaryDirectories::run(
-        console_core_temporary_directories::private_under(&parent, "explicit-ci"),
+      console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+        console_operating_system_temporary_directories::private_under(&parent, "explicit-ci"),
       )?
     }
   })

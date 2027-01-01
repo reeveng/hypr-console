@@ -7,6 +7,7 @@ license.workspace = true
 description = "Portable observations of current system resource usage."
 
 [package.metadata.console]
+freestanding = "core"
 portable = true
 
 [dependencies]

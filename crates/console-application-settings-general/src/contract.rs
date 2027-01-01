@@ -2,7 +2,7 @@ use crate::defaults;
 use console_application_settings_controls::Reading;
 use console_compositor::quick_workspace::{Assignment, Workspaces};
 use console_core_never::Never;
-use console_default_applications::{clock::Clock, editors::Application};
+use console_device_default_applications::{clock::Clock, editors::Application};
 use console_panel_user_interface::page::{Handler, Row};
 use console_program_contract::Command;
 

@@ -15,6 +15,7 @@
 //! the ring: the readings it is handed and the presses on it carried out.
 
 pub mod bar;
+pub mod controls;
 pub use console_operating_system::login::display;
 pub mod greeting;
 pub mod picture;

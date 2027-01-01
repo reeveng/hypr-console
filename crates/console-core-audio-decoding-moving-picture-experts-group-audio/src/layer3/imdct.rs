@@ -212,13 +212,6 @@ pub fn imdct36(
   Ok(())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the windowed transform sample is a dimensionless amplitude added to the other overlapping samples"
-  )
-)]
 fn accumulate(tmp: &mut [f32; 36], at: u32, value: f32) -> Result<(), Never> {
   let Ok(at_2) = index(at);
 

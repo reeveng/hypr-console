@@ -19,7 +19,7 @@
 //! **No second program.** The edit used to be an ffmpeg filter, which read
 //! every format ffmpeg reads and wrote most of them back. Everything it was
 //! handed in practice is a photograph or a screenshot, and this tree reads
-//! both and writes both, so the picture is read by `console_pictures`, turned
+//! both and writes both, so the picture is read by `console_media_pictures`, turned
 //! here as rows of pixels, and written by the JPEG and PNG encoders. A JPEG
 //! comes back a JPEG and anything else a PNG -- a GIF, whose animation one
 //! frame of cannot keep anyway, and a WebP, which nothing here writes. A file
@@ -34,8 +34,8 @@ use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
-use console_core_atomic_writes::filesystem::{self, FileSystem};
-use console_core_atomic_writes::{Effect, LocalFiles, Unwritten, Writer};
+use console_operating_system_atomic_writes::filesystem::{self, FileSystem};
+use console_operating_system_atomic_writes::{Effect, LocalFiles, Unwritten, Writer};
 use console_core_geometry::{Point, Size};
 use console_core_joint_photographic_experts_group_files::{JpegError, Quality};
 use console_core_never::Never;
@@ -43,7 +43,7 @@ use console_core_number_conversion::{index, whole_u32};
 use console_core_portable_network_graphics_files::PngError;
 use console_core_words::Words;
 use console_panel_user_interface::zoom::{Framed, Zoomed};
-use console_pictures::{Bitmap, Format, FullSize, LocalPictureSources, PictureSources};
+use console_media_pictures::{Bitmap, Format, FullSize, LocalPictureSources, PictureSources};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Words)]
 pub enum Edit {
@@ -313,20 +313,46 @@ impl EditNames<'_> {
   }
 }
 
-console_core_state_machine::message_groups! {
-  #[derive(Debug)]
-  pub enum EditError => pub(crate) enum EditProblem<'a> {
-    DecodeError<'a> {
-      Unsupported(at: PathBuf),
-      Rejected(at: PathBuf, format: Format),
-    },
-    SaveError<'a> {
-      Unnamed(at: PathBuf),
-      CheckingName(at: PathBuf, fault: std::io::Error),
-      Jpeg(into: PathBuf, fault: JpegError),
-      Png(into: PathBuf, fault: PngError),
-      Unwritten(fault: Unwritten),
-    },
+#[derive(Debug)]
+pub enum EditError {
+  Unsupported(PathBuf),
+  Rejected(PathBuf, Format),
+  Unnamed(PathBuf),
+  CheckingName(PathBuf, std::io::Error),
+  Jpeg(PathBuf, JpegError),
+  Png(PathBuf, PngError),
+  Unwritten(Unwritten),
+}
+
+pub(crate) enum EditProblem<'a> {
+  DecodeError(DecodeError<'a>),
+  SaveError(SaveError<'a>),
+}
+
+pub(crate) enum DecodeError<'a> {
+  Unsupported(&'a PathBuf),
+  Rejected(&'a PathBuf, &'a Format),
+}
+
+pub(crate) enum SaveError<'a> {
+  Unnamed(&'a PathBuf),
+  CheckingName(&'a PathBuf, &'a std::io::Error),
+  Jpeg(&'a PathBuf, &'a JpegError),
+  Png(&'a PathBuf, &'a PngError),
+  Unwritten(&'a Unwritten),
+}
+
+impl<'a> From<&'a EditError> for EditProblem<'a> {
+  fn from(message: &'a EditError) -> Self {
+    match message {
+      EditError::Unsupported(at) => Self::DecodeError(DecodeError::Unsupported(at)),
+      EditError::Rejected(at, format) => Self::DecodeError(DecodeError::Rejected(at, format)),
+      EditError::Unnamed(at) => Self::SaveError(SaveError::Unnamed(at)),
+      EditError::CheckingName(at, fault) => Self::SaveError(SaveError::CheckingName(at, fault)),
+      EditError::Jpeg(into, fault) => Self::SaveError(SaveError::Jpeg(into, fault)),
+      EditError::Png(into, fault) => Self::SaveError(SaveError::Png(into, fault)),
+      EditError::Unwritten(fault) => Self::SaveError(SaveError::Unwritten(fault)),
+    }
   }
 }
 
@@ -432,7 +458,7 @@ impl EditServices for LocalEdits {
 
 #[must_use = "this effect does nothing until it is run"]
 pub fn saved<Dependency: EditServices>(
-  cores: console_concurrency::Cores,
+  cores: console_operating_system_workers::Cores,
   at: &Path,
   change: Change,
 ) -> impl Effect<PathBuf, EditError, Dependency> {
@@ -440,12 +466,12 @@ pub fn saved<Dependency: EditServices>(
 }
 
 fn save_with(
-  cores: console_concurrency::Cores,
+  cores: console_operating_system_workers::Cores,
   at: &Path,
   change: Change,
   services: &mut impl EditServices,
 ) -> Result<PathBuf, EditError> {
-  let Ok(read) = console_pictures::full_size(cores, at).run(services.pictures());
+  let Ok(read) = console_media_pictures::full_size(cores, at).run(services.pictures());
 
   let (format, bitmap) = decoded(at, read)?;
   let Ok(written) = written(format);
@@ -454,7 +480,7 @@ fn save_with(
   let bytes = encoded(&changed, (written, &into))?;
 
   let recorded =
-    console_core_atomic_writes::whole_without_overwriting(&into, &bytes).run(services.files());
+    console_operating_system_atomic_writes::whole_without_overwriting(&into, &bytes).run(services.files());
   recorded.map_err(EditError::Unwritten)?;
 
   Ok(into)
@@ -762,11 +788,11 @@ mod tests {
   #[test]
   fn an_edit_is_a_new_file_and_the_picture_it_came_from_is_untouched()
   -> Result<(), Box<dyn Error>> {
-    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("viewer-editing"),
+    let folder = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("viewer-editing"),
     )?;
     let result = check_edits(&folder);
-    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+    LocalFiles::run(console_operating_system_atomic_writes::filesystem::remove_folder_tree(
       &folder,
     ))?;
 
@@ -784,7 +810,7 @@ mod tests {
       &console_core_portable_network_graphics_files::Picture { size, bytes: rgba },
     )?;
 
-    LocalFiles::run(console_core_atomic_writes::whole(&at, &png))?;
+    LocalFiles::run(console_operating_system_atomic_writes::whole(&at, &png))?;
 
     Ok(at)
   }
@@ -795,14 +821,14 @@ mod tests {
   }
 
   fn check_original_and_copies(folder: &Path, at: &Path) -> Result<(), Box<dyn Error>> {
-    let before = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read(at),
+    let before = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read(at),
     )?;
-    let Ok(cores) = console_concurrency::Cores::one();
+    let Ok(cores) = console_operating_system_workers::Cores::one();
     let once = LocalEdits::run(saved(cores, at, Change::RotateRight))?;
     let twice = LocalEdits::run(saved(cores, at, Change::RotateRight))?;
-    let after = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read(at),
+    let after = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read(at),
     )?;
     let turned = edited_size(&once)?;
 
@@ -825,8 +851,8 @@ mod tests {
   }
 
   fn edited_size(once: &Path) -> Result<Size<u32>, Box<dyn Error>> {
-    let written = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read(once),
+    let written = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read(once),
     )?;
     let turned = console_core_portable_network_graphics_files::measured(&written)?;
 
@@ -835,8 +861,8 @@ mod tests {
 
   #[test]
   fn a_jpeg_comes_back_a_jpeg() -> Result<(), Box<dyn Error>> {
-    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("viewer-editing-jpeg"),
+    let folder = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("viewer-editing-jpeg"),
     )?;
     let at = folder.join("beach.jpg");
     let size = Size {
@@ -850,9 +876,9 @@ mod tests {
       quality,
     )?;
 
-    LocalFiles::run(console_core_atomic_writes::whole(&at, &jpeg))?;
+    LocalFiles::run(console_operating_system_atomic_writes::whole(&at, &jpeg))?;
 
-    let Ok(cores) = console_concurrency::Cores::one();
+    let Ok(cores) = console_operating_system_workers::Cores::one();
     let into = LocalEdits::run(saved(cores, &at, Change::RotateLeft))?;
     let turned = prepare_turned(&folder, &into)?;
 
@@ -870,12 +896,12 @@ mod tests {
 
   #[cfg(test)]
   fn prepare_turned(folder: &PathBuf, into: &PathBuf) -> Result<Size<u32>, Box<dyn Error>> {
-    let written = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read(into),
+    let written = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read(into),
     )?;
     let turned = console_core_joint_photographic_experts_group_files::measured(&written)?;
 
-    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+    LocalFiles::run(console_operating_system_atomic_writes::filesystem::remove_folder_tree(
       folder,
     ))?;
     Ok(turned)
@@ -884,27 +910,27 @@ mod tests {
   #[test]
   fn a_format_nothing_here_reads_is_refused_and_nothing_is_written() -> Result<(), Box<dyn Error>>
   {
-    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("viewer-editing-heic"),
+    let folder = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("viewer-editing-heic"),
     )?;
     let at = folder.join("phone.HEIC");
 
-    LocalFiles::run(console_core_atomic_writes::whole(
+    LocalFiles::run(console_operating_system_atomic_writes::whole(
       &at,
       b"\0\0\0\x18ftypheic\0\0\0\0mif1heic",
     ))?;
 
-    let Ok(cores) = console_concurrency::Cores::one();
+    let Ok(cores) = console_operating_system_workers::Cores::one();
     let refused = LocalEdits::run(saved(cores, &at, Change::Flip));
-    let listing = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_directory(&folder),
+    let listing = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read_directory(&folder),
     )?;
     let left = listing
       .map(|entry| entry.map(|entry_2| entry_2.path()))
       .collect::<Result<Vec<PathBuf>, std::io::Error>>();
     let left_2 = left?;
 
-    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+    LocalFiles::run(console_operating_system_atomic_writes::filesystem::remove_folder_tree(
       &folder,
     ))?;
 

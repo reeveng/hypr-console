@@ -24,23 +24,9 @@ use alloc::{boxed::Box, sync::Arc};
 use core::any::Any;
 
 #[derive(Clone)]
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "cloned fonts share their parsed tables, immutable source, and once-initialized shaping data across threads"
-  )
-)]
 pub struct Font(Arc<FontRepr>);
 
 impl Font {
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "initialize the single parsed font representation shared by its cloneable handles"
-    )
-  )]
   pub fn new(source: impl Into<FontSource>, index: u32) -> Result<Self, ReadError> {
     let source_2 =
       <_ as ::core::convert::Into<crate::model::font::source::FontSource>>::into(source);
@@ -54,46 +40,22 @@ impl Font {
     Ok(Self(Arc::new(repr)))
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Font::source` method returns a borrow tied to the source lifetime directly"
-    )
-  )]
-  pub fn source(&self) -> &FontSource {
-    &self.0.source
+  pub fn source(&self) -> Result<&FontSource, console_core_never::Never> {
+    Ok(&self.0.source)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Font::kind` method returns `FontKind` directly in the existing parser interface"
-    )
-  )]
-  pub fn kind(&self) -> FontKind<'_> {
-    match &self.0.kind {
+  pub fn kind(&self) -> Result<FontKind<'_>, console_core_never::Never> {
+    Ok(match &self.0.kind {
       FontKindRepr::Sfnt(tables, index) => FontKind::Sfnt(tables, *index),
       FontKindRepr::Type1(font) => FontKind::Type1(font),
-    }
+    })
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Font::tables` method returns a borrow tied to the source lifetime directly"
-    )
-  )]
-  pub fn tables(&self) -> &FontTables {
-    match &self.0.kind {
+  pub fn tables(&self) -> Result<&FontTables, console_core_never::Never> {
+    Ok(match &self.0.kind {
       FontKindRepr::Sfnt(tables, _) => tables,
       FontKindRepr::Type1(_) => &tables::EMPTY_FONT_TABLES,
-    }
+    })
   }
 }
 
@@ -140,8 +102,8 @@ fn standalone_kind(
 
 fn blob_kind(blob: &[u8]) -> Result<Option<FontKindRepr>, console_core_never::Never> {
   match FontFormat::new(blob) {
-    Some(FontFormat::Type1) => type1_kind(blob),
-    Some(FontFormat::Sfnt(_) | FontFormat::Cff(_)) | None => Ok(None),
+    Ok(Some(FontFormat::Type1)) => type1_kind(blob),
+    Ok(Some(FontFormat::Sfnt(_) | FontFormat::Cff(_)) | None) => Ok(None),
   }
 }
 

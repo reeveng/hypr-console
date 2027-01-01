@@ -18,13 +18,6 @@ static RECT_POM: Rect = Rect::new(3.3, 4.1, 5.6, 3.6);
 static RECT_PNM: Rect = Rect::new(-3.3, 4.1, 5.6, -3.6);
 static RECT_NEM: Rect = Rect::new(-5.6, -3.6, -3.3, -4.1);
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  allow(
-    explicit002_infallible_result,
-    reason = "bench_expand preserves its signature because Criterion invokes this benchmark callback for its side effects and requires a unit return type"
-  )
-)]
 fn bench_expand(c: &mut Criterion) {
   let rects: [Rect; 9] = [
     RECT_POS, RECT_PAN, RECT_NEG, RECT_POR, RECT_PNR, RECT_NER, RECT_POM, RECT_PNM, RECT_NEM,

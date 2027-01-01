@@ -11,7 +11,30 @@
 //! range, and what each caller does with it -- a deadzone, a curve, a direction
 //! -- stays the caller's.
 
+use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_never::Never;
+
+pub const CARRY_HELD: f64 = 0.5;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Trigger {
+  Pressed,
+  Loose,
+}
+
+pub fn pulled(value: i32, (low, high): (i32, i32)) -> Result<Trigger, Never> {
+  let span = f64::from(high.within_limits_subtract(low).max(1));
+
+  Ok(
+    match ::core::cmp::PartialOrd::partial_cmp(
+      &(f64::from(value.within_limits_subtract(low)) / span),
+      &(CARRY_HELD),
+    ) {
+      Some(::core::cmp::Ordering::Greater) => Trigger::Pressed,
+      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => Trigger::Loose,
+    },
+  )
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Range {
@@ -41,6 +64,12 @@ mod tests {
   };
 
   const FROM_ZERO: Range = Range { low: 0, high: 255 };
+
+  #[test]
+  fn a_trigger_must_cross_the_midpoint_of_its_reported_range() {
+    assert_eq!(pulled(150, (100, 200)), Ok(Trigger::Loose));
+    assert_eq!(pulled(151, (100, 200)), Ok(Trigger::Pressed));
+  }
 
   #[test]
   fn a_stick_at_rest_is_not_pushed_whichever_way_its_range_runs() {

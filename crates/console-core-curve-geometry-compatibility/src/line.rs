@@ -28,27 +28,6 @@ pub struct Line {
   pub p1: Point,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  allow(
-    explicit002_infallible_result,
-    reason = "Line preserves its signature because Kurbo clients use its return values directly"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit007_no_bool_return",
-  allow(
-    explicit007_no_bool_return,
-    reason = "Line preserves its signature because Kurbo callers use these predicates directly in iterator adapters and geometric tests"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  allow(
-    explicit067_no_unit_less_quantity,
-    reason = "Kurbo clients supply Line coordinates and curve parameters as f64"
-  )
-)]
 impl Line {
   #[inline(always)]
   #[must_use]
@@ -274,20 +253,6 @@ impl ParamCurveExtrema for Line {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ConstPoint(Point);
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  allow(
-    explicit002_infallible_result,
-    reason = "ConstPoint preserves its signature because Kurbo clients use its return values directly"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit007_no_bool_return",
-  allow(
-    explicit007_no_bool_return,
-    reason = "ConstPoint preserves its signature because Kurbo callers use these predicates directly in iterator adapters and geometric tests"
-  )
-)]
 impl ConstPoint {
   #[inline]
   #[must_use]

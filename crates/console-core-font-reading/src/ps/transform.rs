@@ -7,15 +7,11 @@ use console_core_font_types::Fixed;
 
 pub type FontMatrix = console_core_font_types::Matrix<Fixed>;
 
-#[must_use]
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "the published `combine_scaled` function returns `FontMatrix` directly in the existing parser interface"
-  )
-)]
-pub fn combine_scaled(a: &FontMatrix, b: &FontMatrix, scale: i32) -> FontMatrix {
+pub fn combine_scaled(
+  a: &FontMatrix,
+  b: &FontMatrix,
+  scale: i32,
+) -> Result<FontMatrix, console_core_never::Never> {
   let Ok([a_xx, a_yx, a_xy, a_yy, _a_dx, _a_dy]) = a.elements();
   let Ok([b_xx, b_yx, b_xy, b_yy, b_dx, b_dy]) = b.elements();
   let Ok(divisor) = Fixed::from_i32(scale);
@@ -40,7 +36,7 @@ pub fn combine_scaled(a: &FontMatrix, b: &FontMatrix, scale: i32) -> FontMatrix 
     dx_first + dx_second,
     dy_first + dy_second,
   ]);
-  combined
+  Ok(combined)
 }
 
 pub(crate) enum MatrixCondition {
@@ -94,22 +90,7 @@ impl Transform {
     scale: None,
   };
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Transform::compute_scale` method returns `Fixed` directly in the existing parser interface"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "the public scale helper accepts pixels per em with binary32 precision"
-    )
-  )]
-  pub fn compute_scale(ppem: f32, upem: i32) -> Fixed {
+  pub fn compute_scale(ppem: f32, upem: i32) -> Result<Fixed, console_core_never::Never> {
     let Ok(value_2) = Fixed::from_bits({
       let Ok(migrated_value) =
         console_core_number_conversion::toward_zero_i32(f64::from(ppem * 64.0));
@@ -117,18 +98,10 @@ impl Transform {
     });
     let Ok(value_3) = Fixed::from_bits(upem.max(1));
 
-    value_2 / value_3
+    Ok(value_2 / value_3)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Transform::transform_h_metric` method returns `Fixed` directly in the existing parser interface"
-    )
-  )]
-  pub fn transform_h_metric(&self, metric: Fixed) -> Fixed {
+  pub fn transform_h_metric(&self, metric: Fixed) -> Result<Fixed, console_core_never::Never> {
     let Ok(value_4) = metric.to_i32();
 
     let Ok(mut metric_2) = Fixed::from_bits(value_4);
@@ -145,7 +118,7 @@ impl Transform {
 
     metric_2 += self.matrix.dx;
 
-    match self.scale {
+    Ok(match self.scale {
       Some(scale) => {
         let Ok(value_5) = (metric_2 * scale).to_bits();
 
@@ -162,7 +135,7 @@ impl Transform {
 
         value_17
       }
-    }
+    })
   }
 }
 
@@ -276,15 +249,7 @@ impl ScaledFontMatrix {
     }))
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `ScaledFontMatrix::normalize` method supports direct construction or chaining with its existing Self return"
-    )
-  )]
-  pub fn normalize(&self) -> Self {
+  pub fn normalize(&self) -> Result<Self, console_core_never::Never> {
     let Ok(value_50) = self.matrix.elements();
 
     let mut matrix = value_50;
@@ -323,10 +288,10 @@ impl ScaledFontMatrix {
 
     let Ok(value_21) = FontMatrix::from_elements(value_15);
 
-    Self {
+    Ok(Self {
       matrix: value_21,
       scale: scaled_upem,
-    }
+    })
   }
 
   fn normalize_factor(
@@ -361,28 +326,44 @@ mod tests {
   fn compute_scale() {
     assert_eq!(
       ({
-        let Ok(value) = Transform::compute_scale(1000.0, 1000).to_bits();
+        let Ok(value) = {
+          let Ok(parsed) = Transform::compute_scale(1000.0, 1000);
+          parsed
+        }
+        .to_bits();
         value
       }),
       ::core::primitive::i32::wrapping_shl(64, 16_u32)
     );
     assert_eq!(
       ({
-        let Ok(value) = Transform::compute_scale(500.0, 1000).to_bits();
+        let Ok(value) = {
+          let Ok(parsed) = Transform::compute_scale(500.0, 1000);
+          parsed
+        }
+        .to_bits();
         value
       }),
       ::core::primitive::i32::wrapping_shl(32, 16_u32)
     );
     assert_eq!(
       ({
-        let Ok(value) = Transform::compute_scale(2000.0, 1000).to_bits();
+        let Ok(value) = {
+          let Ok(parsed) = Transform::compute_scale(2000.0, 1000);
+          parsed
+        }
+        .to_bits();
         value
       }),
       ::core::primitive::i32::wrapping_shl(128, 16_u32)
     );
     assert_eq!(
       ({
-        let Ok(value) = Transform::compute_scale(16.0, 1000).to_bits();
+        let Ok(value) = {
+          let Ok(parsed) = Transform::compute_scale(16.0, 1000);
+          parsed
+        }
+        .to_bits();
         value
       }),
       67109
@@ -400,7 +381,7 @@ mod tests {
         explicit_value
       }),
     ] {
-      assert_eq!(Transform::IDENTITY.transform_h_metric(metric), metric);
+      assert_eq!(Transform::IDENTITY.transform_h_metric(metric), Ok(metric));
     }
   }
 
@@ -420,10 +401,13 @@ mod tests {
         value
       },
     ] {
-      assert_eq!(Transform::IDENTITY.transform_h_metric(metric), {
-        let Ok(value) = metric.round();
-        value
-      });
+      assert_eq!(
+        Transform::IDENTITY.transform_h_metric(metric),
+        Ok({
+          let Ok(value) = metric.round();
+          value
+        })
+      );
     }
   }
 
@@ -447,12 +431,14 @@ mod tests {
     for (metric, transformed_metric) in pairs {
       assert_eq!(
         ({
-          let Ok(value) = transform
-            .transform_h_metric({
+          let Ok(value) = {
+            let Ok(parsed) = transform.transform_h_metric({
               let Ok(explicit_value) = Fixed::from_f64(metric);
               explicit_value
-            })
-            .to_f64();
+            });
+            parsed
+          }
+          .to_f64();
           value
         }),
         transformed_metric
@@ -480,12 +466,14 @@ mod tests {
     for (metric, transformed_metric) in pairs {
       assert_eq!(
         ({
-          let Ok(value) = transform
-            .transform_h_metric({
+          let Ok(value) = {
+            let Ok(parsed) = transform.transform_h_metric({
               let Ok(explicit_value) = Fixed::from_f64(metric);
               explicit_value
-            })
-            .to_f64();
+            });
+            parsed
+          }
+          .to_f64();
           value
         }),
         transformed_metric
@@ -509,12 +497,14 @@ mod tests {
     for (metric, transformed_metric) in pairs {
       assert_eq!(
         ({
-          let Ok(value) = transform
-            .transform_h_metric({
+          let Ok(value) = {
+            let Ok(parsed) = transform.transform_h_metric({
               let Ok(explicit_value) = Fixed::from_f64(metric);
               explicit_value
-            })
-            .to_f64();
+            });
+            parsed
+          }
+          .to_f64();
           value
         }),
         transformed_metric
@@ -546,12 +536,14 @@ mod tests {
     for (metric, transformed_metric) in pairs {
       assert_eq!(
         ({
-          let Ok(value) = transform
-            .transform_h_metric({
+          let Ok(value) = {
+            let Ok(parsed) = transform.transform_h_metric({
               let Ok(explicit_value) = Fixed::from_f64(metric);
               explicit_value
-            })
-            .to_f64();
+            });
+            parsed
+          }
+          .to_f64();
           value
         }),
         transformed_metric
@@ -607,7 +599,7 @@ mod tests {
       }),
       scale: 1,
     };
-    let normalized = matrix.normalize();
+    let Ok(normalized) = matrix.normalize();
     let expected_normalized = [131072, 0, 0, 65536, 0, 0].map(|argument| {
       let Ok(value_37) = Fixed::from_bits(argument);
 
@@ -640,7 +632,7 @@ mod tests {
 
       value_40
     });
-    let result = combine_scaled(&a, &b, 1);
+    let Ok(result) = combine_scaled(&a, &b, 1);
     assert_eq!(
       ({
         let Ok(value) = result.elements();

@@ -148,20 +148,6 @@ impl WindowBenchmark<'_> {
     Ok(())
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit047_no_captured_permission",
-    expect(
-      explicit047_no_captured_permission,
-      reason = "Criterion supplies an iteration count and the client owns the live connection"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit004_no_panic",
-    expect(
-      explicit004_no_panic,
-      reason = "Criterion cannot return a protocol error from iter_custom, so a failed sample must fail the test"
-    )
-  )]
   fn trial(&mut self, runner: &mut Criterion, name: &str, work: Work<'_>) -> Result<()> {
     let mut ordinal = 0;
     let _warmup = self.measure_work(&work, &mut ordinal, 1)?;

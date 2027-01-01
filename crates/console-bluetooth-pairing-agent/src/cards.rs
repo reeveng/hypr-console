@@ -157,7 +157,7 @@ mod tests {
       job: None,
       command: console_program_contract::Command {
         program: console_program_contract::Executable::Internal(
-          console_core_internal_programs::InternalProgram::Bluetooth,
+          console_device_internal_programs::InternalProgram::Bluetooth,
         ),
         arguments: Vec::new(),
       },

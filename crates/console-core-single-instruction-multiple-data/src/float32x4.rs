@@ -7,13 +7,6 @@ pub struct Float32x4<const PORTABLE: bool = false>([f32; 4]);
 
 impl<const PORTABLE: bool> Float32x4<PORTABLE> {
   #[inline]
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "broadcasting to floating-point lanes preserves the caller's unit"
-    )
-  )]
   pub fn splat(value: f32) -> Result<Self, Never> {
     Ok(Self([value; 4]))
   }
@@ -55,13 +48,6 @@ impl<const PORTABLE: bool> From<Float32x4<PORTABLE>> for [f32; 4] {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "the four-lane arithmetic operators share the compile-time scalar and SIMD selection"
-  )
-)]
 macro_rules! lane_operator {
   ($trait:ident, $operation:ident, $symbol:tt) => {
     impl<const PORTABLE: bool> core::ops::$trait for Float32x4<PORTABLE> {

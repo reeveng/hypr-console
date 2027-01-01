@@ -8,7 +8,7 @@ use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
-use console_core_directory_listing::Descend;
+use console_operating_system_directory_listing::Descend;
 use console_core_iteration::{Endless, Step, iterate};
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
@@ -243,8 +243,8 @@ fn added(
   watched: &mut BTreeMap<i32, PathBuf>,
   stopped: BorrowedFd<'_>,
 ) -> io::Result<Transfer<()>> {
-  let Ok(listing) = console_core_directory_listing::LocalDirectories::run(
-    console_core_directory_listing::recursive(from, |path| {
+  let Ok(listing) = console_operating_system_directory_listing::LocalDirectories::run(
+    console_operating_system_directory_listing::recursive(from, |path| {
       let Ok(shown) = shown(path);
 
       shown
@@ -268,8 +268,8 @@ fn added(
     match (at == from, shown) {
       (true, _) => {}
       (false, Descend::Into) => {
-        let kind = console_core_atomic_writes::LocalFiles::run(
-          console_core_atomic_writes::filesystem::link_metadata(&at),
+        let kind = console_operating_system_atomic_writes::LocalFiles::run(
+          console_operating_system_atomic_writes::filesystem::link_metadata(&at),
         )
         .map(|metadata| FileType::from_raw_mode(metadata.mode()));
 
@@ -338,12 +338,12 @@ mod tests {
 
   #[test]
   fn an_atomic_replacement_names_the_destination() -> Result<(), Box<dyn std::error::Error>> {
-    let root = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("tree-atomic-replacement"),
+    let root = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("tree-atomic-replacement"),
     )?;
     let folder = root.join("observed");
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::create_directory(&folder),
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::create_directory(&folder),
     )?;
     let staged = root.join("staged");
     let destination = folder.join("ready");
@@ -364,11 +364,11 @@ mod tests {
     console_operating_system_linux_interprocess_communication::latch::Latch,
     Box<dyn std::error::Error>,
   > {
-    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+    console_operating_system_atomic_writes::LocalFiles::run(console_operating_system_atomic_writes::whole(
       destination,
       b"old",
     ))?;
-    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+    console_operating_system_atomic_writes::LocalFiles::run(console_operating_system_atomic_writes::whole(
       staged, b"new",
     ))?;
     let stop = crate::latch::LocalWakeups::run(crate::latch::pipe())?;
@@ -383,7 +383,7 @@ mod tests {
     listening: &Watcher,
     watched: &mut BTreeMap<i32, PathBuf>,
   ) -> Result<(), Box<dyn std::error::Error>> {
-    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::filesystem::rename(
+    console_operating_system_atomic_writes::LocalFiles::run(console_operating_system_atomic_writes::filesystem::rename(
       staged,
       destination,
     ))?;

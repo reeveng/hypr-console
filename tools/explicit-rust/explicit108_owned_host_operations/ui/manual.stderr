@@ -4,7 +4,7 @@ error: `std::time::Instant::now` reaches the host monotonic clock outside its ow
 LL |     Instant::now()
    |     ^^^^^^^^^^^^
    |
-   = help: request `console_core_time::monotonic_time` with a clock supplied by the caller. Host drivers can supply `console_waiting::clock::SystemMonotonicClock`
+   = help: request `console_core_time::monotonic_time` with a clock supplied by the caller. Host drivers can supply `console_operating_system_waiting::clock::SystemMonotonicClock`
    = note: `#[deny(explicit108_owned_host_operations)]` on by default
 
 error: `std::time::Instant::elapsed` reaches the host monotonic clock outside its owning boundary
@@ -13,7 +13,7 @@ error: `std::time::Instant::elapsed` reaches the host monotonic clock outside it
 LL |     start.elapsed()
    |     ^^^^^^^^^^^^^^^
    |
-   = help: request `console_core_time::monotonic_time` with a clock supplied by the caller. Host drivers can supply `console_waiting::clock::SystemMonotonicClock`
+   = help: request `console_core_time::monotonic_time` with a clock supplied by the caller. Host drivers can supply `console_operating_system_waiting::clock::SystemMonotonicClock`
 
 error: `std::time::Instant::now` reaches the host monotonic clock outside its owning boundary
   --> $DIR/manual.rs:21:5
@@ -21,7 +21,7 @@ error: `std::time::Instant::now` reaches the host monotonic clock outside its ow
 LL |     Instant::now()
    |     ^^^^^^^^^^^^
    |
-   = help: request `console_core_time::monotonic_time` with a clock supplied by the caller. Host drivers can supply `console_waiting::clock::SystemMonotonicClock`
+   = help: request `console_core_time::monotonic_time` with a clock supplied by the caller. Host drivers can supply `console_operating_system_waiting::clock::SystemMonotonicClock`
 
 error: `std::time::Instant::now` reaches the host monotonic clock outside its owning boundary
   --> $DIR/manual.rs:25:5
@@ -29,7 +29,7 @@ error: `std::time::Instant::now` reaches the host monotonic clock outside its ow
 LL |     Instant::now()
    |     ^^^^^^^^^^^^
    |
-   = help: request `console_core_time::monotonic_time` with a clock supplied by the caller. Host drivers can supply `console_waiting::clock::SystemMonotonicClock`
+   = help: request `console_core_time::monotonic_time` with a clock supplied by the caller. Host drivers can supply `console_operating_system_waiting::clock::SystemMonotonicClock`
 
 error: aborting due to 4 previous errors
 

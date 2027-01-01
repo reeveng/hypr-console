@@ -113,7 +113,7 @@ fn command() -> Result<Command, Never> {
   use console_program_contract::Executable;
 
   let command = Command {
-    program: Executable::Internal(console_core_internal_programs::InternalProgram::Files),
+    program: Executable::Internal(console_device_internal_programs::InternalProgram::Files),
     arguments: vec![
       "two words".to_string(),
       "$(untouched); &".to_string(),
@@ -196,8 +196,8 @@ fn failures_remain_failures_and_an_unresolved_program_is_never_started() {
 #[test]
 fn injected_storage_survives_resolution_and_execution() -> Result<(), PlatformError> {
   let words = ["two words", "literal"];
-  let program = Executable::Internal(console_core_internal_programs::InternalProgram::Files);
-  let request = message_storage::command(program, &words).provide_service(Inline::<2>);
+  let program = Executable::Internal(console_device_internal_programs::InternalProgram::Files);
+  let request = message_storage::command(program, &words).provide(Inline::<2>);
   let bounded = request
     .run(&mut ())
     .map_err(|_| PlatformError::Resolution)?;

@@ -2,9 +2,6 @@ use console_core_never::Never;
 use console_core_paths::{SCALAR_MAX, Scalar, ScalarProximity};
 use core::cmp::Ordering;
 
-#[cfg(all(not(feature = "std"), feature = "no-std-float"))]
-use console_core_paths::NoStdFloat;
-
 pub mod axis;
 pub mod cubic64;
 pub mod line_cubic_intersections;
@@ -16,13 +13,6 @@ const FLT_EPSILON_CUBED: f64 = FLT_EPSILON * FLT_EPSILON * FLT_EPSILON;
 const FLT_EPSILON_INVERSE: f64 = 1.0 / FLT_EPSILON;
 
 #[derive(Clone, Copy)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "this type holds a dimensionless Bézier parameter"
-  )
-)]
 pub struct Parameter(pub(super) f64);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -158,13 +148,6 @@ impl Scalar64 for f64 {
 }
 
 #[derive(Clone, Copy)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the argument to the cube root is a dimensionless ratio of polynomial coefficients"
-  )
-)]
 pub(super) struct CubeRootArgument(pub(super) f64);
 
 fn cube_root(CubeRootArgument(value): CubeRootArgument) -> Result<f64, Never> {

@@ -2,15 +2,15 @@
 //! Each assignment must have exactly one owner and a canonical spelling.
 
 use console_application_settings_language::DICTATION;
-use console_battery::Thresholds;
+use console_core_battery::Thresholds;
 use console_core_schema::{Codec, Schema};
-use console_default_applications::{
+use console_device_default_applications::{
   clock::CLOCK, editors::Kind, engines::SEARCH, keyboard::AutomaticAction,
 };
-use console_defaults::{Profile, input::DESKTOP};
+use console_device_preferences::{Profile, input::DESKTOP};
 use console_panel_user_interface::reading::appearance::{ColorRole, FACE, SIZE};
-use console_response_times::measuring::MEASURING;
-use console_sound_effects::SoundEffects;
+use console_program_response_times::measuring::MEASURING;
+use console_media_sound_effects::SoundEffects;
 use std::collections::BTreeSet;
 
 const FACTORY: &str = include_str!("../../../files/home/@user@/.config/console/factory-defaults");
@@ -73,12 +73,26 @@ impl Baseline {
     Ok(())
   }
 
+  fn device(&mut self) -> Checked {
+    use console_device_preferences::{brightness, haptics};
+    use console_night_light_client::SCHEDULE;
+
+    for field in [brightness::MINIMUM, brightness::MAXIMUM, brightness::STEP] {
+      self.verify(field.key, &field.schema)?;
+    }
+    self.verify(brightness::FOLLOW.key, &brightness::FOLLOW.schema)?;
+    for field in [haptics::ROUTER, haptics::GAME] {
+      self.verify(field.key, &field.schema)?;
+    }
+    self.verify(SCHEDULE.key, &SCHEDULE.schema)
+  }
+
   fn battery(&mut self) -> Checked {
     let levels = Thresholds
       .decode(FACTORY)
       .map_err(|_| ("battery thresholds", Defect::BatteryOrder))?;
 
-    for step in console_battery::EVERY {
+    for step in console_core_battery::EVERY {
       let Ok(key) = step.key();
       let Ok(bounds) = levels.bounds(step);
       self.verify(key, &bounds)?;
@@ -100,7 +114,7 @@ impl Baseline {
   }
 
   fn idle(&mut self) -> Checked {
-    use console_lock_screen::{METHOD, idle};
+    use console_device_lock_configuration::{METHOD, idle};
 
     for action in idle::Action::VARIANTS {
       let Ok(setting) = action.preference(idle::Profile::General);
@@ -137,6 +151,7 @@ fn every_shipped_setting_has_one_owner_and_round_trips() -> Checked {
     checked: BTreeSet::new(),
   };
   baseline.desktop()?;
+  baseline.device()?;
   baseline.battery()?;
   baseline.books()?;
   baseline.applications()?;
@@ -147,7 +162,7 @@ fn every_shipped_setting_has_one_owner_and_round_trips() -> Checked {
 
 impl Baseline {
   fn check_coverage(&self) -> Result<(), console_core_never::Never> {
-    let Ok(shipped) = console_defaults::read(FACTORY);
+    let Ok(shipped) = console_device_preferences::read(FACTORY);
     assert_eq!(self.checked.len(), shipped.len());
 
     for (key, _) in shipped {

@@ -2,7 +2,7 @@
 
 use super::{Document, Session, Surface, SurfaceError, Wake, session::Arguments, wait_for_input};
 use console_core_never::Never;
-use console_core_places::session::LocalSessions;
+use console_device_locations::session::LocalSessions;
 use console_core_time::Duration;
 use console_notifications_client::{Application, LocalNotifications, notify};
 use console_operating_system::recovery::Participant;

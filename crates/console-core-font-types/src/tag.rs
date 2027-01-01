@@ -15,13 +15,6 @@ use core::{
   str::FromStr,
 };
 
-#[cfg_attr(
-  dylint_lib = "explicit065_checked_constructors",
-  expect(
-    explicit065_checked_constructors,
-    reason = "text parsing validates the printable tag syntax; the binary representation deliberately preserves every four-byte identifier, including the blank default"
-  )
-)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[cfg_attr(feature = "bytemuck", derive(bytemuck::AnyBitPattern))]
 #[repr(transparent)]

@@ -29,13 +29,6 @@ where
   R: Clone + Into<D>,
 {
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the public bridge retains its infallible value conversion and both owned representations"
-    )
-  )]
   pub fn from_rav1d(rav1d: R) -> Self {
     let dav1d = <R as Into<D>>::into(rav1d.clone());
     Self { rav1d, dav1d }
@@ -63,34 +56,19 @@ where
   }
 }
 
-pub const DAV1D_MAX_CDEF_STRENGTHS:
-  ::console_core_application_programming_interface_compatibility::NativeSize = 8;
-pub const DAV1D_MAX_OPERATING_POINTS:
-  ::console_core_application_programming_interface_compatibility::NativeSize = 32;
-pub const DAV1D_MAX_TILE_COLS:
-  ::console_core_application_programming_interface_compatibility::NativeSize = 64;
-pub const DAV1D_MAX_TILE_ROWS:
-  ::console_core_application_programming_interface_compatibility::NativeSize = 64;
+pub const DAV1D_MAX_CDEF_STRENGTHS: usize = 8;
+pub const DAV1D_MAX_OPERATING_POINTS: usize = 32;
+pub const DAV1D_MAX_TILE_COLS: usize = 64;
+pub const DAV1D_MAX_TILE_ROWS: usize = 64;
 pub const DAV1D_MAX_SEGMENTS: u8 = 8;
 const _: () = {
   assert!(SegmentId::COUNT == 8);
 };
-pub const DAV1D_NUM_REF_FRAMES:
-  ::console_core_application_programming_interface_compatibility::NativeSize = 8;
+pub const DAV1D_NUM_REF_FRAMES: usize = 8;
 pub const DAV1D_PRIMARY_REF_NONE: u8 = 7;
-pub const DAV1D_REFS_PER_FRAME:
-  ::console_core_application_programming_interface_compatibility::NativeSize = 7;
-pub const DAV1D_TOTAL_REFS_PER_FRAME:
-  ::console_core_application_programming_interface_compatibility::NativeSize =
-  DAV1D_REFS_PER_FRAME.wrapping_add(1);
+pub const DAV1D_REFS_PER_FRAME: usize = 7;
+pub const DAV1D_TOTAL_REFS_PER_FRAME: usize = DAV1D_REFS_PER_FRAME.wrapping_add(1);
 
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "these constants are the native array lengths for the C-compatible header and decoder tables"
-  )
-)]
 mod table_dimensions {
   use super::*;
   pub(crate) const RAV1D_MAX_CDEF_STRENGTHS: usize = DAV1D_MAX_CDEF_STRENGTHS;
@@ -118,13 +96,6 @@ pub const DAV1D_OBU_TD: Dav1dObuType = 2;
 pub const DAV1D_OBU_SEQ_HDR: Dav1dObuType = 1;
 
 #[derive(Clone, Copy, PartialEq, Eq, FromRepr)]
-#[cfg_attr(
-  dylint_lib = "explicit070_spaced_discriminants",
-  expect(
-    explicit070_spaced_discriminants,
-    reason = "the numeric discriminants are the AV1 bitstream OBU type codes"
-  )
-)]
 pub enum Rav1dObuType {
   SeqHdr = 1,
   Td = 2,
@@ -137,21 +108,12 @@ pub enum Rav1dObuType {
 }
 
 pub type Dav1dTxfmMode = c_uint;
-pub const DAV1D_N_TX_MODES:
-  ::console_core_application_programming_interface_compatibility::NativeSize =
-  Rav1dTxfmMode::COUNT;
+pub const DAV1D_N_TX_MODES: usize = Rav1dTxfmMode::COUNT;
 pub const DAV1D_TX_4X4_ONLY: Dav1dTxfmMode = 0;
 pub const DAV1D_TX_LARGEST: Dav1dTxfmMode = 1;
 pub const DAV1D_TX_SWITCHABLE: Dav1dTxfmMode = 2;
 
 #[derive(Clone, Copy, PartialEq, Eq, FromRepr, EnumCount, Default)]
-#[cfg_attr(
-  dylint_lib = "explicit070_spaced_discriminants",
-  expect(
-    explicit070_spaced_discriminants,
-    reason = "the numeric discriminants are the AV1 transform mode codes used in both the decoder and its C ABI"
-  )
-)]
 pub enum Rav1dTxfmMode {
   #[default]
   Only4x4 = 0,
@@ -183,11 +145,8 @@ impl TryFrom<Dav1dTxfmMode> for Rav1dTxfmMode {
 }
 
 pub type Dav1dFilterMode = u8;
-pub const DAV1D_N_SWITCHABLE_FILTERS:
-  ::console_core_application_programming_interface_compatibility::NativeSize = 3;
-pub const DAV1D_N_FILTERS:
-  ::console_core_application_programming_interface_compatibility::NativeSize =
-  Rav1dFilterMode::N_FILTERS;
+pub const DAV1D_N_SWITCHABLE_FILTERS: usize = 3;
+pub const DAV1D_N_FILTERS: usize = Rav1dFilterMode::N_FILTERS;
 pub const DAV1D_FILTER_SWITCHABLE: Dav1dFilterMode = 4;
 pub const DAV1D_FILTER_BILINEAR: Dav1dFilterMode = 3;
 pub const DAV1D_FILTER_8TAP_SHARP: Dav1dFilterMode = 2;
@@ -195,13 +154,6 @@ pub const DAV1D_FILTER_8TAP_SMOOTH: Dav1dFilterMode = 1;
 pub const DAV1D_FILTER_8TAP_REGULAR: Dav1dFilterMode = 0;
 
 #[derive(Clone, Copy, PartialEq, Eq, FromRepr, Default, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit070_spaced_discriminants",
-  expect(
-    explicit070_spaced_discriminants,
-    reason = "the filter numbers are used by the bitstream and the established DSP filter entries"
-  )
-)]
 pub enum Rav1dFilterMode {
   #[default]
   Regular8Tap = 0,
@@ -218,8 +170,7 @@ impl ArrayDefault for Rav1dFilterMode {
 }
 
 impl Rav1dFilterMode {
-  pub const N_FILTERS:
-    ::console_core_application_programming_interface_compatibility::NativeSize = 4;
+  pub const N_FILTERS: usize = 4;
   pub const N_SWITCHABLE_FILTERS: Self = Self::Bilinear;
 }
 
@@ -254,13 +205,6 @@ pub const DAV1D_ON: Dav1dAdaptiveBoolean = 1;
 pub const DAV1D_ADAPTIVE: Dav1dAdaptiveBoolean = 2;
 
 #[derive(Clone, Copy, PartialEq, Eq, FromRepr)]
-#[cfg_attr(
-  dylint_lib = "explicit070_spaced_discriminants",
-  expect(
-    explicit070_spaced_discriminants,
-    reason = "the C boundary and coded sequence header use these three numeric choices"
-  )
-)]
 pub enum Rav1dAdaptiveBoolean {
   Off = 0,
   On = 1,
@@ -306,13 +250,6 @@ pub const DAV1D_RESTORATION_WIENER: Dav1dRestorationType = 2;
 pub const DAV1D_RESTORATION_SGRPROJ: Dav1dRestorationType = 3;
 
 #[derive(Clone, Copy, PartialEq, Eq, FromRepr)]
-#[cfg_attr(
-  dylint_lib = "explicit070_spaced_discriminants",
-  expect(
-    explicit070_spaced_discriminants,
-    reason = "the AV1 self-guided restoration parameter index selects a row of the codec table"
-  )
-)]
 pub enum SgrIdx {
   I0 = 0,
   I1 = 1,
@@ -385,13 +322,6 @@ pub enum Rav1dRestorationType {
 
 impl Rav1dRestorationType {
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the public const encoding is used directly to define the existing C restoration constants"
-    )
-  )]
   pub fn to_repr(&self) -> Dav1dRestorationType {
     match *self {
       Self::None => 0,
@@ -405,16 +335,7 @@ impl Rav1dRestorationType {
   }
 
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the established representation lookup returns the presence of a recognized restoration code"
-    )
-  )]
-  pub const fn from_repr(
-    repr: ::console_core_application_programming_interface_compatibility::NativeSize,
-  ) -> Option<Self> {
+  pub const fn from_repr(repr: u8) -> Option<Self> {
     Some(match repr {
       0 => Self::None,
       1 => Self::Switchable,
@@ -432,13 +353,6 @@ pub const DAV1D_WM_TYPE_ROT_ZOOM: Dav1dWarpedMotionType = 2;
 pub const DAV1D_WM_TYPE_AFFINE: Dav1dWarpedMotionType = 3;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, FromRepr)]
-#[cfg_attr(
-  dylint_lib = "explicit070_spaced_discriminants",
-  expect(
-    explicit070_spaced_discriminants,
-    reason = "the AV1 global motion table and the C conversion use these numeric modes"
-  )
-)]
 pub enum Rav1dWarpedMotionType {
   Identity = 0,
   Translation = 1,
@@ -454,13 +368,6 @@ pub struct Dav1dWarpedMotionParams {
   pub abcd: [i16; 4],
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "the C layout accessors return a single fixed-width coefficient from their fixed-size wire array"
-  )
-)]
 impl Dav1dWarpedMotionParams {
   #[must_use]
   pub const fn alpha(&self) -> i16 {
@@ -484,26 +391,12 @@ impl Dav1dWarpedMotionParams {
 }
 
 #[derive(Clone)]
-#[cfg_attr(
-  dylint_lib = "explicit065_checked_constructors",
-  expect(
-    explicit065_checked_constructors,
-    reason = "the matrix is built in stages by the decoder and its checked C conversion validates only the incoming numeric motion type"
-  )
-)]
 pub struct Rav1dWarpedMotionParams {
   pub r#type: Rav1dWarpedMotionType,
   pub matrix: [i32; 6],
   pub abcd: RelaxedAtomic<[i16; 4]>,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "the established warp accessors read a single coefficient for existing reconstruction and diagnostics callers"
-  )
-)]
 impl Rav1dWarpedMotionParams {
   #[must_use]
   pub fn alpha(&self) -> i16 {
@@ -590,13 +483,6 @@ impl From<Rav1dWarpedMotionParams> for Dav1dWarpedMotionParams {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, EnumCount, FromRepr, Default)]
-#[cfg_attr(
-  dylint_lib = "explicit070_spaced_discriminants",
-  expect(
-    explicit070_spaced_discriminants,
-    reason = "the format numbering is shared by the fixed C compatibility table and its layout flags"
-  )
-)]
 pub enum Rav1dPixelLayout {
   #[default]
   I400 = 0,
@@ -616,13 +502,6 @@ impl Rav1dPixelLayout {
   }
 
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the public const encoding is used directly by established C ABI constants"
-    )
-  )]
   pub const fn into_rav1d(self) -> Dav1dPixelLayout {
     match self {
       Self::I400 => 0,
@@ -636,13 +515,6 @@ impl Rav1dPixelLayout {
 impl Sub for Rav1dPixelLayout {
   type Output = Rav1dPixelLayout;
 
-  #[cfg_attr(
-    dylint_lib = "explicit004_no_panic",
-    expect(
-      explicit004_no_panic,
-      reason = "the existing Sub trait returns a layout directly and preserves its invalid subtraction contract"
-    )
-  )]
   fn sub(self, rhs: Self) -> Self::Output {
     let difference = self
       .ordinal()
@@ -743,13 +615,6 @@ impl From<Rav1dPixelLayoutSubSampled> for Rav1dPixelLayout {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, FromRepr, Default)]
-#[cfg_attr(
-  dylint_lib = "explicit070_spaced_discriminants",
-  expect(
-    explicit070_spaced_discriminants,
-    reason = "the AV1 coded frame type and C headers use these exact numeric values"
-  )
-)]
 pub enum Rav1dFrameType {
   #[default]
   Key = 0,
@@ -760,13 +625,6 @@ pub enum Rav1dFrameType {
 
 impl Rav1dFrameType {
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the public const encoding is used directly by established C ABI constants"
-    )
-  )]
   pub const fn into_rav1d(self) -> Dav1dFrameType {
     match self {
       Self::Key => 0,
@@ -805,39 +663,11 @@ impl TryFrom<Dav1dFrameType> for Rav1dFrameType {
 
 impl Rav1dFrameType {
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the public const predicate supplies the same classification throughout the existing decoder callers"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit007_no_bool_return",
-    expect(
-      explicit007_no_bool_return,
-      reason = "the existing frame classification predicate is used with the decoder boolean conditions"
-    )
-  )]
   pub const fn is_inter_or_switch(&self) -> bool {
     matches!(self, Self::Inter | Self::Switch)
   }
 
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the public const predicate supplies the same classification throughout the existing decoder callers"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit007_no_bool_return",
-    expect(
-      explicit007_no_bool_return,
-      reason = "the existing frame classification predicate is used with the decoder boolean conditions"
-    )
-  )]
   pub const fn is_key_or_intra(&self) -> bool {
     matches!(self, Self::Key | Self::Intra)
   }
@@ -862,13 +692,6 @@ pub const DAV1D_COLOR_PRI_EBU3213: Dav1dColorPrimaries = Rav1dColorPrimaries::EB
 pub const DAV1D_COLOR_PRI_RESERVED: Dav1dColorPrimaries = 255;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(
-  dylint_lib = "explicit065_checked_constructors",
-  expect(
-    explicit065_checked_constructors,
-    reason = "every byte is a representable CICP code including reserved values and the C conversion rejects values outside one byte"
-  )
-)]
 pub struct Rav1dColorPrimaries(pub u8);
 
 impl Rav1dColorPrimaries {
@@ -886,13 +709,6 @@ impl Rav1dColorPrimaries {
   pub const EBU3213: Self = Self(22);
 
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the color code is used directly by the existing public const CICP constants"
-    )
-  )]
   const fn to_dav1d(self) -> Dav1dColorPrimaries {
     ::console_core_number_conversion::const_wrapped_integer!(unsigned ::core::primitive::u8 => Dav1dColorPrimaries, self.0)
   }
@@ -950,13 +766,6 @@ pub const DAV1D_TRC_HLG: Dav1dTransferCharacteristics =
 pub const DAV1D_TRC_RESERVED: Dav1dTransferCharacteristics = 255;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(
-  dylint_lib = "explicit065_checked_constructors",
-  expect(
-    explicit065_checked_constructors,
-    reason = "every byte is a representable CICP code including reserved values and the C conversion rejects values outside one byte"
-  )
-)]
 pub struct Rav1dTransferCharacteristics(pub u8);
 
 impl Rav1dTransferCharacteristics {
@@ -981,13 +790,6 @@ impl Rav1dTransferCharacteristics {
   pub const HLG: Self = Self(18);
 
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the transfer code is used directly by the existing public const CICP constants"
-    )
-  )]
   const fn to_dav1d(self) -> Dav1dTransferCharacteristics {
     ::console_core_number_conversion::const_wrapped_integer!(unsigned ::core::primitive::u8 => Dav1dTransferCharacteristics, self.0)
   }
@@ -1033,13 +835,6 @@ pub const DAV1D_MC_ICTCP: Dav1dMatrixCoefficients = Rav1dMatrixCoefficients::ICT
 pub const DAV1D_MC_RESERVED: Dav1dMatrixCoefficients = 255;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(
-  dylint_lib = "explicit065_checked_constructors",
-  expect(
-    explicit065_checked_constructors,
-    reason = "every byte is a representable CICP code including reserved values and the C conversion rejects values outside one byte"
-  )
-)]
 pub struct Rav1dMatrixCoefficients(pub u8);
 
 impl Rav1dMatrixCoefficients {
@@ -1060,13 +855,6 @@ impl Rav1dMatrixCoefficients {
   pub const ICTCP: Self = Self(14);
 
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the matrix code is used directly by the existing public const CICP constants"
-    )
-  )]
   const fn to_dav1d(self) -> Dav1dMatrixCoefficients {
     ::console_core_number_conversion::const_wrapped_integer!(unsigned ::core::primitive::u8 => Dav1dMatrixCoefficients, self.0)
   }
@@ -1092,13 +880,6 @@ pub const DAV1D_CHR_VERTICAL: Dav1dChromaSamplePosition = 1;
 pub const DAV1D_CHR_COLOCATED: Dav1dChromaSamplePosition = 2;
 
 #[derive(Clone, Copy, PartialEq, Eq, FromRepr)]
-#[cfg_attr(
-  dylint_lib = "explicit070_spaced_discriminants",
-  expect(
-    explicit070_spaced_discriminants,
-    reason = "the raw values include the AV1 reserved chroma sample position"
-  )
-)]
 pub enum Rav1dChromaSamplePosition {
   Unknown = 0,
   #[doc = "Halfway between two luma samples."]
@@ -1156,13 +937,6 @@ pub struct ITUTT35PayloadPtr(*const u8);
 
 #[cfg(feature = "c-ffi")]
 #[cfg_attr(
-  dylint_lib = "explicit069_lock_discipline",
-  expect(
-    explicit069_lock_discipline,
-    reason = "the containing metadata owns the immutable payload in a Box; moving its C view does not move or mutate those bytes"
-  )
-)]
-#[cfg_attr(
   dylint_lib = "explicit058_contain_unsafe",
   expect(
     explicit058_contain_unsafe,
@@ -1173,13 +947,6 @@ pub struct ITUTT35PayloadPtr(*const u8);
 unsafe impl Send for ITUTT35PayloadPtr {}
 
 #[cfg(feature = "c-ffi")]
-#[cfg_attr(
-  dylint_lib = "explicit069_lock_discipline",
-  expect(
-    explicit069_lock_discipline,
-    reason = "the pointer exposes only immutable payload bytes whose owner lives at least as long as the C view"
-  )
-)]
 #[cfg_attr(
   dylint_lib = "explicit058_contain_unsafe",
   expect(
@@ -1195,7 +962,7 @@ unsafe impl Sync for ITUTT35PayloadPtr {}
 pub struct Dav1dITUTT35 {
   pub country_code: u8,
   pub country_code_extension_byte: u8,
-  pub payload_size: ::console_core_application_programming_interface_compatibility::NativeSize,
+  pub payload_size: usize,
   pub payload: ITUTT35PayloadPtr,
 }
 
@@ -1228,13 +995,6 @@ impl From<&Rav1dITUTT35> for Dav1dITUTT35 {
 }
 
 impl Rav1dITUTT35 {
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "the owned metadata buffer must be made exclusive before immutable frame references retain the payload allocation"
-    )
-  )]
   pub fn to_immut(
     mutable: &mut Arc<Mutex<Vec<Rav1dITUTT35>>>,
   ) -> Rav1dResult<Arc<DRav1d<Box<[Rav1dITUTT35]>, Box<[Dav1dITUTT35]>>>> {
@@ -1249,13 +1009,6 @@ impl Rav1dITUTT35 {
     Ok(metadata)
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "the C picture and its Rust owner retain the immutable packets and C payload views until their respective releases"
-    )
-  )]
   pub(crate) fn freeze(
     pending: Vec<Rav1dITUTT35>,
   ) -> Result<Arc<DRav1d<Box<[Rav1dITUTT35]>, Box<[Dav1dITUTT35]>>>, console_core_never::Never>
@@ -1509,13 +1262,6 @@ const _: () = {
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, FromRepr)]
-#[cfg_attr(
-  dylint_lib = "explicit070_spaced_discriminants",
-  expect(
-    explicit070_spaced_discriminants,
-    reason = "the numeric discriminants are the AV1 sequence profile codes"
-  )
-)]
 pub enum Rav1dProfile {
   Main = 0,
   High = 1,
@@ -1547,13 +1293,6 @@ impl TryFrom<u8> for Rav1dProfile {
 
 #[derive(Clone)]
 #[repr(C)]
-#[cfg_attr(
-  dylint_lib = "explicit065_checked_constructors",
-  expect(
-    explicit065_checked_constructors,
-    reason = "the public decoded fields already carry their valid Rust code types and the C conversion rejects only unrecognized raw codes"
-  )
-)]
 pub struct Rav1dSequenceHeader {
   pub profile: Rav1dProfile,
   pub max_width: c_int,
@@ -1614,28 +1353,7 @@ pub struct Rav1dSequenceHeader {
 impl Rav1dSequenceHeader {
   #[doc = "Compares the fields that identify a coded sequence while leaving decoder buffering information out of the comparison."]
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the existing header classification performs a direct equality comparison"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit007_no_bool_return",
-    expect(
-      explicit007_no_bool_return,
-      reason = "this established predicate compares two headers and returns their equality directly"
-    )
-  )]
   pub fn eq_without_operating_parameter_info(&self, other: &Self) -> bool {
-    #[cfg_attr(
-      dylint_lib = "explicit080_macro_budget",
-      expect(
-        explicit080_macro_budget,
-        reason = "the single field list must both exhaustively destructure the header and compare the decoded sequence fields"
-      )
-    )]
     macro_rules! compare {
       ($($field:ident),+ $(,)?) => {{
         let Self { $($field,)+ operating_parameter_info: _ } = self;
@@ -2052,13 +1770,6 @@ impl From<Rav1dLoopfilterModeRefDeltas> for Dav1dLoopfilterModeRefDeltas {
 }
 
 #[derive(Clone, Default)]
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  expect(
-    explicit048_no_unreal_state,
-    reason = "scaling, overlap and clipping are distinct coded grain choices and their constraints depend on the picture format"
-  )
-)]
 pub struct Rav1dFilmGrainData {
   pub seed: c_uint,
   pub num_y_points: c_int,
@@ -2930,13 +2641,6 @@ pub struct Dav1dFrameHeaderRestoration {
 
 #[derive(Clone, Default)]
 #[repr(C)]
-#[cfg_attr(
-  dylint_lib = "explicit065_checked_constructors",
-  expect(
-    explicit065_checked_constructors,
-    reason = "Rust callers write typed restoration choices and only incoming raw C tags can fail conversion"
-  )
-)]
 pub struct Rav1dFrameHeaderRestoration {
   pub r#type: [Rav1dRestorationType; 3],
   pub unit_size: [u8; 2],
@@ -2946,12 +2650,9 @@ impl TryFrom<Dav1dFrameHeaderRestoration> for Rav1dFrameHeaderRestoration {
   type Error = Rav1dError;
 
   fn try_from(value: Dav1dFrameHeaderRestoration) -> Rav1dResult<Self> {
-    let [luma_result, blue_result, red_result] = value.r#type.map(|code| {
-      Rav1dRestorationType::from_repr(match console_core_number_conversion::index(code) {
-        Ok(native_code) => native_code,
-      })
-      .ok_or(Rav1dError::EINVAL)
-    });
+    let [luma_result, blue_result, red_result] = value
+      .r#type
+      .map(|code| Rav1dRestorationType::from_repr(code).ok_or(Rav1dError::EINVAL));
     let luma = luma_result?;
     let blue = blue_result?;
     let red = red_result?;
@@ -3049,20 +2750,6 @@ pub struct Rav1dFrameSkipMode {
 
 #[derive(Clone, Default)]
 #[repr(C)]
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  expect(
-    explicit048_no_unreal_state,
-    reason = "the frame record retains individual bitstream flags whose constraints also depend on the active sequence and reference frames"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit065_checked_constructors",
-  expect(
-    explicit065_checked_constructors,
-    reason = "the decoder creates and updates typed frame fields while the C conversion separately validates its numeric tags"
-  )
-)]
 pub struct Rav1dFrameHeader {
   pub size: Rav1dFrameSize,
   pub film_grain: Rav1dFrameHeaderFilmGrain,
@@ -3329,13 +3016,6 @@ mod tests {
   }
 
   #[test]
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "this fixture verifies that the rejected transition returns the original shared ownership"
-    )
-  )]
   fn metadata_freeze_preserves_shared_owner_and_payload() -> Rav1dResult {
     let payload = [0x35_u8, 0x02, 0x44, 0x80];
     let mut pending = Arc::new(Mutex::new(vec![Rav1dITUTT35 {

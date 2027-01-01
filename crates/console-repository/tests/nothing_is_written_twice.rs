@@ -62,7 +62,7 @@ const ALIKE: &[(&[&str], &str)] = &[
   ),
   (
     &[
-      "crates/console-home-screen/src/bin/console-home.rs::worth_asking_after",
+      "crates/console-application-home-screen/src/bin/console-home.rs::worth_asking_after",
       "crates/console-wallpaper/src/covered.rs::worth_waking_for",
     ],
     "each listener decides which compositor events matter to it, and naming every event with no wildcard is what makes a new one get considered by each",
@@ -83,9 +83,9 @@ const ALIKE: &[(&[&str], &str)] = &[
   ),
   (
     &[
-      "crates/console-bus/src/messages.rs::listed",
-      "crates/console-bus/src/messages.rs::text",
-      "crates/console-bus/src/messages.rs::truth",
+      "crates/console-bus-freedesktop/src/messages.rs::listed",
+      "crates/console-bus-freedesktop/src/messages.rs::text",
+      "crates/console-bus-freedesktop/src/messages.rs::truth",
     ],
     "each walks every variant of one value, and a walk over an enum with no wildcard arm is written out in full once per question asked of it",
   ),
@@ -99,7 +99,7 @@ const ALIKE: &[(&[&str], &str)] = &[
   (
     &[
       "crates/console-core-color/src/palette.rs::out_of",
-      "crates/console-status-bar/src/showing.rs::out_of",
+      "crates/console-application-status-bar/src/showing.rs::out_of",
     ],
     "each surface's Wearing names the colours it spends and no others, and the reading they share is find_color already",
   ),
@@ -541,7 +541,7 @@ const ALIKE: &[(&[&str], &str)] = &[
   (
     &[
       "crates/console-clipboard-service/src/ipc.rs::bind",
-      "crates/console-paper-service/src/unix.rs::bind_server",
+      "crates/console-wallpaper-service/src/unix.rs::bind_server",
     ],
     "Clipboard binds a stream listener and wallpaper binds a datagram socket. Each protocol probes a stale peer differently.",
   ),
@@ -554,8 +554,8 @@ const ALIKE: &[(&[&str], &str)] = &[
   ),
   (
     &[
-      "crates/console-compositor-wayland-service/src/desktop.rs::app_id",
-      "crates/console-compositor-wayland-service/src/desktop.rs::title",
+      "crates/console-compositor-wayland-desktop/src/desktop.rs::app_id",
+      "crates/console-compositor-wayland-desktop/src/desktop.rs::title",
     ],
     "The compositor updates separate application identity and title fields in response to separate Wayland requests.",
   ),
@@ -582,17 +582,10 @@ const ALIKE: &[(&[&str], &str)] = &[
   ),
   (
     &[
-      "crates/console-wayland/src/surface/retained.rs::span",
-      "crates/console-wayland/src/surface/retained.rs::span_mut",
+      "crates/console-operating-system-linux-wayland/src/surface/retained.rs::span",
+      "crates/console-operating-system-linux-wayland/src/surface/retained.rs::span_mut",
     ],
     "The shared and exclusive accessors carry different borrow and aliasing guarantees.",
-  ),
-  (
-    &[
-      "crates/console-compositor-wayland-service/src/popup.rs::anchor_edges",
-      "crates/console-compositor-wayland-service/src/popup.rs::gravity_edges",
-    ],
-    "XDG anchor and gravity map different protocol enums to the edges of the popup.",
   ),
   (
     &[
@@ -638,7 +631,7 @@ const ALIKE: &[(&[&str], &str)] = &[
   ),
   (
     &[
-      "crates/console-operating-system-atomic-writes/src/lib.rs::hold_lock_file",
+      "crates/console-operating-system-unix-atomic-writes/src/lib.rs::hold_lock_file",
       "crates/console-operating-system-files/src/transactions.rs::open_user_lock_file",
     ],
     "The user lock refuses symlinks. The atomic writer opens its lock under the transaction directory policy.",
@@ -1526,8 +1519,8 @@ const ALIKE: &[(&[&str], &str)] = &[
   ),
   (
     &[
-      "crates/console-device/src/bin/console-update.rs::prepare_configuration_directory",
-      "crates/console-device/src/bin/console-update.rs::prepare_release_directory",
+      "crates/console-deployment-device/src/bin/console-update.rs::prepare_configuration_directory",
+      "crates/console-deployment-device/src/bin/console-update.rs::prepare_release_directory",
     ],
     "Configuration and release directories require different creation modes and validation.",
   ),
@@ -1547,8 +1540,8 @@ const ALIKE: &[(&[&str], &str)] = &[
   ),
   (
     &[
-      "crates/console-home-screen/src/lib.rs::file",
-      "crates/console-home-screen/src/shape.rs::at",
+      "crates/console-application-home-screen/src/lib.rs::file",
+      "crates/console-application-home-screen/src/shape.rs::at",
     ],
     "Orientation chooses state and configuration files independently in different base directories.",
   ),
@@ -1582,8 +1575,8 @@ const ALIKE: &[(&[&str], &str)] = &[
   ),
   (
     &[
-      "crates/console-operating-system-processes/src/pipe.rs::read_some",
-      "crates/console-operating-system-processes/src/pipe.rs::write_some",
+      "crates/console-operating-system-unix-processes/src/pipe.rs::read_some",
+      "crates/console-operating-system-unix-processes/src/pipe.rs::write_some",
     ],
     "Reading fills an exclusive buffer while writing transfers from a shared buffer through a different system operation.",
   ),
@@ -1648,8 +1641,8 @@ fn root() -> Result<PathBuf, Never> {
     None => crate_directory,
   };
 
-  match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::canonicalize(&workspace),
+  match console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::canonicalize(&workspace),
   ) {
     Ok(found) => Ok(found),
     Err(_not_there) => Ok(workspace.to_path_buf()),
@@ -1874,8 +1867,8 @@ fn read(top: &Path, files: &[PathBuf]) -> Result<Vec<Written>, Never> {
   let mut found = Vec::new();
 
   for at in files {
-    let said = match console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(at),
+    let said = match console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read_text(at),
     ) {
       Ok(said) => said,
       Err(_unreadable) => continue,
@@ -1900,7 +1893,7 @@ fn read(top: &Path, files: &[PathBuf]) -> Result<Vec<Written>, Never> {
 }
 
 fn scan_sources() -> Result<Vec<Written>, Never> {
-  use console_concurrency::{HostWorkers, Workers};
+  use console_operating_system_workers::{HostWorkers, Workers};
   let Ok(top) = root();
   let Ok(files) = console_repository::sources::LocalSources::run(
     console_repository::sources::under(&top.join("crates")),
@@ -1916,13 +1909,6 @@ fn scan_sources() -> Result<Vec<Written>, Never> {
 
   std::thread::scope(move |scope| {
     for (share, written) in shares.zip(output) {
-      #[cfg_attr(
-        dylint_lib = "explicit103_no_thread_per_item",
-        expect(
-          explicit103_no_thread_per_item,
-          reason = "this fixture exercises isolated simultaneous repository readers, each with a statically limited share of work"
-        )
-      )]
       scope.spawn(move || {
         let Ok(read) = read(top_2, share);
 

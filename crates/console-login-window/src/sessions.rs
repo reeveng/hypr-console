@@ -1,7 +1,7 @@
 //! Read the command from the desktop entry for a login session.
 
-use console_applications::entry::DesktopEntry;
-use console_applications::words;
+use console_device_applications::entry::DesktopEntry;
+use console_device_applications::words;
 use console_core_never::Never;
 
 pub const SESSIONS: &str = "/usr/share/wayland-sessions";

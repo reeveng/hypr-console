@@ -5,9 +5,9 @@ use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::sync::Arc;
 
-use console_concurrency::{HostWorkers, Workers};
+use console_operating_system_workers::{HostWorkers, Workers};
 use console_core_never::Never;
-use console_core_parallel_execution::Worker;
+use console_core_concurrency::Worker;
 use console_operating_system::Effect;
 pub use console_operating_system::wayland::idle::SeatState;
 use console_operating_system::wayland::idle::{Seat, monitor};
@@ -16,13 +16,6 @@ use crate::{Failure, Result};
 
 const IDLE_MILLISECONDS: u32 = 300_000;
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "only the recorder and its idle monitor share the atomic seat state; the recorder shuts down and joins the monitor before releasing it"
-  )
-)]
 pub struct Idle {
   state: Arc<Seat>,
   stop: UnixStream,
@@ -55,13 +48,6 @@ impl MonitorServices for LocalMonitor {
 }
 
 #[must_use = "this effect does nothing until it is run"]
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "the window idle watcher publishes seat state to the recorder; the owner closes the stop socket and joins the worker before releasing the state"
-  )
-)]
 pub fn with_monitor<Value, Dependency: MonitorServices>(
   record: impl FnOnce(&Idle) -> Result<Value>,
 ) -> impl Effect<Value, Failure, Dependency> {
@@ -120,7 +106,7 @@ impl Monitor {
 
     match worker.join() {
       Ok(()) => {}
-      Err(console_core_parallel_execution::Failed) => {
+      Err(console_core_concurrency::Failed) => {
         console_core_logging::warn!("The Habits idle monitor panicked while shutting down");
       }
     }

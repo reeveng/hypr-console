@@ -14,7 +14,7 @@ console-core-geometry.workspace = true
 console-core-markup-tokens.workspace = true
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true
-console-core-places.workspace = true
+console-device-locations.workspace = true
 console-core-pointer.workspace = true
 
 [lints]

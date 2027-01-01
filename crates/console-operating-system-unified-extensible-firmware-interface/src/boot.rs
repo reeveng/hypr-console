@@ -37,13 +37,6 @@ const GENERATION_EXIT: u32 = 0x20;
 pub const FAILURE: u32 = 1;
 
 #[unsafe(no_mangle)]
-#[cfg_attr(
-  dylint_lib = "explicit066_no_heap_after_init",
-  expect(
-    explicit066_no_heap_after_init,
-    reason = "the boot test allocates a firmware-owned block to verify that handover keeps it intact"
-  )
-)]
 pub extern "efiapi" fn efi_main(image: *const c_void, system: *const SystemTable) -> Status {
   let Ok(serial) = PrimarySerialPort::run(serial::open());
   let Ok(mut firmware) = firmware::LiveBootFirmware::from_entry(system);
@@ -309,6 +302,11 @@ fn start_fixture(
       trap_stack,
       userspace::scheduled::session::Services::LOCAL_ECHO,
     ),
+    #[cfg(feature = "driver-network")]
+    (true, false, false, false, false) => match machine() {
+      Ok(Machine::Physical) => stop(format_args!("the driver fixture requires QEMU")),
+      Ok(Machine::Virtual) => driver_fixture(serial),
+    },
     #[cfg(feature = "native-network")]
     (true, _, _, _, _) => network(serial),
     #[cfg(feature = "native-hibernation")]
@@ -476,6 +474,24 @@ fn storage_recovery(serial: &Serial) -> ! {
     Err(error) => stop(format_args!("durable document check failed: {error}")),
   };
   let Ok(()) = say(serial, format_args!("{line}"));
+  exit(SUCCESS)
+}
+
+#[cfg(feature = "driver-network")]
+fn driver_fixture(serial: &Serial) -> ! {
+  let mut port = crate::serial::PrimarySerialPort;
+  let Ok(()) = port.discard_input();
+  for step in console_network_service::driver_fixture::SESSION {
+    let Ok(request) = step.request();
+    let Ok(()) = say(serial, format_args!("console-kernel: driver {}", char::from(request)));
+    let Ok(answer) = port.answer();
+    let Ok(accepted) = step.accept(answer);
+    match accepted {
+      Some(()) => {}
+      None => stop(format_args!("driver refused or expired {step:?}")),
+    }
+  }
+  let Ok(()) = say(serial, format_args!("console-kernel: driver session complete"));
   exit(SUCCESS)
 }
 
@@ -682,13 +698,6 @@ fn count_ticks(serial: &Serial) -> Result<(), Never> {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit066_no_heap_after_init",
-  expect(
-    explicit066_no_heap_after_init,
-    reason = "the boot test allocates and frees initialized blocks to verify reuse after ExitBootServices"
-  )
-)]
 #[doc = "Installed boots verify a single page. Fixtures stress repeated large allocations."]
 fn heap_check(serial: &Serial) -> Result<(), Never> {
   let repetitions = match generation::MODE {
@@ -758,13 +767,6 @@ fn machine() -> Result<Machine, Never> {
   })
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit054_no_loop",
-  allow(
-    explicit054_no_loop,
-    reason = "a machine that has halted has no next step to name: this returns `!`, and `hlt` wakes on every interrupt, so the only answer is to halt again"
-  )
-)]
 #[cfg_attr(
   dylint_lib = "explicit058_contain_unsafe",
   expect(

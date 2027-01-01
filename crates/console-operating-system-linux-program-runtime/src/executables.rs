@@ -3,13 +3,13 @@
 use console_core_time::Duration;
 use console_core_time::ElapsedTime;
 use console_operating_system_linux_files::require_effective_executable;
-use console_waiting::clock::Instant;
+use console_operating_system_waiting::clock::Instant;
 use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use console_core_external_programs::LocalPrograms;
-use console_core_external_programs::{Program, path_entries, provide_with};
+use console_device_external_programs::LocalPrograms;
+use console_device_external_programs::{Program, path_entries, provide_with};
 use console_core_never::Never;
 
 const FRESH_FOR: Duration = Duration::from_secs(60);
@@ -144,7 +144,7 @@ mod tests {
     let next = PathBuf::from("/installed/next");
     let latest = PathBuf::from("/installed/latest");
     let Ok(now) =
-      console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
+      console_operating_system_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
     let established = cache.provide("tool", now, || Ok(first.clone()))?;
     let reused = cache.provide("tool", now, || Ok(next.clone()))?;
     let expired = now
@@ -170,7 +170,7 @@ mod tests {
   fn a_failed_launch_invalidates_every_alias_and_keeps_other_programs() -> io::Result<()> {
     let mut cache = Cache::default();
     let Ok(now) =
-      console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
+      console_operating_system_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
     let executable = Path::new("/installed/program");
 
     for name in ["program", "alias"] {
@@ -198,7 +198,7 @@ mod tests {
   fn installation_can_satisfy_a_previously_missing_dependency_immediately() -> io::Result<()> {
     let mut cache = Cache::default();
     let Ok(now) =
-      console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
+      console_operating_system_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
     let missing = cache.provide("tool", now, || {
       Err(io::Error::from(io::ErrorKind::NotFound))
     });

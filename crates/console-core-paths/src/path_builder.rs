@@ -57,13 +57,6 @@ pub(crate) struct CapacityHint {
   pub(crate) points: u64,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the wrapped float is the dimensionless weight of a rational quadratic Bézier control point"
-  )
-)]
 #[derive(Clone, Copy, Default, Debug)]
 pub(crate) struct ConicWeight(pub(crate) f32);
 
@@ -82,20 +75,15 @@ impl PathBuilder {
     })
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "this public compatibility constructor keeps its established verb and point capacity parameters. Capacity hints are bounded before use"
-    )
-  )]
   pub fn with_capacity(
-    verbs_capacity: ::console_core_application_programming_interface_compatibility::NativeSize,
-    points_capacity: ::console_core_application_programming_interface_compatibility::NativeSize,
+    verbs_capacity: u64,
+    points_capacity: u64,
   ) -> core::result::Result<Self, console_core_never::Never> {
+    let Ok(verbs) = console_core_number_conversion::index(verbs_capacity.min(65_536));
+    let Ok(points) = console_core_number_conversion::index(points_capacity.min(65_536));
     Ok(PathBuilder {
-      verbs: Vec::with_capacity(verbs_capacity.min(65_536)),
-      points: Vec::with_capacity(points_capacity.min(65_536)),
+      verbs: Vec::with_capacity(verbs),
+      points: Vec::with_capacity(points),
       contour: ContourCursor::MoveRequired(0),
     })
   }
@@ -129,20 +117,6 @@ impl PathBuilder {
     })
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "this compatibility constructor preserves the established center x, center y, then radius order"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "the positional compatibility arguments are center coordinates and a radius in path units"
-    )
-  )]
   pub fn from_circle(
     cx: f32,
     cy: f32,
@@ -178,13 +152,8 @@ impl PathBuilder {
     clippy::len_without_is_empty,
     reason = "is_empty answers Emptiness rather than a bool, which is the shape every answer in this crate has"
   )]
-  pub fn len(
-    &self,
-  ) -> core::result::Result<
-    ::console_core_application_programming_interface_compatibility::NativeSize,
-    console_core_never::Never,
-  > {
-    Ok(self.verbs.len())
+  pub fn len(&self) -> core::result::Result<u64, console_core_never::Never> {
+    console_core_number_conversion::fixed_index(self.verbs.len())
   }
 
   pub fn is_empty(&self) -> core::result::Result<crate::Emptiness, console_core_never::Never> {
@@ -437,20 +406,6 @@ impl PathBuilder {
     self.close()
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "this compatibility entry point preserves the established center x, center y, then radius order"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "the positional compatibility arguments are center coordinates and a radius in path units"
-    )
-  )]
   pub fn push_circle(
     &mut self,
     x: f32,

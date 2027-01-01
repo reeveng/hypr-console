@@ -6,7 +6,8 @@
 use std::io;
 
 use console_core_arguments::{Operands, Subcommand, ValidationError};
-use console_core_internal_programs::{InternalProgram, LocalInternalPrograms};
+use console_device_internal_programs::InternalCommand as _;
+use console_device_internal_programs::{InternalProgram, LocalInternalPrograms};
 use console_core_never::Never;
 use console_core_words::Words;
 
@@ -266,7 +267,7 @@ fn save(wanted: Wanted) -> io::Result<()> {
 fn apply() -> io::Result<()> {
   let Ok(mut command) = LocalInternalPrograms::run(InternalProgram::Wallpaper.command());
   command.arg(NOW.spelling);
-  let status = console_core_atomic_writes::Effect::run(
+  let status = console_operating_system_atomic_writes::Effect::run(
     console_program_lifetime::wait_for_exit(),
     &mut command,
   )?;

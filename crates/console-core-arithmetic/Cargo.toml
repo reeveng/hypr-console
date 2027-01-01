@@ -7,10 +7,10 @@ license.workspace = true
 description = "Keep arithmetic results within the range a number can hold."
 
 [package.metadata.console]
+freestanding = "core"
 portable = true
 
 [dependencies]
-console-core-application-programming-interface-compatibility.workspace = true
 console-core-never.workspace = true
 
 [lints]

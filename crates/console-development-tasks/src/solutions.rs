@@ -9,13 +9,6 @@ struct Topic {
   body: &'static str,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "A single list attaches each guide to its doctests and to the command index so the examples stay in sync."
-  )
-)]
 macro_rules! guides {
   ($($module:ident => $name:literal),+ $(,)?) => {
     $(

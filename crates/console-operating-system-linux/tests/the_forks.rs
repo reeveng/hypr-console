@@ -11,7 +11,7 @@
 
 use console_core_time::Duration;
 
-use console_core_external_programs::Program;
+use console_device_external_programs::Program;
 use console_core_state_machine::{
   EffectCollector, EffectDependencies, MultiEffectMachine, Never, Service,
 };
@@ -229,13 +229,6 @@ impl Interpreter for Keeping {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit082_no_built_shell_line",
-  expect(
-    explicit082_no_built_shell_line,
-    reason = "fixed test scripts exercise the shell and child lifetime contract as supplied by the fixture"
-  )
-)]
 fn shell(script: &str) -> Result<Command, Never> {
   Command::external(Program::Sh, &["-c", script])
 }

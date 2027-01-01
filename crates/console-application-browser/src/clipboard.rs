@@ -1,6 +1,6 @@
 //! Browser chrome exchanges text with the session's clipboard owner.
 
-use console_core_places::LocalPlaces;
+use console_device_locations::LocalPlaces;
 use console_core_time::Duration;
 use console_operating_system::Effect;
 use console_operating_system::unix_stream::LocalSocket;
@@ -9,8 +9,9 @@ use std::io::{self, Write};
 use std::net::Shutdown;
 use std::process::Stdio;
 
-use console_core_internal_programs::InternalProgram;
-use console_core_internal_programs::LocalInternalPrograms;
+use console_device_internal_programs::InternalCommand as _;
+use console_device_internal_programs::InternalProgram;
+use console_device_internal_programs::LocalInternalPrograms;
 use console_operating_system::program_runtime::commands::{CaptureBudget, capture_stdout};
 use console_operating_system::unix_stream::{Within, connect};
 use serde_json::{Value, json};
@@ -73,7 +74,7 @@ impl ClipboardService for LocalClipboard {
 }
 
 fn exchange_on_socket(encoded: &[u8]) -> io::Result<Vec<u8>> {
-  let Ok(runtime) = LocalPlaces::run(console_core_places::runtime());
+  let Ok(runtime) = LocalPlaces::run(console_device_locations::runtime());
   let directory = runtime.ok_or_else(|| io::Error::other("no clipboard runtime directory"))?;
   let path = directory.join("console-clipboard/history.sock");
   let connection = connect(&path).run(&mut LocalSocket)?;

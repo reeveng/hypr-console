@@ -1788,7 +1788,8 @@ impl<'a> EntryData<'a> {
         let Ok(presence) = format_flags.contains(EntryFormatFlags::CHILD_INDICES);
         let end = match presence {
             Presence::Present => {
-                let Ok(value_26) = transforms::to_u64(match_mode_and_count.count());
+                let Ok(count) = match_mode_and_count.count();
+                let Ok(value_26) = transforms::to_u64(count);
 
             start.within_limits_add(value_26.within_limits_multiply(Uint24::RAW_BYTE_LEN))
             }

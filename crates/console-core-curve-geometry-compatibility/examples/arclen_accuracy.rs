@@ -5,7 +5,7 @@
 
 use console_core_curve_geometry::integration::{Accuracy, Estimate, integrate};
 use console_core_never::Never;
-use console_waiting::clock::SystemMonotonicClock;
+use console_operating_system_waiting::clock::SystemMonotonicClock;
 use core::cmp::Ordering::{Equal, Greater, Less};
 use kurbo::common::{GAUSS_LEGENDRE_COEFFS_5, GAUSS_LEGENDRE_COEFFS_7, GAUSS_LEGENDRE_COEFFS_24};
 use kurbo::{ParamCurve, ParamCurveDeriv, QuadBez};

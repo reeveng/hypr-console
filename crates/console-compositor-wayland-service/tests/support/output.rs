@@ -4,12 +4,12 @@ use super::{
   Client, ControlStatus, Failure, Result, Server, Window, WorkspacePresentation, applied,
   desktop_shell, host, write_configuration,
 };
-use console_core_atomic_writes::{LocalFiles, filesystem};
+use console_operating_system_atomic_writes::{LocalFiles, filesystem};
 use console_core_computer_concepts::Equality;
 use console_core_geometry::Size;
 use console_core_iteration::reject::*;
 use console_core_never::Never;
-use console_core_temporary_directories::{LocalTemporaryDirectories, private};
+use console_operating_system_temporary_directories::{LocalTemporaryDirectories, private};
 use console_operating_system::wayland::client::protocol::{wl_output, wl_surface};
 use console_operating_system::wayland::client::{
   EventResult, HandleEvent, QueueEvents, delegate_dispatch,
@@ -27,7 +27,7 @@ use console_operating_system::wayland::protocols::xdg::xdg_output::zv1::client::
 use console_operating_system::wayland::protocols_wlr::screencopy::v1::client::{
   zwlr_screencopy_frame_v1::ZwlrScreencopyFrameV1, zwlr_screencopy_manager_v1,
 };
-use console_waiting::clock::SystemMonotonicClock;
+use console_operating_system_waiting::clock::SystemMonotonicClock;
 use serde_json::json;
 use std::collections::HashSet;
 use std::os::unix::fs::FileExt;
@@ -200,6 +200,91 @@ fn display_settings_client_applies_geometry_and_rejects_unavailable_changes() ->
   let (unlocked, _) = Outputs::console(&control)?;
   assert_eq!(unlocked, applied_outputs);
 
+  server.stop()
+}
+
+#[test]
+fn native_layout_swaps_explicit_positions_and_rejects_the_whole_invalid_batch() -> Result<()> {
+  use console_compositor::Question;
+  use console_compositor::native::{self, Error, LocalDatagrams};
+  use console_compositor::setup::{OutputRule, OutputScale, Outputs};
+
+  let mut server = display_settings_server()?;
+  let Ok(control) = native::control_path(&server.display);
+  let (outputs, _) = Outputs::console(&control)?;
+  let [first, second] = outputs.as_slice() else {
+    return Err(Failure::from("expected two displays"));
+  };
+  let Ok(left) = first.rule(&outputs);
+  let Ok(right) = second.rule(&outputs);
+  let right = OutputRule {
+    position: (4000, 0),
+    ..right
+  };
+  LocalDatagrams::run(native::configure_output(&control, second.id, right))?;
+  let (before, _) = Outputs::console(&control)?;
+
+  let moved = OutputRule {
+    position: (2000, 0),
+    scale: OutputScale(1.247),
+    ..left
+  };
+  for rejected in [
+    (
+      second.id,
+      OutputRule {
+        mode: (1, 1),
+        ..right
+      },
+    ),
+    (
+      second.id,
+      OutputRule {
+        position: moved.position,
+        ..right
+      },
+    ),
+    (first.id, left),
+  ] {
+    let changes = [(first.id, moved), rejected];
+    assert!(matches!(
+      LocalDatagrams::run(native::configure_outputs(&control, &changes)),
+      Err(Error::OutputConfigurationRejected(_))
+    ));
+    let (unchanged, _) = Outputs::console(&control)?;
+    assert_eq!(unchanged, before);
+  }
+
+  let changes = [
+    (
+      first.id,
+      OutputRule {
+        position: right.position,
+        ..moved
+      },
+    ),
+    (
+      second.id,
+      OutputRule {
+        position: left.position,
+        ..right
+      },
+    ),
+  ];
+  let scales = LocalDatagrams::run(native::configure_outputs(&control, &changes))?;
+  assert_eq!(
+    scales.get(&(first.id, left.connector)),
+    Some(&OutputScale(1.25))
+  );
+  let (after, _) = Outputs::console(&control)?;
+  let [primary, secondary] = after.as_slice() else {
+    return Err(Failure::from("expected both displays after the swap"));
+  };
+  assert_eq!((primary.id, primary.position), (first.id, right.position));
+  assert_eq!(
+    (secondary.id, secondary.position),
+    (second.id, left.position)
+  );
   server.stop()
 }
 

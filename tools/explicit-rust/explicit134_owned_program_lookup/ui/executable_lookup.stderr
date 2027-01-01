@@ -4,7 +4,7 @@ warning: the running executable is looked up outside the program provider
 LL | pub use std::env::current_exe as executable;
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    |
-   = help: use `console_core_internal_programs::current_command` to relaunch, `beside_this_program` for a sibling, or the supplied `InternalPrograms::current_executable` for its path
+   = help: use `console_device_internal_programs::current_command` to relaunch, `beside_this_program` for a sibling, or the supplied `InternalPrograms::current_executable` for its path
    = note: `#[warn(explicit134_owned_program_lookup)]` on by default
 
 warning: the running executable is looked up outside the program provider
@@ -13,7 +13,7 @@ warning: the running executable is looked up outside the program provider
 LL |     let _ = executable();
    |             ^^^^^^^^^^
    |
-   = help: use `console_core_internal_programs::current_command` to relaunch, `beside_this_program` for a sibling, or the supplied `InternalPrograms::current_executable` for its path
+   = help: use `console_device_internal_programs::current_command` to relaunch, `beside_this_program` for a sibling, or the supplied `InternalPrograms::current_executable` for its path
 
 warning: the running executable is looked up outside the program provider
   --> $DIR/executable_lookup.rs:5:13
@@ -21,7 +21,7 @@ warning: the running executable is looked up outside the program provider
 LL |     let _ = std::env::current_exe;
    |             ^^^^^^^^^^^^^^^^^^^^^
    |
-   = help: use `console_core_internal_programs::current_command` to relaunch, `beside_this_program` for a sibling, or the supplied `InternalPrograms::current_executable` for its path
+   = help: use `console_device_internal_programs::current_command` to relaunch, `beside_this_program` for a sibling, or the supplied `InternalPrograms::current_executable` for its path
 
 warning: 3 warnings emitted
 

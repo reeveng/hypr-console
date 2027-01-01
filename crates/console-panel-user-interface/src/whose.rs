@@ -61,13 +61,6 @@ pub fn name() -> Result<String, Never> {
   }
 }
 
-#[cfg_attr(
-  all(not(test), dylint_lib = "explicit108_owned_host_operations"),
-  expect(
-    explicit108_owned_host_operations,
-    reason = "the standalone panel fallback uses the invocation basename as its public namespace, including when started through an alias"
-  )
-)]
 pub fn argv0() -> Result<String, Never> {
   let invoked = std::env::args_os()
     .next()

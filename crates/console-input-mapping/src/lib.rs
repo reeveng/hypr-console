@@ -39,7 +39,7 @@ console_core_failures::failure! {
       ("reading {}: {said}", at.display()),
     Encoding(at: std::path::PathBuf, said: console_input_bindings::Unbound) =>
       ("writing {}: {said}", at.display()),
-    Writing(said: console_core_atomic_writes::Unwritten) => "{said}",
+    Writing(said: console_operating_system_atomic_writes::Unwritten) => "{said}",
   }
 }
 

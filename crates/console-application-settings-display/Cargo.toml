@@ -6,30 +6,33 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+console-input-home-screen.workspace = true
 console-core-iteration.workspace = true
 console-core-arithmetic.workspace = true
 console-application-settings-controls = { path = "../console-application-settings-controls" }
 console-application-settings-navigation = { path = "../console-application-settings-navigation" }
 console-compositor.workspace = true
-console-monitor.workspace = true
-console-core-atomic-writes.workspace = true
+console-core-display-modes.workspace = true
+console-operating-system-atomic-writes.workspace = true
 console-core-controls.workspace = true
 console-core-geometry.workspace = true
-console-core-internal-programs.workspace = true
+console-device-internal-programs.workspace = true
 console-core-localization.workspace = true
 console-core-logging.workspace = true
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true
-console-core-places.workspace = true
+console-core-schema.workspace = true
+console-device-locations.workspace = true
+console-device-preferences.workspace = true
 console-core-screen-orientation.workspace = true
 console-core-words.workspace = true
-console-events-client.workspace = true
-console-home-screen.workspace = true
+console-device-events-client.workspace = true
+console-application-home-screen.workspace = true
 console-night-light-client.workspace = true
 console-notifications-client.workspace = true
 console-panel-user-interface.workspace = true
 console-program-contract.workspace = true
-console-screen.workspace = true
+console-device-screen.workspace = true
 
 [lints]
 workspace = true

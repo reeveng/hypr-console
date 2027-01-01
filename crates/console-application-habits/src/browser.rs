@@ -16,12 +16,14 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixDatagram;
 use std::path::{Path, PathBuf};
 
-use console_core_atomic_writes::LocalFiles;
-use console_core_atomic_writes::filesystem::{self, FileSystem};
-use console_core_atomic_writes::{whole_with_folders, whole_with_folders_and_permissions};
 use console_core_iteration::{Reject, Step, iterate};
 use console_core_never::Never;
-use console_core_number_conversion::{fixed_index, index};
+use console_core_number_conversion::index;
+use console_operating_system_atomic_writes::LocalFiles;
+use console_operating_system_atomic_writes::filesystem::{self, FileSystem};
+use console_operating_system_atomic_writes::{
+  whole_with_folders, whole_with_folders_and_permissions,
+};
 use console_operating_system_descriptors::{Conditions, WatchSource, wait_sources};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -187,8 +189,7 @@ impl Sites {
   fn packet(&self, bytes: &mut [u8]) -> Result<Packet> {
     match run_shared(unix_datagram::receive(bytes), &self.socket) {
       Ok(received) => {
-        let Ok(count) = fixed_index(received);
-        let Ok(size) = index(count);
+        let Ok(size) = index(received);
         let Ok(parsed) = Packet::parse(bytes.get(..size));
         Ok(parsed)
       }
@@ -538,8 +539,9 @@ fn read_part<'a>(
   match console_operating_system_descriptors::read_available(fd, remaining) {
     Ok(0) => Ok(Step::Halt(Ok(NativeRead::Closed))),
     Ok(count) => {
+      let Ok(start) = index(count);
       let rest = remaining
-        .get_mut(count..)
+        .get_mut(start..)
         .ok_or("invalid companion read length")?;
       Ok(Step::Again(rest))
     }
@@ -557,7 +559,7 @@ enum BrowserFamily {
 }
 
 fn manifests(paths: &Paths, name: &str) -> Result<(BrowserFamily, Vec<PathBuf>)> {
-  let Ok(config) = xdg(console_core_places::Base::Configuration, &paths.home);
+  let Ok(config) = xdg(console_device_locations::Base::Configuration, &paths.home);
   Ok(match name {
     "brave" => (
       BrowserFamily::Chromium,
@@ -617,8 +619,8 @@ pub(crate) fn update_installed_launcher(
   source: &Path,
 ) -> Result<()> {
   let launcher = paths.state.join("native-messaging");
-  let contents = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read(&launcher),
+  let contents = match console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read(&launcher),
   ) {
     Ok(contents) => contents,
     Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {

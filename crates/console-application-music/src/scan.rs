@@ -5,11 +5,11 @@ use std::fs::File;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
-use console_core_atomic_writes::filesystem::FileSystem;
-use console_core_atomic_writes::{Effect, LocalFiles, Writer, filesystem, open_lock_file};
+use console_operating_system_atomic_writes::filesystem::FileSystem;
+use console_operating_system_atomic_writes::{Effect, LocalFiles, Writer, filesystem, open_lock_file};
 use console_core_never::Never;
-pub use console_core_places::LocalPlaces;
-use console_core_places::{Base, Locations};
+pub use console_device_locations::LocalPlaces;
+use console_device_locations::{Base, Locations};
 use console_core_state_machine::portable::run_shared;
 
 pub const LOCK_NAME: &str = "analysis.lock";
@@ -191,8 +191,8 @@ mod tests {
 
   #[cfg(test)]
   fn check_cache() -> io::Result<(PathBuf, Claim)> {
-    let cache = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("music-library-scan"),
+    let cache = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("music-library-scan"),
     )
     .map_err(io::Error::other)?;
     let at = cache.join(LOCK_NAME);

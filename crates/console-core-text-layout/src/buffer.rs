@@ -47,13 +47,6 @@ impl core::ops::BitOrAssign for DirtyFlags {
 }
 
 #[derive(Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "public layout run geometry is measured in fractional layout pixels"
-  )
-)]
 pub struct LayoutRun<'a> {
   pub line_i: u32,
 
@@ -499,13 +492,6 @@ impl<'b> LayoutRunIter<'b> {
     }
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "the const iterator constructor accepts the existing scalar line height in layout pixels"
-    )
-  )]
   pub const fn from_lines(
     lines: &'b [BufferLine],
     height_opt: Option<f32>,
@@ -595,13 +581,6 @@ impl<'b> Iterator for LayoutRunIter<'b> {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "public base font size and line height remain fractional layout pixels for existing renderers"
-  )
-)]
 pub struct Metrics {
   pub font_size: f32,
 
@@ -609,13 +588,6 @@ pub struct Metrics {
 }
 
 impl Metrics {
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "the public const constructor accepts the existing font-size scalar in layout pixels"
-    )
-  )]
   pub const fn new(
     font_size: f32,
     line_height: crate::LineHeight,
@@ -667,13 +639,6 @@ impl fmt::Display for Metrics {
 }
 
 #[derive(Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  allow(
-    explicit048_no_unreal_state,
-    reason = "Redraw records whether a frame is stale; width, height, and monospace width independently constrain layout, so each absence is valid with either redraw state."
-  )
-)]
 pub struct Buffer {
   pub lines: Vec<BufferLine>,
   metrics: Metrics,

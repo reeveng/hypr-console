@@ -81,46 +81,16 @@ impl<'a, T: FontRead<'a> + 'a, Ext: ExtensionLookup<'a, T> + 'a> Subtables<'a, T
     Ok(Subtables::Extension(value_2))
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Subtables::len` method returns `u64` directly in the existing parser interface"
-    )
-  )]
-  pub fn len(&self) -> u64 {
+  pub fn subtable_count(&self) -> Result<u64, console_core_never::Never> {
     match self {
-      Subtables::Subtable(inner) => {
-        let Ok(value_36) = inner.len();
-
-        value_36
-      }
-      Subtables::Extension(inner) => {
-        let Ok(value_37) = inner.len();
-
-        value_37
-      }
+      Subtables::Subtable(inner) => inner.len(),
+      Subtables::Extension(inner) => inner.len(),
     }
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Subtables::is_empty` method returns `bool` directly in the existing parser interface"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit007_no_bool_return",
-    expect(
-      explicit007_no_bool_return,
-      reason = "the published `Subtables::is_empty` method retains the Boolean result used by existing predicate callers and implementations"
-    )
-  )]
-  pub fn is_empty(&self) -> bool {
-    self.len() == 0
+  pub fn is_empty(&self) -> Result<crate::Emptiness, console_core_never::Never> {
+    let Ok(count) = self.subtable_count();
+    crate::Emptiness::of_count(count)
   }
 
   pub fn get(&self, idx: u64) -> Result<T, ReadError> {
@@ -131,14 +101,12 @@ impl<'a, T: FontRead<'a> + 'a, Ext: ExtensionLookup<'a, T> + 'a> Subtables<'a, T
   }
 
   #[must_use = "iterators are lazy and must be consumed"]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Subtables::iter` method returns its iterator or trait value directly for existing callers to compose"
-    )
-  )]
-  pub fn iter(&self) -> impl Iterator<Item = Result<T, ReadError>> + 'a + use<'a, T, Ext> {
+  pub fn iter(
+    &self,
+  ) -> Result<
+    impl Iterator<Item = Result<T, ReadError>> + 'a + use<'a, T, Ext>,
+    console_core_never::Never,
+  > {
     let (left, right) = match self {
       Subtables::Subtable(inner) => {
         let Ok(items) = inner.iter();
@@ -154,10 +122,12 @@ impl<'a, T: FontRead<'a> + 'a, Ext: ExtensionLookup<'a, T> + 'a> Subtables<'a, T
         )
       }
     };
-    left
-      .into_iter()
-      .flatten()
-      .chain(right.into_iter().flatten())
+    Ok(
+      left
+        .into_iter()
+        .flatten()
+        .chain(right.into_iter().flatten()),
+    )
   }
 }
 
@@ -253,14 +223,9 @@ fn bit_storage(v: u32) -> core::result::Result<u32, console_core_never::Never> {
 
 impl<'a> CoverageTable<'a> {
   #[must_use = "iterators are lazy and must be consumed"]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `CoverageTable::iter` method returns its iterator or trait value directly for existing callers to compose"
-    )
-  )]
-  pub fn iter(&self) -> impl Iterator<Item = GlyphId16> + 'a + use<'a> {
+  pub fn iter(
+    &self,
+  ) -> Result<impl Iterator<Item = GlyphId16> + 'a + use<'a>, console_core_never::Never> {
     let (iter1, iter2) = match self {
       CoverageTable::Format1(t) => {
         let Ok(glyph_array) = t.glyph_array();
@@ -276,49 +241,38 @@ impl<'a> CoverageTable<'a> {
       }
       CoverageTable::Format2(t) => {
         let Ok(range_records) = t.range_records();
-        let iter = range_records.iter().flat_map(RangeRecord::iter);
+        let iter = range_records.iter().flat_map(|arg0| {
+          let Ok(parsed) = RangeRecord::iter(arg0);
+          parsed
+        });
         (None, Some(iter))
       }
     };
 
-    iter1
-      .into_iter()
-      .flatten()
-      .chain(iter2.into_iter().flatten())
+    Ok(
+      iter1
+        .into_iter()
+        .flatten()
+        .chain(iter2.into_iter().flatten()),
+    )
   }
 
   #[inline]
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `CoverageTable::get` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn get(&self, gid: impl Into<GlyphId>) -> Option<u16> {
-    match self {
-      CoverageTable::Format1(sub) => sub.get(gid),
-      CoverageTable::Format2(sub) => sub.get(gid),
-    }
+  pub fn get(&self, gid: impl Into<GlyphId>) -> Result<Option<u16>, console_core_never::Never> {
+    Ok(match self {
+      CoverageTable::Format1(sub) => {
+        let Ok(parsed) = sub.get(gid);
+        parsed
+      }
+      CoverageTable::Format2(sub) => {
+        let Ok(parsed) = sub.get(gid);
+        parsed
+      }
+    })
   }
 
   #[cfg(feature = "std")]
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `CoverageTable::intersects` method returns `bool` directly in the existing parser interface"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit007_no_bool_return",
-    expect(
-      explicit007_no_bool_return,
-      reason = "the published `CoverageTable::intersects` method retains the Boolean result used by existing predicate callers and implementations"
-    )
-  )]
   pub fn intersects(&self, glyphs: &IntSet<GlyphId>) -> bool {
     match self {
       CoverageTable::Format1(sub) => {
@@ -331,16 +285,11 @@ impl<'a> CoverageTable<'a> {
   }
 
   #[cfg(feature = "std")]
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `CoverageTable::intersect_set` method returns `IntSet` directly in the existing parser interface"
-    )
-  )]
-  pub fn intersect_set(&self, glyphs: &IntSet<GlyphId>) -> IntSet<GlyphId> {
-    match self {
+  pub fn intersect_set(
+    &self,
+    glyphs: &IntSet<GlyphId>,
+  ) -> Result<IntSet<GlyphId>, console_core_never::Never> {
+    Ok(match self {
       CoverageTable::Format1(sub) => {
         let Ok(intersect_set) = sub.intersect_set(glyphs);
 
@@ -351,37 +300,33 @@ impl<'a> CoverageTable<'a> {
 
         intersect_set
       }
-    }
+    })
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `CoverageTable::population` method returns `u64` directly in the existing parser interface"
-    )
-  )]
-  pub fn population(&self) -> u64 {
-    match self {
-      CoverageTable::Format1(sub) => sub.population(),
-      CoverageTable::Format2(sub) => sub.population(),
-    }
+  pub fn population(&self) -> Result<u64, console_core_never::Never> {
+    Ok(match self {
+      CoverageTable::Format1(sub) => {
+        let Ok(parsed) = sub.population();
+        parsed
+      }
+      CoverageTable::Format2(sub) => {
+        let Ok(parsed) = sub.population();
+        parsed
+      }
+    })
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `CoverageTable::cost` method returns `u32` directly in the existing parser interface"
-    )
-  )]
-  pub fn cost(&self) -> u32 {
-    match self {
-      CoverageTable::Format1(sub) => sub.cost(),
-      CoverageTable::Format2(sub) => sub.cost(),
-    }
+  pub fn cost(&self) -> Result<u32, console_core_never::Never> {
+    Ok(match self {
+      CoverageTable::Format1(sub) => {
+        let Ok(parsed) = sub.cost();
+        parsed
+      }
+      CoverageTable::Format2(sub) => {
+        let Ok(parsed) = sub.cost();
+        parsed
+      }
+    })
   }
 }
 
@@ -405,22 +350,17 @@ fn coverage_overlap(found: Option<GlyphId>) -> Result<crate::Overlap, Never> {
 
 impl CoverageFormat1<'_> {
   #[inline]
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `CoverageFormat1::get` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn get(&self, gid: impl Into<GlyphId>) -> Option<u16> {
+  pub fn get(&self, gid: impl Into<GlyphId>) -> Result<Option<u16>, console_core_never::Never> {
     let gid16: GlyphId16 =
-      (match <_ as ::core::convert::Into<::console_core_font_types::GlyphId>>::into(gid)
+      match match <_ as ::core::convert::Into<::console_core_font_types::GlyphId>>::into(gid)
         .try_into()
       {
         Ok(value) => Some(value),
         Err(_glyph_outside_font_range) => None,
-      })?;
+      } {
+        Some(present) => present,
+        None => return Ok(None),
+      };
     let be_glyph: BigEndian<GlyphId16> = <::console_core_font_types::BigEndian<
       ::console_core_font_types::GlyphId16,
     > as ::core::convert::From<::console_core_font_types::GlyphId16>>::from(
@@ -428,14 +368,16 @@ impl CoverageFormat1<'_> {
     );
     let Ok(glyph_array) = self.glyph_array();
 
-    match glyph_array.binary_search(&be_glyph) {
-      ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-      ::core::result::Result::Err(_insertion_position) => ::core::option::Option::None,
-    }
-    .map(|idx| {
-      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u16>(idx);
-      migrated_value
-    })
+    Ok(
+      match glyph_array.binary_search(&be_glyph) {
+        ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
+        ::core::result::Result::Err(_insertion_position) => ::core::option::Option::None,
+      }
+      .map(|idx| {
+        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u16>(idx);
+        migrated_value
+      }),
+    )
   }
 
   #[cfg(feature = "std")]
@@ -455,12 +397,18 @@ impl CoverageFormat1<'_> {
           let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(value_43);
           migrated_value
         },
-        self.cost(),
+        {
+          let Ok(parsed) = self.cost();
+          parsed
+        },
       )),
     ) {
       Some(::core::cmp::Ordering::Greater) => {
         let Ok(mut candidates) = glyphs.iter();
-        coverage_overlap(candidates.find_map(|glyph| self.get(glyph).map(|_| glyph)))
+        coverage_overlap(candidates.find_map(|glyph| {
+          let Ok(parsed_get) = self.get(glyph);
+          parsed_get.map(|_| glyph)
+        }))
       }
       Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {
         let Ok(glyph_array) = self.glyph_array();
@@ -494,13 +442,21 @@ impl CoverageFormat1<'_> {
             let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(value_80);
             migrated_value
           },
-          self.cost(),
+          {
+            let Ok(parsed) = self.cost();
+            parsed
+          },
         )),
       ) {
         Some(::core::cmp::Ordering::Greater) => {
           let Ok(value_5) = glyphs.iter();
 
-          value_5.flat_map(|g| self.get(g).map(|_| g)).collect()
+          value_5
+            .flat_map(|g| {
+              let Ok(parsed_get_2) = self.get(g);
+              parsed_get_2.map(|_| g)
+            })
+            .collect()
         }
         Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {
           let Ok(glyph_array) = self.glyph_array();
@@ -518,89 +474,58 @@ impl CoverageFormat1<'_> {
     )
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `CoverageFormat1::population` method returns `u64` directly in the existing parser interface"
-    )
-  )]
-  pub fn population(&self) -> u64 {
-    {
+  pub fn population(&self) -> Result<u64, console_core_never::Never> {
+    Ok({
       let Ok(glyph_count) = self.glyph_count();
       let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(glyph_count);
       migrated_value
-    }
+    })
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `CoverageFormat1::cost` method returns `u32` directly in the existing parser interface"
-    )
-  )]
-  pub fn cost(&self) -> u32 {
-    {
+  pub fn cost(&self) -> Result<u32, console_core_never::Never> {
+    Ok({
       let Ok(explicit_value) = bit_storage({
         let Ok(glyph_count) = self.glyph_count();
         let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(glyph_count);
         migrated_value
       });
       explicit_value
-    }
+    })
   }
 }
 
 impl CoverageFormat2<'_> {
   #[inline]
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `CoverageFormat2::get` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn get(&self, gid: impl Into<GlyphId>) -> Option<u16> {
+  pub fn get(&self, gid: impl Into<GlyphId>) -> Result<Option<u16>, console_core_never::Never> {
     let gid_2: GlyphId16 =
-      (<_ as ::core::convert::Into<::console_core_font_types::GlyphId>>::into(gid)
+      match <_ as ::core::convert::Into<::console_core_font_types::GlyphId>>::into(gid)
         .try_into()
-        .map_or_else(|_glyph_outside_font_range| None, Some))?;
+        .map_or_else(|_glyph_outside_font_range| None, Some)
+      {
+        Some(present) => present,
+        None => return Ok(None),
+      };
     let Ok(range_records) = self.range_records();
 
-    range_records
-      .binary_search_by(|rec| {
-        let Ok(end_glyph_id) = rec.end_glyph_id();
+    Ok(
+      range_records
+        .binary_search_by(|rec| {
+          let Ok(order) = rec.compare_glyph(gid_2);
+          order
+        })
+        .map_or_else(|_insertion_position| None, Some)
+        .and_then(|idx| {
+          let rec = range_records.get(idx)?;
 
-        match ::core::cmp::PartialOrd::partial_cmp(&(end_glyph_id), &(gid_2)) {
-          Some(::core::cmp::Ordering::Less) => Ordering::Less,
-          Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
-            let Ok(start_glyph_id) = rec.start_glyph_id();
+          let Ok(value_7) = gid_2.to_u16();
+          let Ok(start_glyph_id) = rec.start_glyph_id();
+          let Ok(value_8) = start_glyph_id.to_u16();
 
-            match ::core::cmp::PartialOrd::partial_cmp(&(start_glyph_id), &(gid_2)) {
-              Some(::core::cmp::Ordering::Greater) => Ordering::Greater,
-              Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {
-                Ordering::Equal
-              }
-            }
-          }
-        }
-      })
-      .map_or_else(|_insertion_position| None, Some)
-      .and_then(|idx| {
-        let rec = range_records.get(idx)?;
+          let Ok(start_coverage_index) = rec.start_coverage_index();
 
-        let Ok(value_7) = gid_2.to_u16();
-        let Ok(start_glyph_id) = rec.start_glyph_id();
-        let Ok(value_8) = start_glyph_id.to_u16();
-
-        let Ok(start_coverage_index) = rec.start_coverage_index();
-
-        start_coverage_index.checked_add(::core::primitive::u16::wrapping_sub(value_7, value_8))
-      })
+          start_coverage_index.checked_add(::core::primitive::u16::wrapping_sub(value_7, value_8))
+        }),
+    )
   }
 
   #[cfg(feature = "std")]
@@ -620,12 +545,18 @@ impl CoverageFormat2<'_> {
           let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(value_81);
           migrated_value
         },
-        self.cost(),
+        {
+          let Ok(parsed) = self.cost();
+          parsed
+        },
       )),
     ) {
       Some(::core::cmp::Ordering::Greater) => {
         let Ok(mut candidates) = glyphs.iter();
-        coverage_overlap(candidates.find_map(|glyph| self.get(glyph).map(|_| glyph)))
+        coverage_overlap(candidates.find_map(|glyph| {
+          let Ok(parsed_get_3) = self.get(glyph);
+          parsed_get_3.map(|_| glyph)
+        }))
       }
       Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {
         let Ok(records) = self.range_records();
@@ -665,13 +596,21 @@ impl CoverageFormat2<'_> {
             let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(value_83);
             migrated_value
           },
-          self.cost(),
+          {
+            let Ok(parsed) = self.cost();
+            parsed
+          },
         )),
       ) {
         Some(::core::cmp::Ordering::Greater) => {
           let Ok(value_9) = glyphs.iter();
 
-          value_9.flat_map(|g| self.get(g).map(|_| g)).collect()
+          value_9
+            .flat_map(|g| {
+              let Ok(parsed_get_4) = self.get(g);
+              parsed_get_4.map(|_| g)
+            })
+            .collect()
         }
         Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {
           let Ok(mut out) = IntSet::empty();
@@ -708,52 +647,43 @@ impl CoverageFormat2<'_> {
     )
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `CoverageFormat2::population` method returns `u64` directly in the existing parser interface"
-    )
-  )]
-  pub fn population(&self) -> u64 {
+  pub fn population(&self) -> Result<u64, console_core_never::Never> {
     let Ok(range_records) = self.range_records();
 
-    range_records.iter().fold(0, |acc, record| {
-      ::core::primitive::u64::wrapping_add(acc, record.population())
-    })
+    Ok(range_records.iter().fold(0, |acc, record| {
+      ::core::primitive::u64::wrapping_add(acc, {
+        let Ok(parsed) = record.population();
+        parsed
+      })
+    }))
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `CoverageFormat2::cost` method returns `u32` directly in the existing parser interface"
-    )
-  )]
-  pub fn cost(&self) -> u32 {
-    {
+  pub fn cost(&self) -> Result<u32, console_core_never::Never> {
+    Ok({
       let Ok(explicit_value) = bit_storage({
         let Ok(range_count) = self.range_count();
         let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(range_count);
         migrated_value
       });
       explicit_value
-    }
+    })
   }
 }
 
 impl RangeRecord {
+  fn compare_glyph(&self, gid: GlyphId16) -> Result<Ordering, Never> {
+    let Ok(end) = self.end_glyph_id();
+    let Ok(start) = self.start_glyph_id();
+
+    Ok(match (end.cmp(&gid), start.cmp(&gid)) {
+      (Ordering::Less, Ordering::Less | Ordering::Equal | Ordering::Greater) => Ordering::Less,
+      (Ordering::Equal | Ordering::Greater, Ordering::Greater) => Ordering::Greater,
+      (Ordering::Equal | Ordering::Greater, Ordering::Less | Ordering::Equal) => Ordering::Equal,
+    })
+  }
+
   #[must_use = "iterators are lazy and must be consumed"]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `RangeRecord::iter` method returns its iterator or trait value directly for existing callers to compose"
-    )
-  )]
-  pub fn iter(&self) -> impl Iterator<Item = GlyphId16> + '_ {
+  pub fn iter(&self) -> Result<impl Iterator<Item = GlyphId16> + '_, console_core_never::Never> {
     let Ok(start_glyph_id) = self.start_glyph_id();
     let Ok(value_47) = start_glyph_id.to_u16();
     let Ok(end_glyph_id) = self.end_glyph_id();
@@ -761,29 +691,15 @@ impl RangeRecord {
 
     let value_11 = value_47..=value_48;
 
-    value_11.map(|argument| {
+    Ok(value_11.map(|argument| {
       let Ok(value_73) = GlyphId16::new(argument);
 
       value_73
-    })
+    }))
   }
 
   #[cfg(feature = "std")]
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `RangeRecord::intersects` method returns `bool` directly in the existing parser interface"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit007_no_bool_return",
-    expect(
-      explicit007_no_bool_return,
-      reason = "the published `RangeRecord::intersects` method retains the Boolean result used by existing predicate callers and implementations"
-    )
-  )]
   pub fn intersects(&self, glyphs: &IntSet<GlyphId>) -> bool {
     matches!(self.overlap(glyphs), Ok(crate::Overlap::Intersecting))
   }
@@ -795,15 +711,7 @@ impl RangeRecord {
     glyphs.intersects_range(GlyphId::from(start)..=GlyphId::from(end))
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `RangeRecord::population` method returns `u64` directly in the existing parser interface"
-    )
-  )]
-  pub fn population(&self) -> u64 {
+  pub fn population(&self) -> Result<u64, console_core_never::Never> {
     let Ok(start_glyph_id) = self.start_glyph_id();
     let Ok(value_13) = start_glyph_id.to_u32();
 
@@ -819,15 +727,20 @@ impl RangeRecord {
       migrated_value
     };
 
-    match ::core::cmp::Ord::cmp(
-      &::core::convert::identity(start),
-      &::core::convert::identity(end),
-    ) {
-      ::core::cmp::Ordering::Greater => 0,
-      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {
-        ::core::primitive::u64::wrapping_add(::core::primitive::u64::wrapping_sub(end, start), 1)
-      }
-    }
+    Ok(
+      match ::core::cmp::Ord::cmp(
+        &::core::convert::identity(start),
+        &::core::convert::identity(end),
+      ) {
+        ::core::cmp::Ordering::Greater => 0,
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {
+          ::core::primitive::u64::wrapping_add(
+            ::core::primitive::u64::wrapping_sub(end, start),
+            1,
+          )
+        }
+      },
+    )
   }
 }
 
@@ -871,15 +784,7 @@ fn class_glyph_span(glyphs: &IntSet<GlyphId>) -> Result<Option<(GlyphId, GlyphId
 
 impl<'a> ClassDefFormat1<'a> {
   #[inline]
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `ClassDefFormat1::get` method returns `u16` directly in the existing parser interface"
-    )
-  )]
-  pub fn get(&self, gid: impl Into<GlyphId>) -> u16 {
+  pub fn get(&self, gid: impl Into<GlyphId>) -> Result<u16, console_core_never::Never> {
     let Ok(value_15) =
       <_ as ::core::convert::Into<::console_core_font_types::GlyphId>>::into(gid).to_u32();
     let Ok(start_glyph_id) = self.start_glyph_id();
@@ -888,7 +793,7 @@ impl<'a> ClassDefFormat1<'a> {
     let idx = match value_15.checked_sub(value_16) {
       Some(idx) => idx,
       None => {
-        return 0;
+        return Ok(0);
       }
     };
     let Ok(value_68) = console_core_number_conversion::index({
@@ -898,29 +803,25 @@ impl<'a> ClassDefFormat1<'a> {
 
     let Ok(class_value_array) = self.class_value_array();
 
-    match class_value_array.get(value_68) {
+    Ok(match class_value_array.get(value_68) {
       Some(class) => {
         let Ok(value_74) = class.get();
 
         value_74
       }
       None => 0,
-    }
+    })
   }
 
   #[must_use = "iterators are lazy and must be consumed"]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `ClassDefFormat1::iter` method returns its iterator or trait value directly for existing callers to compose"
-    )
-  )]
-  pub fn iter(&self) -> impl Iterator<Item = (GlyphId16, u16)> + 'a + use<'a> {
+  pub fn iter(
+    &self,
+  ) -> Result<impl Iterator<Item = (GlyphId16, u16)> + 'a + use<'a>, console_core_never::Never>
+  {
     let Ok(start) = self.start_glyph_id();
     let Ok(class_value_array) = self.class_value_array();
 
-    class_value_array.iter().enumerate().map(move |(i, val)| {
+    Ok(class_value_array.iter().enumerate().map(move |(i, val)| {
       let Ok(value_18) = start.to_u16();
 
       let gid = value_18.within_limits_add({
@@ -932,35 +833,19 @@ impl<'a> ClassDefFormat1<'a> {
       let Ok(value_75) = val.get();
 
       (value_41, value_75)
-    })
+    }))
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `ClassDefFormat1::population` method returns `u64` directly in the existing parser interface"
-    )
-  )]
-  pub fn population(&self) -> u64 {
-    {
+  pub fn population(&self) -> Result<u64, console_core_never::Never> {
+    Ok({
       let Ok(glyph_count) = self.glyph_count();
       let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(glyph_count);
       migrated_value
-    }
+    })
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `ClassDefFormat1::cost` method returns `u32` directly in the existing parser interface"
-    )
-  )]
-  pub fn cost(&self) -> u32 {
-    1
+  pub fn cost(&self) -> Result<u32, console_core_never::Never> {
+    Ok(1)
   }
 
   #[cfg(feature = "std")]
@@ -1154,42 +1039,36 @@ impl<'a> ClassDefFormat1<'a> {
 
 impl<'a> ClassDefFormat2<'a> {
   #[inline]
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `ClassDefFormat2::get` method returns `u16` directly in the existing parser interface"
-    )
-  )]
-  pub fn get(&self, gid: impl Into<GlyphId>) -> u16 {
+  pub fn get(&self, gid: impl Into<GlyphId>) -> Result<u16, console_core_never::Never> {
     let Ok(gid_2) =
       <_ as ::core::convert::Into<::console_core_font_types::GlyphId>>::into(gid).to_u32();
     let Ok(records) = self.class_range_records();
     let Ok(ix) = Self::get_binary_search_by(gid_2, records);
 
-    match records.get({
-      let Ok(native_position) = ::console_core_number_conversion::index(ix);
-      native_position
-    }) {
-      Some(record) => {
-        let Ok(start_glyph_id) = record.start_glyph_id();
-        let Ok(value_56) = start_glyph_id.to_u32();
-        let Ok(end_glyph_id) = record.end_glyph_id();
-        let Ok(value_57) = end_glyph_id.to_u32();
+    Ok(
+      match records.get({
+        let Ok(native_position) = ::console_core_number_conversion::index(ix);
+        native_position
+      }) {
+        Some(record) => {
+          let Ok(start_glyph_id) = record.start_glyph_id();
+          let Ok(value_56) = start_glyph_id.to_u32();
+          let Ok(end_glyph_id) = record.end_glyph_id();
+          let Ok(value_57) = end_glyph_id.to_u32();
 
-        let value_24 = value_56..=value_57;
+          let value_24 = value_56..=value_57;
 
-        match console_core_arithmetic::checked_in(gid_2, value_24) {
-          Ok(_) => {
-            let Ok(class) = record.class();
-            class
+          match console_core_arithmetic::checked_in(gid_2, value_24) {
+            Ok(_) => {
+              let Ok(class) = record.class();
+              class
+            }
+            Err(_out_of_range) => 0,
           }
-          Err(_out_of_range) => 0,
         }
-      }
-      None => 0,
-    }
+        None => 0,
+      },
+    )
   }
 
   #[inline]
@@ -1211,17 +1090,13 @@ impl<'a> ClassDefFormat2<'a> {
   }
 
   #[must_use = "iterators are lazy and must be consumed"]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `ClassDefFormat2::iter` method returns its iterator or trait value directly for existing callers to compose"
-    )
-  )]
-  pub fn iter(&self) -> impl Iterator<Item = (GlyphId16, u16)> + 'a + use<'a> {
+  pub fn iter(
+    &self,
+  ) -> Result<impl Iterator<Item = (GlyphId16, u16)> + 'a + use<'a>, console_core_never::Never>
+  {
     let Ok(class_range_records) = self.class_range_records();
 
-    class_range_records.iter().flat_map(|range| {
+    Ok(class_range_records.iter().flat_map(|range| {
       let Ok(start_glyph_id) = range.start_glyph_id();
       let Ok(value_58) = start_glyph_id.to_u16();
 
@@ -1238,35 +1113,22 @@ impl<'a> ClassDefFormat2<'a> {
 
         (value_42, class)
       })
-    })
+    }))
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `ClassDefFormat2::population` method returns `u64` directly in the existing parser interface"
-    )
-  )]
-  pub fn population(&self) -> u64 {
+  pub fn population(&self) -> Result<u64, console_core_never::Never> {
     let Ok(class_range_records) = self.class_range_records();
 
-    class_range_records.iter().fold(0, |acc, record| {
-      ::core::primitive::u64::wrapping_add(acc, record.population())
-    })
+    Ok(class_range_records.iter().fold(0, |acc, record| {
+      ::core::primitive::u64::wrapping_add(acc, {
+        let Ok(parsed) = record.population();
+        parsed
+      })
+    }))
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `ClassDefFormat2::cost` method returns `u32` directly in the existing parser interface"
-    )
-  )]
-  pub fn cost(&self) -> u32 {
-    {
+  pub fn cost(&self) -> Result<u32, console_core_never::Never> {
+    Ok({
       let Ok(explicit_value) = bit_storage({
         let Ok(class_range_count) = self.class_range_count();
         let Ok(migrated_value) =
@@ -1274,7 +1136,7 @@ impl<'a> ClassDefFormat2<'a> {
         migrated_value
       });
       explicit_value
-    }
+    })
   }
 
   #[cfg(feature = "std")]
@@ -1325,7 +1187,8 @@ impl<'a> ClassDefFormat2<'a> {
         migrated_value
       }),
       &(::core::primitive::u64::wrapping_mul(value_29, {
-        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(self.cost());
+        let Ok(parsed_cost) = self.cost();
+        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(parsed_cost);
         migrated_value
       })),
     ) {
@@ -1400,7 +1263,7 @@ impl<'a> ClassDefFormat2<'a> {
     let Ok(value_106) = glyphs.iter();
 
     for g in value_106 {
-      let class = self.get(g);
+      let Ok(class) = self.get(g);
 
       match class {
         0 => {}
@@ -1490,7 +1353,8 @@ impl<'a> ClassDefFormat2<'a> {
         migrated_value
       }),
       &(::core::primitive::u64::wrapping_mul(value_32, {
-        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(self.cost());
+        let Ok(parsed_cost_2) = self.cost();
+        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(parsed_cost_2);
         migrated_value
       })),
     ) {
@@ -1498,7 +1362,7 @@ impl<'a> ClassDefFormat2<'a> {
         let Ok(value_113) = glyphs.iter();
 
         for g in value_113 {
-          let c = self.get(g);
+          let Ok(c) = self.get(g);
 
           match Equality::from(c == class) {
             Equality::Equal => {
@@ -1624,15 +1488,7 @@ fn collect_coverage_range(
 }
 
 impl ClassRangeRecord {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `ClassRangeRecord::population` method returns `u64` directly in the existing parser interface"
-    )
-  )]
-  pub fn population(&self) -> u64 {
+  pub fn population(&self) -> Result<u64, console_core_never::Never> {
     let Ok(start_glyph_id) = self.start_glyph_id();
     let Ok(value_33) = start_glyph_id.to_u32();
 
@@ -1648,92 +1504,93 @@ impl ClassRangeRecord {
       migrated_value
     };
 
-    match ::core::cmp::Ord::cmp(
-      &::core::convert::identity(start),
-      &::core::convert::identity(end),
-    ) {
-      ::core::cmp::Ordering::Greater => 0,
-      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {
-        ::core::primitive::u64::wrapping_add(::core::primitive::u64::wrapping_sub(end, start), 1)
-      }
-    }
+    Ok(
+      match ::core::cmp::Ord::cmp(
+        &::core::convert::identity(start),
+        &::core::convert::identity(end),
+      ) {
+        ::core::cmp::Ordering::Greater => 0,
+        ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {
+          ::core::primitive::u64::wrapping_add(
+            ::core::primitive::u64::wrapping_sub(end, start),
+            1,
+          )
+        }
+      },
+    )
   }
 }
 
 impl ClassDef<'_> {
   #[inline]
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `ClassDef::get` method returns `u16` directly in the existing parser interface"
-    )
-  )]
-  pub fn get(&self, gid: impl Into<GlyphId>) -> u16 {
-    match self {
-      ClassDef::Format1(table) => table.get(gid),
-      ClassDef::Format2(table) => table.get(gid),
-    }
+  pub fn get(&self, gid: impl Into<GlyphId>) -> Result<u16, console_core_never::Never> {
+    Ok(match self {
+      ClassDef::Format1(table) => {
+        let Ok(parsed) = table.get(gid);
+        parsed
+      }
+      ClassDef::Format2(table) => {
+        let Ok(parsed) = table.get(gid);
+        parsed
+      }
+    })
   }
 
   #[must_use = "iterators are lazy and must be consumed"]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `ClassDef::iter` method returns its iterator or trait value directly for existing callers to compose"
-    )
-  )]
-  pub fn iter(&self) -> impl Iterator<Item = (GlyphId16, u16)> + '_ {
+  pub fn iter(
+    &self,
+  ) -> Result<impl Iterator<Item = (GlyphId16, u16)> + '_, console_core_never::Never> {
     let (one, two) = match self {
-      ClassDef::Format1(inner) => (Some(inner.iter()), None),
-      ClassDef::Format2(inner) => (None, Some(inner.iter())),
+      ClassDef::Format1(inner) => (
+        Some({
+          let Ok(parsed) = inner.iter();
+          parsed
+        }),
+        None,
+      ),
+      ClassDef::Format2(inner) => (
+        None,
+        Some({
+          let Ok(parsed) = inner.iter();
+          parsed
+        }),
+      ),
     };
-    one.into_iter().flatten().chain(two.into_iter().flatten())
+    Ok(one.into_iter().flatten().chain(two.into_iter().flatten()))
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `ClassDef::population` method returns `u64` directly in the existing parser interface"
-    )
-  )]
-  pub fn population(&self) -> u64 {
-    match self {
-      ClassDef::Format1(table) => table.population(),
-      ClassDef::Format2(table) => table.population(),
-    }
+  pub fn population(&self) -> Result<u64, console_core_never::Never> {
+    Ok(match self {
+      ClassDef::Format1(table) => {
+        let Ok(parsed) = table.population();
+        parsed
+      }
+      ClassDef::Format2(table) => {
+        let Ok(parsed) = table.population();
+        parsed
+      }
+    })
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `ClassDef::cost` method returns `u32` directly in the existing parser interface"
-    )
-  )]
-  pub fn cost(&self) -> u32 {
-    match self {
-      ClassDef::Format1(sub) => sub.cost(),
-      ClassDef::Format2(sub) => sub.cost(),
-    }
+  pub fn cost(&self) -> Result<u32, console_core_never::Never> {
+    Ok(match self {
+      ClassDef::Format1(sub) => {
+        let Ok(parsed) = sub.cost();
+        parsed
+      }
+      ClassDef::Format2(sub) => {
+        let Ok(parsed) = sub.cost();
+        parsed
+      }
+    })
   }
 
   #[cfg(feature = "std")]
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `ClassDef::intersect_classes` method returns `IntSet` directly in the existing parser interface"
-    )
-  )]
-  pub fn intersect_classes(&self, glyphs: &IntSet<GlyphId>) -> IntSet<u16> {
-    match self {
+  pub fn intersect_classes(
+    &self,
+    glyphs: &IntSet<GlyphId>,
+  ) -> Result<IntSet<u16>, console_core_never::Never> {
+    Ok(match self {
       ClassDef::Format1(table) => {
         let Ok(intersect_classes) = table.intersect_classes(glyphs);
 
@@ -1744,24 +1601,16 @@ impl ClassDef<'_> {
 
         intersect_classes
       }
-    }
+    })
   }
 
   #[cfg(feature = "std")]
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `ClassDef::intersected_class_glyphs` method returns `IntSet` directly in the existing parser interface"
-    )
-  )]
   pub fn intersected_class_glyphs(
     &self,
     glyphs: &IntSet<GlyphId>,
     class: u16,
-  ) -> IntSet<GlyphId> {
-    match self {
+  ) -> Result<IntSet<GlyphId>, console_core_never::Never> {
+    Ok(match self {
       ClassDef::Format1(table) => {
         let Ok(intersected_class_glyphs) = table.intersected_class_glyphs(glyphs, class);
 
@@ -1772,20 +1621,15 @@ impl ClassDef<'_> {
 
         intersected_class_glyphs
       }
-    }
+    })
   }
 }
 
 impl<'a> Device<'a> {
   #[must_use = "iterators are lazy and must be consumed"]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Device::iter` method returns its iterator or trait value directly for existing callers to compose"
-    )
-  )]
-  pub fn iter(&self) -> impl Iterator<Item = i8> + 'a + use<'a> {
+  pub fn iter(
+    &self,
+  ) -> Result<impl Iterator<Item = i8> + 'a + use<'a>, console_core_never::Never> {
     let Ok(format) = self.delta_format();
     let mut n = ::core::primitive::u64::wrapping_add(
       {
@@ -1807,13 +1651,13 @@ impl<'a> Device<'a> {
 
     let Ok(delta_value) = self.delta_value();
 
-    delta_value.iter().flat_map(move |val| {
+    Ok(delta_value.iter().flat_map(move |val| {
       let Ok(value_35) = val.get();
 
       let Ok(iter) = iter_packed_values(value_35, format, n);
       n = n.within_limits_subtract(deltas_per_word);
       iter
-    })
+    }))
   }
 }
 
@@ -1871,16 +1715,8 @@ pub struct TaggedElement<T> {
 }
 
 impl<T> TaggedElement<T> {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `TaggedElement::new` method supports direct construction or chaining with its existing Self return"
-    )
-  )]
-  pub fn new(tag: Tag, element: T) -> Self {
-    Self { tag, element }
+  pub fn new(tag: Tag, element: T) -> Result<Self, console_core_never::Never> {
+    Ok(Self { tag, element })
   }
 }
 
@@ -1909,35 +1745,35 @@ mod tests {
         let Ok(value) = GlyphId::new(1);
         value
       }),
-      Some(0)
+      Ok(Some(0))
     );
     assert_eq!(
       coverage.get({
         let Ok(value) = GlyphId::new(2);
         value
       }),
-      None
+      Ok(None)
     );
     assert_eq!(
       coverage.get({
         let Ok(value) = GlyphId::new(7);
         value
       }),
-      Some(1)
+      Ok(Some(1))
     );
     assert_eq!(
       coverage.get({
         let Ok(value) = GlyphId::new(27);
         value
       }),
-      Some(3)
+      Ok(Some(3))
     );
     assert_eq!(
       coverage.get({
         let Ok(value) = GlyphId::new(45);
         value
       }),
-      None
+      Ok(None)
     );
     ::core::result::Result::Ok(())
   }
@@ -1954,49 +1790,49 @@ mod tests {
         let Ok(value) = GlyphId::new(2);
         value
       }),
-      None
+      Ok(None)
     );
     assert_eq!(
       coverage.get({
         let Ok(value) = GlyphId::new(7);
         value
       }),
-      Some(2)
+      Ok(Some(2))
     );
     assert_eq!(
       coverage.get({
         let Ok(value) = GlyphId::new(9);
         value
       }),
-      Some(4)
+      Ok(Some(4))
     );
     assert_eq!(
       coverage.get({
         let Ok(value) = GlyphId::new(10);
         value
       }),
-      None
+      Ok(None)
     );
     assert_eq!(
       coverage.get({
         let Ok(value) = GlyphId::new(32);
         value
       }),
-      Some(7)
+      Ok(Some(7))
     );
     assert_eq!(
       coverage.get({
         let Ok(value) = GlyphId::new(39);
         value
       }),
-      Some(14)
+      Ok(Some(14))
     );
     assert_eq!(
       coverage.get({
         let Ok(value) = GlyphId::new(40);
         value
       }),
-      None
+      Ok(None)
     );
     ::core::result::Result::Ok(())
   }
@@ -2014,28 +1850,28 @@ mod tests {
         let Ok(value) = GlyphId::new(40000);
         value
       }),
-      Some(40000)
+      Ok(Some(40000))
     );
     assert_eq!(
       coverage.get({
         let Ok(value) = GlyphId::new(40005);
         value
       }),
-      Some(40005)
+      Ok(Some(40005))
     );
     assert_eq!(
       coverage.get({
         let Ok(value) = GlyphId::new(40010);
         value
       }),
-      Some(40010)
+      Ok(Some(40010))
     );
     assert_eq!(
       coverage.get({
         let Ok(value) = GlyphId::new(40011);
         value
       }),
-      None
+      Ok(None)
     );
     ::core::result::Result::Ok(())
   }
@@ -2053,14 +1889,14 @@ mod tests {
         let Ok(value) = GlyphId::new(1);
         value
       }),
-      Some(u16::MAX)
+      Ok(Some(u16::MAX))
     );
     assert_eq!(
       coverage.get({
         let Ok(value) = GlyphId::new(2);
         value
       }),
-      None
+      Ok(None)
     );
     ::core::result::Result::Ok(())
   }
@@ -2096,12 +1932,14 @@ mod tests {
           let Ok(value) = GlyphId16::new(gid);
           value
         }),
-        class
+        Ok(class)
       );
     }
 
-    for (gid, class) in classdef.iter() {
-      assert_eq!(classdef.get(gid), class);
+    let Ok(parsed_iter) = classdef.iter();
+
+    for (gid, class) in parsed_iter {
+      assert_eq!(classdef.get(gid), Ok(class));
     }
 
     Ok(())
@@ -2135,7 +1973,11 @@ mod tests {
       &[::core::primitive::u8],
     >>::from(bytes))?;
     assert_eq!(
-      device.iter().collect::<Vec<_>>(),
+      {
+        let Ok(parsed) = device.iter();
+        parsed
+      }
+      .collect::<Vec<_>>(),
       &[1i8, -12, 30, -11, 101, 8, 42]
     );
     ::core::result::Result::Ok(())
@@ -2212,13 +2054,27 @@ mod tests {
   fn default_coverage() {
     let coverage = CoverageTable::default();
 
-    assert_eq!(coverage.iter().count(), 0)
+    assert_eq!(
+      {
+        let Ok(parsed) = coverage.iter();
+        parsed
+      }
+      .count(),
+      0
+    )
   }
 
   #[test]
   fn default_classdef() {
     let classdef = ClassDef::default();
-    assert_eq!(classdef.population(), 0);
-    assert_eq!(classdef.iter().count(), 0);
+    assert_eq!(classdef.population(), Ok(0));
+    assert_eq!(
+      {
+        let Ok(parsed) = classdef.iter();
+        parsed
+      }
+      .count(),
+      0
+    );
   }
 }

@@ -28,7 +28,7 @@ dylint_linting::declare_late_lint! {
     /// A bounded wait on a real event is not caught, and is the shape this
     /// rule is pushing toward: `recv_timeout` sleeps until a message arrives
     /// or the patience runs out, and it is the message it returns. So is
-    /// `console_waiting::until`, which asks and asks again and answers with
+    /// `console_operating_system_waiting::until`, which asks and asks again and answers with
     /// whether the thing arrived -- where a sleep answers with nothing at all
     /// and leaves the caller assuming.
     pub EXPLICIT021_NO_SLEEPING,
@@ -96,7 +96,7 @@ impl<'tcx> LateLintPass<'tcx> for Explicit021NoSleeping {
             format!("`{named}` waits on the clock: {harm}"),
             None,
             "a duration here is an assumption about a machine, and it is checked on one machine and \
-             relied on by every other. Ask instead, and keep asking: `console_waiting::until` polls for the \
+             relied on by every other. Ask instead, and keep asking: `console_operating_system_waiting::until` polls for the \
              thing and says whether it arrived or the patience ran out. Where the elapsing is itself what is \
              being asked for, allow this rule here and let the reason say so",
         );

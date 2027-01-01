@@ -205,18 +205,8 @@ pub(crate) fn transform_4x4_neon(
 }
 
 #[cfg(test)]
-pub(super) fn benchmark<const KIND: TxfmType>() -> Result<
-  impl Fn(
-    Arm64,
-    &mut [u8],
-    console_core_application_programming_interface_compatibility::NativeSize,
-    console_core_application_programming_interface_compatibility::NativeOffset,
-    &mut [i16],
-    i32,
-    i32,
-  ),
-  Never,
-> {
+pub(super) fn benchmark<const KIND: TxfmType>()
+-> Result<impl Fn(Arm64, &mut [u8], usize, isize, &mut [i16], i32, i32), Never> {
   Ok(
     |token, pixels: &mut [u8], base, stride, coefficients: &mut [i16], eob, _bitdepth| {
       let Ok(first) = console_core_number_conversion::fixed_index(base);
@@ -236,10 +226,9 @@ pub(super) fn benchmark<const KIND: TxfmType>() -> Result<
 mod tests {
   use super::*;
   use archmage::SimdToken;
-  use console_core_application_programming_interface_compatibility::{NativeOffset, NativeSize};
   use console_core_number_conversion::wrapped;
 
-  type ScalarReference = fn(&mut [u8], NativeSize, NativeOffset, &mut [i16], i32, i32);
+  type ScalarReference = fn(&mut [u8], usize, isize, &mut [i16], i32, i32);
 
   fn compare(kind: TxfmType, scalar: ScalarReference) -> Rav1dResult {
     let token = match Arm64::summon() {

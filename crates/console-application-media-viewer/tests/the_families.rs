@@ -19,7 +19,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use console_application_settings::defaults::KINDS;
-use console_content_types::MimeType;
+use console_device_content_types::MimeType;
 use console_core_initialization_files::{Key, Under};
 use console_core_never::Never;
 
@@ -35,8 +35,8 @@ fn root() -> Result<PathBuf, Failure> {
     .parent()
     .and_then(Path::parent)
     .ok_or("the repository root")?;
-  let root = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::canonicalize(&checkout),
+  let root = console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::canonicalize(&checkout),
   )?;
 
   Ok(root)
@@ -51,8 +51,8 @@ enum Fixture {
 fn read(fixture: Fixture) -> Result<String, Failure> {
   let at = read_root(fixture)?;
 
-  match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_text(&at),
+  match console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_text(&at),
   ) {
     Ok(held) => Ok(held),
     Err(fault) => Err(Failure::from(format!("{}: {fault}", at.display()))),

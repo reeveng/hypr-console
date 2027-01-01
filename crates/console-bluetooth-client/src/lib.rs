@@ -15,7 +15,7 @@
 //! rather than BlueR's: the names of its errors, its interfaces, the methods
 //! an agent answers and the capabilities it can claim. What went is the
 //! runtime, two D-Bus libraries and a dozen crates that existed to hold them
-//! up, because `console-bus` already speaks the wire.
+//! up, because `console-bus-freedesktop` already speaks the wire.
 //!
 //! **Nothing here opens a socket.** Every function builds a message or reads
 //! one, so a whole pairing can be pressed in a test with bluez nowhere near

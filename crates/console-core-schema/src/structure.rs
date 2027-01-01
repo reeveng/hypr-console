@@ -7,6 +7,7 @@ use alloc::{
   string::{String, ToString},
   vec::Vec,
 };
+use console_core_state_machine::{EffectDependencies, Service};
 
 pub enum Domain {
   Integer { min: i32, max: i32 },
@@ -108,8 +109,10 @@ impl Domain {
 #[derive(Clone, Copy)]
 struct Draw<'a>(&'a Property);
 
-console_core_state_machine::effect_services! {
-  Draw<'_> { Self(_) => [], }
+impl EffectDependencies for Draw<'_> {
+  fn services(&self) -> Result<&'static [Service], Never> {
+    Ok(&[])
+  }
 }
 
 impl Shape {

@@ -7,7 +7,7 @@ extern crate alloc;
 
 pub mod charge_limit;
 
-pub use console_battery::{Charge, Mains, PowerSource};
+pub use console_core_battery::{Charge, Mains, PowerSource};
 use console_core_never::Never;
 pub use console_core_state_machine::portable::Effect;
 

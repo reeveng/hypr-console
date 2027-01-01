@@ -4,17 +4,16 @@
 //! publishes beside it, and the controller's own touchpad. This is all of the
 //! deciding, and none of the opening.
 
-use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_computer_concepts::Equality;
 use console_input_event_devices::{AbsoluteAxisCode, EventType, KeyCode};
 
 use console_core_geometry::Point;
 use console_core_never::Never;
-use console_core_places::Locations;
+use console_device_locations::Locations;
 use console_core_state_machine::distinct::Distinct;
 use console_core_state_machine::portable;
-use console_core_words::Words;
 use console_input_gamepad::axis::Range;
+pub use console_input_gamepad::axis::{CARRY_HELD, Trigger, pulled};
 use console_input_gamepad::routing::{self, Hat};
 use console_input_gamepad::vocabulary::{
   spoken_for, trigger_of_axis, trigger_of_button, trigger_spoken,
@@ -25,12 +24,11 @@ use console_input_bindings::bound::Input;
 use crate::actions::{ButtonPress, Table};
 use crate::clock::Seconds;
 use crate::effect::Effect;
+pub use crate::effect::From;
 use crate::mode::{InputHandling, Mode};
 use crate::scroll::{Thumbstick, Wheel, pushed};
 use crate::touch::Axis;
 use crate::touch::{Touch, TouchRequest};
-
-pub const CARRY_HELD: f64 = 0.5;
 
 pub const STEP_AFTER: f64 = 0.400;
 
@@ -40,18 +38,6 @@ pub const STEP_FASTEST: f64 = 0.080;
 const STEP_GATHER: f64 = 0.85;
 
 pub const AT_ONCE: u32 = 10;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Words)]
-pub enum From {
-  #[words(said = "pad", called = "CONSOLE_PAD")]
-  Pad,
-  #[words(said = "keyboard", called = "CONSOLE_KEYS")]
-  Keys,
-  #[words(said = "touchpad", called = "CONSOLE_TOUCHPAD")]
-  Touch,
-  #[words(said = "keyboard someone plugged in", called = "CONSOLE_TYPING")]
-  Typing,
-}
 
 #[derive(Debug, Clone, Copy)]
 pub struct Arrived {
@@ -74,33 +60,33 @@ enum Meant {
   None,
 }
 
-impl From {
-  #[must_use = "this effect does nothing until it is run"]
-  pub fn path_from_environment<Dependency: Locations>(
-    self,
-  ) -> impl portable::Effect<Option<String>, Never, Dependency> {
-    move |locations: &mut Dependency| {
-      let Ok(called) = self.called();
-      let Ok(configured) = locations.variable(called);
-      let value = match configured {
-        Some(value) => value,
-        None => return Ok(None),
-      };
+#[must_use = "this effect does nothing until it is run"]
+pub fn path_from_environment<Dependency: Locations>(
+  device: From,
+) -> impl portable::Effect<Option<String>, Never, Dependency> {
+  move |locations: &mut Dependency| {
+    let Ok(called) = device.called();
+    let Ok(configured) = locations.variable(called);
+    let value = match configured {
+      Some(value) => value,
+      None => return Ok(None),
+    };
 
-      Ok(match value.into_string() {
-        Ok(text) => (!text.is_empty()).then_some(text),
-        Err(_not_text) => {
-          console_core_logging::warn!("ignoring non-text device path for {called}");
-          None
-        }
-      })
-    }
+    Ok(match value.into_string() {
+      Ok(text) => (!text.is_empty()).then_some(text),
+      Err(_not_text) => {
+        console_core_logging::warn!("ignoring non-text device path for {called}");
+        None
+      }
+    })
   }
+}
 
-  pub fn wants(self) -> Result<Wants, Never> {
-    Ok(match self {
-      From::Pad | From::Keys | From::Touch => Wants::One,
-      From::Typing => Wants::Every,
+impl Wants {
+  pub fn for_device(device: From) -> Result<Self, Never> {
+    Ok(match device {
+      From::Pad | From::Keys | From::Touch => Self::One,
+      From::Typing => Self::Every,
     })
   }
 }
@@ -109,26 +95,6 @@ impl From {
 pub struct Ranges {
   pub thumbstick: Range,
   pub trigger: (i32, i32),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Trigger {
-  Pressed,
-  Loose,
-}
-
-pub fn pulled(value: i32, (low, high): (i32, i32)) -> Result<Trigger, Never> {
-  let span = f64::from(high.within_limits_subtract(low).max(1));
-
-  Ok(
-    match ::core::cmp::PartialOrd::partial_cmp(
-      &(f64::from(value.within_limits_subtract(low)) / span),
-      &(CARRY_HELD),
-    ) {
-      Some(::core::cmp::Ordering::Greater) => Trigger::Pressed,
-      Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => Trigger::Loose,
-    },
-  )
 }
 
 fn pulled_by(value: i32) -> Result<Trigger, Never> {
@@ -700,14 +666,14 @@ mod tests {
   fn launcher() -> Result<Effect, Never> {
     Effect::run(&[
       "launcher",
-      console_core_internal_programs::LAUNCHER_KEEP.spelling,
+      console_device_internal_programs::LAUNCHER_KEEP.spelling,
     ])
   }
 
   #[test]
   fn a_scale_held_down_goes_on_stepping() {
     let Ok(mut held) = controller();
-    let Ok(brightness) = console_core_internal_programs::InternalProgram::Brightness.path();
+    let Ok(brightness) = console_device_internal_programs::InternalProgram::Brightness.path();
     let Ok(step) = Effect::run(&[brightness, "up"]);
 
     assert_eq!(brighter(&mut held), Ok(vec![step]), "the press itself");

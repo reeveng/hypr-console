@@ -46,7 +46,7 @@ use console_core_video_interpolation::round_shift;
 use console_core_video_inverse_transforms::{
   StrideError, av1, inverse_walsh_hadamard4, strided_lane_mut, transform_strided,
 };
-use std::num::{NonZeroU32, NonZeroUsize};
+use std::num::NonZeroU32;
 
 #[derive(Clone, Copy)]
 enum DctInput {
@@ -2069,54 +2069,19 @@ impl From<StrideError> for Rav1dError {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "The shared inverse-transform helper uses a Rust array extent and a native nonzero slice step"
-  )
-)]
-fn native_lane_stride<const N: usize>(stride: NonZeroU32) -> Rav1dResult<NonZeroUsize> {
-  let last =
-    u32::try_from(N.within_limits_subtract(1)).map_err(|_overflow| Rav1dError::ERANGE)?;
-  let _last_offset = stride.get().checked_mul(last).ok_or(Rav1dError::ERANGE)?;
-  let native = console_core_number_conversion::checked_index(stride.get())
-    .map_err(|_overflow| Rav1dError::ERANGE)?;
-
-  NonZeroUsize::new(native).ok_or(Rav1dError::ERANGE)
-}
-
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "The shared inverse-transform helper takes a native nonzero step at this slice boundary"
-  )
-)]
 fn checked_dct_lane<const N: usize>(
   coefficients: &mut [i32],
   stride: NonZeroU32,
 ) -> Rav1dResult<&mut [i32]> {
-  let step = native_lane_stride::<N>(stride)?;
-
-  strided_lane_mut::<N>(coefficients, step).map_err(Rav1dError::from)
+  strided_lane_mut::<N>(coefficients, stride).map_err(Rav1dError::from)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "The shared inverse-transform helper takes a native nonzero step at this slice boundary"
-  )
-)]
 fn apply_strided<const N: usize>(
   coefficients: &mut [i32],
   stride: NonZeroU32,
   kernel: impl FnOnce([i32; N]) -> Result<[i32; N], Never>,
 ) -> Rav1dResult {
-  let step = native_lane_stride::<N>(stride)?;
-
-  transform_strided(coefficients, step, kernel).map_err(Rav1dError::from)
+  transform_strided(coefficients, stride, kernel).map_err(Rav1dError::from)
 }
 
 enum OutputOrder {

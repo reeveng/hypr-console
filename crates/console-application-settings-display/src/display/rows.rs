@@ -2,7 +2,7 @@ use console_core_iteration::reject::*;
 use std::cmp::Ordering;
 
 use console_compositor::setup::{ModeMatch, Output};
-use console_core_internal_programs::InternalProgram;
+use console_device_internal_programs::InternalProgram;
 use console_core_localization::{LocalLocale, text};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
@@ -14,6 +14,8 @@ use console_application_settings_controls::rows::choices;
 use console_application_settings_controls::words::Word;
 
 use super::{Side, mode_at_resolution, modes, outputs_for_layout, placed};
+
+mod saved;
 
 #[must_use]
 fn label(output: &Output) -> core::result::Result<String, Never> {
@@ -182,9 +184,12 @@ fn run_choice(showing: &dyn Showing, tasks: &[Option<Task>], at: u32) -> Result<
 
 fn picker(word: Word, offered: Vec<Choice>) -> Result<Row, Never> {
   let Ok(name) = LocalLocale::run(text(&word));
+  named_picker(&name, offered)
+}
 
+fn named_picker(name: &str, offered: Vec<Choice>) -> Result<Row, Never> {
   match offered.as_slice() {
-    [only] => return Row::text(&name, Aside(&only.label)),
+    [only] => return Row::text(name, Aside(&only.label)),
     [] | [_, _, ..] => {}
   }
 
@@ -197,7 +202,7 @@ fn picker(word: Word, offered: Vec<Choice>) -> Result<Row, Never> {
     let Ok(()) = run_choice(showing, &tasks, at);
   });
 
-  Row::picking(&name, control)
+  Row::picking(name, control)
 }
 
 fn resolutions(display: &Output) -> Result<Row, Never> {
@@ -367,6 +372,12 @@ fn mirrors(display: &Output, outputs: &[Output]) -> Result<Option<Row>, Never> {
 }
 
 pub(crate) fn settings(display: &Output, outputs: &[Output]) -> Result<Vec<Row>, Never> {
+  let Ok(mut rows) = live(display, outputs);
+  let Ok(()) = saved::append(&mut rows, display, outputs);
+  Ok(rows)
+}
+
+fn live(display: &Output, outputs: &[Output]) -> Result<Vec<Row>, Never> {
   let Ok(resolutions) = resolutions(display);
   let Ok(refresh_rates) = refresh_rates(display);
   let mut rows = vec![resolutions, refresh_rates];
@@ -409,7 +420,7 @@ mod tests {
     assert!(heading.choices.is_none());
     assert!(heading.does.is_none());
 
-    let Ok(rows) = settings(display, &outputs);
+    let Ok(rows) = live(display, &outputs);
     let labels: Vec<_> = rows.into_iter().map(|row| row.says).collect();
     let Ok(resolution) = LocalLocale::run(text(&Word::Resolution));
     let Ok(refresh_rate) = LocalLocale::run(text(&Word::RefreshRate));

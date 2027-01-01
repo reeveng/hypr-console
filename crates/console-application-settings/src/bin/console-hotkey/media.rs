@@ -1,6 +1,6 @@
 use std::io;
 
-use console_bus::cli;
+use console_bus_freedesktop::cli;
 use console_core_never::Never;
 use serde::Deserialize;
 
@@ -40,7 +40,7 @@ enum Signature {
 }
 
 fn playback_status(name: &str) -> io::Result<Status> {
-  let reply = console_core_external_programs::LocalPrograms::run(cli::capture(&[
+  let reply = console_device_external_programs::LocalPrograms::run(cli::capture(&[
     "--user",
     "--timeout=1s",
     "--json=short",
@@ -78,7 +78,7 @@ fn ranked(name: &str) -> Result<Option<(Status, &str)>, Never> {
 }
 
 pub fn run(playback: Playback) -> io::Result<()> {
-  let running = console_core_external_programs::LocalPrograms::run(cli::capture(&[
+  let running = console_device_external_programs::LocalPrograms::run(cli::capture(&[
     "--user",
     "--no-legend",
     "--full",
@@ -104,7 +104,7 @@ pub fn run(playback: Playback) -> io::Result<()> {
     None => return Ok(()),
   };
   let Ok(method) = playback.method();
-  let _reply = console_core_external_programs::LocalPrograms::run(cli::capture(&[
+  let _reply = console_device_external_programs::LocalPrograms::run(cli::capture(&[
     "--user",
     "--timeout=1s",
     "--auto-start=no",

@@ -15,7 +15,7 @@
 
 use console_core_computer_concepts::Equality;
 use console_operating_system_palette::LocalPalette;
-use console_palette::{spent, spent_with};
+use console_device_palette::{spent, spent_with};
 use std::io::{self, Write};
 use std::os::fd::{AsFd, BorrowedFd};
 use std::process::ExitCode;
@@ -43,9 +43,9 @@ use console_login_window::way_in::{FELL, THEME};
 use console_operating_system::input::LocalInput;
 use console_operating_system::input::devices::{Devices, Ready};
 use console_program_contract::Exit;
-use console_status_bar::clock::{self, Standing};
-use console_status_bar::lock_screen::LockScreenBarEvent;
-use console_status_bar::showing::{self, Rendered};
+use console_application_status_bar::clock::{self, Standing};
+use console_application_status_bar::lock_screen::LockScreenBarEvent;
+use console_application_status_bar::showing::{self, Rendered};
 
 struct Running<'a> {
   devices: Devices,
@@ -125,7 +125,7 @@ fn main() -> ExitCode {
     bar: bar::LocalBar,
     display: Display::open,
   };
-  let ended = run(&opening).provide_service(host).run(&mut ());
+  let ended = run(&opening).provide(host).run(&mut ());
 
   match ended {
     Ok(()) => ExitCode::SUCCESS,
@@ -145,7 +145,7 @@ fn main_opening(fell: Presence) -> Result<Status, Never> {
 }
 
 fn worn(
-  palette: &mut impl console_palette::Sources,
+  palette: &mut impl console_device_palette::Sources,
   theme: Option<&ThemeSettings>,
 ) -> Result<(Wearing, showing::Wearing), WearingError> {
   let selected = match theme {
@@ -531,7 +531,7 @@ fn draw(
 mod tests {
   use super::*;
   use console_core_color::palette::Appearance;
-  use console_palette::{Installation, Sources};
+  use console_device_palette::{Installation, Sources};
 
   #[test]
   fn a_stop_ends_the_batch_before_later_effects_run() {
@@ -586,7 +586,7 @@ mod tests {
     let Ok(theme) = written.map(ThemeSettings::read).transpose();
     let (ring, bar) = worn(&mut GreeterAccount, theme.as_ref())?;
     let (default, _) = worn(&mut GreeterAccount, None)?;
-    let expected = console_palette::bundled_with(&saved)?;
+    let expected = console_device_palette::bundled_with(&saved)?;
     assert_ne!(ring.night, default.night);
     let expected_ring = Wearing::out_of(&expected)?;
     assert_eq!(ring, expected_ring);

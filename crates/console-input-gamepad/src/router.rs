@@ -105,7 +105,7 @@ impl Router {
              # controller daemon can tell from every other button, and what a press comes\n\
              # to -- on the desktop, with a picker up, with a trigger held -- is decided\n\
              # in one table there and in one file of this machine owner's own. See\n\
-             # crates/console-input-controller/src/actions.rs.\n\
+             # crates/console-input-actions/src/actions.rs.\n\
              #\n\
              # Not a file to edit: it is made again out of the machine on every apply.\n\
              version: 1\n\
@@ -187,16 +187,16 @@ impl Router {
 
 #[cfg(feature = "read")]
 #[must_use = "this effect does nothing until it is run"]
-pub fn every_profile<Dependency: console_core_atomic_writes::filesystem::FileSystem>(
+pub fn every_profile<Dependency: console_operating_system_atomic_writes::filesystem::FileSystem>(
   root: &std::path::Path,
-) -> impl console_core_atomic_writes::Effect<
+) -> impl console_operating_system_atomic_writes::Effect<
   std::collections::BTreeMap<String, crate::profile::Profile>,
   crate::GamepadError,
   Dependency,
 > {
   move |files: &mut Dependency| {
     let mut profiles =
-      console_core_atomic_writes::Effect::run(crate::profile::load_all(root), files)?;
+      console_operating_system_atomic_writes::Effect::run(crate::profile::load_all(root), files)?;
 
     let Ok(every) = legion_go();
 

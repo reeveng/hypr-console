@@ -296,7 +296,7 @@ fn an_unsubscribed_timer_never_fires() -> Result<(), Box<dyn Error>> {
 #[test]
 fn a_failed_effect_delivers_its_reply_at_the_scripted_time() -> Result<(), Box<dyn Error>> {
   let Ok(command) =
-    Command::external(console_core_external_programs::Program::Curl, &["a search"]);
+    Command::external(console_device_external_programs::Program::Curl, &["a search"]);
   let answer = Answer {
     job: None,
     command: command.clone(),
@@ -610,7 +610,7 @@ fn a_zero_interval_timer_fails_instead_of_spinning() {
 #[test]
 fn initialization_replies_are_delivered_before_opening() -> Result<(), Box<dyn Error>> {
   let Ok(command) =
-    Command::external(console_core_external_programs::Program::Curl, &["a search"]);
+    Command::external(console_device_external_programs::Program::Curl, &["a search"]);
   let answer = Answer {
     job: None,
     command: command.clone(),
@@ -681,7 +681,7 @@ impl TransitionExecutor<Program> for Worker<'_> {
 
 #[test]
 fn seeded_placement_preserves_state_and_the_ordered_effect_loop() -> Result<(), Box<dyn Error>> {
-  let Ok(command) = Command::external(console_core_external_programs::Program::True, &[]);
+  let Ok(command) = Command::external(console_device_external_programs::Program::True, &[]);
   let answer = Answer {
     job: None,
     command: command.clone(),
@@ -767,7 +767,7 @@ impl TransitionExecutor<Program> for Failing {
 
 #[test]
 fn a_transition_failure_still_cleans_up_outstanding_jobs() -> Result<(), Box<dyn Error>> {
-  let Ok(command) = Command::external(console_core_external_programs::Program::Curl, &[]);
+  let Ok(command) = Command::external(console_device_external_programs::Program::Curl, &[]);
   let job = Task {
     owner: JobOwner("test"),
     id: JobId(1),
@@ -816,7 +816,7 @@ fn a_transition_failure_still_cleans_up_outstanding_jobs() -> Result<(), Box<dyn
 #[test]
 fn a_late_reply_from_an_interrupted_fork_cannot_settle_its_replacement()
 -> Result<(), Box<dyn Error>> {
-  let Ok(command) = Command::external(console_core_external_programs::Program::True, &[]);
+  let Ok(command) = Command::external(console_device_external_programs::Program::True, &[]);
   let job = Task {
     owner: JobOwner("test"),
     id: JobId(1),

@@ -5,13 +5,6 @@ use console_core_never::Never;
 use console_core_path_rasterizer::{Pixmap, PixmapMut, PixmapPaint, Transform};
 use console_core_scalable_vector_graphics::{Image, ImageKind, IsVisibleAnswer, Tree};
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "An embedded tree inherits the bounded context already decremented by the image node"
-  )
-)]
 pub(super) fn render(
   image: &Image,
   context: &crate::render::Context<'_>,
@@ -46,13 +39,6 @@ pub(super) fn render(
   Ok(())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Embedded SVG children inherit the current depth budget and each child consumes one unit"
-  )
-)]
 fn render_vector(
   tree: &Tree,
   context: &crate::render::Context<'_>,
@@ -180,13 +166,6 @@ mod raster_images {
     }
 
     #[test]
-    #[cfg_attr(
-      dylint_lib = "explicit081_no_shared_ownership",
-      expect(
-        explicit081_no_shared_ownership,
-        reason = "test fixtures use the same Arc-backed byte storage as embedded SVG images"
-      )
-    )]
     fn embedded_images_use_stored_dimensions_and_premultiplied_alpha() -> Result<(), FixtureError>
     {
       let gif_fixture = ImageKind::GIF(Arc::new(

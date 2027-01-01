@@ -3,11 +3,11 @@ use console_core_text_layout::{Attrs, Buffer, FontSystem, Metrics, Shaping, Wrap
 #[test]
 fn wrap_word_fallback() -> Result<(), Box<dyn std::error::Error>> {
   let Ok(mut font_system) = FontSystem::new_with_locale_and_db(String::from("en-US"), {
-    let Ok(adapted) = console_core_font_database::Database::new();
+    let Ok(adapted) = console_operating_system_font_database::Database::new();
     adapted
   });
-  let font = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read("fonts/Inter-Regular.ttf"),
+  let font = match console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read("fonts/Inter-Regular.ttf"),
   ) {
     Ok(value) => value,
     Err(error) => return Err(Box::new(error)),

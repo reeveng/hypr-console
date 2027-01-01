@@ -180,7 +180,7 @@ pub fn page_with<P: crate::LanguageSettings>(
   let drawing = looking.clone();
   let Ok(page) = previewed(title, move |reading| language_tab::<P>(&drawing, reading));
 
-  let automatic = console_default_applications::keyboard::AutomaticAction::EVERY
+  let automatic = console_device_default_applications::keyboard::AutomaticAction::EVERY
     .into_iter()
     .map(|action| {
       let Ok(schema) = action.schema();
@@ -194,7 +194,7 @@ pub fn page_with<P: crate::LanguageSettings>(
   {
     let Ok(updated) = watching.with_subscription(
       console_program_contract::EventGroup::Default(key.to_owned()),
-      console_events_client::again::always,
+      console_device_events_client::again::always,
     );
     watching = updated;
   }

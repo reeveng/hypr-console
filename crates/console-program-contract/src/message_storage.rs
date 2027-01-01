@@ -292,15 +292,15 @@ pub fn batch<'a, S: Storage<'a>>(
 #[cfg(test)]
 mod tests {
   use super::*;
-  use console_core_external_programs::Program;
+  use console_program_executables::external::Program;
 
   #[test]
   fn the_same_command_runs_with_owned_or_bounded_storage() {
     let program = Executable::External(Program::True);
     let words = ["alpha", "beta"];
-    let Ok(owned) = command(program, &words).provide_service(Owned).run(&mut ());
+    let Ok(owned) = command(program, &words).provide(Owned).run(&mut ());
     let borrowed = command(program, &words)
-      .provide_service(Inline::<2>)
+      .provide(Inline::<2>)
       .run(&mut ());
     assert_eq!(owned.arguments, words);
     assert_eq!(

@@ -66,13 +66,6 @@ pub struct ColorInfo {
   pub matrix: u8,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  expect(
-    explicit048_no_unreal_state,
-    reason = "Every keyframe and non-keyframe can be decoded at full or draft quality, so all four combinations are valid"
-  )
-)]
 #[derive(Clone, Debug)]
 pub struct Picture {
   pub width: u32,
@@ -83,8 +76,8 @@ pub struct Picture {
   pub y: Vec<u8>,
   pub u: Vec<u8>,
   pub v: Vec<u8>,
-  pub y_stride: ::console_core_application_programming_interface_compatibility::NativeSize,
-  pub uv_stride: ::console_core_application_programming_interface_compatibility::NativeSize,
+  pub y_stride: u64,
+  pub uv_stride: u64,
 
   pub pts: i64,
 

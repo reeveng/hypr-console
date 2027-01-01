@@ -5,6 +5,9 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[package.metadata.console]
+freestanding = "alloc"
+
 [lints]
 workspace = true
 
@@ -16,4 +19,4 @@ logging = ["dep:console-core-logging"]
 console-core-time.workspace = true
 console-core-logging = { workspace = true, features = ["std"], optional = true }
 console-core-never.workspace = true
-console-waiting.workspace = true
+console-core-waiting = { path = "../console-core-waiting", default-features = false }

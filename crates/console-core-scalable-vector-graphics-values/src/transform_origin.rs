@@ -57,13 +57,6 @@ impl From<Position> for Length {
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit065_checked_constructors",
-  expect(
-    explicit065_checked_constructors,
-    reason = "the public axes are typed lengths and parsing can refuse malformed origin syntax"
-  )
-)]
 pub struct TransformOrigin {
   pub x_offset: Length,
 

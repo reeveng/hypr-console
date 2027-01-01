@@ -8,16 +8,18 @@ use std::io::{self, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
-use console_core_atomic_writes::LocalFiles;
-use console_core_atomic_writes::{Unwritten, whole_without_overwriting};
+use console_operating_system_atomic_writes::LocalFiles;
+use console_operating_system_atomic_writes::{Unwritten, whole_without_overwriting};
 use console_core_effect::portable::Effect;
-use console_core_external_programs::Program;
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::Program;
 use console_core_geometry::Rectangle;
-use console_core_internal_programs::LocalInternalPrograms;
-use console_core_internal_programs::{CLIPBOARD_COPY_PNG, InternalProgram};
-use console_core_places::Folder;
-use console_core_places::LocalPlaces;
-use console_core_processes::commands::{CaptureBudget, capture_command, command_status};
+use console_device_internal_programs::InternalCommand as _;
+use console_device_internal_programs::LocalInternalPrograms;
+use console_device_internal_programs::{CLIPBOARD_COPY_PNG, InternalProgram};
+use console_device_locations::Folder;
+use console_device_locations::LocalPlaces;
+use console_operating_system_processes::commands::{CaptureBudget, capture_command, command_status};
 use console_core_time::Duration;
 use console_operating_system_linux_calendar::formatted;
 use console_program_lifetime::Detached;
@@ -130,10 +132,8 @@ fn capture_png(region: Option<Rectangle<i64>>) -> io::Result<Vec<u8>> {
 
 fn copy_png(png: &[u8]) -> io::Result<()> {
   let Ok(mut copying) = LocalInternalPrograms::run(InternalProgram::Clipboard.command());
-  let descriptor = rustix::fs::memfd_create(
-    "console-screenshot-clipboard",
-    rustix::fs::MemfdFlags::CLOEXEC,
-  )?;
+  let descriptor =
+    console_operating_system_descriptors::memory::anonymous("console-screenshot-clipboard")?;
   let mut input = std::fs::File::from(descriptor);
   input.write_all(png)?;
   input.rewind()?;
@@ -164,10 +164,10 @@ fn save(kind: PictureKind, png: &[u8]) -> io::Result<PathBuf> {
 }
 
 fn save_prefix(png: &[u8], prefix: &str) -> io::Result<PathBuf> {
-  let Ok(home) = LocalPlaces::run(console_core_places::home());
+  let Ok(home) = LocalPlaces::run(console_device_locations::home());
   let home_2 = home.ok_or_else(|| io::Error::other("no home directory for Pictures"))?;
   let Ok(pictures) = LocalPlaces::run(Folder::Pictures.under(&home_2));
-  LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+  LocalFiles::run(console_operating_system_atomic_writes::filesystem::create_folders(
     &pictures,
   ))?;
 
@@ -210,7 +210,7 @@ impl AsRef<Path> for PictureName {
 }
 
 fn save_in(folder: &Path, stem: &str, png: &[u8]) -> io::Result<PathBuf> {
-  let directory = LocalFiles::run(console_core_atomic_writes::filesystem::canonicalize(
+  let directory = LocalFiles::run(console_operating_system_atomic_writes::filesystem::canonicalize(
     &folder,
   ))?;
 
@@ -251,19 +251,19 @@ mod tests {
 
   #[test]
   fn two_captures_can_share_a_timestamp() -> Result<(), Box<dyn std::error::Error>> {
-    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("capture"),
+    let folder = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("capture"),
     )?;
     let stem = "screenshot-2026-08-31-142309";
     let first = save_in(&folder, stem, b"first")?;
     let second = save_in(&folder, stem, b"second")?;
     assert_eq!(first, folder.join("screenshot-2026-08-31-142309.png"));
     assert_eq!(second, folder.join("screenshot-2026-08-31-142309-2.png"));
-    let first_contents = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read(first),
+    let first_contents = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read(first),
     )?;
-    let second_contents = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read(second),
+    let second_contents = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read(second),
     )?;
     assert_eq!(first_contents, b"first");
     assert_eq!(second_contents, b"second");

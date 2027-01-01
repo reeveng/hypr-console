@@ -7,9 +7,11 @@ use std::collections::VecDeque;
 use console_core_never::Never;
 use console_core_number_conversion::index;
 use console_core_schema::{Effect, Identity, Schema, first_by_key};
-use console_core_state_machine::{SingleEffectMachine, SingleTransition, effect_services};
+use console_core_state_machine::{
+  EffectDependencies, Service, SingleEffectMachine, SingleTransition,
+};
 use console_input_bindings::{Binding, Input};
-use console_input_controller::reading::{Trigger, pulled};
+use console_input_gamepad::axis::{Trigger, pulled};
 use console_input_event_devices::AbsoluteAxisCode;
 use console_input_focus::{Claim, Direction, InputEvent, Spans};
 use console_input_gamepad::vocabulary::{spoken_for, trigger_spoken};
@@ -145,9 +147,11 @@ pub enum Outcome {
   Revoked,
 }
 
-effect_services! {
-  Outcome {
-    Self::Captured(_) | Self::Revoked => [],
+impl EffectDependencies for Outcome {
+  fn services(&self) -> Result<&'static [Service], Never> {
+    Ok(match self {
+      Self::Captured(_) | Self::Revoked => &[],
+    })
   }
 }
 

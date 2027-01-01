@@ -26,7 +26,7 @@ dylint_linting::declare_late_lint! {
     /// shape of every assumption this suite is against: correct, unwritten, and
     /// checked by nothing.
     ///
-    /// `console-bus` is the crate this is about. A D-Bus message carries its
+    /// `console-bus-freedesktop` is the crate this is about. A D-Bus message carries its
     /// byte order in the first byte of its own header -- the sender says `l` or
     /// `B` and the reader believes it -- so the order is a value that arrives
     /// rather than a property of whoever is reading, and a walk over a

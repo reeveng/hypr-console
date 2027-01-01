@@ -51,13 +51,6 @@ impl Storage {
       reason = "the boot processor retains all four addresses until shutdown and has no uninstall operation"
     )
   )]
-  #[cfg_attr(
-    all(target_os = "uefi", dylint_lib = "explicit066_no_heap_after_init"),
-    expect(
-      explicit066_no_heap_after_init,
-      reason = "the boot processor reserves the tables and emergency stack once before enabling interrupts"
-    )
-  )]
   fn reserve(first: Address) -> Result<&'static mut Self, TableError> {
     let gates = (0..VECTORS)
       .map(|vector| Gate::of(first, Vector(vector)))

@@ -6,9 +6,9 @@ use std::io::{self, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use console_core_atomic_writes::{LocalFiles, filesystem};
-use console_core_external_programs::LocalPrograms;
-use console_core_external_programs::{self, Installed, Program};
+use console_operating_system_atomic_writes::{LocalFiles, filesystem};
+use console_device_external_programs::LocalPrograms;
+use console_device_external_programs::{self, Installed, Program};
 use console_program_lifetime::{Effect, LocalChildren, let_go};
 
 use super::{
@@ -29,23 +29,24 @@ const REVIEWED: &[&str] = &[
 ];
 
 pub(super) fn migration(name: &str, flags: &[String]) -> io::Result<()> {
-  let (bin, arguments) = match name {
+  let bin = match name {
     "explicit-rust" => return migrate_all(flags),
-    "explicit-batch" => ("batch", flags),
-    "explicit-repair" => ("repair", flags),
-    "explicit-apis" => ("apis", flags),
+    "explicit-repair" => "repair",
+    "explicit-apis" => "apis",
     _invalid => {
       return Err(io::Error::other(format!(
         "unknown migration recipe {name:?}"
       )));
     }
   };
-  run_migration((name, bin), arguments)
+  run_migration(bin, flags)
 }
 
 fn migrate_all(flags: &[String]) -> io::Result<()> {
   let args = fix_arguments(flags)?;
-  run_migration(("explicit-rust", "batch"), args)
+  let mut run = super::analysis::batch()?;
+  configure(&mut run)?;
+  checked(run.arg("fix-all").args(args))
 }
 
 fn fix_arguments(flags: &[String]) -> io::Result<&[String]> {
@@ -57,7 +58,7 @@ fn fix_arguments(flags: &[String]) -> io::Result<&[String]> {
     .ok_or_else(|| io::Error::other("Run just explicit-rust fix-all [OPTIONS]."))
 }
 
-fn run_migration((name, bin): (&str, &str), arguments: &[String]) -> io::Result<()> {
+fn run_migration(bin: &str, arguments: &[String]) -> io::Result<()> {
   let Ok(mut run) = cargo(&[NIGHTLY, "run", "--offline", "--locked", "--manifest-path"]);
   let temporary = temporary_dir()?;
   run
@@ -65,14 +66,6 @@ fn run_migration((name, bin): (&str, &str), arguments: &[String]) -> io::Result<
     .arg("--target-dir")
     .arg(temporary.join("builds/explicit-migration-collector"))
     .args(["--bin", bin, "--"]);
-
-  match name {
-    "explicit-rust" => {
-      run.arg("fix-all");
-      configure(&mut run)?;
-    }
-    _ => {}
-  }
 
   checked(run.args(arguments))
 }
@@ -110,7 +103,6 @@ pub(super) fn fix(name: &str, flags: &[String]) -> io::Result<()> {
         INDEX_CONFIG,
       ];
       let settings = [
-        "explicit051_public_compatibility = true",
         "explicit024_typed_coordinates = true",
         "explicit004_test_results = true",
         "explicit004_fixed_array_bounds = true",
@@ -327,7 +319,7 @@ fn explicit_command() -> io::Result<Command> {
   let home = cargo_home()?;
   let bin = home.join("bin");
   let Ok(rustup) = Program::Rustup.name();
-  let Ok(installed) = LocalPrograms::run(console_core_external_programs::installed(rustup));
+  let Ok(installed) = LocalPrograms::run(console_device_external_programs::installed(rustup));
 
   match installed {
     Installed::Yes => {}

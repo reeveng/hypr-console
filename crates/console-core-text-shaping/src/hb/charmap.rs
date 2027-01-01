@@ -82,7 +82,8 @@ impl<'a> Charmap<'a> {
   pub fn from_tables(font: &impl TableProvider<'a>) -> Result<Self, Never> {
     Ok(match font.cmap() {
       Ok(cmap) => {
-        let subtable = cmap.best_subtable().map(|(index, record, subtable)| {
+        let Ok(parsed_best_subtable) = cmap.best_subtable();
+        let subtable = parsed_best_subtable.map(|(index, record, subtable)| {
           let Ok(legacy_encoding) = record.legacy_encoding();
 
           (
@@ -95,7 +96,11 @@ impl<'a> Charmap<'a> {
         });
         Self {
           subtable,
-          vs_subtable: cmap.uvs_subtable().map(|(_, subtable_2)| subtable_2),
+          vs_subtable: {
+            let Ok(parsed) = cmap.uvs_subtable();
+            parsed
+          }
+          .map(|(_, subtable_2)| subtable_2),
         }
       }
       Err(_missing_cmap_table) => Self {
@@ -142,8 +147,14 @@ impl<'a> Charmap<'a> {
 
   fn map_codepoint(table: &CmapSubtable<'_>, c: u32) -> Result<Option<GlyphId>, Never> {
     Ok(match table {
-      CmapSubtable::Format0(table_2) => table_2.map_codepoint(c),
-      CmapSubtable::Format6(table_3) => table_3.map_codepoint(c),
+      CmapSubtable::Format0(table_2) => {
+        let Ok(parsed) = table_2.map_codepoint(c);
+        parsed
+      }
+      CmapSubtable::Format6(table_3) => {
+        let Ok(parsed) = table_3.map_codepoint(c);
+        parsed
+      }
       CmapSubtable::Format10(table_4) => {
         let Ok(start_char_code) = table_4.start_char_code();
 
@@ -165,9 +176,18 @@ impl<'a> Charmap<'a> {
           }
         }
       }
-      CmapSubtable::Format4(table_5) => table_5.map_codepoint(c),
-      CmapSubtable::Format12(table_6) => table_6.map_codepoint(c),
-      CmapSubtable::Format13(table_7) => table_7.map_codepoint(c),
+      CmapSubtable::Format4(table_5) => {
+        let Ok(parsed) = table_5.map_codepoint(c);
+        parsed
+      }
+      CmapSubtable::Format12(table_6) => {
+        let Ok(parsed) = table_6.map_codepoint(c);
+        parsed
+      }
+      CmapSubtable::Format13(table_7) => {
+        let Ok(parsed) = table_7.map_codepoint(c);
+        parsed
+      }
       CmapSubtable::Format2(_) | CmapSubtable::Format8(_) | CmapSubtable::Format14(_) => None,
     })
   }
@@ -181,7 +201,8 @@ impl<'a> Charmap<'a> {
     }: crate::arguments::VariationGlyph,
   ) -> Result<Option<GlyphId>, Never> {
     Ok(self.vs_subtable.as_ref().and_then(|subtable| {
-      let checked_value = subtable.map_variant(c, vs)?;
+      let Ok(parsed_map_variant) = subtable.map_variant(c, vs);
+      let checked_value = parsed_map_variant?;
 
       match checked_value {
         MapVariant::UseDefault => {

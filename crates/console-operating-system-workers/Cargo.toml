@@ -1,0 +1,30 @@
+[package]
+name = "console-operating-system-workers"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[package.metadata.console]
+host-services = ["Process", "Scheduler"]
+
+[lib]
+name = "console_operating_system_workers"
+path = "src/lib.rs"
+
+[dependencies]
+console-core-randomness = { workspace = true, features = ["host"] }
+console-core-arithmetic.workspace = true
+console-core-time.workspace = true
+console-core-iteration.workspace = true
+console-core-never.workspace = true
+console-core-number-conversion.workspace = true
+console-core-concurrency.workspace = true
+console-core-state-machine.workspace = true
+console-core-synchronization.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+console-operating-system-waiting.workspace = true

@@ -37,10 +37,10 @@ use crate::place::{self, FileStatus, WallpaperFiles};
 use crate::render::Stir;
 use crate::sun::{Season, Sky};
 use crate::units::UnixSeconds;
-use console_core_atomic_writes::{Effect, Reader, Stored, Unwritten, filesystem};
+use console_operating_system_atomic_writes::{Effect, Reader, Stored, Unwritten, filesystem};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index, toward_zero_u64};
-use console_location::Coordinates;
+use console_device_geolocation::Coordinates;
 use console_repository::WorkingDirectory;
 use console_weather_client::conditions::Weather;
 
@@ -270,7 +270,7 @@ impl Set {
   pub fn load<Files: WorkingDirectory + Reader>() -> impl Effect<Option<Self>, Never, Files> {
     |files: &mut Files| {
       let Ok(at) = place::table().run(files);
-      let Ok(stored) = console_core_atomic_writes::read(&at).run(files);
+      let Ok(stored) = console_operating_system_atomic_writes::read(&at).run(files);
 
       match stored {
         Stored::Text(held) => Self::read(&held),
@@ -348,7 +348,7 @@ impl Wanted {
         None => return Ok(Wanted::default()),
       };
 
-      let Ok(said) = console_core_atomic_writes::read(&path).run(wallpapers.files());
+      let Ok(said) = console_operating_system_atomic_writes::read(&path).run(wallpapers.files());
 
       match said {
         Stored::Text(held) => Wanted::read(&held),
@@ -380,7 +380,7 @@ impl Wanted {
 
       let Ok(written) = self.serialize();
 
-      console_core_atomic_writes::whole(&path, written.as_bytes())
+      console_operating_system_atomic_writes::whole(&path, written.as_bytes())
         .run(files)
         .map_err(Unchosen::Write)
     }
@@ -492,7 +492,7 @@ mod tests {
   use std::os::unix::fs::PermissionsExt;
   use std::path::Path;
 
-  use console_core_places::{Base, Locations};
+  use console_device_locations::{Base, Locations};
 
   struct Entry {
     name: &'static str,
@@ -853,7 +853,7 @@ mod tests {
   impl Locations for HomeDirectory {
     fn variable(&mut self, name: &str) -> Result<Option<OsString>, Never> {
       Ok(match name {
-        console_core_places::HOME => Some(self.path.as_os_str().to_os_string()),
+        console_device_locations::HOME => Some(self.path.as_os_str().to_os_string()),
         _ => None,
       })
     }
@@ -917,7 +917,7 @@ mod tests {
       ("wallpaper-moon", "new"),
     ] {
       let path = home.path.join("console").join(name);
-      let Ok(stored) = console_core_atomic_writes::read(&path).run(home.files());
+      let Ok(stored) = console_operating_system_atomic_writes::read(&path).run(home.files());
       assert_eq!(stored, Stored::Text(expected.to_string()));
     }
 
@@ -927,8 +927,8 @@ mod tests {
   }
 
   fn prepared_home() -> Result<HomeDirectory, Box<dyn Error>> {
-    let path = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("wallpaper-selection"),
+    let path = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("wallpaper-selection"),
     )?;
 
     Ok(HomeDirectory {
@@ -942,7 +942,7 @@ mod tests {
 
     for (observed, expected) in [(Weather::Rain, "rain"), (Weather::Clear, "clear")] {
       crate::scene::publish_weather(observed).run(home)?;
-      let Ok(stored) = console_core_atomic_writes::read(&weather).run(home.files());
+      let Ok(stored) = console_operating_system_atomic_writes::read(&weather).run(home.files());
       assert_eq!(stored, Stored::Text(expected.to_string()));
     }
 
@@ -957,9 +957,9 @@ mod tests {
     let notes = folder.join("notes");
     let files = home.files();
     filesystem::create_folders(&folder).run(files)?;
-    console_core_atomic_writes::whole_with_permissions(&snow, b"", Permissions::from_mode(0o700))
+    console_operating_system_atomic_writes::whole_with_permissions(&snow, b"", Permissions::from_mode(0o700))
       .run(files)?;
-    console_core_atomic_writes::whole(&notes, b"").run(files)?;
+    console_operating_system_atomic_writes::whole(&notes, b"").run(files)?;
 
     assert_eq!(
       crate::scene::every().run(home),

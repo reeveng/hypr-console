@@ -6,9 +6,10 @@ use std::io::ErrorKind;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
-use console_core_atomic_writes::filesystem::{self, FileSystem};
-use console_core_atomic_writes::{Effect, Reader, Writer};
-use console_core_external_programs::Program;
+use console_operating_system_atomic_writes::filesystem::{self, FileSystem};
+use console_operating_system_atomic_writes::{Effect, Reader, Writer};
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::Program;
 use console_core_never::Never;
 use console_package_manager::user::NixService;
 
@@ -139,12 +140,12 @@ fn protection(metadata: &Metadata, kind: StatePath) -> Result<Protection, Never>
 }
 
 fn configure_features(at: &Path, files: &mut (impl Reader + Writer)) -> Result<(), Unapplied> {
-  let existing = console_core_atomic_writes::read_text(at).run(files);
+  let existing = console_operating_system_atomic_writes::read_text(at).run(files);
   let text = existing.map_err(|fault| Unapplied::Read(at.to_path_buf(), fault))?;
   let Ok(replacement) = with_features(&text);
 
   match replacement {
-    Some(updated) => console_core_atomic_writes::whole(at, updated.as_bytes())
+    Some(updated) => console_operating_system_atomic_writes::whole(at, updated.as_bytes())
       .run(files)
       .map_err(|fault| Unapplied::Saving(at.display().to_string(), fault)),
     None => Ok(()),
@@ -189,8 +190,8 @@ fn checked(
 
 #[cfg(test)]
 mod tests {
-  use console_core_atomic_writes::LocalFiles;
-  use console_core_temporary_directories::{LocalTemporaryDirectories, private};
+  use console_operating_system_atomic_writes::LocalFiles;
+  use console_operating_system_temporary_directories::{LocalTemporaryDirectories, private};
 
   use super::*;
 

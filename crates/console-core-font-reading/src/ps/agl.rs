@@ -10,62 +10,43 @@ use core::ops::Range;
 
 include!("../../../../generated/console-core-font-reading/generated_agl.rs");
 
-#[must_use]
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "the published `split_variant` function returns its tuple directly for existing callers to destructure"
-  )
-)]
-pub fn split_variant(name: &str) -> (&str, Option<&str>) {
-  match name.split_once('.') {
+pub fn split_variant(name: &str) -> Result<(&str, Option<&str>), console_core_never::Never> {
+  Ok(match name.split_once('.') {
     Some(("", _)) | None => (name, None),
     Some((base, suffix)) => (base, Some(suffix)),
-  }
+  })
 }
 
-#[must_use]
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "the published `name_to_char` function returns the optional value directly to callers that match its presence"
-  )
-)]
-pub fn name_to_char(name: &str) -> Option<char> {
+pub fn name_to_char(name: &str) -> Result<Option<char>, console_core_never::Never> {
   let Ok(name_2) = trim_variant(name);
-  ({
-    let Ok(explicit_value) = lookup_char(name_2);
-    explicit_value
-  })
-  .or_else(|| {
-    let Ok(explicit_value) = u_to_unicode(name_2);
-    explicit_value
-  })
-  .or_else(|| {
+  Ok(
     ({
-      let Ok(explicit_value) = uni_to_unicode(name_2, 1);
+      let Ok(explicit_value) = lookup_char(name_2);
       explicit_value
     })
-    .and_then(|mut iter| iter.next())
-  })
+    .or_else(|| {
+      let Ok(explicit_value) = u_to_unicode(name_2);
+      explicit_value
+    })
+    .or_else(|| {
+      ({
+        let Ok(explicit_value) = uni_to_unicode(name_2, 1);
+        explicit_value
+      })
+      .and_then(|mut iter| iter.next())
+    }),
+  )
 }
 
 #[must_use = "iterators are lazy and must be consumed"]
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "the published `name_to_chars` function returns its iterator or trait value directly for existing callers to compose"
-  )
-)]
-pub fn name_to_chars(name: &str) -> impl Iterator<Item = char> + '_ {
+pub fn name_to_chars(
+  name: &str,
+) -> Result<impl Iterator<Item = char> + '_, console_core_never::Never> {
   let Ok(name_2) = trim_variant(name);
-  name_2.split('_').flat_map(|component| {
+  Ok(name_2.split('_').flat_map(|component| {
     let Ok(chars) = chars_for_component(component);
     chars
-  })
+  }))
 }
 
 fn chars_for_component(component: &str) -> Result<CharIter<'_>, Never> {
@@ -102,30 +83,29 @@ fn chars_for_uni(name_3: &str) -> Result<CharIter<'_>, Never> {
   })
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "the published `char_to_name` function returns the optional value directly to callers that match its presence"
-  )
-)]
-pub fn char_to_name(ch: impl Into<u32>, dst: &mut [u8]) -> Option<&'_ str> {
+pub fn char_to_name(
+  ch: impl Into<u32>,
+  dst: &mut [u8],
+) -> Result<Option<&'_ str>, console_core_never::Never> {
   char_to_nth_name(ch, 0, dst)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "the glyph-list API uses absence for an unknown name, alias number, or insufficient caller buffer"
-  )
-)]
-pub fn char_to_nth_name(ch: impl Into<u32>, n: u64, dst: &mut [u8]) -> Option<&'_ str> {
+pub fn char_to_nth_name(
+  ch: impl Into<u32>,
+  n: u64,
+  dst: &mut [u8],
+) -> Result<Option<&'_ str>, console_core_never::Never> {
   let character = ::core::convert::Into::<u32>::into(ch);
   let Ok(root) = Node::new_root(&AGL_TRIE);
-  let root_2 = root?;
+  let root_2 = match root {
+    Some(present) => present,
+    None => return Ok(None),
+  };
   let mut frames: [Option<GlyphNameFrame>; MAX_NAME_LEN] = [const { None }; MAX_NAME_LEN];
-  let first_frame = frames.first_mut()?;
+  let first_frame = match frames.first_mut() {
+    Some(present) => present,
+    None => return Ok(None),
+  };
   let Ok(root_frame) = GlyphNameFrame::new(root_2, 0);
   *first_frame = Some(root_frame);
 
@@ -134,7 +114,10 @@ pub fn char_to_nth_name(ch: impl Into<u32>, n: u64, dst: &mut [u8]) -> Option<&'
 
   for _step in AGL_TRIE.iter() {
     let Ok(frame_position) = index(depth);
-    let frame = frames.get_mut(frame_position).and_then(Option::as_mut)?;
+    let frame = match frames.get_mut(frame_position).and_then(Option::as_mut) {
+      Some(present) => present,
+      None => return Ok(None),
+    };
     let Ok(pending_child) = frame.next_child();
     let child = match pending_child {
       Some(node) => node,
@@ -165,7 +148,7 @@ pub fn char_to_nth_name(ch: impl Into<u32>, n: u64, dst: &mut [u8]) -> Option<&'
         ::core::cmp::Ordering::Equal => {
           let Ok(name) = completed_glyph_name(dst, prefix_length);
 
-          return name;
+          return Ok(name);
         }
         ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
           found = found.wrapping_add(1)
@@ -176,12 +159,15 @@ pub fn char_to_nth_name(ch: impl Into<u32>, n: u64, dst: &mut [u8]) -> Option<&'
 
     depth = depth.wrapping_add(1);
     let Ok(child_position) = index(depth);
-    let child_frame = frames.get_mut(child_position)?;
+    let child_frame = match frames.get_mut(child_position) {
+      Some(present) => present,
+      None => return Ok(None),
+    };
     let Ok(pending) = GlyphNameFrame::new(child, prefix_length);
     *child_frame = Some(pending);
   }
 
-  None
+  Ok(None)
 }
 
 struct GlyphNameFrame {
@@ -746,7 +732,14 @@ mod tests {
       ("uni20AC0308.alt", Some("alt")),
     ];
     for (name, var) in pairs {
-      assert_eq!(split_variant(name).1, var);
+      assert_eq!(
+        {
+          let Ok(parsed) = split_variant(name);
+          parsed
+        }
+        .1,
+        var
+      );
     }
   }
 
@@ -766,7 +759,8 @@ mod tests {
       ("foo", ""),
       (".notdef", ""),
     ] {
-      let result = name_to_chars(input).collect::<String>();
+      let Ok(parsed_name_to_chars) = name_to_chars(input);
+      let result = parsed_name_to_chars.collect::<String>();
 
       assert_eq!(result, expected, "{result:?} != {expected:?} for '{input}'")
     }
@@ -775,7 +769,8 @@ mod tests {
   #[test]
   fn test_aglfn() {
     for (input, expected) in [("longs_t", "ſt"), ("f_f_i.alt123", "ffi")] {
-      let result = name_to_chars(input).collect::<String>();
+      let Ok(parsed_name_to_chars_2) = name_to_chars(input);
+      let result = parsed_name_to_chars_2.collect::<String>();
 
       assert_eq!(result, expected, "{result:?} != {expected:?} for '{input}'")
     }
@@ -792,7 +787,8 @@ mod tests {
       ("uni004101", ""),
       ("uniDC00", ""),
     ] {
-      let result = name_to_chars(input).collect::<String>();
+      let Ok(parsed_name_to_chars_3) = name_to_chars(input);
+      let result = parsed_name_to_chars_3.collect::<String>();
 
       assert_eq!(result, expected, "{result:?} != {expected:?} for '{input}'")
     }
@@ -807,7 +803,8 @@ mod tests {
       ("u0000041", ""),
       ("u0041_uni0041_A.alt", "AAA"),
     ] {
-      let result = name_to_chars(input).collect::<String>();
+      let Ok(parsed_name_to_chars_4) = name_to_chars(input);
+      let result = parsed_name_to_chars_4.collect::<String>();
 
       assert_eq!(result, expected, "{result:?} != {expected:?} for '{input}'")
     }
@@ -816,7 +813,8 @@ mod tests {
   #[test]
   fn union() {
     for (input, expected) in [("union", "∪"), ("union_uniFE00", "\u{222A}\u{FE00}")] {
-      let result = name_to_chars(input).collect::<String>();
+      let Ok(parsed_name_to_chars_5) = name_to_chars(input);
+      let result = parsed_name_to_chars_5.collect::<String>();
 
       assert_eq!(result, expected, "{result:?} != {expected:?} for '{input}'")
     }
@@ -831,16 +829,31 @@ mod tests {
       ("union", 0x222A),
     ];
     for (name, expected_codepoint) in expected {
+      let Ok(parsed_name_to_char) = name_to_char(name);
       let fixture_value =
-        crate::test_support::fixture_value(name_to_char(name), "fixture value")?;
+        crate::test_support::fixture_value(parsed_name_to_char, "fixture value")?;
       assert_eq!(
         <u32 as ::core::convert::From<::core::primitive::char>>::from(fixture_value),
         expected_codepoint
       );
-      assert_eq!(name_to_chars(name).count(), 1);
+      assert_eq!(
+        {
+          let Ok(parsed) = name_to_chars(name);
+          parsed
+        }
+        .count(),
+        1
+      );
       assert_eq!(
         <u32 as ::core::convert::From<::core::primitive::char>>::from({
-          crate::test_support::fixture_value(name_to_chars(name).next(), "fixture value")?
+          crate::test_support::fixture_value(
+            {
+              let Ok(parsed) = name_to_chars(name);
+              parsed
+            }
+            .next(),
+            "fixture value",
+          )?
         }),
         expected_codepoint
       );
@@ -852,7 +865,8 @@ mod tests {
   #[test]
   fn multi_names() -> Result<(), crate::test_support::Failure> {
     for (name, expected_cps) in AGL_MULTIS.iter() {
-      let cps = name_to_chars(name)
+      let Ok(parsed_name_to_chars_6) = name_to_chars(name);
+      let cps = parsed_name_to_chars_6
         .map(u16::try_from)
         .collect::<Result<Vec<_>, _>>()?;
       assert_eq!(cps, *expected_cps);
@@ -877,7 +891,7 @@ mod tests {
     for (ch, name) in pairs {
       assert_eq!(
         char_to_name(ch, &mut name_buf),
-        ::core::option::Option::Some(name)
+        Ok(::core::option::Option::Some(name))
       );
     }
   }
@@ -893,29 +907,35 @@ mod tests {
     for (ch, names) in pairs {
       for (n, name) in names.iter().enumerate() {
         let fixture_value = crate::test_support::fixture_value(
-          char_to_nth_name(
-            ch,
-            {
-              let Ok(explicit_index) = console_core_number_conversion::fitted::<_, u64>(n);
-              explicit_index
-            },
-            &mut name_buf,
-          ),
+          {
+            let Ok(parsed) = char_to_nth_name(
+              ch,
+              {
+                let Ok(explicit_index) = console_core_number_conversion::fitted::<_, u64>(n);
+                explicit_index
+              },
+              &mut name_buf,
+            );
+            parsed
+          },
           "fixture value",
         )?;
         assert_eq!(fixture_value, *name);
       }
 
       assert!(
-        char_to_nth_name(
-          ch,
-          {
-            let Ok(explicit_index) =
-              console_core_number_conversion::fitted::<_, u64>(names.len());
-            explicit_index
-          },
-          &mut name_buf
-        )
+        {
+          let Ok(parsed) = char_to_nth_name(
+            ch,
+            {
+              let Ok(explicit_index) =
+                console_core_number_conversion::fitted::<_, u64>(names.len());
+              explicit_index
+            },
+            &mut name_buf,
+          );
+          parsed
+        }
         .is_none()
       );
     }

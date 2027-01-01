@@ -2,22 +2,25 @@
 
 #![forbid(unsafe_code)]
 
-use console_core_atomic_writes::filesystem::TemporaryPath;
 use console_core_schema::{Equivalence, Identity, Schema};
+use console_operating_system_atomic_writes::filesystem::TemporaryPath;
 use std::io;
 use std::os::fd::{AsFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use console_browser_renderer::privacy::Browsing;
-use console_browser_renderer::{Effect, LocalRenderer, Packet, RendererChannel};
+use console_browser_renderer::{LocalRenderer, Packet, RendererChannel};
+use console_core_effect::portable::Effect;
 use console_core_never::Never;
 use console_core_web_engine::{Request, encoded_request};
 use console_operating_system::program_lifetime::{Forked, forked};
 use console_operating_system_descriptors::{Conditions, WatchSource, wait_sources};
 
-use console_core_temporary_directories::{LocalTemporaryDirectories, private_under};
 use console_operating_system::{files::access, processes::sandbox::Isolation};
+use console_operating_system_temporary_directories::{
+  LocalTemporaryDirectories, TemporaryDirectories, private_under,
+};
 
 pub(crate) enum PoolConnection {
   Open,
@@ -60,8 +63,8 @@ impl RendererProcesses for LocalRenderer {
   }
 
   fn temporary_profile(&mut self) -> io::Result<PathBuf> {
-    console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::private("browser-chromium"),
+    console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::private("browser-chromium"),
     )
     .map_err(io::Error::other)
   }
@@ -131,11 +134,13 @@ impl Pool {
     let Ok(profile) = TemporaryPath::directory(temporary_profile, |_, fault| {
       console_core_logging::warn!("removing temporary Chromium profile: {fault}")
     });
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::create_private_directory(&profile.join("selected")),
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::create_private_directory(
+        &profile.join("selected"),
+      ),
     )?;
     let (control, peer) = services.channel()?;
-    let Ok(mut command) = console_core_external_programs::command_for(executable);
+    let Ok(mut command) = console_device_external_programs::command_for(executable);
     command
       .arg("--chromium-pool")
       .arg(&profile)
@@ -151,7 +156,8 @@ impl Pool {
 
   fn tab(&self, mode: Browsing, services: &mut impl RendererProcesses) -> io::Result<Worker> {
     let (channel, peer) = services.channel()?;
-    let selections = private_directory(&self.profile.join("selected"))?;
+    let selections =
+      LocalTemporaryDirectories::run(private_directory(&self.profile.join("selected")))?;
     let Ok(request) = mode.attach("");
     console_browser_renderer::send(self.control.as_fd(), &request, Some(&peer)).run(services)?;
     Ok(Worker {
@@ -288,11 +294,16 @@ fn selections_directory(path: PathBuf) -> Result<TemporaryPath, Never> {
   })
 }
 
-fn private_directory(parent: &Path) -> io::Result<TemporaryPath> {
-  let directory = LocalTemporaryDirectories::run(private_under(parent, "selection"))
-    .map_err(io::Error::other)?;
-  let Ok(owned) = selections_directory(directory);
-  Ok(owned)
+#[must_use = "this effect does nothing until it is run"]
+fn private_directory<D: TemporaryDirectories>(
+  parent: &Path,
+) -> impl Effect<TemporaryPath, io::Error, D> {
+  private_under(parent, "selection")
+    .map_error(io::Error::other)
+    .map(|path| {
+      let Ok(owned) = selections_directory(path);
+      owned
+    })
 }
 
 struct SelectionName<'a>(&'a std::ffi::OsStr);
@@ -331,15 +342,51 @@ const WEBKIT_SANDBOX_DIRECTORIES: [&str; 5] = [
   "/sys/devices",
 ];
 
-impl Worker {
-  pub(crate) fn share(&self, path: &Path) -> io::Result<String> {
+#[doc = "Owns the copy until the upload command is sent. The worker's selections directory owns it afterwards."]
+pub(crate) struct Staged {
+  directory: TemporaryPath,
+  location: String,
+}
+
+impl Staged {
+  pub(crate) fn deliver(self, send: impl FnOnce(String) -> io::Result<()>) -> io::Result<()> {
+    send(self.location)?;
+    let Ok(()) = self.directory.moved();
+    Ok(())
+  }
+}
+
+#[must_use = "this effect does nothing until it is run"]
+fn stage_selection<'a, D: TemporaryDirectories>(
+  parent: &'a Path,
+  path: &'a Path,
+) -> impl Effect<Staged, io::Error, D> + 'a {
+  move |directories: &mut D| {
     let name = SelectionName::from_path(path)?;
-    let directory = private_directory(&self.selections)?;
+    let directory = private_directory(parent).run(directories)?;
     let copy = directory.join(name);
     access::copy_selection(path, &copy).run(&mut ())?;
-    let Ok(()) = directory.moved();
-    let Ok(url) = console_core_file_uniform_resource_locators::url(&copy);
-    Ok(url)
+    let Ok(location) = console_operating_system_file_uniform_resource_locators::url(&copy);
+    Ok(Staged {
+      directory,
+      location,
+    })
+  }
+}
+
+impl Worker {
+  #[must_use = "this effect does nothing until it is run"]
+  pub(crate) fn stage<'a, D: TemporaryDirectories>(
+    &'a self,
+    path: &'a Path,
+  ) -> impl Effect<Staged, io::Error, D> + 'a {
+    stage_selection(&self.selections, path)
+  }
+
+  pub(crate) fn share(&self, path: &Path) -> io::Result<String> {
+    let staged = LocalTemporaryDirectories::run(self.stage(path))?;
+    let Ok(()) = staged.directory.moved();
+    Ok(staged.location)
   }
 
   fn pool(&self) -> Result<Option<PoolId>, Never> {
@@ -405,5 +452,76 @@ impl Worker {
       console_browser_renderer::RELEASED,
       None,
     )
+  }
+}
+
+#[cfg(test)]
+mod selection_tests {
+  use super::*;
+  use console_operating_system_atomic_writes::{LocalFiles, filesystem, whole};
+  use console_operating_system_temporary_directories::private;
+
+  fn fixture() -> io::Result<TemporaryPath> {
+    let path =
+      LocalTemporaryDirectories::run(private("browser-upload")).map_err(io::Error::other)?;
+    let Ok(root) = selections_directory(path);
+    LocalFiles::run(whole(&root.join("report.txt"), b"chosen")).map_err(io::Error::other)?;
+    Ok(root)
+  }
+
+  fn empty(selections: &Path) -> io::Result<()> {
+    let entries = LocalFiles::run(filesystem::read_directory(selections))?;
+    assert_eq!(entries.count(), 0);
+    Ok(())
+  }
+
+  #[test]
+  fn refusal_cleans_the_staging_directory() -> io::Result<()> {
+    let root = fixture()?;
+    let selections = LocalTemporaryDirectories::run(private_directory(&root))?;
+    let hidden = root.join(".secret");
+    LocalFiles::run(whole(&hidden, b"private")).map_err(io::Error::other)?;
+    let refused = LocalTemporaryDirectories::run(stage_selection(&selections, &hidden));
+    assert_eq!(
+      refused.map(|_| ()).map_err(|fault| fault.kind()),
+      Err(io::ErrorKind::PermissionDenied)
+    );
+    empty(&selections)
+  }
+
+  #[test]
+  fn a_failed_send_releases_the_copy() -> io::Result<()> {
+    let root = fixture()?;
+    let source = root.join("report.txt");
+    let selections = LocalTemporaryDirectories::run(private_directory(&root))?;
+    let work = stage_selection(&selections, &source);
+    empty(&selections)?;
+    let rejected = LocalTemporaryDirectories::run(work)?;
+    let sent = rejected.deliver(|_| Err(io::Error::from(io::ErrorKind::BrokenPipe)));
+    assert_eq!(
+      sent.map_err(|fault| fault.kind()),
+      Err(io::ErrorKind::BrokenPipe)
+    );
+    empty(&selections)
+  }
+
+  fn handed_off(copy: Staged) -> io::Result<PathBuf> {
+    let Ok(decoded) =
+      console_operating_system_file_uniform_resource_locators::path(&copy.location);
+    let path = decoded.ok_or_else(|| io::Error::other("missing local selection"))?;
+    copy.deliver(|_| Ok(()))?;
+    Ok(path)
+  }
+
+  #[test]
+  fn a_successful_handoff_retains_an_independent_copy() -> io::Result<()> {
+    let root = fixture()?;
+    let source = root.join("report.txt");
+    let accepted = LocalTemporaryDirectories::run(stage_selection(&root, &source))?;
+    let copy = handed_off(accepted)?;
+    LocalFiles::run(whole(&source, b"changed")).map_err(io::Error::other)?;
+    let content = LocalFiles::run(filesystem::read(&copy))?;
+    assert_eq!(content, b"chosen");
+    Ok(())
   }
 }

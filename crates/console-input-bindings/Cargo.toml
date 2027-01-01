@@ -7,22 +7,21 @@ license.workspace = true
 
 [dependencies]
 console-core-schema.workspace = true
+console-core-schema-documents.workspace = true
 console-core-failures.workspace = true
 console-core-iteration.workspace = true
 console-core-arithmetic.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }
-console-core-atomic-writes.workspace = true
+console-operating-system-atomic-writes.workspace = true
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true
-console-core-places.workspace = true
+console-device-locations.workspace = true
 console-core-words.workspace = true
 console-input-gamepad.workspace = true
 console-input-event-devices.workspace = true
-serde = { version = "1", features = ["derive"] }
-toml = { version = "1", default-features = false, features = ["parse", "serde"] }
 
 [dev-dependencies]
-console-core-temporary-directories.workspace = true
+console-operating-system-temporary-directories.workspace = true
 
 [lints]
 workspace = true

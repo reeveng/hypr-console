@@ -13,7 +13,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 const CPU: &str = "/sys/devices/system/cpu";
 type Profile = BTreeMap<PathBuf, String>;
 
-fn available() -> Result<BTreeSet<u32>> {
+pub(super) fn available() -> Result<BTreeSet<u32>> {
   let status = fs::read_to_string("/proc/self/status")?;
   let list = status
     .lines()
@@ -55,7 +55,7 @@ fn select(cpus: Option<&str>) -> Result<BTreeSet<u32>> {
   Ok(selected)
 }
 
-fn profile(cpus: &BTreeSet<u32>) -> Result<Profile> {
+pub(super) fn profile(cpus: &BTreeSet<u32>) -> Result<Profile> {
   let mut paths = vec![
     PathBuf::from("/sys/firmware/acpi/platform_profile"),
     Path::new(CPU).join("cpufreq/boost"),

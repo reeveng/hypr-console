@@ -23,13 +23,6 @@ pub struct Cursor<'a> {
   rest: &'a [u8],
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "paired endian readers all advance through the same checked fixed-width read"
-  )
-)]
 macro_rules! readers {
   ($(($big:ident, $little:ident, $number:ty)),+ $(,)?) => {
     $(

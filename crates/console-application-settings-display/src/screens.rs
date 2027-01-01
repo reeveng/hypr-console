@@ -9,24 +9,128 @@
 //! asked of two different questions.
 //!
 //! So an answer is kept under the connector it is about:
-//! `~/.config/console/screens/eDP-1/turn`, beside a `scale` of its own. A
+//! `~/.config/console/screens/eDP-1/turn`, beside `scale-wider` and `scale-taller`. A
 //! screen with nothing under its name wears what the compositor gave it, which
 //! is what `console apply` wrote out of the panel's own mode -- so a monitor
 //! plugged in for the first time is upright at its own density rather than
 //! wearing whatever the last screen was set to.
 //!
-//! A connector is named by the kernel and is letters, digits and hyphens.
-//! Anything else is not a connector, and [`Output::under`] says so rather than
-//! joining it onto a path: a name with a separator in it is a file written
-//! somewhere no one asked for, and the one thing a directory named after
-//! someone else's string must not do is leave the directory.
+//! Keep the compositor's full connector name, including a secondary GPU prefix
+//! such as `card2:DP-1`. Validate it before joining it to the settings path.
 
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 
 use console_core_never::Never;
+use console_core_schema::{
+  Choices, Codec, Schema, Selection, Structural, Unknown, Variant, select_first,
+};
+use console_device_screen::Shape;
+use console_operating_system_atomic_writes::{Effect, Reader, Stored, read};
+
+use crate::size::Size;
+use crate::turning::Turn;
 
 pub const UNDER: &str = "screens";
+
+#[derive(Clone, Copy)]
+pub struct Setting<T: 'static> {
+  pub name: &'static str,
+  choices: Choices<T>,
+}
+
+pub const TURN: Setting<Turn> = Setting {
+  name: "turn",
+  choices: Turn::SCHEMA,
+};
+
+pub const SCALE_WIDER: Setting<Size> = Setting {
+  name: "scale-wider",
+  choices: Size::SCHEMA,
+};
+
+pub const SCALE_TALLER: Setting<Size> = Setting {
+  name: "scale-taller",
+  choices: Size::SCHEMA,
+};
+
+pub fn scale(shape: Shape) -> Result<Setting<Size>, Never> {
+  Ok(match shape {
+    Shape::Wider => SCALE_WIDER,
+    Shape::Taller => SCALE_TALLER,
+  })
+}
+
+impl<T: Copy + PartialEq> Schema for Setting<T> {
+  type Value = T;
+  type Description = &'static [Variant<T>];
+  type Encoded = str;
+  type Requirements = ();
+  type Error = Unknown;
+
+  fn describe(&self) -> Result<Self::Description, Never> {
+    self.choices.describe()
+  }
+
+  fn check(&self, value: &T) -> Result<(), Unknown> {
+    self.choices.check(value)
+  }
+
+  fn read(&self, text: &str, _: &mut ()) -> Result<T, Unknown> {
+    self.choices.decode_trimmed(text)
+  }
+
+  fn write(&self, value: &T, _: &mut ()) -> Result<String, Unknown> {
+    let word = self.choices.spelling(value)?;
+    Ok(format!("{word}\n"))
+  }
+}
+
+impl<T: Copy + PartialEq> Structural for Setting<T> {
+  fn shape(&self) -> Result<console_core_schema::Shape, Never> {
+    self.choices.shape()
+  }
+}
+
+impl<T: Copy + PartialEq> Setting<T> {
+  pub fn at(self, home: &Path, panel: Output<'_>) -> Result<PathBuf, Unnamed> {
+    panel.path_for(home, self.name)
+  }
+
+  fn decoded_at(self, path: &Path, text: &str) -> Result<Option<T>, Never> {
+    Ok(match self.decode(text) {
+      Ok(value) => Some(value),
+      Err(fault) => {
+        console_core_logging::warn!("{}: invalid display preference: {fault:?}", path.display());
+        None
+      }
+    })
+  }
+
+  #[must_use = "read the choice for this connector with the supplied file reader"]
+  pub fn load<Files: Reader>(
+    self,
+    home: &Path,
+    panel: Output<'_>,
+  ) -> impl Effect<Option<T>, Unnamed, Files> {
+    move |files: &mut Files| {
+      let path = self.at(home, panel)?;
+      let Ok(stored) = read(&path).run(files);
+
+      match stored {
+        Stored::Absent => Ok(None),
+        Stored::Text(text) => {
+          let Ok(value) = self.decoded_at(&path, &text);
+          Ok(value)
+        }
+        Stored::Failed(fault) => {
+          console_core_logging::warn!("{}: {fault}", path.display());
+          Ok(None)
+        }
+      }
+    }
+  }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Output<'a>(pub &'a str);
@@ -52,23 +156,6 @@ impl std::fmt::Display for Unnamed {
 
 impl std::error::Error for Unnamed {}
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Spelled {
-  LikeAConnector,
-  LikeSomethingElse,
-}
-
-fn classify_name(named: &str) -> Result<Spelled, Never> {
-  let invalid = named
-    .chars()
-    .find(|character| !matches!(*character, 'a'..='z' | 'A'..='Z' | '0'..='9' | '-'));
-
-  Ok(match (named, invalid) {
-    ("", _) | (_, Some(_)) => Spelled::LikeSomethingElse,
-    (_, None) => Spelled::LikeAConnector,
-  })
-}
-
 struct FileName<'a>(&'a OsStr);
 
 impl AsRef<Path> for FileName<'_> {
@@ -78,16 +165,35 @@ impl AsRef<Path> for FileName<'_> {
 }
 
 impl Output<'_> {
+  #[must_use = "look up zoom in the target orientation before trying the other orientation"]
+  pub fn saved_size<Files: Reader>(
+    self,
+    home: &Path,
+    shape: Shape,
+  ) -> impl Effect<Option<Size>, Unnamed, Files> {
+    move |files: &mut Files| {
+      let Ok(other) = shape.other();
+      let shapes = [shape, other];
+      select_first(&shapes, |&orientation| {
+        move |reader: &mut Files| {
+          let Ok(setting) = scale(orientation);
+          let stored = setting.load(home, self).run(reader)?;
+          Ok(match stored {
+            Some(size) => Selection::Take(size),
+            None => Selection::Skip,
+          })
+        }
+      })
+      .run(files)
+    }
+  }
+
   pub fn under(self, home: &Path) -> Result<PathBuf, Unnamed> {
     let named = self.0.trim();
-    let Ok(spelled) = classify_name(named);
+    console_compositor::setup::check_connector(named)
+      .map_err(|_| Unnamed::NotAConnector(self.0.to_string()))?;
 
-    match spelled {
-      Spelled::LikeAConnector => {}
-      Spelled::LikeSomethingElse => return Err(Unnamed::NotAConnector(self.0.to_string())),
-    }
-
-    let Ok(ours) = console_core_places::Base::Configuration.application_under(home);
+    let Ok(ours) = console_device_locations::Base::Configuration.application_under(home);
 
     let connector = FileName(OsStr::new(named));
 
@@ -110,9 +216,37 @@ impl Output<'_> {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use console_core_schema::laws;
 
   fn at(output: Output<'_>, called: &str) -> Result<PathBuf, Unnamed> {
     output.path_for(Path::new("/home/ada"), called)
+  }
+
+  #[test]
+  fn saved_words_match_the_cli_and_preserve_the_line_format() {
+    for turn in Turn::VARIANTS {
+      let Ok(word) = turn.written();
+      assert_eq!(laws::round_trip(&TURN, turn), Ok(()));
+      assert_eq!(TURN.encode(turn), Ok(format!("{word}\n")));
+      assert_eq!(TURN.decode(&format!(" {word}\r\n")), Ok(*turn));
+    }
+
+    for setting in [SCALE_WIDER, SCALE_TALLER] {
+      for size in Size::VARIANTS {
+        let Ok(word) = size.written();
+        assert_eq!(laws::round_trip(&setting, size), Ok(()));
+        assert_eq!(setting.encode(size), Ok(format!("{word}\n")));
+        assert_eq!(setting.decode(&format!(" {word}\r\n")), Ok(*size));
+      }
+
+      for invalid in ["", "2.0", "upright", "tiny\nhuge"] {
+        assert_eq!(setting.decode(invalid), Err(Unknown::Encoding));
+      }
+    }
+
+    for invalid in ["", "180", "normal", "left\nright"] {
+      assert_eq!(TURN.decode(invalid), Err(Unknown::Encoding));
+    }
   }
 
   #[test]
@@ -124,10 +258,27 @@ mod tests {
       ))
     );
     assert_eq!(
-      at(Output("DP-3"), "scale"),
+      SCALE_TALLER.at(Path::new("/home/ada"), Output("DP-3")),
       Ok(PathBuf::from(
-        "/home/ada/.config/console/screens/DP-3/scale"
+        "/home/ada/.config/console/screens/DP-3/scale-taller"
       ))
+    );
+  }
+
+  #[test]
+  fn a_secondary_card_has_its_own_scale_and_rotation() {
+    let home = Path::new("/home/ada");
+    let secondary = Output("card2:DP-1");
+    let directory = home.join(".config/console/screens/card2:DP-1");
+    assert_eq!(TURN.at(home, secondary), Ok(directory.join("turn")));
+    assert_eq!(
+      SCALE_WIDER.at(home, secondary),
+      Ok(directory.join("scale-wider"))
+    );
+    assert_ne!(TURN.at(home, secondary), TURN.at(home, Output("DP-1")));
+    assert_eq!(
+      at(Output("card2:../DP-1"), "turn"),
+      Err(Unnamed::NotAConnector("card2:../DP-1".to_owned()))
     );
   }
 

@@ -5,10 +5,6 @@ use crate::codegen_prelude::*;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[repr(u16)]
-#[cfg_attr(
-    dylint_lib = "explicit070_spaced_discriminants",
-    expect(explicit070_spaced_discriminants, reason = "the generated fixture enum retains the byte codes exercised by its encoded test records")
-)]
 pub enum MyEnum1 {
     #[default]
     ItsAZero = 0,
@@ -65,10 +61,6 @@ impl<'a> From<MyEnum1> for FieldType<'a> {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[repr(u16)]
-#[cfg_attr(
-    dylint_lib = "explicit070_spaced_discriminants",
-    expect(explicit070_spaced_discriminants, reason = "the generated fixture enum retains the byte codes exercised by its encoded test records")
-)]
 pub enum MyEnum2 {
     ItsATwo = 2,
     #[default]

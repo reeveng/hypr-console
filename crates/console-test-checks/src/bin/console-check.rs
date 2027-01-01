@@ -25,7 +25,7 @@
 //! most behind. See `console_test_stages::putting_back`.
 //!
 //! Here, every check is a handheld of its own with nothing on it but the
-//! emulator, so they run at once, one per core, through `console_concurrency`,
+//! emulator, so they run at once, one per core, through `console_operating_system_workers`,
 //! and are said in the order they were asked for once the last has answered.
 //! The desktop and the device are one screen each and are taken a check at a
 //! time.
@@ -54,7 +54,7 @@ use console_core_arguments::{Command, Flag, Operands, Presence, Takes, Validatio
 use console_core_never::Never;
 use console_core_time::{Duration, monotonic_time};
 use console_operating_system::processor_budget::{SystemProcessorBudget, cores};
-use console_response_times::{LocalTiming, Note, Wait, Waiting};
+use console_program_response_times::{LocalTiming, Note, Wait, Waiting};
 use console_test_checks::{CHECKS, Unchecked, select};
 use console_test_stages::checking::{self, Check, How, Stage};
 use console_test_stages::desktop::Desktop;
@@ -64,7 +64,7 @@ use console_test_stages::lasting::{self, Ahead};
 use console_test_stages::putting_back;
 use console_test_stages::stopping::{self, Stop};
 use console_test_stages::watching;
-use console_waiting::clock::SystemMonotonicClock;
+use console_operating_system_waiting::clock::SystemMonotonicClock;
 
 const NONE_OF_THEM: u32 = 0;
 
@@ -74,13 +74,6 @@ const DESKTOP: &str = "desktop";
 
 const DEVICE: &str = "device";
 
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  allow(
-    explicit048_no_unreal_state,
-    reason = "four flags someone typed, and every combination of them is a command line: `--list --all`, `--dry-run --yes`, none of them"
-  )
-)]
 struct Arguments {
   only: Vec<String>,
   stage: String,
@@ -275,19 +268,19 @@ fn say(
   Ok(())
 }
 
-fn kept_up(host: &str, touching: DryRun) -> Result<Option<console_awake::Staying>, Never> {
+fn kept_up(host: &str, touching: DryRun) -> Result<Option<console_operating_system_sleep_inhibition::Staying>, Never> {
   let asked = match touching {
     DryRun::Pretend => return Ok(None),
-    DryRun::Really => console_awake::LocalInhibitor::run(console_awake::taking_on(
+    DryRun::Really => console_operating_system_sleep_inhibition::LocalInhibitor::run(console_deployment_heartbeat::taking_on(
       host,
-      console_awake::InhibitReason::FromChecking,
+      console_operating_system_sleep_inhibition::InhibitReason::FromChecking,
     )),
   };
   let Ok(asked_2) = asked;
 
   Ok(match asked_2 {
-    console_awake::InhibitResult::Acquired(staying) => Some(staying),
-    console_awake::InhibitResult::Failed(said) => {
+    console_operating_system_sleep_inhibition::InhibitResult::Acquired(staying) => Some(staying),
+    console_operating_system_sleep_inhibition::InhibitResult::Failed(said) => {
       eprintln!("console-check: {said}");
 
       None
@@ -778,8 +771,8 @@ fn desktop_checks(
   counted: &mut BTreeMap<&'static str, u32>,
 ) -> Result<(), Unchecked> {
   let marker = std::path::Path::new("/etc").join("console-test-vm");
-  let _ = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_text(marker),
+  let _ = console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_text(marker),
   )
   .map_err(|_| {
     Unchecked::Machine(std::io::Error::other(
@@ -806,7 +799,9 @@ fn here_checks(
   counted: &mut BTreeMap<&'static str, u32>,
 ) -> Result<(), Unchecked> {
   let Ok(cores) = SystemProcessorBudget::run(cores());
-  let ran = console_concurrency::map(cores, &checks, |check| here(check));
+  let ran = cores.run(console_operating_system_workers::map(&checks, |check| {
+    here(check)
+  }));
   let ran_2 = ran.map_err(Unchecked::Concurrently)?;
 
   for (check, how) in checks.into_iter().zip(ran_2) {
@@ -834,7 +829,7 @@ fn summarize(counted: &BTreeMap<&'static str, u32>) -> Result<std::process::Exit
   let Ok(failed) = many_of(counted, "failed");
   let Ok(skipped) = many_of(counted, "skipped");
   println!("\n{ok} ok, {failed} failed, {skipped} skipped{would}");
-  let Ok(()) = console_response_times::LocalJournal::run(console_response_times::flush());
+  let Ok(()) = console_program_response_times::LocalJournal::run(console_program_response_times::flush());
   let Ok(failed_count) = many_of(counted, "failed");
 
   Ok(match failed_count {

@@ -27,7 +27,7 @@ use console_core_arithmetic::{
   WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
 };
 use console_core_computer_concepts::Equality;
-use console_core_external_programs::Program;
+use console_device_external_programs::Program;
 use console_core_geometry::{Point, Size};
 use console_core_iteration::reject::*;
 use console_core_never::Never;
@@ -170,7 +170,7 @@ fn aim_and_click(
     .within_limits_add(wide.within_limits_multiply(past.within_limits_add(1)))
     .within_limits_add(half);
   let room = stage.logical()?;
-  let () = stage.click_in(console_onscreen::BAR, (at, ROW))?;
+  let () = stage.click_in(console_device_visibility::BAR, (at, ROW))?;
   let () = stage.point((
     room.width.within_limits_divide(2),
     room.height.within_limits_divide(2),
@@ -358,7 +358,7 @@ fn reopen_and_tap(
 ) -> CheckResult {
   let Ok(()) = stage.fresh();
   let () = two_workspaces(stage)?;
-  let () = stage.click_in(console_onscreen::BAR, (tap.0, ROW))?;
+  let () = stage.click_in(console_device_visibility::BAR, (tap.0, ROW))?;
   let () = stage.point((
     room.width.within_limits_divide(2),
     room.height.within_limits_divide(2),

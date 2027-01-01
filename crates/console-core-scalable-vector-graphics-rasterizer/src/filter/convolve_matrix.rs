@@ -59,13 +59,6 @@ struct Kernel<'a> {
   mix: Mix,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "A normalized channel is divided by a dimensionless divisor and shifted by a dimensionless bias"
-  )
-)]
 struct Mix {
   divisor: f32,
   bias: f32,

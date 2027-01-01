@@ -7,10 +7,10 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::TrySendError;
 use std::sync::{Mutex, MutexGuard, TryLockError};
 
-use console_concurrency::{HostWorkers, WorkQueue};
+use console_operating_system_workers::{HostWorkers, WorkQueue};
 use console_core_state_machine::portable::Effect;
 use console_program_lifetime::Defect;
-use console_waiting::{Schedule, clock::LiveClock, until_some};
+use console_operating_system_waiting::{Schedule, clock::LiveClock, until_some};
 
 type Work = Box<dyn FnOnce() + Send>;
 
@@ -31,20 +31,6 @@ impl ProcessJobs {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit044_no_ambient_value",
-  expect(
-    explicit044_no_ambient_value,
-    reason = "the process owns these fixed queues and providers submit work without selecting or replacing their configuration"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit068_no_global_mutable_state",
-  expect(
-    explicit068_no_global_mutable_state,
-    reason = "submitted work can finish after any one panel closes or reopens, so the queues belong to this process rather than to a panel surface"
-  )
-)]
 pub(crate) static PROCESS_JOBS: ProcessJobs = ProcessJobs {
   workers: std::sync::LazyLock::new(HostWorkers::default),
   background: BackgroundTasks {

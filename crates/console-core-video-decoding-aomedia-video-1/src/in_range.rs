@@ -57,20 +57,6 @@ impl<const MIN: u128, const MAX: u128> InRange<u8, MIN, MAX> {
 }
 
 impl<const MAX: u128> InRange<u16, 0, MAX> {
-  #[cfg_attr(
-    dylint_lib = "explicit011_no_as_cast",
-    expect(
-      explicit011_no_as_cast,
-      reason = "the compile-time scan table range check widens a u16 exactly, and From is unavailable in constant evaluation"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit004_no_panic",
-    expect(
-      explicit004_no_panic,
-      reason = "only constant scan tables call this private decoder helper, so an invalid coefficient fails compilation"
-    )
-  )]
   pub const fn new_array<const N: usize>(coefficients: [u16; N]) -> Result<[Self; N], Never> {
     let mut validated = [Self(0); N];
     const_for!(index in 0..N => {

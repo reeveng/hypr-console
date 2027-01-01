@@ -7,7 +7,7 @@ license.workspace = true
 description = "Deliver desktop notifications with notify-send."
 
 [target.'cfg(target_os = "linux")'.dependencies]
-console-core-external-programs.workspace = true
+console-device-external-programs.workspace = true
 console-core-never.workspace = true
 console-program-contract.workspace = true
 

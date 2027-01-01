@@ -12,10 +12,10 @@ use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use console_core_concurrency::{Serial, Workers};
 use console_core_geometry::{Point, Size};
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index, wrapped};
-use console_core_parallel_execution::{Serial, Workers};
 use console_core_synchronization::nonpoison::unpoison;
 use console_core_video_decoding_bitstream::{annexb_nals, length_prefixed_nals, unescape_rbsp};
 
@@ -33,13 +33,6 @@ use crate::slice::{
 use crate::slicedec::{F_INTRA, F_SKIP, PicState, SliceDecoder, SliceJob};
 use crate::{ColorInfo, DecodeQuality, Picture, Plane};
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "finite picture jobs use immutable parameter and layout snapshots while the parser can replace its current parameter sets"
-  )
-)]
 pub(crate) type ParameterSnapshot<T> = Arc<T>;
 pub(crate) type ScalingMatrices = ParameterSnapshot<Vec<Vec<u8>>>;
 
@@ -95,13 +88,6 @@ struct Progress {
   stats: Mutex<DecodeStats>,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "the parser and finite picture jobs update counters and report the first available error through synchronized progress state"
-  )
-)]
 type JobProgress = Arc<Progress>;
 
 struct CachedLayout {
@@ -153,7 +139,7 @@ pub struct Decoder {
   out_queue: VecDeque<Output>,
   progress: JobProgress,
   #[cfg(all(feature = "threads", not(target_arch = "wasm32")))]
-  pool: Option<console_concurrency::FifoPool>,
+  pool: Option<console_operating_system_workers::FifoPool>,
   in_flight: VecDeque<FrameRef>,
   max_in_flight: u64,
   draft: DecodeQuality,
@@ -173,7 +159,8 @@ impl Decoder {
 
   pub fn with_workers(workers: &impl Workers) -> core::result::Result<Self, Never> {
     #[cfg(all(feature = "threads", not(target_arch = "wasm32")))]
-    let Ok((pool, width)) = console_concurrency::FifoPool::with_workers("hevc", workers);
+    let Ok((pool, width)) =
+      console_operating_system_workers::FifoPool::with_workers("hevc", workers);
     #[cfg(not(all(feature = "threads", not(target_arch = "wasm32"))))]
     let width = {
       let _unused = workers;
@@ -254,16 +241,8 @@ impl Decoder {
     Ok(())
   }
 
-  pub fn nal_length_size(
-    &self,
-  ) -> core::result::Result<
-    Option<::console_core_application_programming_interface_compatibility::NativeSize>,
-    Never,
-  > {
-    Ok(self.nal_length_size.map(|width| {
-      let Ok(native) = index(width);
-      native
-    }))
+  pub fn nal_length_size(&self) -> core::result::Result<Option<u8>, Never> {
+    Ok(self.nal_length_size)
   }
 
   pub fn decode(&mut self, data: &[u8], pts: i64) -> Result<Vec<Picture>> {
@@ -857,13 +836,6 @@ fn scaling_matrices(
   Ok(Some(ScalingMatrices::new(matrices)))
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit057_no_unbounded_wait",
-  expect(
-    explicit057_no_unbounded_wait,
-    reason = "a guard covers only fixed counters, a progress snapshot or the first error; workers release it before decoding, waiting or publishing"
-  )
-)]
 fn progress_lock<T>(progress: &Mutex<T>) -> core::result::Result<MutexGuard<'_, T>, Never> {
   Ok(unpoison(progress.lock()))
 }
@@ -1098,8 +1070,8 @@ fn make_picture(o: &Output) -> core::result::Result<Picture, console_core_never:
     Some(::core::cmp::Ordering::Greater) | None => Plane::U16(p),
   };
 
-  let Ok(y_stride) = console_core_number_conversion::index(cw);
-  let Ok(uv_stride) = console_core_number_conversion::index(ccw);
+  let y_stride = u64::from(cw);
+  let uv_stride = u64::from(ccw);
 
   Ok(Picture {
     width: cw,

@@ -3,7 +3,9 @@
 //! available for a button activation on release.
 
 use super::{EDGE_SWIPE, PointerEvent, Swipe, swipe};
-use console_core_state_machine::{Never, SingleEffectMachine, SingleTransition, effect_services};
+use console_core_state_machine::{
+  EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
+};
 
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub struct EdgeSwipe(Option<(f64, f64)>);
@@ -14,9 +16,11 @@ pub enum EdgeAction {
   Released { from: (f64, f64) },
 }
 
-effect_services! {
-  EdgeAction {
-    Self::Swiped | Self::Released { .. } => [],
+impl EffectDependencies for EdgeAction {
+  fn services(&self) -> Result<&'static [Service], Never> {
+    Ok(match self {
+      Self::Swiped | Self::Released { .. } => &[],
+    })
   }
 }
 

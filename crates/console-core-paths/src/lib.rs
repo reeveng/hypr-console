@@ -7,6 +7,7 @@
 //! Note that all types use single precision floats (`f32`), just like [Skia](https://skia.org/).
 
 #![no_std]
+#![forbid(unsafe_code)]
 
 #[cfg(not(any(feature = "std", feature = "no-std-float")))]
 compile_error!("You have to activate either the `std` or the `no-std-float` feature.");
@@ -45,13 +46,6 @@ type LengthU32 = core::num::NonZeroU32;
 
 #[repr(C)]
 #[derive(Copy, Clone, PartialEq, Default, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "The C-compatible public point exposes its x and y in path coordinate units"
-  )
-)]
 pub struct Point {
   pub x: f32,
   pub y: f32,
@@ -99,13 +93,6 @@ impl From<(f32, f32)> for Point {
 console_core_application_programming_interface_compatibility::paths_geometry_constructors!();
 console_core_application_programming_interface_compatibility::paths_builder_coordinates!();
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "The comparison tolerance is measured in path coordinate units"
-  )
-)]
 #[derive(Clone, Copy)]
 pub(crate) struct CoordinateTolerance(pub(crate) f32);
 
@@ -196,20 +183,6 @@ impl Point {
     })
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "The source coordinates are in path units"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "The established public entry point accepts x then y coordinates"
-    )
-  )]
   pub fn set_normalize(
     &mut self,
     x: f32,
@@ -267,13 +240,6 @@ impl Point {
     })
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "The requested length is in path units"
-    )
-  )]
   pub fn set_length(
     &mut self,
     length: f32,
@@ -286,20 +252,6 @@ impl Point {
     })
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "The source position and requested length are in path units"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "The established public entry point accepts x then y coordinates"
-    )
-  )]
   pub fn set_length_from(
     &mut self,
     x: f32,
@@ -361,13 +313,6 @@ impl Point {
     Ok(dot)
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "The scale is a dimensionless multiplier"
-    )
-  )]
   pub fn scale(&mut self, scale: f32) -> core::result::Result<(), console_core_never::Never> {
     self.x *= scale;
     self.y *= scale;
@@ -375,13 +320,6 @@ impl Point {
     Ok(())
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "The scale is a dimensionless multiplier"
-    )
-  )]
   pub(crate) fn scaled(
     &self,
     scale: f32,

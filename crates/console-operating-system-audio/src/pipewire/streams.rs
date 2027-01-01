@@ -1,13 +1,13 @@
 //! Parent-bound output and capture, plus completion of independent recorders.
 
-use console_core_processes::pipe::LocalPipes;
+use console_operating_system_processes::pipe::LocalPipes;
 use console_core_time::Duration;
 use std::io;
 use std::os::fd::{BorrowedFd, OwnedFd};
 use std::path::Path;
 use std::process::{Command, ExitStatus};
 
-use console_core_processes::pipe::TimedPipe;
+use console_operating_system_processes::pipe::TimedPipe;
 use console_operating_system::program_lifetime::{BoundToParent, alongside, terminate_and_wait};
 
 use super::{LocalAudio, Output, playback, recording};

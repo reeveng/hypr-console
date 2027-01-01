@@ -46,14 +46,14 @@ fn measure(
 ) -> Result<Duration, BenchFault> {
   let mut workload = Workload::new(colors, scenario.titles, scenario.device, scenario.work)?;
   let Ok(start) =
-    console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
+    console_operating_system_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
 
   for _ in 0..iterations {
     workload.step()?;
   }
 
   Ok({
-    let Ok(elapsed) = console_waiting::clock::SystemMonotonicClock::elapsed_since(start);
+    let Ok(elapsed) = console_operating_system_waiting::clock::SystemMonotonicClock::elapsed_since(start);
     elapsed
   })
 }

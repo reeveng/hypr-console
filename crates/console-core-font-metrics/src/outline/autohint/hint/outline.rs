@@ -87,7 +87,7 @@ pub(crate) fn align_edge_points(
         Membership::Included => edge.pos,
         Membership::Excluded => coordinate.wrapping_add(delta),
       };
-      point.flags.set_marker(marker);
+      let Ok(()) = point.flags.set_marker(marker);
 
       match Equality::from(point_ix == last_ix) {
         Equality::Equal => break 'inner_loop_2,
@@ -126,8 +126,8 @@ pub(crate) fn align_strong_points(
       .flags
       .marker_presence(touch_flag | PointMarker::WEAK_INTERPOLATION)
     {
-      console_core_font_reading::Presence::Present => continue,
-      console_core_font_reading::Presence::Absent => {}
+      Ok(console_core_font_reading::Presence::Present) => continue,
+      Ok(console_core_font_reading::Presence::Absent) => {}
     }
 
     let Ok((u, ou)) = align_strong_point(dim, point);
@@ -317,7 +317,10 @@ pub(crate) fn align_weak_points(
 
     let first_touched_ix = match points.iter().position(|point| {
       matches!(
-        point.flags.marker_presence(touch_marker),
+        {
+          let Ok(parsed) = point.flags.marker_presence(touch_marker);
+          parsed
+        },
         console_core_font_reading::Presence::Present
       )
     }) {
@@ -343,8 +346,8 @@ pub(crate) fn align_weak_points(
         };
 
         match following.flags.marker_presence(touch_marker) {
-          console_core_font_reading::Presence::Present => {}
-          console_core_font_reading::Presence::Absent => break 'over__point_ix_step_3,
+          Ok(console_core_font_reading::Presence::Present) => {}
+          Ok(console_core_font_reading::Presence::Absent) => break 'over__point_ix_step_3,
         }
 
         point_ix = u64::wrapping_add(point_ix, 1);
@@ -367,8 +370,8 @@ pub(crate) fn align_weak_points(
         .flags
         .marker_presence(touch_marker)
         {
-          console_core_font_reading::Presence::Present => break 'inner_loop_3,
-          console_core_font_reading::Presence::Absent => {}
+          Ok(console_core_font_reading::Presence::Present) => break 'inner_loop_3,
+          Ok(console_core_font_reading::Presence::Absent) => {}
         }
 
         point_ix = u64::wrapping_add(point_ix, 1);
@@ -479,11 +482,11 @@ fn store_point(point: &mut HintPoint, dim: Dimension, u: i32) -> Result<(), Neve
   match Equality::from(dim == Dimension::Horizontal) {
     Equality::Equal => {
       point.x = u;
-      point.flags.set_marker(PointMarker::TOUCHED_X);
+      let Ok(()) = point.flags.set_marker(PointMarker::TOUCHED_X);
     }
     Equality::Unequal => {
       point.y = u;
-      point.flags.set_marker(PointMarker::TOUCHED_Y);
+      let Ok(()) = point.flags.set_marker(PointMarker::TOUCHED_Y);
     }
   };
 

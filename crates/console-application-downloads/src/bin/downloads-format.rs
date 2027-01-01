@@ -18,7 +18,7 @@
 //! album subfolders as well and converts regular audio files.
 
 use console_core_arithmetic::WithinLimitsAdd;
-use console_core_atomic_writes::LocalFiles;
+use console_operating_system_atomic_writes::LocalFiles;
 use console_core_iteration::reject::*;
 use std::ffi::{OsStr, OsString};
 use std::os::unix::fs::MetadataExt;
@@ -26,16 +26,17 @@ use std::path::{Path, PathBuf};
 use std::process::{ExitCode, Output};
 
 use console_core_arguments::{Flag, Operands, Presence, Takes, read};
-use console_core_directory_listing::Descend;
-use console_core_internal_programs::InternalProgram;
-use console_core_internal_programs::LocalInternalPrograms;
+use console_operating_system_directory_listing::Descend;
+use console_device_internal_programs::InternalCommand as _;
+use console_device_internal_programs::InternalProgram;
+use console_device_internal_programs::LocalInternalPrograms;
 
 use console_application_downloads::getting;
 use console_application_downloads::same::{self, Threads, Wants};
 use console_application_downloads::store::{self, Kind};
-use console_applications::service;
+use console_device_applications::service;
 use console_core_never::Never;
-use console_core_places::LocalPlaces;
+use console_device_locations::LocalPlaces;
 use console_music_library::selection::Selection;
 use console_notifications_client::saying::Content;
 use console_operating_system::gio::Gio;
@@ -124,7 +125,7 @@ fn main() -> ExitCode {
 }
 
 fn worker(path: &Path) -> Result<ExitCode, Never> {
-  match LocalFiles::run(console_core_atomic_writes::filesystem::read_directory(path)) {
+  match LocalFiles::run(console_operating_system_atomic_writes::filesystem::read_directory(path)) {
     Ok(_) => {}
     Err(fault) => {
       console_core_logging::warn!("reading the conversion folder: {fault}");
@@ -275,8 +276,8 @@ fn music_candidate(path: &Path) -> std::io::Result<Option<Kind>> {
     (Descend::Past, _) | (Descend::Into, _) => return Ok(None),
   }
 
-  let metadata = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::link_metadata(path),
+  let metadata = console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::link_metadata(path),
   )?;
 
   music_candidate_with_metadata(path, wanted, &metadata)
@@ -298,8 +299,8 @@ fn music_candidate_with_metadata(
 }
 
 fn wanting(folder: &Path) -> Result<Vec<PathBuf>, Never> {
-  let reading = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_directory(folder),
+  let reading = match console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_directory(folder),
   ) {
     Ok(reading) => reading,
     Err(_unreadable) => return Ok(Vec::new()),
@@ -309,8 +310,8 @@ fn wanting(folder: &Path) -> Result<Vec<PathBuf>, Never> {
     .flatten()
     .flat_map(|entry| {
       let path = entry.path();
-      let metadata = match console_core_atomic_writes::LocalFiles::run(
-        console_core_atomic_writes::filesystem::metadata(&path),
+      let metadata = match console_operating_system_atomic_writes::LocalFiles::run(
+        console_operating_system_atomic_writes::filesystem::metadata(&path),
       ) {
         Ok(metadata) => metadata,
         Err(fault) => {
@@ -349,8 +350,8 @@ fn what(path: &Path, wanted: Wants) -> std::io::Result<Option<Kind>> {
 fn made_one(path: &Path, conversion: Kind, purpose: Purpose) -> Result<Made, Never> {
   let Ok(to) = same::beside(path, conversion);
 
-  match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::link_metadata(&to),
+  match console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::link_metadata(&to),
   ) {
     Ok(_existing) => return Ok(Made::None),
     Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
@@ -420,8 +421,8 @@ fn made_in_with_files(
   purpose: Purpose,
   files: &Conversion<'_>,
 ) -> Result<Made, Never> {
-  let original = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::link_metadata(path),
+  let original = match console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::link_metadata(path),
   ) {
     Ok(original) => match (purpose, original.is_file().then_some(())) {
       (Purpose::MusicLibrary, None) => return Ok(Made::None),
@@ -519,8 +520,8 @@ fn put_in_place(
   revision: FileRevision,
   purpose: Purpose,
 ) -> Result<Made, Never> {
-  let editable = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::link_metadata(files.original),
+  let editable = match console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::link_metadata(files.original),
   ) {
     Ok(file) => {
       let Ok(current) = FileRevision::of(&file);
@@ -556,7 +557,7 @@ fn put_editable(
 
   let to = files.destination;
 
-  match LocalFiles::run(console_core_atomic_writes::rename_without_overwriting(
+  match LocalFiles::run(console_operating_system_atomic_writes::rename_without_overwriting(
     files.prepared,
     to,
   )) {
@@ -617,7 +618,7 @@ fn cover(files: &Conversion<'_>, threads: Threads) -> Result<Option<String>, Nev
 }
 
 fn cover_with_jpg(jpg: &PathBuf) -> Result<Option<String>, Never> {
-  let held = match LocalFiles::run(console_core_atomic_writes::read_bytes(jpg)) {
+  let held = match LocalFiles::run(console_operating_system_atomic_writes::read_bytes(jpg)) {
     Ok(held) => held,
     Err(fault) => {
       eprintln!("reading back the cover ffmpeg wrote: {fault}");
@@ -644,7 +645,7 @@ fn invoke(arguments: &[OsString]) -> std::io::Result<Output> {
   console_program_lifetime::Effect::run(
     console_program_lifetime::capture_output(),
     {
-      let Ok(prepared_command) = console_core_external_programs::command_for(program);
+      let Ok(prepared_command) = console_device_external_programs::command_for(program);
       prepared_command
     }
     .args(rest),

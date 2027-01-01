@@ -10,8 +10,9 @@ use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use console_core_atomic_writes::{Reader, Writer, filesystem, whole_with_folders};
-use console_core_external_programs::{Program, Programs};
+use console_operating_system_atomic_writes::{Reader, Writer, filesystem, whole_with_folders};
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::{Program, Programs};
 use console_core_state_machine::{
   EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition, portable::Effect,
 };

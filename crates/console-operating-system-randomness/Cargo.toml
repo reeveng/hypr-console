@@ -11,11 +11,11 @@ host-services = ["Process", "System"]
 [dependencies]
 console-core-never.workspace = true
 
-[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
-getrandom = { version = "=0.4.3", features = ["std"] }
+[target.'cfg(windows)'.dependencies]
+console-operating-system-windows-randomness.workspace = true
 
-[target.'cfg(any(all(target_os = "linux", not(target_env = "gnu")), target_os = "android"))'.dependencies]
-rustix = { workspace = true, features = ["rand"] }
+[target.'cfg(unix)'.dependencies]
+console-operating-system-unix-randomness.workspace = true
 
 [lints]
 workspace = true

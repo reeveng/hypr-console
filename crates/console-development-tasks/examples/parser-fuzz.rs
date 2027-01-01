@@ -9,11 +9,14 @@ use std::path::{Path, PathBuf};
 use std::process::{ExitCode, Stdio};
 
 use cargo_metadata::{Message, MetadataCommand, TargetKind};
-use console_concurrency::{Cores, for_each};
-use console_core_atomic_writes::LocalFiles;
-use console_core_atomic_writes::{Unwritten, whole_without_overwriting};
-use console_core_external_programs::Program;
-use console_core_state_machine::{Never, SingleEffectMachine, SingleTransition, effect_services};
+use console_core_state_machine::{
+  EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
+};
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::Program;
+use console_operating_system_atomic_writes::LocalFiles;
+use console_operating_system_atomic_writes::{Unwritten, whole_without_overwriting};
+use console_operating_system_workers::{Cores, for_each};
 
 type Failure = Box<dyn std::error::Error + Send + Sync>;
 const HELP: &str = "parser-fuzz [--runs COUNT] [--asan] [--build-dir PATH] [TARGET ...]";
@@ -172,9 +175,10 @@ fn plan(words: Vec<OsString>) -> Result<Plan, Failure> {
   let root = workspace.ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
   let suite = root.join("tools/parser-fuzz");
   let request = parse(words)?;
-  let Ok(configured) = console_core_temporary_directories::LocalTemporaryDirectories::run(
-    console_core_temporary_directories::configured_root(),
-  );
+  let Ok(configured) =
+    console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::configured_root(),
+    );
   let build = match request.directory {
     Some(path) => std::path::absolute(path)?,
     None => match configured {
@@ -339,13 +343,6 @@ fn build_observed(
   Ok(jobs)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit026_env_read_once",
-  expect(
-    explicit026_env_read_once,
-    reason = "the fuzz launcher owns the interpretation of Cargo flag overrides in its isolated build"
-  )
-)]
 fn compiler_flags(name: &str) -> Result<String, env::VarError> {
   match env::var(name) {
     Ok(value) => Ok(value),
@@ -382,13 +379,6 @@ fn executables(pipe: impl io::BufRead) -> Result<BTreeMap<String, PathBuf>, Fail
 
   for parsed in Message::parse_stream(pipe) {
     let message = parsed?;
-    #[cfg_attr(
-      dylint_lib = "explicit016_no_wildcard_arm",
-      expect(
-        explicit016_no_wildcard_arm,
-        reason = "Cargo metadata messages can add variants and the launcher only consumes executable artifacts"
-      )
-    )]
     let artifact = match message {
       Message::CompilerArtifact(artifact) => artifact,
       _ => continue,
@@ -425,8 +415,8 @@ fn seed(name: &str) -> Result<Option<&'static str>, Never> {
     "jpeg_2000" => Some(
       "crates/console-core-joint-photographic-experts-group-2000-files/tests/fixtures/ordinary.j2k",
     ),
-    "matroska" => Some("crates/console-film-decoding/tests/films/red-then-blue.av1.mkv"),
-    "mp4" => Some("crates/console-film-decoding/tests/films/dark-then-green.h264.mp4"),
+    "matroska" => Some("crates/console-media-film-decoding/tests/films/red-then-blue.av1.mkv"),
+    "mp4" => Some("crates/console-media-film-decoding/tests/films/dark-then-green.h264.mp4"),
     "pdf" => Some("tools/parser-fuzz/fixtures/paint.pdf"),
     "svg" => Some("tools/parser-fuzz/fixtures/paint.svg"),
     "webp" => Some("crates/console-core-webp-files/tests/pictures/alpha.webp"),
@@ -435,13 +425,6 @@ fn seed(name: &str) -> Result<Option<&'static str>, Never> {
   })
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit086_no_climbing_join",
-  expect(
-    explicit086_no_climbing_join,
-    reason = "job names come from the isolated Cargo manifest and match its declared targets"
-  )
-)]
 fn campaign(plan: &Plan, job: &Task) -> Result<(), Failure> {
   let fixtures = plan.suite.join("corpus").join(&job.name);
   let recorded = plan.build.join("corpus").join(&job.name);
@@ -449,7 +432,7 @@ fn campaign(plan: &Plan, job: &Task) -> Result<(), Failure> {
   let mut prefix = campaign_prefix(plan, job, &recorded, &artifacts)?;
   prefix.push(&artifacts);
   prefix.push(OsStr::new("/"));
-  let Ok(mut command) = console_core_external_programs::command_for(&job.executable);
+  let Ok(mut command) = console_device_external_programs::command_for(&job.executable);
   command
     .current_dir(&plan.suite)
     .arg(format!("-runs={}", plan.runs))
@@ -457,8 +440,8 @@ fn campaign(plan: &Plan, job: &Task) -> Result<(), Failure> {
     .arg(prefix)
     .arg(recorded);
 
-  let fixture_directory = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::metadata(&fixtures),
+  let fixture_directory = match console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::metadata(&fixtures),
   ) {
     Ok(entry) => FixtureDirectory::from(entry.is_dir()),
     Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
@@ -478,12 +461,8 @@ fn campaign_prefix(
   recorded: &PathBuf,
   artifacts: &PathBuf,
 ) -> Result<OsString, Failure> {
-  LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
-    recorded,
-  ))?;
-  LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
-    artifacts,
-  ))?;
+  LocalFiles::run(console_operating_system_atomic_writes::filesystem::create_folders(recorded))?;
+  LocalFiles::run(console_operating_system_atomic_writes::filesystem::create_folders(artifacts))?;
 
   let Ok(seed_path) = seed(&job.name);
 
@@ -520,21 +499,14 @@ fn campaign_with_fixture_directory(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit086_no_climbing_join",
-  expect(
-    explicit086_no_climbing_join,
-    reason = "seed paths are source-tree literals and only their final filename is joined to the corpus"
-  )
-)]
 fn install_seed(root: &Path, relative: &str, recorded: &Path) -> Result<(), Failure> {
   let source = root.join(relative);
   let file = source
     .file_name()
     .ok_or("seed path ends without a filename")?;
   let destination = recorded.join(file);
-  let bytes = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read(source),
+  let bytes = console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read(source),
   )?;
 
   install_seed_with_destination(&destination, &bytes)
@@ -556,7 +528,7 @@ fn install_seed_with_destination(destination: &PathBuf, bytes: &[u8]) -> Result<
 fn campaigns(plan: &Plan, jobs: &[Task]) -> Result<(), Failure> {
   let limit = NonZeroU32::MIN.within_limits_add(1);
   let Ok(cores) = Cores::limited(limit);
-  let results = for_each(cores, jobs, |job| campaign(plan, job))?;
+  let results = cores.run(for_each(jobs, |job| campaign(plan, job)))?;
   let failures: Vec<_> = jobs
     .iter()
     .zip(results)
@@ -593,10 +565,16 @@ enum Reply {
   Ran(Result<(), Failure>),
 }
 
-effect_services! {
-  Effect {
-    Self::Build => [Process, FileSystem, Configuration],
-    Self::Run(_) => [Process, FileSystem],
+impl EffectDependencies for Effect {
+  fn services(&self) -> Result<&'static [Service], Never> {
+    Ok(match self {
+      Self::Build => &[
+        Service::Process,
+        Service::FileSystem,
+        Service::Configuration,
+      ],
+      Self::Run(_) => &[Service::Process, Service::FileSystem],
+    })
   }
 }
 

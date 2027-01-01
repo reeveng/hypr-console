@@ -40,7 +40,7 @@ pub mod picker;
 
 #[cfg(feature = "desktop")]
 pub mod door {
-  pub use console_onscreen::*;
+  pub use console_device_visibility::*;
 }
 
 #[cfg(feature = "desktop")]

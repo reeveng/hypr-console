@@ -6,7 +6,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
-use console_core_external_programs::{Installed, Program, Programs, installed};
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::{Installed, Program, Programs, installed};
 use console_core_never::Never;
 
 use crate::{Effect, PacmanService};
@@ -363,7 +364,7 @@ fn confirm_installed<Packages: PacmanService>(
 }
 
 fn checked(output: Output) -> io::Result<String> {
-  console_core_external_programs::checked_text("Package command", output)
+  console_device_external_programs::checked_text("Package command", output)
 }
 
 enum AurFault {

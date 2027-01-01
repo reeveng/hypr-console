@@ -1,17 +1,18 @@
 //! Console's interactive desktop setup and its fixed administrator operations.
 #![forbid(unsafe_code)]
 
-use console_core_atomic_writes::{LocalFiles, filesystem};
+use console_operating_system_atomic_writes::{LocalFiles, filesystem};
 use console_core_computer_concepts::{Equality, Membership};
-use console_core_external_programs::Program;
-use console_core_internal_programs::InternalProgram;
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::Program;
+use console_device_internal_programs::InternalProgram;
 use console_core_iteration::Emptiness;
 use console_core_iteration::reject::*;
 use console_core_never::Never;
-use console_core_places::{LocalPlaces, Locations};
-use console_core_temporary_directories::{LocalTemporaryDirectories, private_under};
+use console_device_locations::{LocalPlaces, Locations};
+use console_operating_system_temporary_directories::{LocalTemporaryDirectories, private_under};
 use console_program_lifetime::{Effect, capture_output, wait_for_exit};
-use console_repository::RelativePath;
+use console_operating_system_relative_paths::RelativePath;
 use std::collections::BTreeMap;
 use std::io::{self, IsTerminal, Write};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -42,8 +43,7 @@ struct Account {
 
 impl Account {
   fn setup_state(&self) -> Result<PathBuf, Never> {
-    let Ok(state) = console_core_places::Base::State.under(&self.home);
-    Ok(state.join("console-setup"))
+    console_device_preferences::setup::state(&self.home)
   }
 }
 
@@ -82,7 +82,7 @@ fn program(tool: Program) -> Result<Command, Never> {
         .env("PATH", "/usr/bin:/usr/sbin")
         .env("LC_ALL", "C")
         .current_dir("/");
-      let Ok(()) = console_core_places::set_home(&mut command, Path::new("/root"));
+      let Ok(()) = console_device_locations::set_home(&mut command, Path::new("/root"));
     }
     _ => {}
   }
@@ -140,7 +140,7 @@ fn account(uid: u32) -> Result<Account> {
   let folder = RelativePath::new(Path::new(&name))?;
   (home == Path::new("/home").join(folder)).require("Unexpected home directory")?;
   let Ok(release) = release();
-  let Ok(config) = console_core_places::Base::Configuration.application_under(&home);
+  let Ok(config) = console_device_locations::Base::Configuration.application_under(&home);
   Ok(Account {
     uid,
     name,
@@ -359,7 +359,7 @@ fn run(action: &str, names: &[String]) -> Result<()> {
 
 fn run_desktop(uid: u32, action: &str, names: &[String]) -> Result<()> {
   let user = account(uid)?;
-  let Ok(home) = LocalPlaces::run(console_core_places::home());
+  let Ok(home) = LocalPlaces::run(console_device_locations::home());
   (home.as_ref() == Some(&user.home)).require("Unexpected home directory")?;
   desktop_command(&user, action, names)
 }
@@ -402,7 +402,7 @@ mod tests {
 
   pub(super) fn scratch() -> Result<filesystem::TemporaryPath> {
     let path =
-      LocalTemporaryDirectories::run(console_core_temporary_directories::private("setup-test"))?;
+      LocalTemporaryDirectories::run(console_operating_system_temporary_directories::private("setup-test"))?;
     let Ok(tree) = filesystem::TemporaryPath::directory(path, |at, error| {
       eprintln!("{} — {error}", at.display())
     });

@@ -3,9 +3,9 @@
 
 use std::sync::OnceLock;
 
-use console_actor::Actor;
-use console_concurrency::{HostWorkers, Latest, WorkerStopped};
-use console_core_atomic_writes::LocalFiles;
+use console_core_concurrency_actors::Actor;
+use console_operating_system_workers::{HostWorkers, Latest, WorkerStopped};
+use console_operating_system_atomic_writes::LocalFiles;
 use console_core_effect::sink::Demand;
 use console_core_iteration::RejectSome;
 use console_core_never::Never;
@@ -15,7 +15,7 @@ use console_program_contract::{Effect, Event};
 use super::{Files, FilesEffect, FilesEvent, looking, search_notes, timing};
 use crate::standing::search::{PageId, Request, Snapshot, Ticket, View, Work};
 
-type RecordTiming = fn(console_response_times::Waiting) -> Result<(), Never>;
+type RecordTiming = fn(console_program_response_times::Waiting) -> Result<(), Never>;
 
 pub(super) struct Reader {
   actor: Actor<Files>,
@@ -199,7 +199,7 @@ fn walk(
       return Ok(());
     }
   };
-  let Ok(()) = console_response_times::LocalTiming::run(elapsed.mark("search"));
+  let Ok(()) = console_program_response_times::LocalTiming::run(elapsed.mark("search"));
   let Ok(()) = search_notes(&mut elapsed, &searched);
   let Ok(_done) = publish(actor, Request::Finished(ticket, searched.found));
   record(elapsed)
@@ -221,31 +221,31 @@ mod tests {
   use super::*;
   use crate::places::Place;
   use crate::standing::{ListingEvent, Standing};
-  use console_core_atomic_writes::filesystem;
-  use console_core_temporary_directories::{self, LocalTemporaryDirectories};
+  use console_operating_system_atomic_writes::filesystem;
+  use console_operating_system_temporary_directories::{self, LocalTemporaryDirectories};
 
   type Failure = Box<dyn std::error::Error>;
 
   #[test]
   fn a_reader_drains_the_requested_walk_and_repaints_without_starting_another()
   -> Result<(), Failure> {
-    let path = LocalTemporaryDirectories::run(console_core_temporary_directories::private(
+    let path = LocalTemporaryDirectories::run(console_operating_system_temporary_directories::private(
       "files-search-reader",
     ))?;
     let Ok(folder) = filesystem::TemporaryPath::directory(path, |_, fault| {
       console_core_logging::warn!("cleaning up search test: {fault}")
     });
     let nested = folder.join("child").join("note-b");
-    LocalFiles::run(console_core_atomic_writes::whole_with_folders(&nested, b""))?;
-    LocalFiles::run(console_core_atomic_writes::whole(
+    LocalFiles::run(console_operating_system_atomic_writes::whole_with_folders(&nested, b""))?;
+    LocalFiles::run(console_operating_system_atomic_writes::whole(
       &folder.join("note-a"),
       b"",
     ))?;
     let Ok(place) = Place::new("Test", folder.to_path_buf());
     let Ok(state) = Standing::of(vec![place]);
     let Ok(page) = state.searches.page(0);
-    let console_actor::Booted { actor, scope, .. } =
-      HostWorkers::run(console_actor::boot::<Files, _>(state))?;
+    let console_core_concurrency_actors::Booted { actor, scope, .. } =
+      HostWorkers::run(console_core_concurrency_actors::boot::<Files, _>(state))?;
     let result = read_and_repaint(actor, page);
     let Ok(()) = HostWorkers::run(scope.close());
     folder.remove()?;

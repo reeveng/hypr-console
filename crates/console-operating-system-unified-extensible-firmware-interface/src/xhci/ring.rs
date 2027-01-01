@@ -36,7 +36,7 @@ impl LocalControllerMemory {
   pub(super) fn run<Value, Failure>(
     effect: impl Effect<Value, Failure, Self>,
   ) -> Result<Value, Failure> {
-    effect.provide_service(Self).run(&mut ())
+    effect.provide(Self).run(&mut ())
   }
 }
 
@@ -103,13 +103,6 @@ impl Ring {
     move |memory: &mut Dependency| self.append_with(transfer, memory)
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit069_lock_discipline",
-    expect(
-      explicit069_lock_discipline,
-      reason = "the cycle bit hands this transfer to the controller after its DMA words are visible"
-    )
-  )]
   fn append_with<const COUNT: usize>(
     &mut self,
     transfer: [Trb; COUNT],
@@ -187,13 +180,6 @@ impl Ring {
     move |memory: &mut Dependency| self.pop_with(memory)
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit069_lock_discipline",
-    expect(
-      explicit069_lock_discipline,
-      reason = "the controller changes the cycle bit after writing the DMA words, which the CPU reads after the fence"
-    )
-  )]
   fn pop_with(&mut self, memory: &mut impl ControllerMemory) -> Result<Option<Trb>, Never> {
     let Ok(slot) = self.position();
     let register = slot.cpu;
@@ -242,13 +228,6 @@ impl Mapping {
 }
 
 #[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "the fixed-width xHCI address becomes a Rust pointer for the volatile store"
-  )
-)]
-#[cfg_attr(
   dylint_lib = "explicit058_contain_unsafe",
   expect(
     explicit058_contain_unsafe,
@@ -266,13 +245,6 @@ fn write_word_locally(address: u64, value: u32) -> Result<(), Never> {
   Ok(())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "the fixed-width xHCI address becomes a Rust pointer for the volatile load"
-  )
-)]
 #[cfg_attr(
   dylint_lib = "explicit058_contain_unsafe",
   expect(

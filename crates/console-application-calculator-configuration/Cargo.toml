@@ -6,12 +6,13 @@ rust-version.workspace = true
 license.workspace = true
 
 [package.metadata.console]
+freestanding = "alloc"
 portable = true
 
 [dependencies]
 console-core-schema.workspace = true
 console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
-console-program-runtime = { path = "../console-program-runtime", default-features = false }
+console-program-runtime.workspace = true
 
 [lints]
 workspace = true

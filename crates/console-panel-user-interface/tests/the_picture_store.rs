@@ -7,14 +7,14 @@
 //! it began, and the other's pictures were gone -- for good, because a list asks
 //! for a picture once. The library sat on blank covers until it was closed.
 
-use console_core_atomic_writes::LocalFiles;
-use console_core_external_programs::command_for;
+use console_operating_system_atomic_writes::LocalFiles;
+use console_device_external_programs::command_for;
 use console_core_geometry::Size;
-use console_core_places::APPLICATION;
+use console_device_locations::APPLICATION;
 use console_operating_system::program_lifetime::alongside;
 use console_panel_user_interface::pictures::{self, Side};
 use console_program_lifetime::Effect;
-use console_waiting::clock::LiveClock;
+use console_operating_system_waiting::clock::LiveClock;
 use std::path::Path;
 
 type Failure = Box<dyn std::error::Error>;
@@ -30,17 +30,17 @@ fn a_picture(at: &Path) -> Result<(), Failure> {
     width: 4,
     height: 6,
   };
-  let Ok(pixmap) = console_pictures::portable_pixmap(size, &GREY);
+  let Ok(pixmap) = console_media_pictures::portable_pixmap(size, &GREY);
 
-  LocalFiles::run(console_core_atomic_writes::whole(at, &pixmap))?;
+  LocalFiles::run(console_operating_system_atomic_writes::whole(at, &pixmap))?;
 
   Ok(())
 }
 
 #[test]
 fn two_makers_at_once_keep_each_others_pictures() -> Result<(), Failure> {
-  let room = console_core_temporary_directories::LocalTemporaryDirectories::run(
-    console_core_temporary_directories::fresh("picture-store"),
+  let room = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+    console_operating_system_temporary_directories::fresh("picture-store"),
   )?;
   let cache = room.join("cache");
   let one = room.join("one.ppm");
@@ -50,7 +50,7 @@ fn two_makers_at_once_keep_each_others_pictures() -> Result<(), Failure> {
   let bytes = check_a_picture(&cache, &one, &other)?;
   check_entries(&one, &other, &bytes)?;
 
-  LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+  LocalFiles::run(console_operating_system_atomic_writes::filesystem::remove_folder_tree(
     &room,
   ))?;
 
@@ -85,8 +85,8 @@ fn check_a_picture(
     assert!(ended.success(), "a maker failed");
   }
 
-  let bytes = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read(cache.join(APPLICATION).join("pictures")),
+  let bytes = console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read(cache.join(APPLICATION).join("pictures")),
   )?;
   Ok(bytes)
 }

@@ -7,20 +7,22 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use console_core_arguments::{Flag, Operands, Presence, Subcommand, Takes, read_with};
-use console_core_atomic_writes::filesystem::FileSystem;
-use console_core_atomic_writes::{LocalFiles, Reader, Unwritten, Writer};
 use console_core_color::temperature::{MAX_KELVIN, MIN_KELVIN};
-use console_core_external_programs::Program;
 use console_core_never::Never;
-use console_core_places::{LocalPlaces, Locations};
+use console_core_schema::Codec;
 use console_core_time::Effect;
 use console_core_words::Words;
-use console_defaults::{LocalDefaults, Store};
-use console_night_light_client::{NightShift, Standing, Switched, at};
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::Program;
+use console_device_locations::{LocalPlaces, Locations};
+use console_device_preferences::{LocalDefaults, Store};
+use console_night_light_client::{Field, NightShift, SCHEDULE, Standing, Switched, at};
+use console_operating_system::systemd::readiness::{LocalServiceManager, ServiceManager};
 use console_operating_system::timer::{LocalTimers, Timers};
 use console_operating_system::wayland::{Connections, LocalWayland};
+use console_operating_system_atomic_writes::filesystem::FileSystem;
+use console_operating_system_atomic_writes::{LocalFiles, Reader, Unwritten, Writer};
 use console_operating_system_wall_clock::WallClock;
-use console_readiness::{LocalServiceManager, ServiceManager};
 
 mod clock;
 mod display;
@@ -40,6 +42,11 @@ type RuntimeServices<Places, Files, Wayland, Readiness, Time, Settings, Location
 
 const UNIT: &str = "console-warm.service";
 
+const SET: Flag = Flag {
+  spelling: "--set",
+  takes: Takes::Value("FIELD=VALUE"),
+  about: "change day/night Kelvin, dusk/dawn/step minutes or fallback sunset/sunrise (UTC HH:MM)",
+};
 const TEMPERATURE: Flag = Flag {
   spelling: "--temperature",
   takes: Takes::Value("KELVIN"),
@@ -59,7 +66,7 @@ const IDENTITY: Flag = Flag {
 const COMMAND: console_core_arguments::Command = console_core_arguments::Command {
   name: "console-warm",
   about: "set Night Light or toggle it when called without a command",
-  flags: &[TEMPERATURE, GAMMA, IDENTITY],
+  flags: &[TEMPERATURE, GAMMA, IDENTITY, SET],
   operands: Operands::None,
 };
 
@@ -103,8 +110,9 @@ impl Subcommand for Report {
   }
 }
 
-fn curve() -> Result<ExitCode, Never> {
-  let Ok(configuration) = configuration();
+fn curve(store: &mut impl Store) -> Result<ExitCode, Never> {
+  let Ok(settings) = SCHEDULE.current().run(store);
+  let Ok(configuration) = configuration(settings);
 
   print!("{configuration}");
 
@@ -136,7 +144,9 @@ fn main() -> ExitCode {
     }
   }
 
+  let Ok(setting) = line.value(SET);
   let options = DisplayOptions {
+    setting,
     temperature,
     gamma,
     identity,
@@ -159,6 +169,7 @@ fn main() -> ExitCode {
 }
 
 struct DisplayOptions<'arguments> {
+  setting: Option<&'arguments str>,
   temperature: Option<&'arguments str>,
   gamma: Option<&'arguments str>,
   identity: Presence,
@@ -219,10 +230,10 @@ fn reset_display() -> Result<ExitCode, Never> {
   })
 }
 
-fn early(asked: Option<Report>) -> Result<Option<ExitCode>, Never> {
+fn early(asked: Option<Report>, store: &mut impl Store) -> Result<Option<ExitCode>, Never> {
   match asked {
     Some(Report::ResetDisplay) => reset_display().map(Some),
-    Some(Report::Curve) => curve().map(Some),
+    Some(Report::Curve) => curve(store).map(Some),
     Some(
       Report::Get
       | Report::SwitchedOn
@@ -334,7 +345,12 @@ fn run_with(
     impl FnMut() -> Result<(), RestartError>,
   >,
 ) -> Result<ExitCode, Never> {
-  let Ok(decided) = early(asked);
+  let Ok(decided) = request_without_mode(
+    asked,
+    options.setting,
+    &mut services.display.location.0,
+    &mut services.restart,
+  );
 
   match decided {
     Some(code) => return Ok(code),
@@ -374,6 +390,64 @@ fn change(
   restart().map_err(ChangeError::Restart)
 }
 
+fn request_without_mode(
+  asked: Option<Report>,
+  edit: Option<&str>,
+  store: &mut impl Store,
+  restart: &mut impl FnMut() -> Result<(), RestartError>,
+) -> Result<Option<ExitCode>, Never> {
+  match edit {
+    None => early(asked, store),
+    Some(value) => match asked {
+      None => configure(value, store, restart).map(Some),
+      Some(command) => {
+        let Ok(name) = command.word();
+        eprintln!("console-warm: --set cannot be combined with {name}");
+        Ok(Some(ExitCode::FAILURE))
+      }
+    },
+  }
+}
+
+fn configure(
+  edit: &str,
+  store: &mut impl Store,
+  restart: &mut impl FnMut() -> Result<(), RestartError>,
+) -> Result<ExitCode, Never> {
+  match save_schedule(edit, store) {
+    Ok(()) => finished(restart().map_err(ChangeError::Restart)),
+    Err(fault) => {
+      eprintln!("console-warm: {fault}");
+      Ok(ExitCode::FAILURE)
+    }
+  }
+}
+
+fn editable_schedule(store: &mut impl Store) -> io::Result<console_night_light_client::Schedule> {
+  match SCHEDULE.load().run(store) {
+    Ok(settings) => Ok(settings),
+    Err(console_device_preferences::Failure::Invalid(_)) => Ok(SCHEDULE.fallback),
+    Err(fault) => Err(io::Error::other(format!(
+      "Could not read the schedule: {fault:?}"
+    ))),
+  }
+}
+
+fn save_schedule(edit: &str, store: &mut impl Store) -> Result<(), Box<dyn std::error::Error>> {
+  let (key, input) = edit.split_once('=').ok_or("Expected FIELD=VALUE")?;
+  let field = Field::SCHEMA
+    .decode(key)
+    .map_err(|_| "Unknown schedule field")?;
+  let current = editable_schedule(store)?;
+  let next = field.change(current, input)?;
+  SCHEDULE
+    .save(&next)
+    .run(store)
+    .map(drop)
+    .map_err(|fault| io::Error::other(format!("Could not save the schedule: {fault:?}")))?;
+  Ok(())
+}
+
 fn restart() -> Result<(), RestartError> {
   let Ok(mut asking) = Program::Systemctl.command();
   let status = console_program_lifetime::Effect::run(
@@ -396,7 +470,7 @@ fn fixed_temperature(value: &str) -> Result<Look, Box<dyn std::error::Error>> {
 
 fn scheduled_look(standing: NightShift) -> Result<Option<Look>, Never> {
   Ok(match standing {
-    NightShift::On => Some(Look::Fixed(Temperature::Kelvin(temperature::WARM))),
+    NightShift::On => Some(Look::Warm),
     NightShift::Scheduled => Some(Look::Scheduled),
     NightShift::Off => None,
   })
@@ -586,7 +660,7 @@ mod tests {
   use super::*;
 
   use console_core_arguments::{Reason, ValidationError};
-  use console_core_temporary_directories::LocalTemporaryDirectories;
+  use console_operating_system_temporary_directories::LocalTemporaryDirectories;
 
   #[test]
   fn no_word_flips_the_switch_and_it_refuses_a_word_it_does_not_know()
@@ -606,11 +680,68 @@ mod tests {
   }
 
   #[test]
+  fn schedule_edits_preserve_other_fields_and_restart_only_after_saving() {
+    use console_device_preferences::{Setting, Unread};
+
+    struct Settings(String);
+
+    impl Store for Settings {
+      fn path(&mut self) -> Result<Option<PathBuf>, Never> {
+        Ok(Some(PathBuf::from("defaults")))
+      }
+
+      fn read(&mut self, _: &Path) -> Result<String, Unread> {
+        Ok(self.0.clone())
+      }
+
+      fn set(&mut self, _: &Path, setting: Setting<'_>) -> Result<(), Never> {
+        self.0 = format!("{}={}", setting.key, setting.value);
+        Ok(())
+      }
+
+      fn try_set(&mut self, at: &Path, setting: Setting<'_>) -> io::Result<()> {
+        match setting.value {
+          "5500 2700 75 40 4 20:10 06:45" => {
+            let Ok(()) = self.set(at, setting);
+            Ok(())
+          }
+          _ => Err(io::Error::from(io::ErrorKind::PermissionDenied)),
+        }
+      }
+    }
+
+    let mut store = Settings("night-light-schedule=5500 2800 75 40 4 20:10 06:45".to_owned());
+    let calls = std::cell::Cell::new(0_u32);
+    let mut restart = || {
+      use console_core_arithmetic::WithinLimitsAdd;
+      calls.set(calls.get().within_limits_add(1));
+      Ok(())
+    };
+
+    for edit in ["night=5500", "night=2600", "unknown=0", "sunrise=99:00"] {
+      assert_eq!(
+        configure(edit, &mut store, &mut restart),
+        Ok(ExitCode::FAILURE)
+      );
+    }
+
+    assert_eq!(
+      configure("night=2700", &mut store, &mut restart),
+      Ok(ExitCode::SUCCESS)
+    );
+    assert_eq!(
+      store.0,
+      "night-light-schedule=5500 2700 75 40 4 20:10 06:45"
+    );
+    assert_eq!(calls.get(), 1);
+  }
+
+  #[test]
   fn restarting_observes_the_saved_preference_and_is_skipped_when_saving_fails()
   -> Result<(), Box<dyn std::error::Error>> {
-    let home = LocalTemporaryDirectories::run(console_core_temporary_directories::fresh(
-      "night-light-change",
-    ))?;
+    let home = LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("night-light-change"),
+    )?;
 
     let mut restart_after_save = || {
       let Ok(saved) = LocalFiles::run(console_night_light_client::load(&home));

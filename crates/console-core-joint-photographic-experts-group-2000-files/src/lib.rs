@@ -119,13 +119,6 @@ pub(crate) enum DecoderBuffer {
   TagTree,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit088_no_arriving_length",
-  expect(
-    explicit088_no_arriving_length,
-    reason = "this shared allocator checks its format-specific ceiling before converting the element count and trying to reserve memory"
-  )
-)]
 pub(crate) fn resize_decoder_buffer<T: Clone>(
   buffer: &mut Vec<T>,
   length: u64,
@@ -232,13 +225,6 @@ impl<'a> Image<'a> {
     Ok(image_height)
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit014_no_index_slice",
-    expect(
-      explicit014_no_index_slice,
-      reason = "the SIZ marker rejects zero image components before constructing Image"
-    )
-  )]
   pub fn original_bit_depth(&self) -> core::result::Result<u8, console_core_never::Never> {
     Ok(self.header.component_infos[0].size_info.precision)
   }

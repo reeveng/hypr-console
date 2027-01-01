@@ -2,7 +2,7 @@
 //! lets a browser keep its exclusive SQLite lock while still recording visits.
 
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
-use console_core_atomic_writes::filesystem::TemporaryPath;
+use console_operating_system_atomic_writes::filesystem::TemporaryPath;
 use console_core_computer_concepts::Equality;
 use console_core_iteration::reject::*;
 use std::cmp::Ordering;
@@ -14,11 +14,12 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use console_core_atomic_writes::filesystem::FileSystem;
-use console_core_atomic_writes::{Effect, LocalFiles, filesystem};
-use console_core_external_programs::{LocalPrograms, Program, Programs};
+use console_operating_system_atomic_writes::filesystem::FileSystem;
+use console_operating_system_atomic_writes::{Effect, LocalFiles, filesystem};
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::{LocalPrograms, Program, Programs};
 use console_core_never::Never;
-use console_core_temporary_directories::{
+use console_operating_system_temporary_directories::{
   LocalTemporaryDirectories, configured_root, private_under,
 };
 
@@ -106,13 +107,6 @@ impl HistoryServices for LocalHistory {
   fn snapshot_directory(&mut self) -> io::Result<PathBuf> {
     let Ok(configured) = LocalTemporaryDirectories::run(configured_root());
 
-    #[cfg_attr(
-      dylint_lib = "explicit085_no_shared_temporary",
-      expect(
-        explicit085_no_shared_temporary,
-        reason = "these names select the parent of an exclusively created owner-only snapshot directory"
-      )
-    )]
     let root = match configured.as_deref() {
       Some(at) => match at.cmp(Path::new("/tmp")) {
         Ordering::Equal => Path::new("/var/tmp"),
@@ -420,7 +414,7 @@ mod tests {
   fn reads_registered_librewolf_and_chromium_profiles_and_ranks_by_local_date() -> io::Result<()>
   {
     let _sqlite =
-      match console_core_external_programs::LocalPrograms::run(Program::Sqlite3.provide()) {
+      match console_device_external_programs::LocalPrograms::run(Program::Sqlite3.provide()) {
         Ok(command) => command,
         Err(_unavailable) => return Ok(()),
       };
@@ -435,8 +429,8 @@ mod tests {
     let config = fixture.0.join("configured");
     let chromium = config.join("chromium/Profile 2");
     let broken = config.join("chromium/Profile 3");
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::create_folders(&nested),
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::create_folders(&nested),
     )?;
     let wolf_db = prepare_wolf_db(&wolf, &nested, &config, &chromium, &broken)?;
     let chrome_db = chromium.join("History");
@@ -503,24 +497,24 @@ mod tests {
     chromium: &PathBuf,
     broken: &PathBuf,
   ) -> io::Result<PathBuf> {
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::create_folders(chromium),
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::create_folders(chromium),
     )?;
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::create_folders(broken),
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::create_folders(broken),
     )?;
-    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+    console_operating_system_atomic_writes::LocalFiles::run(console_operating_system_atomic_writes::whole(
       &wolf.join("profiles.ini"),
       b"[InstallSomething]\nPath=bad\n[Profile0]\nIsRelative=1\nPath=nested/profile\n",
     ))
     .map_err(io::Error::other)?;
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::symbolic_link(
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::symbolic_link(
         chromium,
         config.join("chromium/Duplicate"),
       ),
     )?;
-    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+    console_operating_system_atomic_writes::LocalFiles::run(console_operating_system_atomic_writes::whole(
       &broken.join("History"),
       b"unreadable database",
     ))
@@ -531,7 +525,7 @@ mod tests {
   #[test]
   fn reads_committed_wal_visits_under_an_exclusive_browser_lock() -> io::Result<()> {
     let sqlite =
-      match console_core_external_programs::LocalPrograms::run(Program::Sqlite3.provide()) {
+      match console_device_external_programs::LocalPrograms::run(Program::Sqlite3.provide()) {
         Ok(command) => command,
         Err(_unavailable) => return Ok(()),
       };
@@ -616,7 +610,7 @@ mod tests {
   fn verify_locked(input: &mut impl Write, holding: &mut Detached) -> io::Result<()> {
     let Ok(stdout) = holding.take_stdout();
     let pipe = stdout.ok_or_else(|| io::Error::other("SQLite stdout"))?;
-    let output = console_core_processes::pipe::TimedReader::new(
+    let output = console_operating_system_processes::pipe::TimedReader::new(
       std::os::fd::OwnedFd::from(pipe),
       console_core_time::Duration::from_secs(10),
     )?;

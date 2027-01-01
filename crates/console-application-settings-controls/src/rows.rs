@@ -59,13 +59,6 @@ pub fn choices(
   chosen: u32,
   choose: impl Fn(&dyn Showing, u32) + Send + Sync + 'static,
 ) -> Result<Choices, Never> {
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "the panel's choice control clones rows between drawing and input handling"
-    )
-  )]
   let shared = Arc::new(choose);
 
   Ok(Choices {
@@ -76,13 +69,6 @@ pub fn choices(
 }
 
 pub fn adjustment(adjust: impl Fn(i32) + Send + Sync + 'static) -> Result<Level, Never> {
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "the panel's slider control clones rows between drawing and input handling"
-    )
-  )]
   let level = Arc::new(adjust);
 
   Ok(level)
@@ -91,13 +77,6 @@ pub fn adjustment(adjust: impl Fn(i32) + Send + Sync + 'static) -> Result<Level,
 pub fn answer(
   respond: impl Fn(&dyn Showing, &str) + Send + Sync + 'static,
 ) -> Result<Answer, Never> {
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "the panel keeps and clones its text response while handling the active prompt"
-    )
-  )]
   let response = Arc::new(respond);
 
   Ok(response)

@@ -3,19 +3,19 @@
 #![forbid(unsafe_code)]
 
 use console_core_arithmetic::WithinLimitsSubtract;
-use console_core_atomic_writes::filesystem::TemporaryPath;
-use console_core_places::{Base, Folder, LocalPlaces};
+use console_operating_system_atomic_writes::filesystem::TemporaryPath;
+use console_device_locations::{Base, Folder, LocalPlaces};
 use console_core_time::Duration;
-use console_waiting::clock::Instant;
+use console_operating_system_waiting::clock::Instant;
 use std::io::{self, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 use std::process::{ExitCode, ExitStatus};
 
-use console_applications::service::{self, Availability};
+use console_device_applications::service::{self, Availability};
 use console_browser_downloads::Id;
-use console_core_atomic_writes::{LocalFiles, filesystem};
+use console_operating_system_atomic_writes::{LocalFiles, filesystem};
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_core_schema::{Identity, Schema};
@@ -24,8 +24,8 @@ use console_core_time::MonotonicClock;
 use console_operating_system::gio::Gio;
 use console_operating_system::program_lifetime::{BoundToParent, alongside};
 use console_operating_system_descriptors::{Conditions, Readiness, WatchSource, wait_sources};
-use console_repository::RelativePath;
-use console_waiting::clock::{Clock, LiveClock, SystemMonotonicClock};
+use console_operating_system_relative_paths::RelativePath;
+use console_operating_system_waiting::clock::{Clock, LiveClock, SystemMonotonicClock};
 
 const PASSED: &str = "CONSOLE_BROWSER_CHECK=passed";
 const VM_COMMANDS: &str =
@@ -384,8 +384,8 @@ struct Check<'a> {
 }
 
 fn check(check: Check<'_>, clock: &impl MonotonicClock<Instant = Instant>) -> io::Result<()> {
-  let directory = console_core_temporary_directories::LocalTemporaryDirectories::run(
-    console_core_temporary_directories::private("browser-check-cache"),
+  let directory = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+    console_operating_system_temporary_directories::private("browser-check-cache"),
   )
   .map_err(io::Error::other)?;
   let Ok(cache) = TemporaryPath::directory(directory, |at, fault| {
@@ -448,8 +448,8 @@ impl Fixture {
       "http://ordinary.test:{}/start?utm_campaign=fixture&fbclid=discard",
       local.port()
     );
-    let Ok(mut command) = console_core_external_programs::command_for(check.browser);
-    let Ok(()) = console_core_places::set_home(&mut command, &self.home);
+    let Ok(mut command) = console_device_external_programs::command_for(check.browser);
+    let Ok(()) = console_device_locations::set_home(&mut command, &self.home);
     command
       .args(check.arguments)
       .arg(address)
@@ -663,7 +663,7 @@ fn verify_trash_location(trash: &Path, id: &Id, original: &Path) -> io::Result<(
   let info_name = format!("{id_text}.trashinfo");
   let information = RelativePath::new(Path::new(&info_name)).map_err(io::Error::other)?;
   let info = LocalFiles::run(filesystem::read_text(trash.join("info").join(information)))?;
-  let Ok(path) = console_core_file_uniform_resource_locators::escaped(original);
+  let Ok(path) = console_operating_system_file_uniform_resource_locators::escaped(original);
   let location = format!("Path={path}");
 
   info
@@ -768,14 +768,14 @@ enum GuestRenderer<'a> {
 }
 
 fn guest_display() -> io::Result<PathBuf> {
-  let Ok(display) = LocalPlaces::run(console_core_places::wayland_display());
+  let Ok(display) = LocalPlaces::run(console_device_locations::wayland_display());
   let name = display.ok_or_else(|| io::Error::other("WAYLAND_DISPLAY is required"))?;
   let socket = PathBuf::from(name);
 
   match socket.strip_prefix("/") {
     Ok(_) => Ok(socket),
     Err(_relative) => {
-      let Ok(runtime) = LocalPlaces::run(console_core_places::runtime());
+      let Ok(runtime) = LocalPlaces::run(console_device_locations::runtime());
       let root = runtime.ok_or_else(|| io::Error::other("XDG_RUNTIME_DIR is required"))?;
       let child = RelativePath::new(&socket).map_err(io::Error::other)?;
 

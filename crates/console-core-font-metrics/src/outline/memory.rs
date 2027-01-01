@@ -1,6 +1,8 @@
 //! Support for temporary memory allocation, making use of the stack for
 //! small sizes.
 
+use alloc::vec::Vec;
+
 #[doc = " Invokes the callback with a memory buffer of the requested size."]
 #[must_use]
 pub(super) fn with_temporary_memory<R>(

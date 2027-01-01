@@ -10,13 +10,13 @@ description = "Run portable compute kernels on the Linux CPU or Vulkan."
 host-services = ["Network", "System"]
 
 [target.'cfg(target_os = "linux")'.dependencies]
-console-concurrency.workspace = true
-console-core-effect = { workspace = true, features = ["host"] }
-console-core-external-programs.workspace = true
+console-operating-system-workers.workspace = true
+console-core-effect-hosted.workspace = true
+console-device-external-programs.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true
-console-core-processes.workspace = true
+console-operating-system-processes.workspace = true
 console-core-state-machine.workspace = true
 console-core-synchronization.workspace = true
 console-core-time.workspace = true
@@ -24,13 +24,12 @@ console-operating-system-compute = { workspace = true, features = ["shader-sourc
 console-operating-system-process-supervision-local.workspace = true
 console-operating-system-processor-budget-local.workspace = true
 console-program-lifetime.workspace = true
-console-waiting.workspace = true
+console-operating-system-waiting.workspace = true
 rustix = { workspace = true, features = ["net"] }
 
 [lints]
 workspace = true
 
 [dependencies]
-console-core-application-programming-interface-compatibility.workspace = true
 console-core-iteration.workspace = true
 console-core-arithmetic.workspace = true

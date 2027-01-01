@@ -1,7 +1,7 @@
 //! EXPLICIT057: a wait has an end, and the end is written at the wait.
 //!
 //! EXPLICIT021 took the waits that end on the clock -- a `thread::sleep`, a
-//! timer callback -- and `console-waiting` is where the other kind lives: ask
+//! timer callback -- and `console-operating-system-waiting` is where the other kind lives: ask
 //! a question until the answer changes, with a patience, and say which of the
 //! two ways it ended. What neither reached is the wait that has no end at all:
 //! a `recv` on a channel whose other end may have died silently, a `lock`

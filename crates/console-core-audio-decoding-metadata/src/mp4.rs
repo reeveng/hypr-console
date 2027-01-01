@@ -5,7 +5,7 @@ use console_core_time::Duration;
 use std::cmp::Ordering;
 use std::io::{Read, Seek};
 
-use console_content_types::MimeType;
+use console_core_content_types::MimeType;
 use console_core_base_media_boxes::{BoxHeader, Children};
 use console_core_computer_concepts::ByteOrder;
 use console_core_never::Never;

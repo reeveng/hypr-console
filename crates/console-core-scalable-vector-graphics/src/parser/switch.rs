@@ -31,13 +31,6 @@ static FEATURES: &[&str] = &[
   "http://www.w3.org/TR/SVG11/feature#XlinkAttribute",
 ];
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "The selected switch child enters the shared depth guard in convert_element"
-  )
-)]
 pub(crate) fn convert(
   node: SvgNode,
   state: &converter::State,

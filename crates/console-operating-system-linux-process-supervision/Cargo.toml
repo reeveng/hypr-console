@@ -11,12 +11,12 @@ host-services = ["FileSystem", "Network", "Process", "System"]
 test-host-services = ["Configuration"]
 
 [target.'cfg(target_os = "linux")'.dependencies]
-console-core-atomic-writes.workspace = true
+console-operating-system-atomic-writes.workspace = true
 console-core-bounded-reads.workspace = true
 console-core-iteration.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }
 console-core-never.workspace = true
-console-core-processes.workspace = true
+console-operating-system-processes.workspace = true
 console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
 console-core-time.workspace = true
 console-operating-system-descriptors.workspace = true
@@ -24,12 +24,11 @@ console-operating-system-linux-processes.workspace = true
 console-operating-system-files-local = { workspace = true, features = ["transactions"] }
 console-operating-system-linux-interprocess-communication.workspace = true
 console-program-lifetime.workspace = true
-console-waiting.workspace = true
+console-operating-system-waiting.workspace = true
 rustix.workspace = true
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
-console-core-application-programming-interface-compatibility.workspace = true
-console-core-external-programs.workspace = true
+console-device-external-programs.workspace = true
 console-core-number-conversion.workspace = true
 
 [lints]

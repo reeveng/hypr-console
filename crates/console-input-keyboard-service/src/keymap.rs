@@ -24,7 +24,7 @@
 //! diagnostic rather than as a failure. That diagnostic is the answer to
 //! "does this system know this language", so it is the one asked for.
 
-use console_core_atomic_writes::{Effect, filesystem::FileSystem};
+use console_operating_system_atomic_writes::{Effect, filesystem::FileSystem};
 use console_core_never::Never;
 use console_core_schema::{Identity, Schema, first_by_key};
 use console_core_words::Words;
@@ -200,7 +200,7 @@ pub fn default_symbols_root() -> Result<std::path::PathBuf, Never> {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use console_core_atomic_writes::LocalFiles;
+  use console_operating_system_atomic_writes::LocalFiles;
 
   #[test]
   fn the_latin_layer_is_us_not_english() {
@@ -239,7 +239,7 @@ mod tests {
     let Ok(root) = default_symbols_root();
     let symbols = root.join("symbols");
 
-    match LocalFiles::run(console_core_atomic_writes::filesystem::read_directory(
+    match LocalFiles::run(console_operating_system_atomic_writes::filesystem::read_directory(
       &symbols,
     )) {
       Ok(_installed_symbols) => {}
@@ -271,12 +271,12 @@ mod tests {
   fn a_language_the_system_has_no_symbols_for_is_not_offered() -> Result<(), Error> {
     let Ok(root) = default_symbols_root();
 
-    let thai_symbols = LocalFiles::run(console_core_atomic_writes::filesystem::open_read_only(
+    let thai_symbols = LocalFiles::run(console_operating_system_atomic_writes::filesystem::open_read_only(
       root.join("symbols/th"),
     ))
     .and_then(|file| {
-      console_core_atomic_writes::run_shared(
-        console_core_atomic_writes::filesystem::file_metadata(),
+      console_operating_system_atomic_writes::run_shared(
+        console_operating_system_atomic_writes::filesystem::file_metadata(),
         &file,
       )
     })

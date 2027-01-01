@@ -26,6 +26,10 @@ pub struct Point<T> {
     reason = "repr(C) gives the pair of identical field types no inter-field or trailing padding, and each field guarantees NoUninit"
   )
 )]
+#[expect(
+  unsafe_code,
+  reason = "two identical NoUninit fields in repr(C) have no padding"
+)]
 unsafe impl<T> bytemuck::NoUninit for Point<T> where T: bytemuck::NoUninit {}
 
 impl<T> Point<T> {

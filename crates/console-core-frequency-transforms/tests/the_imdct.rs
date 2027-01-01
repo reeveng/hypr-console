@@ -10,13 +10,19 @@
 
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_frequency_transforms::{
-  TransformError,
+  TransformError, TransformMath,
   mdct::{Imdct, Scale},
 };
 use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::index;
 use core::f64::consts::PI;
+
+const MATH: TransformMath = TransformMath {
+  sine: f64::sin,
+  cosine: f64::cos,
+  square_root: f64::sqrt,
+};
 
 const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
 const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
@@ -60,47 +66,57 @@ fn transformed(transform: &mut Imdct, spec: &[f32]) -> Result<Vec<f32>, Transfor
   Ok(out)
 }
 
-fn rows() -> Result<Vec<(String, u64)>, TransformError> {
-  let mut rows = Vec::new();
+fn scaled_rows(
+  n: u32,
+  Scale(scale): Scale,
+  rows: &mut Vec<(String, u64)>,
+) -> Result<(), TransformError> {
+  let mut transform = Imdct::with_math(n, Scale(scale), &MATH)?;
+  let Ok(first) = dense(u64::from(n), n);
+  let Ok(again) = dense(u64::from(n).within_limits_add(1), n);
+  let Ok(low) = sparse([n, 0]);
+  let Ok(second) = sparse([n, 1]);
+  let Ok(middle) = sparse([n, n.wrapping_shr(1)]);
+  let Ok(last) = sparse([n, n.within_limits_subtract(1)]);
 
-  for n in [
-    4u32, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 65536,
+  for (name, spec) in [
+    ("dense", first),
+    ("again", again),
+    ("first", low),
+    ("second", second),
+    ("middle", middle),
+    ("last", last),
   ] {
-    let scales: &[f64] = match n {
-      65536 => &[1.0],
-      _ => &[1.0, 0.25, 1.0 / 2048.0, -1.0, -0.5],
-    };
+    let out = transformed(&mut transform, &spec)?;
+    let Ok(hash) = folded(&out);
 
-    for &scale in scales {
-      let mut transform = Imdct::new_scaled(n, Scale(scale))?;
-      let Ok(first) = dense(u64::from(n), n);
-      let Ok(again) = dense(u64::from(n).within_limits_add(1), n);
-      let Ok(low) = sparse([n, 0]);
-      let Ok(second) = sparse([n, 1]);
-      let Ok(middle) = sparse([n, n.wrapping_shr(1)]);
-      let Ok(last) = sparse([n, n.within_limits_subtract(1)]);
-
-      for (name, spec) in [
-        ("dense", first),
-        ("again", again),
-        ("first", low),
-        ("second", second),
-        ("middle", middle),
-        ("last", last),
-      ] {
-        let out = transformed(&mut transform, &spec)?;
-        let Ok(hash) = folded(&out);
-
-        rows.push((format!("{n} {scale} {name}"), hash));
-      }
-    }
+    rows.push((format!("{n} {scale} {name}"), hash));
   }
 
-  let mut plain = Imdct::new(64)?;
+  Ok(())
+}
+
+fn plain_digest() -> Result<u64, TransformError> {
+  let mut plain = Imdct::with_math(64, Scale(1.0), &MATH)?;
   let Ok(spec) = dense(5, 64);
   let out = transformed(&mut plain, &spec)?;
   let Ok(hash) = folded(&out);
 
+  Ok(hash)
+}
+
+fn rows() -> Result<Vec<(String, u64)>, TransformError> {
+  let mut rows = Vec::new();
+
+  for n in [4u32, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192] {
+    for scale in [1.0, 0.25, 1.0 / 2048.0, -1.0, -0.5] {
+      scaled_rows(n, Scale(scale), &mut rows)?;
+    }
+  }
+
+  scaled_rows(65536, Scale(1.0), &mut rows)?;
+
+  let hash = plain_digest()?;
   rows.push(("plain 64".to_string(), hash));
 
   Ok(rows)
@@ -158,7 +174,7 @@ fn every_size_agrees_with_the_definition() -> Result<(), TransformError> {
       (2.0 / f64::from(n.within_limits_multiply(2))).sqrt(),
     ] {
       let Ok(spec) = dense(u64::from(n), n);
-      let mut transform = Imdct::new_scaled(n, Scale(scale))?;
+      let mut transform = Imdct::with_math(n, Scale(scale), &MATH)?;
       let actual = transformed(&mut transform, &spec)?;
       let Ok(expected) = analytic(&spec, n, Scale(scale));
 
@@ -174,16 +190,34 @@ fn every_size_agrees_with_the_definition() -> Result<(), TransformError> {
   Ok(())
 }
 
+#[cfg(feature = "std")]
+#[test]
+fn hosted_constructors_use_the_same_coefficients() -> Result<(), TransformError> {
+  let Ok(spec) = dense(7, 64);
+  let mut plain = Imdct::new(64)?;
+  let mut supplied = Imdct::with_math(64, Scale(1.0), &MATH)?;
+  let expected = transformed(&mut supplied, &spec)?;
+  let plain_output = transformed(&mut plain, &spec)?;
+  assert_eq!(plain_output, expected);
+  Ok(())
+}
+
 #[test]
 fn a_size_that_is_not_a_power_of_two_is_refused() {
   for n in [0u32, 1, 2, 3, 6, 12, 100, 131072, 262144] {
-    assert!(matches!(Imdct::new(n), Err(TransformError::Size)), "{n}");
+    assert!(
+      matches!(
+        Imdct::with_math(n, Scale(1.0), &MATH),
+        Err(TransformError::Size)
+      ),
+      "{n}"
+    );
   }
 }
 
 #[test]
 fn a_slice_of_the_wrong_length_is_refused() -> Result<(), TransformError> {
-  let mut transform = Imdct::new(8)?;
+  let mut transform = Imdct::with_math(8, Scale(1.0), &MATH)?;
 
   assert_eq!(
     transform.imdct(&[0.0; 7], &mut [0.0; 16]),

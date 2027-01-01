@@ -1,4 +1,8 @@
 use super::*;
+use console_core_time::Duration;
+use std::io;
+#[cfg(all(target_os = "linux", feature = "packets"))]
+use std::os::fd::{AsFd, BorrowedFd};
 
 #[test]
 fn retry_conditions_preserve_the_original_io_result() {
@@ -20,17 +24,15 @@ fn retry_conditions_preserve_the_original_io_result() {
   }
 }
 
-fn write_byte(writer: &OwnedFd) -> io::Result<()> {
-  let Ok(written) =
-    write_available(writer, b"x").map(console_core_number_conversion::fixed_index)?;
+fn write_byte(writer: &impl std::os::fd::AsFd) -> io::Result<()> {
+  let written = write_available(writer, b"x")?;
   assert_eq!(written, 1);
   Ok(())
 }
 
-fn read_byte(reader: &OwnedFd) -> io::Result<()> {
+fn read_byte(reader: &io::PipeReader) -> io::Result<()> {
   let mut byte = [0];
-  let Ok(length) =
-    read_available(reader, &mut byte).map(console_core_number_conversion::fixed_index)?;
+  let length = read_available(reader, &mut byte)?;
   assert_eq!(length, 1);
   assert_eq!(byte, *b"x");
   Ok(())
@@ -43,19 +45,34 @@ fn readiness_is_replaced_on_timeout_even_for_large_sets() -> io::Result<()> {
   write_byte(&writer)?;
   let ready = wait_sources(&mut sources, Some(&Duration::ZERO))?;
   assert_eq!(ready, 17);
-  assert!(
-    sources
-      .iter()
-      .all(|source| source.observed & Conditions::READABLE == Conditions::READABLE)
-  );
+  for source in &sources {
+    assert_eq!(source.observed & Conditions::READABLE, Conditions::READABLE);
+  }
   read_byte(&reader)?;
   let timeout = wait_sources(&mut sources, Some(&Duration::ZERO))?;
   assert_eq!(timeout, 0);
-  assert!(
-    sources
-      .iter()
-      .all(|source| source.observed == Conditions::EMPTY)
-  );
+  for source in &sources {
+    assert_eq!(source.observed, Conditions::EMPTY);
+  }
+  Ok(())
+}
+
+#[test]
+fn transfer_uses_standard_pipe_ends_and_reports_writer_close() -> io::Result<()> {
+  use std::io::{Read, Write};
+
+  let (mut reader, mut writer): (io::PipeReader, io::PipeWriter) = transfer_pipe()?;
+  let input = inheritance(&reader)?;
+  let output = inheritance(&writer)?;
+  assert_eq!(input, Inheritance::CloseOnExec);
+  assert_eq!(output, Inheritance::CloseOnExec);
+  writer.write_all(b"a")?;
+  drop(writer);
+  let mut byte = [0];
+  reader.read_exact(&mut byte)?;
+  assert_eq!(byte, *b"a");
+  let end = reader.read(&mut byte)?;
+  assert_eq!(end, 0);
   Ok(())
 }
 
@@ -97,7 +114,7 @@ mod linux {
 
   fn replace_subscription(
     events: &registrations::Registrations,
-    reader: &OwnedFd,
+    reader: &io::PipeReader,
   ) -> io::Result<()> {
     events.remove(reader)?;
     events.subscribe(reader, 43, registrations::Direction::Read)?;
@@ -129,15 +146,8 @@ mod linux {
   }
 
   #[cfg(feature = "packets")]
-  fn verify_copy(receiver: BorrowedFd<'_>, reader: &OwnedFd) -> io::Result<()> {
+  fn verify_copy(receiver: BorrowedFd<'_>, reader: &io::PipeReader) -> io::Result<()> {
     let mut byte = [0];
-    #[cfg_attr(
-      dylint_lib = "explicit051_no_machine_width",
-      expect(
-        explicit051_no_machine_width,
-        reason = "The received length is the native index into this one-byte buffer."
-      )
-    )]
     let (length, received) = packets::receive(receiver, &mut byte)?;
     assert_eq!(length, 1);
     assert_eq!(byte, *b"a");
@@ -150,17 +160,23 @@ mod linux {
 
   #[cfg(feature = "packets")]
   #[test]
+  fn packet_endpoints_close_on_exec() -> io::Result<()> {
+    let (sender, receiver) = packets::pair()?;
+    let outgoing = inheritance(&sender)?;
+    let incoming = inheritance(&receiver)?;
+    assert_eq!(outgoing, Inheritance::CloseOnExec);
+    assert_eq!(incoming, Inheritance::CloseOnExec);
+    Ok(())
+  }
+
+  #[cfg(feature = "packets")]
+  #[test]
   fn packets_preserve_descriptor_ownership_and_reject_truncation() -> io::Result<()> {
-    use rustix::net::{AddressFamily, SocketFlags, SocketType, socketpair};
-    let (sender, receiver) = socketpair(
-      AddressFamily::UNIX,
-      SocketType::DGRAM,
-      SocketFlags::CLOEXEC,
-      None,
-    )?;
+    let (sender, receiver) = packets::pair()?;
     let (reader, writer) = notification_pipe()?;
-    packets::send(sender.as_fd(), b"a", Some(&writer))?;
-    drop(writer);
+    let handle = std::os::fd::OwnedFd::from(writer);
+    packets::send(sender.as_fd(), b"a", Some(&handle))?;
+    drop(handle);
     verify_copy(receiver.as_fd(), &reader)?;
     packets::send(sender.as_fd(), b"too long", None)?;
     let rejected = packets::receive(receiver.as_fd(), &mut [0])

@@ -4,26 +4,12 @@ pub use console_core_finite_numbers::{
   FiniteF32, NonZeroPositiveF32, NormalizedF32, PositiveF32,
 };
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "The numeric adapter takes raw floats into validated types and reads them back"
-  )
-)]
 pub trait StrictNum: Sized + Copy {
   fn new(n: f32) -> Option<Self>;
 
   fn get(self) -> f32;
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "The raw input is a dimensionless ratio"
-  )
-)]
 pub trait StrictNormalized: Sized {
   fn new_clamped(n: f32) -> Self;
 
@@ -32,13 +18,6 @@ pub trait StrictNormalized: Sized {
   fn to_u8(&self) -> u8;
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "The four validated float types each use the same two forwarding methods"
-  )
-)]
 macro_rules! strict_num {
   ($kind:ident) => {
     impl StrictNum for $kind {
@@ -216,24 +195,10 @@ impl NormalizedF32Exclusive {
   pub const ANY: Self = Self::HALF;
   pub const HALF: Self = Self(0.5_f32.to_bits());
 
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "This checked constructor takes a raw dimensionless parameter"
-    )
-  )]
   pub fn new(value: f32) -> core::result::Result<Option<Self>, console_core_never::Never> {
     Ok(((value > 0.0, value < 1.0) == (true, true)).then_some(Self(value.to_bits())))
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "The clamp takes a raw dimensionless parameter"
-    )
-  )]
   pub fn new_bounded(value: f32) -> core::result::Result<Self, console_core_never::Never> {
     Ok(Self(
       value.bound(f32::EPSILON, 1.0 - f32::EPSILON).to_bits(),

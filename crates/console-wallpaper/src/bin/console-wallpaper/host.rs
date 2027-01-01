@@ -1,23 +1,24 @@
 //! Host providers for scheduling wallpapers and launching enrolled scenes.
 
-use console_waiting::clock::Instant;
+use console_operating_system_waiting::clock::Instant;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use console_compositor::LocalCompositor;
 use console_compositor::socket::Connection;
-use console_core_external_programs::{
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::{
   Effect, LocalPrograms, Program, Programs, command_for, replace_process,
 };
 use console_core_never::Never;
 use console_core_time::Duration;
-use console_location::Coordinates;
-use console_location::timezone::{CachedLocation, LocalTimezone};
+use console_device_geolocation::Coordinates;
+use console_device_geolocation::timezone::{CachedLocation, LocalTimezone};
 use console_operating_system::program_runtime::commands::{CaptureBudget, capture_command};
 use console_operating_system::wall_clock::SystemWallClock;
 use console_operating_system_wall_clock::WallClock;
-use console_paper_client::{LocalWallpaper, WallpaperServices};
+use console_wallpaper_client::{LocalWallpaper, WallpaperServices};
 use console_repository::WorkingDirectory;
 use console_wallpaper::keeping::SceneAction;
 use console_wallpaper::place::{LocalWallpaperFiles, WallpaperFiles};
@@ -78,6 +79,17 @@ const SCENE_SERVICE_BUDGET: CaptureBudget = CaptureBudget {
   stderr_bytes: 64 * 1024,
 };
 
+#[doc = "Signal only the live scene's processes. Freezing the systemd unit itself blocks stop and restart jobs during a compositor switch."]
+fn scene_arguments(action: SceneAction) -> Result<&'static [&'static str], Never> {
+  Ok(match action {
+    SceneAction::Start => &["start"],
+    SceneAction::Restart => &["restart"],
+    SceneAction::Stop => &["stop"],
+    SceneAction::Pause => &["kill", "--kill-whom=all", "--signal=SIGSTOP"],
+    SceneAction::Resume => &["kill", "--kill-whom=all", "--signal=SIGCONT"],
+  })
+}
+
 impl Host for LocalHost {
   type Storage = LocalWallpaperFiles;
   type Compositor = LocalCompositor;
@@ -113,10 +125,13 @@ impl Host for LocalHost {
   }
 
   fn change_scene(&mut self, action: SceneAction) -> io::Result<()> {
-    let Ok(action_word) = action.argument();
+    let Ok(arguments) = scene_arguments(action);
     let Ok(mut systemctl) = Program::Systemctl.command();
+
     systemctl
-      .args(["--user", action_word, "console-wallpaper-live.service"])
+      .arg("--user")
+      .args(arguments)
+      .arg("console-wallpaper-live.service")
       .stdin(Stdio::null());
     let output = capture_command(SCENE_SERVICE_BUDGET).run(&mut systemctl)?;
 
@@ -133,7 +148,7 @@ impl Host for LocalHost {
     let Ok(mut command) = command_for(path);
     command.env("CONSOLE_LIVE_WALLPAPER", "1");
     command.env("CONSOLE_WALLPAPER_PROTOCOL", "1");
-    let Ok(runtime) = console_core_places::application_runtime().run(self.storage.places());
+    let Ok(runtime) = console_device_locations::application_runtime().run(self.storage.places());
     for feed in Feed::ALL {
       let Ok(variable) = feed.variable();
       match &runtime {
@@ -148,5 +163,27 @@ impl Host for LocalHost {
     }
 
     replace_process().run(&mut command)
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn pausing_keeps_stop_and_restart_available_to_the_session() {
+    for (action, signal) in [
+      (SceneAction::Pause, "--signal=SIGSTOP"),
+      (SceneAction::Resume, "--signal=SIGCONT"),
+    ] {
+      let Ok(arguments) = scene_arguments(action);
+      assert_eq!(arguments, ["kill", "--kill-whom=all", signal]);
+    }
+
+    assert_eq!(scene_arguments(SceneAction::Stop), Ok(["stop"].as_slice()));
+    assert_eq!(
+      scene_arguments(SceneAction::Restart),
+      Ok(["restart"].as_slice())
+    );
   }
 }

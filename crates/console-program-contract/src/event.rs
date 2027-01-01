@@ -46,8 +46,8 @@
 
 use alloc::string::String;
 
+pub use crate::event_groups::{Change, EventGroup};
 use console_core_never::Never;
-pub use console_events_wire::{Change, EventGroup};
 
 use crate::FilePath;
 use crate::effect::{Command, Task};

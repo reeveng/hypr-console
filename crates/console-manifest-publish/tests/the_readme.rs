@@ -9,7 +9,7 @@ use std::path::Path;
 
 use console_core_never::Never;
 use console_manifest_publish::papers::{FORKS_AT, README};
-use console_repository::RelativePath;
+use console_operating_system_relative_paths::RelativePath;
 
 const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 
@@ -26,8 +26,8 @@ fn linked(said: &str) -> Result<Vec<&str>, Never> {
 
 fn missing_target(target: &str) -> Result<Option<&str>, Box<dyn std::error::Error>> {
   let relative = RelativePath::new(Path::new(target))?;
-  let opened = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::open_read_only(Path::new(ROOT).join(relative)),
+  let opened = console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::open_read_only(Path::new(ROOT).join(relative)),
   );
 
   match opened {

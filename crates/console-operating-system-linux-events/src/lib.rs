@@ -7,5 +7,5 @@ pub mod place;
 pub mod subscription;
 
 pub mod wire {
-  pub use console_events_wire::*;
+  pub use console_device_events_wire::*;
 }

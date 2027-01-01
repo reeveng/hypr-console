@@ -210,8 +210,8 @@ mod tests {
   }
 
   fn decode_ivf_to_hash(ivf_path: &str) -> FixtureResult<(String, u64)> {
-    let ivf_data = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read(ivf_path),
+    let ivf_data = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read(ivf_path),
     )
     .map_err(FixtureError::Read)?;
     let packets = parse_ivf(&ivf_data)?;
@@ -223,7 +223,7 @@ mod tests {
       apply_grain: false,
       ..Default::default()
     };
-    let (ctx, _handles) = rav1d_open(&settings, &console_core_parallel_execution::Serial)
+    let (ctx, _handles) = rav1d_open(&settings, &console_core_concurrency::Serial)
       .map_err(|error| FixtureError::Decoder(DecoderStage::Open, error))?;
 
     let Ok(maximum_pictures) = fixed_index(ivf_data.len());
@@ -245,7 +245,7 @@ mod tests {
     shape: PlaneRows,
     stride: i64,
   ) -> FixtureResult<()> {
-    let Ok(byte_length) = fixed_index(plane.byte_len());
+    let byte_length = plane.byte_len();
     let Ok(native_length) = index(byte_length);
     let guard = plane.slice::<BitDepth8, _>((0.., ..native_length));
     let bytes: &[u8] = &guard;
@@ -326,13 +326,6 @@ mod tests {
     Ok(())
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit026_env_read_once",
-    expect(
-      explicit026_env_read_once,
-      reason = "the fixture path and its optional golden hash are configuration from the test runner"
-    )
-  )]
   #[test]
   fn decode_test_ivf() -> FixtureResult<()> {
     let ivf_path = match env::var("RAV1D_TEST_IVF") {

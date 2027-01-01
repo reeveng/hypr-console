@@ -22,6 +22,9 @@ keywords = ["xml"]
 license = "AGPL-3.0-or-later"
 repository = "https://github.com/RazrFalcon/xmlwriter"
 
+[package.metadata.console]
+freestanding = "alloc"
+
 [dependencies]
 console-core-arithmetic.workspace = true
 console-core-failures.workspace = true

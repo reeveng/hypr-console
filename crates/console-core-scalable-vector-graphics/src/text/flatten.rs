@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use crate::GlyphId;
 use console_core_extensible_markup_writer::XmlWriter;
-use console_core_font_database::{Database, ID};
+use console_operating_system_font_database::{Database, ID};
 use console_core_font_metrics::MetadataProvider;
 use console_core_font_metrics::Tag;
 use console_core_font_metrics::bitmap::{BitmapData, BitmapFormat};
@@ -58,13 +58,6 @@ fn effective_variations(
   ::core::result::Result::Ok(variations)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "The published outline is immutable and can be reused by cloned layout and drawing nodes"
-  )
-)]
 fn push_outline_paths(
   span: &layout::Span,
   builder: &mut console_core_paths::PathBuilder,
@@ -98,13 +91,6 @@ fn push_outline_paths(
   Ok(())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Embedded glyph SVG documents share the document depth guard with the enclosing SVG parser"
-  )
-)]
 pub(crate) fn flatten(
   text: &Text,
   cache: &mut Cache,
@@ -200,13 +186,6 @@ enum GlyphDrawing {
   Absent,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Loading an embedded SVG glyph enters the same per-thread document depth limit"
-  )
-)]
 fn load_glyph_drawing(
   glyph: &PositionedGlyph,
   variations: &[FontVariation],
@@ -447,13 +426,6 @@ impl DatabaseExt for Database {
     }
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "The public image representation shares immutable PNG bytes for repeated bitmap glyphs"
-    )
-  )]
   fn raster(&self, id: ID, glyph_id: GlyphId) -> Option<BitmapImage> {
     let Ok(with_face_data) = self.with_face_data(id, |data, face_index| -> Option<BitmapImage> {
       let font = console_core_font_metrics::FontRef::from_index(data, face_index)
@@ -628,13 +600,6 @@ impl DatabaseExt for Database {
     with_face_data?
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit049_no_recursion",
-    expect(
-      explicit049_no_recursion,
-      reason = "OpenType SVG glyph images enter the guarded document parser"
-    )
-  )]
   fn svg(&self, id: ID, glyph_id: GlyphId) -> Option<Node> {
     let Ok(with_face_data) = self.with_face_data(id, |data, face_index| -> Option<Node> {
       let font = console_core_font_metrics::FontRef::from_index(data, face_index)
@@ -696,13 +661,6 @@ impl DatabaseExt for Database {
     with_face_data?
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit049_no_recursion",
-    expect(
-      explicit049_no_recursion,
-      reason = "Generated color glyph SVG goes through the document depth guard before parsing"
-    )
-  )]
   fn colr(&self, id: ID, glyph_id: GlyphId, variations: &[crate::FontVariation]) -> Option<Tree> {
     let Ok(with_face_data) = self.with_face_data(id, |data, face_index| -> Option<Tree> {
       let font = console_core_font_metrics::FontRef::from_index(data, face_index)

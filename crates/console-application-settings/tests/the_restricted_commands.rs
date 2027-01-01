@@ -5,12 +5,12 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use console_core_atomic_writes::filesystem::{self, TemporaryPath};
-use console_core_atomic_writes::{LocalFiles, whole};
-use console_core_external_programs::{LocalPrograms, Programs, command_for};
-use console_core_internal_programs::{LocalInternalPrograms, current_command};
-use console_core_places::{LocalPlaces, Locations};
-use console_core_temporary_directories::{LocalTemporaryDirectories, private};
+use console_operating_system_atomic_writes::filesystem::{self, TemporaryPath};
+use console_operating_system_atomic_writes::{LocalFiles, whole};
+use console_device_external_programs::{LocalPrograms, Programs, command_for};
+use console_device_internal_programs::{LocalInternalPrograms, current_command};
+use console_device_locations::{LocalPlaces, Locations};
+use console_operating_system_temporary_directories::{LocalTemporaryDirectories, private};
 use console_operating_system::{
   Effect,
   files::access::{self, Admission, Decision, Network, Permission, Rule, Scope},

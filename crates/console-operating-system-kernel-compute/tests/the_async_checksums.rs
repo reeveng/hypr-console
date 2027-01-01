@@ -6,8 +6,8 @@ use std::io;
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 
-use console_core_effect::async_effect::TestClock;
-use console_core_effect::{Cause, Effect, Exit, Runtime};
+use console_core_effect_hosted::async_effect::TestClock;
+use console_core_effect_hosted::{Cause, Effect, Exit, Runtime};
 use console_kernel::compute::{BLOCK_BYTES, checksum_sum};
 use console_operating_system::program_runtime::compute::Backend;
 use console_operating_system::program_runtime::compute::effect::{Compute, ComputeError};
@@ -16,13 +16,6 @@ use console_operating_system_kernel_compute::{Checksummed, Output, checksums_eff
 const LIMIT: Duration = Duration::from_secs(5);
 const TICK: Duration = Duration::from_secs(1);
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "the batch becomes immutable input for a reusable checksum recipe"
-  )
-)]
 fn checksum(count: u32) -> io::Result<(Effect<Checksummed, ComputeError, Compute>, u32)> {
   let blocks: Vec<_> = (0..count).map(|_| [29; BLOCK_BYTES]).collect();
   let mut scratch = vec![0; blocks.len()];
@@ -100,28 +93,14 @@ fn check_wait_for_sleepers(
   Ok(())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "constructing the layer only stages the test work. Startup and dispatch report errors when driven"
-  )
-)]
 fn blocked_layer(
   announce: mpsc::SyncSender<(u64, Backend)>,
   blocked: mpsc::Receiver<()>,
   first_input: u32,
-) -> console_core_effect::AsyncLayer<Compute, ComputeError> {
+) -> console_core_effect_hosted::AsyncLayer<Compute, ComputeError> {
   let gate = Mutex::new(Some(blocked));
   Compute::scripted_layer(move || {
     let report = announce.clone();
-    #[cfg_attr(
-      dylint_lib = "explicit057_no_unbounded_wait",
-      expect(
-        explicit057_no_unbounded_wait,
-        reason = "the test factory only takes the receiver once and releases the guard before waiting for it"
-      )
-    )]
     let wait = gate
       .lock()
       .map(|mut pending| pending.take())

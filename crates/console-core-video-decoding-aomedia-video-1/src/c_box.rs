@@ -55,13 +55,6 @@ pub struct Unique<T: ?Sized> {
 
 #[cfg(feature = "c-ffi")]
 #[cfg_attr(
-  dylint_lib = "explicit069_lock_discipline",
-  expect(
-    explicit069_lock_discipline,
-    reason = "the unique pointer moves the allocation and exclusive access to T, which is Send"
-  )
-)]
-#[cfg_attr(
   dylint_lib = "explicit058_contain_unsafe",
   expect(
     explicit058_contain_unsafe,
@@ -72,13 +65,6 @@ pub struct Unique<T: ?Sized> {
 unsafe impl<T: Send + ?Sized> Send for Unique<T> {}
 
 #[cfg(feature = "c-ffi")]
-#[cfg_attr(
-  dylint_lib = "explicit069_lock_discipline",
-  expect(
-    explicit069_lock_discipline,
-    reason = "access through a shared borrow yields only a shared reference to T, which is Sync"
-  )
-)]
 #[cfg_attr(
   dylint_lib = "explicit058_contain_unsafe",
   expect(

@@ -1026,13 +1026,6 @@ impl<'a> Device<'a> for Renderer<'_> {
     Ok(())
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit113_function_size",
-    expect(
-      explicit113_function_size,
-      reason = "the interpreter Device trait supplies both transforms and the glyph painting instructions"
-    )
-  )]
   fn draw_glyph(
     &mut self,
     glyph: &Glyph<'a>,
@@ -1229,13 +1222,6 @@ struct PreparedPaint {
 
 #[doc = "Space between repeats of a tiling pattern, in pattern-space points."]
 #[derive(Clone, Copy)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the wrapped float is a signed distance between pattern cells in PDF points"
-  )
-)]
 pub struct PatternStep(#[doc = "The signed distance in points."] pub f32);
 
 #[doc = "A tiling cell scale and its maximum image extent in device pixels."]
@@ -1248,13 +1234,6 @@ pub struct TileCell {
   pub maximum_pixels: u16,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the wrapped float measures a pattern-space extent in PDF points"
-  )
-)]
 struct PatternPoints(f64);
 
 struct PatternAxis {
@@ -1405,13 +1384,6 @@ fn convert_fill_rule(
   })
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit113_function_size",
-  expect(
-    explicit113_function_size,
-    reason = "each PDF blend mode has one corresponding rasterizer operation in this exhaustive conversion"
-  )
-)]
 fn convert_blend_mode(
   blend_mode: BlendMode,
 ) -> Result<console_core_path_rasterizer::BlendMode, Never> {

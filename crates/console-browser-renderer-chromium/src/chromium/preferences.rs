@@ -4,14 +4,14 @@ use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
 
-use console_core_atomic_writes::{LocalFiles, whole};
+use console_operating_system_atomic_writes::{LocalFiles, whole};
 use serde_json::value::{RawValue, to_raw_value};
 
 type Preferences = BTreeMap<String, Box<RawValue>>;
 
 pub(super) fn write(profile: &Path) -> io::Result<()> {
   let defaults = profile.join("Default");
-  LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+  LocalFiles::run(console_operating_system_atomic_writes::filesystem::create_folders(
     &defaults,
   ))?;
   let path = defaults.join("Preferences");
@@ -23,7 +23,7 @@ pub(super) fn write(profile: &Path) -> io::Result<()> {
 }
 
 fn read(path: &Path) -> io::Result<Preferences> {
-  match LocalFiles::run(console_core_atomic_writes::read_bytes(path)) {
+  match LocalFiles::run(console_operating_system_atomic_writes::read_bytes(path)) {
     Ok(bytes) => {
       let previous: &RawValue = serde_json::from_slice(&bytes)?;
       preference_object(previous)

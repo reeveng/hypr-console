@@ -18,7 +18,7 @@ use alloc::collections::BTreeMap;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use console_content_types::MimeType;
+use console_core_content_types::MimeType;
 use console_core_markup_tokens::Token;
 use console_core_never::Never;
 

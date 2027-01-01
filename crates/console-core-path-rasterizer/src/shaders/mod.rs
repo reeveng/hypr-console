@@ -137,13 +137,6 @@ impl Shader<'_> {
     Ok(())
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "the public opacity multiplier is a normalized alpha fraction"
-    )
-  )]
   pub fn apply_opacity(
     &mut self,
     opacity: f32,

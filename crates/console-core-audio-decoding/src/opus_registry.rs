@@ -23,13 +23,6 @@ pub(super) struct OpusDecoder {
 }
 
 #[must_use]
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "Result::map_err consumes this adapter as a function returning the registry error"
-  )
-)]
 fn decode_error(fault: console_core_audio_decoding_opus::Error) -> Error {
   let Ok(description) = fault.description();
   Error::DecodeError(description)

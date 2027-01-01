@@ -2,8 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
-use console_bus::connection::{self, Bus, ConnectionError, Connector};
-use console_bus::messages::{Kind, Message, Truth, Value, Whom};
+use console_bus_freedesktop::connection::{self, Bus, ConnectionError, Connector};
+use console_bus_freedesktop::messages::{Kind, Message, Truth, Value, Whom};
 use console_core_never::Never;
 
 use crate::answers;
@@ -40,7 +40,7 @@ pub struct Track {
 }
 
 pub fn uri(path: &Path) -> Result<Value, Never> {
-  let Ok(url) = console_core_file_uniform_resource_locators::url(path);
+  let Ok(url) = console_operating_system_file_uniform_resource_locators::url(path);
 
   Value::word(&url)
 }
@@ -49,7 +49,7 @@ pub fn path(value: &Value) -> Result<Option<PathBuf>, Never> {
   let Ok(text) = value.text();
 
   match text {
-    Some(uri) => console_core_file_uniform_resource_locators::path(uri),
+    Some(uri) => console_operating_system_file_uniform_resource_locators::path(uri),
     None => Ok(None),
   }
 }

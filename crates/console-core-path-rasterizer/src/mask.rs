@@ -1,7 +1,7 @@
 use crate::CoverageMode;
 use console_core_arithmetic::WithinLimitsMultiply;
 #[cfg(feature = "png-format")]
-use console_core_atomic_writes::{Effect, Writer, filesystem};
+use console_operating_system_atomic_writes::{Effect, Writer, filesystem};
 #[cfg(all(not(feature = "std"), feature = "no-std-float"))]
 use console_core_paths::NoStdFloat;
 
@@ -33,13 +33,6 @@ pub struct Mask {
 }
 
 impl Mask {
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "the existing constructor accepts width then height and validates them before forwarding to with_size"
-    )
-  )]
   pub fn new(
     width: u32,
     height: u32,
@@ -63,13 +56,6 @@ impl Mask {
   pub fn with_size(size: IntSize) -> Result<Self, Never> {
     let Ok(area) = mask_area(size);
     let Ok(length) = index(area);
-    #[cfg_attr(
-      dylint_lib = "explicit088_no_arriving_length",
-      expect(
-        explicit088_no_arriving_length,
-        reason = "the infallible constructor allocates one coverage byte per pixel in the caller's explicit image size"
-      )
-    )]
     let data = vec![0; length];
 
     Ok(Self { data, size })
@@ -289,7 +275,7 @@ impl Mask {
   ) -> impl Effect<(), std::io::Error, Dependency> {
     move |files: &mut Dependency| {
       let data = self.encode_png()?;
-      console_core_atomic_writes::whole(path.as_ref(), &data)
+      console_operating_system_atomic_writes::whole(path.as_ref(), &data)
         .run(files)
         .map_err(std::io::Error::other)
     }

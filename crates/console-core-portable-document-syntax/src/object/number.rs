@@ -77,20 +77,6 @@ impl Number {
     })
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "General PDF numeric objects have no inherent unit; the containing dictionary or operator supplies it"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit011_no_as_cast",
-    expect(
-      explicit011_no_as_cast,
-      reason = "The public const constructor widens the f32 exactly to the PDF number's f64 representation"
-    )
-  )]
   pub const fn from_f32(num: f32) -> core::result::Result<Self, console_core_never::Never> {
     Ok(Self(InternalNumber::Real(num as f64)))
   }
@@ -195,14 +181,13 @@ fn following_regular_character(r: &Reader<'_>) -> Result<crate::IsRegularCharact
 impl Readable<'_> for Number {
   #[inline]
   fn read(r: &mut Reader<'_>, _: &ReaderContext<'_>) -> Option<Self> {
-    let Ok(start) = r.fixed_offset();
+    let Ok(start) = r.offset();
     let Ok(number) = read_inner(r);
 
     match number {
       Some(value) => Some(value),
       None => {
-        let Ok(native_offset) = index(start);
-        let Ok(()) = r.jump(native_offset);
+        let Ok(()) = r.jump(start);
         None
       }
     }
@@ -373,13 +358,6 @@ pub(crate) enum InternalNumber {
   Integer(i64),
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "Each invocation names the integer used to parse, skip, and convert a PDF Number"
-  )
-)]
 macro_rules! int_num {
   ($i:ident, $convert:path) => {
     impl Skippable for $i {

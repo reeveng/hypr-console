@@ -1,13 +1,13 @@
 //! The installed Console build and basic information about its host.
 
-use console_core_atomic_writes::LocalFiles;
-use console_core_internal_programs::InternalProgram;
+use console_operating_system_atomic_writes::LocalFiles;
+use console_device_internal_programs::InternalProgram;
 use std::path::Path;
 
 use console_core_never::Never;
-use console_core_places::LocalPlaces;
+use console_device_locations::LocalPlaces;
 use console_core_schema::Text;
-use console_manifest_engine::generations::{self, Generation};
+use console_manifest_records::generations::{self, Generation};
 use console_panel_user_interface::page::{Aside, Handler, Row, Subject};
 use console_panel_user_interface::tasks::Task;
 use console_program_contract::Command;
@@ -46,7 +46,7 @@ pub fn compositor_row() -> Result<Row, Never> {
     None => return unavailable(),
   };
 
-  match LocalFiles::run(console_core_atomic_writes::filesystem::link_metadata(&at)) {
+  match LocalFiles::run(console_operating_system_atomic_writes::filesystem::link_metadata(&at)) {
     Ok(_socket_exists) => {}
     Err(_login_ended) => return unavailable(),
   }
@@ -94,14 +94,14 @@ fn build_label(generation: Option<&Generation>) -> Result<String, Never> {
 
 fn build_release(generation: Option<&Generation>, root: &Path) -> Result<Option<String>, Never> {
   let marker = root.join(console_repository::RELEASE_MARKER);
-  let Ok(record) = LocalFiles::run(console_core_atomic_writes::read(&marker));
+  let Ok(record) = LocalFiles::run(console_operating_system_atomic_writes::read(&marker));
   Ok(match record {
-    console_core_atomic_writes::Stored::Text(text) => {
+    console_operating_system_atomic_writes::Stored::Text(text) => {
       let Ok(tag) = release_tag(&text, generation);
       tag.map(str::to_owned)
     }
-    console_core_atomic_writes::Stored::Absent => None,
-    console_core_atomic_writes::Stored::Failed(fault) => {
+    console_operating_system_atomic_writes::Stored::Absent => None,
+    console_operating_system_atomic_writes::Stored::Failed(fault) => {
       console_core_logging::warn!("settings-panel: reading Console release record: {fault}");
       None
     }
@@ -154,8 +154,8 @@ fn release_build<'a>(
 }
 
 fn operating_system() -> Result<String, Never> {
-  let fields = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_text("/etc/os-release"),
+  let fields = match console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_text("/etc/os-release"),
   ) {
     Ok(fields) => fields,
     Err(fault) => {
@@ -175,12 +175,12 @@ fn operating_system() -> Result<String, Never> {
 }
 
 fn fact(at: &Path) -> Result<String, Never> {
-  let Ok(held) = LocalFiles::run(console_core_atomic_writes::read(at));
+  let Ok(held) = LocalFiles::run(console_operating_system_atomic_writes::read(at));
 
   Ok(match held {
-    console_core_atomic_writes::Stored::Text(text) => text.trim().to_owned(),
-    console_core_atomic_writes::Stored::Absent => "Unknown".to_owned(),
-    console_core_atomic_writes::Stored::Failed(fault) => {
+    console_operating_system_atomic_writes::Stored::Text(text) => text.trim().to_owned(),
+    console_operating_system_atomic_writes::Stored::Absent => "Unknown".to_owned(),
+    console_operating_system_atomic_writes::Stored::Failed(fault) => {
       console_core_logging::warn!("settings-panel: reading {}: {fault}", at.display());
       "Unknown".to_owned()
     }

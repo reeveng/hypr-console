@@ -7,7 +7,12 @@ license = "AGPL-3.0-only"
 description = "AV1 header bits and adaptive entropy decoding over caller-owned input."
 
 [package.metadata.console]
+freestanding = "core"
 portable = true
+
+[features]
+default = ["simd"]
+simd = ["dep:archmage", "dep:zerocopy"]
 
 [dependencies]
 console-core-arithmetic.workspace = true
@@ -15,8 +20,8 @@ console-core-never.workspace = true
 console-core-number-conversion.workspace = true
 
 [target.'cfg(target_arch = "x86_64")'.dependencies]
-archmage = { version = "0.9.29", features = ["macros"], default-features = false }
-zerocopy = "0.8.56"
+archmage = { version = "0.9.29", features = ["macros"], default-features = false, optional = true }
+zerocopy = { version = "0.8.56", optional = true }
 
 [target.'cfg(target_arch = "x86_64")'.dev-dependencies]
 archmage = { version = "0.9.29", features = ["testable_dispatch"] }

@@ -1,11 +1,9 @@
 use std::io::Write;
-use std::os::unix::process::ExitStatusExt;
 
 use console_application_calculator_configuration::{Format, RECORD, Request};
-use console_core_atomic_writes::fault_injection::{self, WriteStep};
-use console_core_atomic_writes::{filesystem, read_bytes};
-use rustix::io::Errno;
-use rustix::process::{Signal, getpid, kill_process};
+use console_operating_system_atomic_writes::fault_injection::{self, WriteStep};
+use console_operating_system_atomic_writes::{filesystem, read_bytes};
+use console_operating_system_signals::Signal;
 
 use super::*;
 
@@ -71,13 +69,6 @@ fn interrupt_at(
 }
 
 #[test]
-#[cfg_attr(
-  dylint_lib = "explicit026_env_read_once",
-  expect(
-    explicit026_env_read_once,
-    reason = "this subprocess entry owns both the CONSOLE_SCOPED_WRITE_AT fixture path and CONSOLE_SCOPED_WRITE_CUT checkpoint"
-  )
-)]
 fn killed_calculator_writer() -> Result<(), Failure> {
   match (
     std::env::var_os("CONSOLE_SCOPED_WRITE_AT"),
@@ -87,7 +78,7 @@ fn killed_calculator_writer() -> Result<(), Failure> {
       let file = UserStore.open(Path::new(&at))?;
       let before = |step: WriteStep<'_>| {
         interrupt_at(step, &wanted, || {
-          kill_process(getpid(), Signal::KILL)?;
+          Signal::KILL.send_to_self()?;
           Err(io::Error::other("the writer returned from SIGKILL"))
         })
       };
@@ -107,7 +98,7 @@ fn killed_calculator_writer() -> Result<(), Failure> {
 fn check_wanted(wanted: &std::string::String) -> Result<(), Failure> {
   match wanted.as_str() {
     "complete" => {
-      kill_process(getpid(), Signal::KILL)?;
+      Signal::KILL.send_to_self()?;
       Err(Failure::from("the writer returned from SIGKILL"))
     }
     _ => Err(Failure::from("the requested checkpoint was not reached")),
@@ -116,8 +107,8 @@ fn check_wanted(wanted: &std::string::String) -> Result<(), Failure> {
 
 #[test]
 fn calculator_restarts_after_each_interruption_and_disk_full() -> Result<(), Failure> {
-  let temporary = console_core_temporary_directories::LocalTemporaryDirectories::run(
-    console_core_temporary_directories::private("calculator-recovery"),
+  let temporary = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+    console_operating_system_temporary_directories::private("calculator-recovery"),
   )?;
   let folder = LocalFiles::run(filesystem::canonicalize(&temporary))?;
   let at = folder.join(RECORD);
@@ -150,9 +141,9 @@ fn calculator_restarts_after_each_interruption_and_disk_full() -> Result<(), Fai
       }
     }
 
-    let Ok(mut command) = console_core_external_programs::command_for(&executable);
-    let status = console_core_processes::Effect::run(
-      console_core_processes::wait_for_exit(),
+    let Ok(mut command) = console_device_external_programs::command_for(&executable);
+    let status = console_operating_system_processes::Effect::run(
+      console_operating_system_processes::wait_for_exit(),
       command
         .args([
           "--exact",
@@ -163,7 +154,11 @@ fn calculator_restarts_after_each_interruption_and_disk_full() -> Result<(), Fai
         .env("CONSOLE_SCOPED_WRITE_CUT", step)
         .stdout(std::process::Stdio::null()),
     )?;
-    assert_eq!(status.signal(), Some(Signal::KILL.as_raw()), "{step}");
+    assert_eq!(
+      Signal::termination(status),
+      Ok(Some(Signal::KILL)),
+      "{step}"
+    );
 
     let mut restarted = UserStore.open(&at)?;
     assert_eq!(
@@ -199,8 +194,11 @@ fn check_disk_error(
   disk_error: Error,
 ) -> Result<(), Failure> {
   let file = UserStore.open(at)?;
-  let before =
-    |current: WriteStep<'_>| interrupt_at(current, step, || Err(io::Error::from(Errno::NOSPC)));
+  let before = |current: WriteStep<'_>| {
+    interrupt_at(current, step, || {
+      Err(io::Error::from(io::ErrorKind::StorageFull))
+    })
+  };
   let mut full = Driven { file, before };
   assert_eq!(
     console_application_calculator_configuration::run(Request::Set(Format::Scientific))

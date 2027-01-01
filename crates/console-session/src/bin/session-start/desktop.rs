@@ -1,6 +1,6 @@
 //! Own the active graphical login and replace its compositor on request.
 
-use console_core_atomic_writes::filesystem::TemporaryPath;
+use console_operating_system_atomic_writes::filesystem::TemporaryPath;
 use console_core_iteration::{Step, iterate};
 use std::cmp::Ordering;
 use std::ffi::OsString;
@@ -12,11 +12,13 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 
 use console_compositor::native::{self, GuardedStop, Protection};
-use console_core_atomic_writes::{LocalFiles, filesystem, run_shared};
-use console_core_external_programs::Program;
-use console_core_internal_programs::{InternalProgram, LocalInternalPrograms};
-use console_core_places::LocalPlaces;
-use console_core_temporary_directories::{LocalTemporaryDirectories, private_under};
+use console_operating_system_atomic_writes::{LocalFiles, filesystem, run_shared};
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::Program;
+use console_device_internal_programs::InternalCommand as _;
+use console_device_internal_programs::{InternalProgram, LocalInternalPrograms};
+use console_device_locations::LocalPlaces;
+use console_operating_system_temporary_directories::{LocalTemporaryDirectories, private_under};
 use console_core_time::Duration;
 use console_operating_system::descriptor_wait::{Conditions, LocalPolling, Wake, WatchSource};
 use console_operating_system::files::open_nonblocking_lock_file;
@@ -37,7 +39,7 @@ const USAGE: &str =
 
 use console_compositor::session::switching::{Check, Reply, Strategy, SwitchRequest, Switching};
 
-use console_resume::session::configuration::Backend;
+use console_session_restore::session::configuration::Backend;
 
 fn strategy(backend: Backend) -> Result<Strategy, Never> {
   Ok(match backend {
@@ -289,7 +291,7 @@ fn apply_fallback<'a>(login: &mut Login<'a>, card: Option<&'a Path>) -> Result<(
 }
 
 fn runtime_root(places: &mut LocalPlaces) -> Result<PathBuf, Failure> {
-  let Ok(runtime) = console_core_places::runtime().run(places);
+  let Ok(runtime) = console_device_locations::runtime().run(places);
   let root = runtime.ok_or("XDG_RUNTIME_DIR must be an absolute path for the graphical login");
 
   root.map_err(Failure::from)
@@ -320,8 +322,8 @@ fn pack_command(command: &mut Command) -> Result<(), Failure> {
 }
 
 fn pack_browser() -> Result<(), Failure> {
-  match console_core_internal_programs::LocalInternalPrograms::run(
-    console_core_internal_programs::InternalProgram::Web.command(),
+  match console_device_internal_programs::LocalInternalPrograms::run(
+    console_device_internal_programs::InternalProgram::Web.command(),
   ) {
     Ok(mut command) => pack_command(&mut command),
     Err(fault) => {
@@ -357,7 +359,7 @@ fn held_boot(login: &Login<'_>, root: &Path) -> Result<(), Failure> {
 
   let () = worn?;
 
-  let stop = console_signals::stop_pipe()?;
+  let stop = console_operating_system_signals::stop_pipe()?;
   let mut desktop = Desktop {
     login,
     runtime: root,
@@ -782,7 +784,7 @@ impl SwitchServices for &Switch {
     let Ok(mut command) = manager_command(&["show-environment"]);
     let environment = checked_stdout(&mut command)?;
     console_compositor::session::protection(&environment)
-      .run(&mut console_core_external_programs::LocalPrograms)
+      .run(&mut console_device_external_programs::LocalPrograms)
       .map_err(Failure::from)
   }
 
@@ -1035,7 +1037,7 @@ mod tests {
 
   #[test]
   fn a_missing_card_allows_recovery_before_the_console_child_starts() -> Result<(), Failure> {
-    use console_core_temporary_directories::private;
+    use console_operating_system_temporary_directories::private;
 
     let root = LocalTemporaryDirectories::run(private("missing-card"))?;
     let Ok(runtime) = TemporaryPath::directory(root, |_, fault| {

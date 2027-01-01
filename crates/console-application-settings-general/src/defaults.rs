@@ -1,12 +1,12 @@
 //! The default applications on the Configuration tab.
 
-use console_content_types::MimeType;
-use console_core_external_programs::Programs;
+use console_core_content_types::MimeType;
+use console_device_external_programs::Programs;
 use console_core_never::Never;
 use console_core_schema::{Effect, Identity, Schema, first_by_key};
-use console_default_applications::editors::{self, Application, Support};
-use console_default_applications::{browsers, opening};
-use console_defaults::Store;
+use console_device_default_applications::editors::{self, Application, Support};
+use console_device_default_applications::{browsers, opening};
+use console_device_preferences::Store;
 use console_panel_user_interface::page::{Aside, Handler, Row, Showing, YET};
 
 use console_application_settings_controls::rows::configuration;

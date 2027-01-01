@@ -405,13 +405,6 @@ mod tests {
   }
 
   #[test]
-  #[cfg_attr(
-    dylint_lib = "explicit088_no_arriving_length",
-    expect(
-      explicit088_no_arriving_length,
-      reason = "Allocation is measured from the fixed outline literal in this alignment test"
-    )
-  )]
   fn outline_memory() -> Result<(), &'static str> {
     let outline_info = Outline {
       glyph: None,
@@ -470,13 +463,6 @@ mod tests {
   }
 
   #[test]
-  #[cfg_attr(
-    dylint_lib = "explicit088_no_arriving_length",
-    expect(
-      explicit088_no_arriving_length,
-      reason = "This test deliberately supplies five fewer bytes than the fixed outline literal requires"
-    )
-  )]
   fn fail_outline_memory() {
     let outline_info = Outline {
       glyph: None,

@@ -48,7 +48,7 @@ use crate::src::thread_task::{
 use console_core_arithmetic::{WithinLimits, WithinLimitsSubtract};
 #[cfg(feature = "unchecked")]
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
-use console_core_parallel_execution::{Worker, Workers};
+use console_core_concurrency::{Worker, Workers};
 use console_core_synchronization::nonpoison::{Mutex, wait_while};
 #[cfg(feature = "c-ffi")]
 use std::ffi::CStr;
@@ -144,13 +144,6 @@ pub(crate) fn rav1d_get_frame_delay(
 }
 
 #[cfg(any(test, feature = "c-ffi"))]
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "the C entry point and tests use the same reference-counted decoder context as its workers"
-  )
-)]
 pub(crate) fn rav1d_open(
   s: &Rav1dSettings,
   workers: &impl Workers,
@@ -160,13 +153,6 @@ pub(crate) fn rav1d_open(
 }
 
 #[cold]
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "the decoder handle and scheduler are retained while work runs, and C picture releases may outlive the decoder through their own pool references"
-  )
-)]
 pub(crate) fn rav1d_open_with_flags(
   s: &Rav1dSettings,
   workers: &impl Workers,
@@ -336,13 +322,6 @@ fn task_contexts(count: u32) -> Rav1dResult<Box<[Rav1dContextTaskThread]>> {
   Ok(tasks.into_boxed_slice())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "a running decoder worker retains the decoder owning its scheduler and worker slot until it exits"
-  )
-)]
 fn start_decoder_workers(
   context: &Arc<Rav1dContext>,
   workers: &impl Workers,
@@ -842,13 +821,6 @@ pub(crate) fn rav1d_flush(
   c: &Rav1dContext,
 ) -> core::result::Result<(), console_core_never::Never> {
   {
-    #[cfg_attr(
-      dylint_lib = "explicit004_no_panic",
-      expect(
-        explicit004_no_panic,
-        reason = "flush requires exclusive decoder API access, and decoder workers never take the API state lock"
-      )
-    )]
     let state = &mut *c.state.try_lock().unwrap();
 
     let old_state = mem::take(state);
@@ -921,13 +893,6 @@ fn discard_flushed_frames(
 
   for fc in frames {
     let _flushed_frame_result = rav1d_decode_frame_exit(c, fc, Err(EGeneric));
-    #[cfg_attr(
-      dylint_lib = "explicit004_no_panic",
-      expect(
-        explicit004_no_panic,
-        reason = "all worker tasks have acknowledged flush before their frame result slots are reset"
-      )
-    )]
     let mut frame_result = fc.task_thread.retval.try_lock().unwrap();
     *frame_result = None;
     drop(frame_result);
@@ -961,13 +926,6 @@ fn discard_flushed_frames(
 
 #[cfg(any(feature = "c-ffi", test))]
 #[cold]
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "closing consumes the C handle's final external reference after joining workers that owned temporary context references"
-  )
-)]
 pub(crate) fn rav1d_close(
   c: Arc<Rav1dContext>,
 ) -> core::result::Result<(), console_core_never::Never> {
@@ -988,7 +946,7 @@ impl Rav1dContext {
   pub(crate) fn stop_workers(
     &self,
     workers: Vec<Worker>,
-    join: impl Fn(Worker) -> Result<(), console_core_parallel_execution::Failed>,
+    join: impl Fn(Worker) -> Result<(), console_core_concurrency::Failed>,
   ) -> Result<(), console_core_never::Never> {
     let Ok(()) = self.tell_worker_threads_to_die();
 

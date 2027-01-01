@@ -12,7 +12,7 @@ use console_core_effect::portable::{Layer, layer};
 use console_core_effect::request;
 use console_core_never::Never;
 use console_core_number_conversion::index;
-use console_core_places::{LocalPlaces, Locations};
+use console_device_locations::{LocalPlaces, Locations};
 use console_core_time::{Duration, monotonic_time};
 use console_operating_system::unix_stream::{
   Connector, LocalSocket, MonotonicClock, SystemMonotonicClock, Within, close_direction, connect,
@@ -190,7 +190,7 @@ pub enum Reply {
 }
 
 pub fn path(places: &mut impl Locations) -> io::Result<PathBuf> {
-  let Ok(runtime) = console_core_places::runtime().run(places);
+  let Ok(runtime) = console_device_locations::runtime().run(places);
   let directory = runtime.ok_or_else(|| io::Error::other("no session runtime directory"))?;
 
   Ok(directory.join("console-clipboard/history.sock"))

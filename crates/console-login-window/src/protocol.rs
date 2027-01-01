@@ -242,9 +242,8 @@ mod tests {
 
   #[test]
   fn a_partial_greeter_request_survives_an_empty_poll_turn() -> io::Result<()> {
-    let (from_greeter, to_window) = console_operating_system_descriptors::transfer_pipe()?;
-    let mut reader = Reader::new(std::fs::File::from(from_greeter), REQUEST_BYTES)?;
-    let mut writer = std::fs::File::from(to_window);
+    let (from_greeter, mut writer) = console_operating_system_descriptors::transfer_pipe()?;
+    let mut reader = Reader::new(from_greeter, REQUEST_BYTES)?;
 
     writer.write_all(b"ter")?;
     let first_part = reader.read()?;
@@ -256,8 +255,8 @@ mod tests {
   }
 
   fn finish_requests(
-    mut reader: Reader<std::fs::File>,
-    mut writer: std::fs::File,
+    mut reader: Reader<io::PipeReader>,
+    mut writer: io::PipeWriter,
   ) -> io::Result<()> {
     writer.write_all(b"minal\nfingerprint\n")?;
     let first = reader.read()?;

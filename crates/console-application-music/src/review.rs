@@ -12,8 +12,8 @@ use std::path::{Path, PathBuf};
 use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index};
-use console_core_places::Base;
-use console_core_places::Locations;
+use console_device_locations::Base;
+use console_device_locations::Locations;
 use console_music_library::Seconds;
 use console_music_playback::decoding;
 use serde::{Deserialize, Serialize};
@@ -27,14 +27,6 @@ const MAX_BLOCKS: u32 = 2_000_000;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-#[allow(
-  unknown_lints,
-  reason = "Explicit Rust checks this type before cfg_attr is expanded"
-)]
-#[expect(
-  explicit064_no_unvalidated_input,
-  reason = "the waveform cache is decoded by read_json after its 16 MiB file limit"
-)]
 pub struct Audio {
   hash: u64,
   millis: u64,
@@ -56,56 +48,20 @@ struct Window {
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
 #[serde(transparent, deny_unknown_fields)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "this newtype holds a normalized mean square sample amplitude"
-  )
-)]
 struct SignalPower(f64);
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
 #[serde(transparent, deny_unknown_fields)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "this newtype holds a dimensionless ratio of two squared sample sums"
-  )
-)]
 struct RelativeMotion(f64);
 
 #[derive(Default)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "this newtype holds a normalized decoded sample amplitude"
-  )
-)]
 struct SampleAmplitude(f64);
 
 #[derive(Default)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "this newtype sums squared normalized sample amplitudes"
-  )
-)]
 struct SquaredSampleSum(f64);
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-#[allow(
-  unknown_lints,
-  reason = "Explicit Rust checks this type before cfg_attr is expanded"
-)]
-#[expect(
-  explicit064_no_unvalidated_input,
-  reason = "the waveform cache is decoded by read_json after its 16 MiB file limit"
-)]
 struct Cached {
   path: String,
   revision: FileRevision,
@@ -135,14 +91,6 @@ pub enum Evidence {
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[allow(
-  unknown_lints,
-  reason = "Explicit Rust checks this type before cfg_attr is expanded"
-)]
-#[expect(
-  explicit064_no_unvalidated_input,
-  reason = "findings are decoded by read_json after its 16 MiB file limit"
-)]
 pub struct Finding {
   pub tracks: Vec<FoundTrack>,
   pub evidence: Evidence,
@@ -150,14 +98,6 @@ pub struct Finding {
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[allow(
-  unknown_lints,
-  reason = "Explicit Rust checks this type before cfg_attr is expanded"
-)]
-#[expect(
-  explicit064_no_unvalidated_input,
-  reason = "recording paths enter through the bounded cache or command decoders"
-)]
 pub struct FoundTrack {
   pub path: String,
   pub revision: Option<FileRevision>,
@@ -283,7 +223,7 @@ fn measure(
     (decoding, Capture::default()),
     |(mut decoding_2, mut state)| {
       let Ok(block) =
-        console_core_atomic_writes::Effect::run(decoding::Decoding::decoded(), &mut decoding_2);
+        console_operating_system_atomic_writes::Effect::run(decoding::Decoding::decoded(), &mut decoding_2);
 
       match (block, state.blocks < MAX_BLOCKS) {
         (None, _) => {
@@ -314,7 +254,7 @@ fn measure_captured(
 }
 
 pub fn key(path: &Path) -> Result<String, Never> {
-  console_core_file_uniform_resource_locators::url(path)
+  console_operating_system_file_uniform_resource_locators::url(path)
 }
 
 pub(crate) fn hash_key(key: &str) -> Result<u64, Never> {
@@ -326,13 +266,6 @@ pub(crate) fn hash_key(key: &str) -> Result<u64, Never> {
 fn cache_path(cache: &Path, key: &str) -> Result<PathBuf, Never> {
   let Ok(hash) = hash_key(key);
 
-  #[cfg_attr(
-    dylint_lib = "explicit086_no_climbing_join",
-    expect(
-      explicit086_no_climbing_join,
-      reason = "the filename is a locally formatted 16-digit hash with a fixed extension"
-    )
-  )]
   Ok(cache.join("waveforms-v1").join(format!("{hash:016x}.json")))
 }
 
@@ -871,8 +804,8 @@ fn component(
   )
 }
 
-use console_core_atomic_writes::filesystem::{self, FileSystem};
-use console_core_atomic_writes::{Effect, Reader, Writer, read_bytes, whole_with_folders};
+use console_operating_system_atomic_writes::filesystem::{self, FileSystem};
+use console_operating_system_atomic_writes::{Effect, Reader, Writer, read_bytes, whole_with_folders};
 
 impl From<bool> for Resemblance {
   fn from(matched: bool) -> Self {

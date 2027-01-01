@@ -148,29 +148,73 @@ pub enum Typed {
   Finished,
 }
 
-console_core_state_machine::message_groups! {
-  #[derive(Debug, Clone, PartialEq, Eq)]
-  pub enum AnnotationEvent => enum Interaction {
-    Editing {
-      Loaded(notes: Vec<Note>),
-      Tapped(at: Spot),
-      Typed(input: Typed),
-      Backed(page: Visible),
-    },
-    Navigation {
-      Pressed { rail: Rail, page: Visible },
-      Walked,
-      Picked { way: Turn, page: Visible },
-      Opened(at: Spot),
-      Closed(at: Spot),
-    },
-    Drawing {
-      Touched(touch: Touch),
-      Moved(touch: Touch),
-      Made(mark: Made),
-      Dropped,
-      Left,
-    },
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AnnotationEvent {
+  Loaded(Vec<Note>),
+  Tapped(Spot),
+  Typed(Typed),
+  Backed(Visible),
+  Pressed { rail: Rail, page: Visible },
+  Walked,
+  Picked { way: Turn, page: Visible },
+  Opened(Spot),
+  Closed(Spot),
+  Touched(Touch),
+  Moved(Touch),
+  Made(Made),
+  Dropped,
+  Left,
+}
+
+enum Interaction {
+  Editing(Editing),
+  Navigation(Navigation),
+  Drawing(Drawing),
+}
+
+enum Editing {
+  Loaded(Vec<Note>),
+  Tapped(Spot),
+  Typed(Typed),
+  Backed(Visible),
+}
+
+enum Navigation {
+  Pressed { rail: Rail, page: Visible },
+  Walked,
+  Picked { way: Turn, page: Visible },
+  Opened(Spot),
+  Closed(Spot),
+}
+
+enum Drawing {
+  Touched(Touch),
+  Moved(Touch),
+  Made(Made),
+  Dropped,
+  Left,
+}
+
+impl From<AnnotationEvent> for Interaction {
+  fn from(message: AnnotationEvent) -> Self {
+    match message {
+      AnnotationEvent::Loaded(notes) => Self::Editing(Editing::Loaded(notes)),
+      AnnotationEvent::Tapped(at) => Self::Editing(Editing::Tapped(at)),
+      AnnotationEvent::Typed(input) => Self::Editing(Editing::Typed(input)),
+      AnnotationEvent::Backed(page) => Self::Editing(Editing::Backed(page)),
+      AnnotationEvent::Pressed { rail, page } => {
+        Self::Navigation(Navigation::Pressed { rail, page })
+      }
+      AnnotationEvent::Walked => Self::Navigation(Navigation::Walked),
+      AnnotationEvent::Picked { way, page } => Self::Navigation(Navigation::Picked { way, page }),
+      AnnotationEvent::Opened(at) => Self::Navigation(Navigation::Opened(at)),
+      AnnotationEvent::Closed(at) => Self::Navigation(Navigation::Closed(at)),
+      AnnotationEvent::Touched(touch) => Self::Drawing(Drawing::Touched(touch)),
+      AnnotationEvent::Moved(touch) => Self::Drawing(Drawing::Moved(touch)),
+      AnnotationEvent::Made(mark) => Self::Drawing(Drawing::Made(mark)),
+      AnnotationEvent::Dropped => Self::Drawing(Drawing::Dropped),
+      AnnotationEvent::Left => Self::Drawing(Drawing::Left),
+    }
   }
 }
 

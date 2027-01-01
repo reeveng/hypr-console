@@ -22,7 +22,7 @@
 //! every crate: a cached crate is not handed to it, so the file it wrote the
 //! last time stands until cargo builds the crate again, the recipe cleans the
 //! workspace's own crates only when there are no facts at all, and
-//! `console-architecture` refuses facts that are missing a target cargo says
+//! `console-development-architecture` refuses facts that are missing a target cargo says
 //! exists.
 //!
 //! It is named outside the `explicit*` pattern on purpose, so `cargo dylint
@@ -41,6 +41,8 @@ use console_core_iteration::reject::*;
 use console_core_arithmetic::WithinLimitsSubtract;
 #[path = "../../shared/host.rs"]
 mod host;
+#[path = "../../shared/platform_contract.rs"]
+mod platform_contract;
 
 extern crate rustc_hir;
 extern crate rustc_middle;
@@ -71,6 +73,8 @@ const WHERE: &str = "CONSOLE_ARCHITECTURE_FACTS";
 pub struct ArchitectureFacts {
     facts: BTreeSet<(&'static str, String)>,
     allowed: Option<BTreeSet<String>>,
+    source_helpers: BTreeMap<String, BTreeSet<String>>,
+    worker_factories: BTreeSet<String>,
 }
 
 type Limits = BTreeMap<String, [BTreeSet<String>; 2]>;
@@ -117,21 +121,21 @@ fn classify(krate: &str, path: &str) -> Option<Class> {
     let last = tail(path, 1);
 
     match (krate, two.as_str()) {
-        ("console_core_external_programs", _) if two.starts_with("Program::") => Some(Class::Runs),
-        ("console_core_internal_programs", _) if two.starts_with("InternalProgram::") => Some(Class::Starts),
-        ("console_operating_system_linux", "subscription::connect" | "subscription::connect_at" | "Subscriber::subscribe" | "Subscriptions::subscribe")
-        | ("console_events_client", "again::about") => Some(Class::Subscribes),
-        ("console_events_client", "again::layers") => Some(Class::SubscribesTo("Compositor")),
+        ("console_program_executables", _) if two.starts_with("Program::") => Some(Class::Runs),
+        ("console_program_executables", _) if two.starts_with("InternalProgram::") => Some(Class::Starts),
+        ("console_operating_system_linux_events", "subscription::connect" | "subscription::connect_at" | "subscription::connect_with" | "subscription::connect_to" | "Subscriber::subscribe" | "Subscriptions::subscribe")
+        | ("console_device_events_client", "again::about" | "again::about_with" | "again::subscribe") => Some(Class::Subscribes),
+        ("console_device_events_client", "again::layers" | "again::layers_with") => Some(Class::SubscribesTo("Compositor")),
         ("console_panel_user_interface", "Page::with_subscription") => Some(Class::Subscribes),
         ("console_program_contract", "Subscription::EventGroup") => Some(Class::Subscribes),
         ("console_program_contract", "Subscription::Timer" | "Timer::new") => Some(Class::Timer("contract")),
         ("console_compositor", "Socket::Events" | "Socket::Requests") => Some(Class::Socket),
         ("console_compositor", "Action::dispatch") => Some(Class::Asks),
         ("console_compositor", _) if ASKING.contains(&last.as_str()) => Some(Class::Asks),
-        ("console_onscreen", "console_onscreen::events") => Some(Class::SocketEvents),
+        ("console_device_visibility", "console_device_visibility::events") => Some(Class::SocketEvents),
         ("std", "UnixStream::connect" | "UnixStream::connect_addr" | "UnixDatagram::connect") => Some(Class::Connects),
         ("std", "UnixListener::bind" | "UnixListener::bind_addr" | "UnixDatagram::bind") => Some(Class::Binds),
-        ("console_status_bar", "watch::tick") => Some(Class::Timer("status-refresh")),
+        ("console_application_status_bar", "watch::tick") => Some(Class::Timer("status-refresh")),
         ("std", "Receiver::recv_timeout") => Some(Class::Timer("recv_timeout")),
         ("std", "Instant::checked_add") => Some(Class::Timer("deadline")),
         ("glib", _) if last.starts_with("timeout_add") => Some(Class::Timer("glib")),
@@ -153,7 +157,7 @@ fn path_of(cx: &LateContext<'_>, id: DefId) -> String {
 }
 
 fn is_event_group(cx: &LateContext<'_>, variant: DefId) -> bool {
-    cx.tcx.crate_name(variant.krate).as_str() == "console_events_wire"
+    cx.tcx.crate_name(variant.krate).as_str() == "console_program_contract"
         && cx.tcx.item_name(cx.tcx.parent(variant)).as_str() == "EventGroup"
 }
 
@@ -213,7 +217,7 @@ impl ArchitectureFacts {
 
         let krate = cx.tcx.crate_name(id.krate);
         let name = krate.as_str();
-        if name == "rustix" || name == "console_wayland" || name.starts_with("wayland_") {
+        if name == "rustix" || name == "console_operating_system_linux_wayland" || name.starts_with("wayland_") {
             let path = path_of(cx, id);
             let origin = if path.split("::").next() == Some(name) {
                 path
@@ -260,11 +264,7 @@ impl ArchitectureFacts {
         let path = path_of(cx, id);
         let class = classify(&krate, &path);
 
-        // The Linux runtime and its event client share a crate. The runtime
-        // still subscribes to the groups handed in by its programs.
-        let linux_subscription = krate == "console_operating_system_linux" && matches!(class, Some(Class::Subscribes));
-
-        if id.krate == LOCAL_CRATE && !linux_subscription {
+        if id.krate == LOCAL_CRATE {
             return;
         }
 
@@ -308,9 +308,9 @@ fn in_function(cx: &LateContext<'_>, arm: &Arm<'_>) -> String {
     path_of(cx, owner.to_def_id())
 }
 
-fn pattern_path<'a>(arm: &'a Arm<'a>) -> Option<(&'a QPath<'a>, rustc_hir::HirId)> {
-    match arm.pat.kind {
-        PatKind::TupleStruct(ref qpath, ..) => Some((qpath, arm.pat.hir_id)),
+fn pattern_path<'a>(pattern: &'a rustc_hir::Pat<'a>) -> Option<(&'a QPath<'a>, rustc_hir::HirId)> {
+    match pattern.kind {
+        PatKind::TupleStruct(ref qpath, ..) => Some((qpath, pattern.hir_id)),
         PatKind::Expr(expr) => match expr.kind {
             PatExprKind::Path(ref qpath) => Some((qpath, expr.hir_id)),
             _ => None,
@@ -327,9 +327,15 @@ impl<'tcx> LateLintPass<'tcx> for ArchitectureFacts {
         }
     }
 
-    fn check_path(&mut self, cx: &LateContext<'tcx>, path: &Path<'tcx>, _: HirId) {
+    fn check_path(&mut self, cx: &LateContext<'tcx>, path: &Path<'tcx>, site: HirId) {
         if let Some(id) = path.res.opt_def_id() {
             self.record_platform_path(cx, id);
+            if platform_contract::signature(cx, path, site) == Some(platform_contract::Platform::Rustix) {
+                clippy_utils::diagnostics::span_lint(
+                    cx, ARCHITECTURE_FACTS, path.span,
+                    "public contracts must expose platform-independent types. Keep Rustix types private",
+                );
+            }
         }
     }
 
@@ -339,6 +345,13 @@ impl<'tcx> LateLintPass<'tcx> for ArchitectureFacts {
         for child in cx.tcx.module_children_local(module.owner.def_id) {
             if child.vis.is_public() && let Some(id) = child.res.opt_def_id() {
                 self.record_platform_path(cx, id);
+                if platform_contract::reexport(cx, module, child) == Some(platform_contract::Platform::Rustix)
+                {
+                    clippy_utils::diagnostics::span_lint(
+                        cx, ARCHITECTURE_FACTS, child.ident.span,
+                        "keep Rustix re-exports private to the platform implementation",
+                    );
+                }
             }
         }
     }
@@ -391,6 +404,12 @@ impl<'tcx> LateLintPass<'tcx> for ArchitectureFacts {
                 }
 
                 if let Some((variant, _)) = variant_of(cx, res) {
+                    if cx.tcx.crate_name(LOCAL_CRATE).as_str() == "console_device_events_service"
+                        && tail(&path_of(cx, variant), 2) == "Subscribed::Worker"
+                    {
+                        let owner = cx.tcx.hir_enclosing_body_owner(expr.hir_id);
+                        self.worker_factories.insert(path_of(cx, owner.to_def_id()));
+                    }
                     self.record(cx, variant, &[]);
                 }
             }
@@ -398,47 +417,67 @@ impl<'tcx> LateLintPass<'tcx> for ArchitectureFacts {
         }
     }
 
-    // The pool's sources are the arms of one match, and an arm that can
-    // answer `Subscribed::Yes` or start a scoped worker is an event group with something behind it.
+    // The entry match defines the groups. Follow individual arms in the
+    // monitor and bus dispatchers to avoid crediting a whole fallback arm
+    // with a worker that only one of its groups starts.
     fn check_arm(&mut self, cx: &LateContext<'tcx>, arm: &'tcx Arm<'tcx>) {
-        if is_left_out(cx) || cx.tcx.crate_name(LOCAL_CRATE).as_str() != "console_events_service" {
+        if is_left_out(cx) || cx.tcx.crate_name(LOCAL_CRATE).as_str() != "console_device_events_service" {
+            return;
+        }
+        let owner = tail(&in_function(cx, arm), 2);
+        let entry = owner == "sources::hold_with";
+        if !entry && !matches!(owner.as_str(), "sources::hold_monitor" | "sources::hold_bus") {
             return;
         }
 
-        if tail(&in_function(cx, arm), 2) != "sources::hold_with" {
-            return;
-        }
-
-        let Some((qpath, id)) = pattern_path(arm) else {
-            return;
+        let patterns = match arm.pat.kind {
+            PatKind::Or(alternatives) => alternatives,
+            _ => std::slice::from_ref(arm.pat),
         };
-        let Some((variant, _)) = variant_of(cx, cx.qpath_res(qpath, id)) else {
-            return;
-        };
-
-        if !is_event_group(cx, variant) {
-            return;
-        }
-
-        self.said("handles", cx.tcx.item_name(variant).to_string());
-
-        let answers_yes = for_each_expr(cx, arm.body, |inner| {
-            let ExprKind::Path(ref inner_path) = inner.kind else {
-                return ControlFlow::Continue(());
-            };
-
-            match variant_of(cx, cx.qpath_res(inner_path, inner.hir_id)) {
-                Some((said, _)) if matches!(
-                    tail(&path_of(cx, said), 2).as_str(),
-                    "Subscribed::Yes" | "Subscribed::Worker" | "Subscribed::Hardware"
-                ) => ControlFlow::Break(()),
-                _ => ControlFlow::Continue(()),
+        for pattern in patterns {
+            let Some((qpath, id)) = pattern_path(pattern) else { continue };
+            let Some((variant, _)) = variant_of(cx, cx.qpath_res(qpath, id)) else { continue };
+            if !is_event_group(cx, variant) {
+                continue;
             }
-        })
-        .is_some();
 
-        if answers_yes {
-            self.said("sources", cx.tcx.item_name(variant).to_string());
+            let group = cx.tcx.item_name(variant).to_string();
+            if entry {
+                self.said("handles", group.clone());
+            }
+            if patterns.len() != 1 {
+                continue;
+            }
+
+            let source = for_each_expr(cx, arm.body, |inner| {
+                if owner == "sources::hold_bus"
+                    && let ExprKind::MethodCall(method, ..) = inner.kind
+                    && method.ident.name.as_str() == "hold"
+                {
+                    return ControlFlow::Break(());
+                }
+                let ExprKind::Path(ref path) = inner.kind else {
+                    return ControlFlow::Continue(());
+                };
+                let resolved = cx.qpath_res(path, inner.hir_id);
+                if let Res::Def(DefKind::Fn, helper) = resolved && helper.is_local() {
+                    let name = path_of(cx, helper);
+                    if owner == "sources::hold_bus" && tail(&name, 1) == "hold" {
+                        return ControlFlow::Break(());
+                    }
+                    self.source_helpers.entry(name).or_default().insert(group.clone());
+                }
+                match variant_of(cx, resolved) {
+                    Some((said, _)) if matches!(
+                        tail(&path_of(cx, said), 2).as_str(),
+                        "Subscribed::Desktop" | "Subscribed::Worker" | "Subscribed::Hardware"
+                    ) => ControlFlow::Break(()),
+                    _ => ControlFlow::Continue(()),
+                }
+            });
+            if source.is_some() {
+                self.said("sources", group);
+            }
         }
     }
 
@@ -452,6 +491,12 @@ impl<'tcx> LateLintPass<'tcx> for ArchitectureFacts {
         };
         let package = std::env::var("CARGO_PKG_NAME").unwrap_or_else(|_| cx.tcx.crate_name(LOCAL_CRATE).to_string());
         let target = std::env::var("CARGO_BIN_NAME").unwrap_or_else(|_| "lib".to_string());
+
+        for name in &self.worker_factories {
+            if let Some(groups) = self.source_helpers.get(name) {
+                self.facts.extend(groups.iter().cloned().map(|group| ("sources", group)));
+            }
+        }
 
         self.said("builds", cx.tcx.crate_name(LOCAL_CRATE).to_string());
 

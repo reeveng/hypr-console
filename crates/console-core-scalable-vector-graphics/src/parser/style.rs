@@ -55,13 +55,6 @@ impl From<bool> for ObjectBounds {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Pattern children consume the element depth budget before resolving any further fills"
-  )
-)]
 pub(crate) fn resolve_fill(
   node: SvgNode,
   bounds: ObjectBounds,
@@ -92,13 +85,6 @@ fn clip_outline_fill(
   }))
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Linked paints can reenter style resolution through pattern children, each guarded by Cache::descend in convert_element"
-  )
-)]
 fn painted_fill(
   node: SvgNode,
   bounds: ObjectBounds,
@@ -126,13 +112,6 @@ enum PaintProperty {
   Stroke,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Linked paints can reenter style resolution through pattern children, each guarded by Cache::descend in convert_element"
-  )
-)]
 fn inherited_paint(
   node: SvgNode,
   property: PaintProperty,
@@ -207,13 +186,6 @@ fn finish_fill(
   }))
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Pattern children consume the element depth budget before resolving any further strokes"
-  )
-)]
 pub(crate) fn resolve_stroke(
   node: SvgNode,
   bounds: ObjectBounds,
@@ -226,13 +198,6 @@ pub(crate) fn resolve_stroke(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Pattern children consume the element depth budget before resolving any further strokes"
-  )
-)]
 fn painted_stroke(
   node: SvgNode,
   bounds: ObjectBounds,
@@ -253,13 +218,6 @@ struct StrokePaint {
   sub_opacity: Opacity,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Linked paints can reenter style resolution through pattern children, each guarded by Cache::descend in convert_element"
-  )
-)]
 fn stroke_paint(
   node: SvgNode,
   bounds: ObjectBounds,
@@ -365,13 +323,6 @@ struct PaintQuery<'a> {
   bounds: ObjectBounds,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Linked paints can reenter style resolution through pattern children, each guarded by Cache::descend in convert_element"
-  )
-)]
 fn convert_paint(
   node: SvgNode,
   query: PaintQuery,
@@ -424,13 +375,6 @@ fn invalid_paint<Problem: core::fmt::Display>(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "A pattern can reenter style resolution only through a guarded child conversion"
-  )
-)]
 fn authored_paint(
   node: SvgNode,
   query: PaintQuery,
@@ -478,13 +422,6 @@ fn context_stroke_paint(
   )
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "A pattern can reenter style resolution only through a guarded child conversion"
-  )
-)]
 fn color_or_iri_paint(
   node: SvgNode,
   query: PaintQuery,
@@ -517,13 +454,6 @@ struct IriPaint<'a> {
   fallback: Option<console_core_scalable_vector_graphics_values::PaintFallback>,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "A pattern can reenter style resolution only through a guarded child conversion"
-  )
-)]
 fn func_iri_paint(
   node: SvgNode,
   query: PaintQuery,
@@ -590,13 +520,6 @@ struct PaintLink<'a> {
   bounds: ObjectBounds,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Linked paints can reenter style resolution through pattern children, each guarded by Cache::descend in convert_element"
-  )
-)]
 fn resolve_linked_paint(
   node: SvgNode,
   link: PaintLink,
@@ -617,13 +540,6 @@ fn resolve_linked_paint(
   linked_paint_server(link, target, tag, context)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Paint-server targets consume the element conversion depth limit"
-  )
-)]
 fn linked_paint_server(
   link: PaintLink,
   target: SvgNode,
@@ -640,13 +556,6 @@ fn linked_paint_server(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Paint-server targets consume the element conversion depth limit"
-  )
-)]
 fn converted_paint_server(
   link: PaintLink,
   target: SvgNode,

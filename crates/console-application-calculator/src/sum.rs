@@ -28,7 +28,9 @@ use console_application_calculator_configuration::Format;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_finite_numbers::FiniteF64;
 use console_core_never::Never;
-use console_core_state_machine::{SingleEffectMachine, SingleTransition, effect_services};
+use console_core_state_machine::{
+  EffectDependencies, Service, SingleEffectMachine, SingleTransition,
+};
 use console_core_words::Words;
 
 #[cfg(feature = "desktop")]
@@ -46,11 +48,49 @@ pub enum Operator {
   Divide,
 }
 
-console_core_state_machine::message_groups! {
-  #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-  pub enum Key => enum Command {
-    Entry { Digit(digit: u8), Point, Backspace },
-    Calculation { Operator(operator: Operator), Equals, Clear, Sign, Percent },
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Key {
+  Digit(u8),
+  Point,
+  Backspace,
+  Operator(Operator),
+  Equals,
+  Clear,
+  Sign,
+  Percent,
+}
+
+enum Command {
+  Entry(Entry),
+  Calculation(Calculation),
+}
+
+enum Entry {
+  Digit(u8),
+  Point,
+  Backspace,
+}
+
+enum Calculation {
+  Operator(Operator),
+  Equals,
+  Clear,
+  Sign,
+  Percent,
+}
+
+impl From<Key> for Command {
+  fn from(message: Key) -> Self {
+    match message {
+      Key::Digit(digit) => Self::Entry(Entry::Digit(digit)),
+      Key::Point => Self::Entry(Entry::Point),
+      Key::Backspace => Self::Entry(Entry::Backspace),
+      Key::Operator(operator) => Self::Calculation(Calculation::Operator(operator)),
+      Key::Equals => Self::Calculation(Calculation::Equals),
+      Key::Clear => Self::Calculation(Calculation::Clear),
+      Key::Sign => Self::Calculation(Calculation::Sign),
+      Key::Percent => Self::Calculation(Calculation::Percent),
+    }
   }
 }
 
@@ -73,9 +113,9 @@ pub struct Calculator;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Refresh;
 
-effect_services! {
-  Refresh {
-    Self => [Panels],
+impl EffectDependencies for Refresh {
+  fn services(&self) -> Result<&'static [Service], Never> {
+    Ok(&[Service::Panels])
   }
 }
 

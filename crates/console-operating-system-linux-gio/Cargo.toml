@@ -7,8 +7,7 @@ license.workspace = true
 description = "Launch applications and trash files through the gio tool."
 
 [target.'cfg(target_os = "linux")'.dependencies]
-console-applications = { path = "../console-applications", default-features = false }
-console-core-external-programs.workspace = true
+console-device-external-programs.workspace = true
 console-core-never.workspace = true
 console-program-contract.workspace = true
 

@@ -10,13 +10,6 @@ use alloc::vec::Vec;
 #[derive(Clone, Debug, PartialEq)]
 pub struct QuadSpline(Vec<Point>);
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  allow(
-    explicit002_infallible_result,
-    reason = "QuadSpline preserves its signature because Kurbo clients use its return values directly"
-  )
-)]
 impl QuadSpline {
   #[inline(always)]
   #[must_use]

@@ -1,8 +1,9 @@
 //! Installed-image tests. Every guest runs on a private disk.
 use super::*;
-use console_core_external_programs::{Program, command_for};
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::{Program, command_for};
 use console_core_number_conversion::{index, indices};
-use console_core_processes::Effect;
+use console_operating_system_processes::Effect;
 use disk::{
   Action, BACKUP, FILES, PRIVATE, SESSION, activate, identifier, identity, put, read, record,
 };
@@ -128,6 +129,7 @@ pub(super) fn suite(name: &str, image: &Path) -> Result<()> {
   scratch(|work| match name {
     "check" | "installed" => damage(work, image),
     "update-check" | "update" => updates(work, image),
+    "recovery-check" => replacement_disk(work, image),
     "accounts-check" => account_suite(work, image, "accounts"),
     "accounts" | "cycles" | "awake" | "long-run" | "panels" | "checkpoint" => {
       account_suite(work, image, name)
@@ -541,5 +543,31 @@ fn report(acceleration: Acceleration, guest: &str, linux: Duration) -> Result<()
     ),
   }
 
+  Ok(())
+}
+
+fn replacement_disk(work: &Path, image: &Path) -> Result<()> {
+  let seat = owners()?;
+  let old = work.join("original");
+  let new = work.join("replacement");
+  let backup = work.join("external.backup");
+  install_homes(&old, image, &seat)?;
+  let original = old.join(SESSION);
+  let format = record(1, b"CALC\x01S")?;
+  let layout = record(1, &[1, 1, 0])?;
+  save(&original, &[(9, &format), (37, &layout)])?;
+  driver(&original, "consoleos-homes", 300)?;
+  let expected = read(&original)?;
+  disk::recovery::run("backup", &old, &backup)?;
+  LocalFiles::run(filesystem::remove_folder_tree(&old))?;
+  LocalFiles::run(filesystem::create_directory(&new))?;
+  disk::provision(&new, image, &seat, None)?;
+  let active = new.join(SESSION);
+  let fresh = read(&active)?;
+  let generation = identifier(&fresh)?;
+  disk::recovery::run("restore", &new, &backup)?;
+  verify(&active, &generation, &expected)?;
+  driver(&active, "consoleos-homes", 300)?;
+  println!("Recovered both users on a new installation after removing the original disk");
   Ok(())
 }

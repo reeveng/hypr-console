@@ -126,13 +126,6 @@ fn get_class_klass<T: bytemuck::AnyBitPattern + FixedSize>(
 #[doc = ""]
 #[doc = " See <https://github.com/harfbuzz/harfbuzz/blob/2c22a65f0cb99544c36580b9703a43b5dc97a9e1/src/hb-aat-layout-common.hh#L108>"]
 #[doc(alias = "hb_aat_apply_context_t")]
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  expect(
-    explicit048_no_unreal_state,
-    reason = "Font classes, buffer direction, feature ranges and optional per-machine caches vary independently"
-  )
-)]
 pub struct AatApplyContext<'a> {
   pub plan: &'a ShapePlan,
   pub face: &'a Shaper<'a>,

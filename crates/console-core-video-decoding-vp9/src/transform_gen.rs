@@ -66,7 +66,6 @@ pub(crate) fn idct8<T: Lane>(x: [T; 8]) -> Result<[T; 8], Never> {
     Ok([v18, v20, v22, v24, v25, v23, v21, v19])
 }
 
-#[cfg_attr(dylint_lib = "explicit050_no_long_function", allow(explicit050_no_long_function, reason = "the specification's butterfly steps for one transform, one to a line; the module head says why they are not cut"))]
 #[inline(always)]
 pub(crate) fn idct16<T: Lane>(x: [T; 16]) -> Result<[T; 16], Never> {
     let [x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15] = x;
@@ -149,7 +148,6 @@ pub(crate) fn idct16<T: Lane>(x: [T; 16]) -> Result<[T; 16], Never> {
     Ok([v58, v60, v62, v64, v66, v68, v70, v72, v73, v71, v69, v67, v65, v63, v61, v59])
 }
 
-#[cfg_attr(dylint_lib = "explicit050_no_long_function", allow(explicit050_no_long_function, reason = "the specification's butterfly steps for one transform, one to a line; the module head says why they are not cut"))]
 #[inline(always)]
 pub(crate) fn idct32<T: Lane>(x: [T; 32]) -> Result<[T; 32], Never> {
     let [x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18, x19, x20, x21, x22, x23, x24, x25, x26, x27, x28, x29, x30, x31] = x;
@@ -396,7 +394,6 @@ pub(crate) fn iadst8<T: Lane>(x: [T; 8]) -> Result<[T; 8], Never> {
     Ok([v24, v32, v31, v33, v28, v34, v22, v35])
 }
 
-#[cfg_attr(dylint_lib = "explicit050_no_long_function", allow(explicit050_no_long_function, reason = "the specification's butterfly steps for one transform, one to a line; the module head says why they are not cut"))]
 #[inline(always)]
 pub(crate) fn iadst16<T: Lane>(x: [T; 16]) -> Result<[T; 16], Never> {
     let [x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15] = x;

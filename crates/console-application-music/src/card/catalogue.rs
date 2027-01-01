@@ -5,7 +5,7 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use console_events_client::again::Worth;
+use console_device_events_client::again::Worth;
 use console_panel_user_interface::background_job;
 use console_panel_user_interface::page::{ButtonStyle, Subject};
 use console_program_contract::{Command, ExitStatus, Notification};
@@ -54,7 +54,7 @@ fn library_work(
       json_task(held, showing, "--queue-cover", album, pending)
     }
     LibraryWork::Select { id, changes } => {
-      let stored = console_core_atomic_writes::Effect::run(
+      let stored = console_operating_system_atomic_writes::Effect::run(
         Selection::apply(changes),
         &mut (LocalPlaces, LocalFiles),
       );
@@ -212,7 +212,7 @@ pub(super) fn play_sequence(
     Sequence::Tracks => "--tracks-uris",
   };
   let Ok(command) = Command::internal(
-    console_core_internal_programs::InternalProgram::MusicPlayer,
+    console_device_internal_programs::InternalProgram::MusicPlayer,
     &[option, &arguments],
   );
   let Ok(words) = running::words_of(&command);
@@ -301,7 +301,10 @@ pub(super) fn catalogue_watch(page: Page) -> Result<Page, Never> {
   let Ok(directory) = scan::LocalPlaces::run(scan::directory());
 
   match directory {
-    Some(at) => page_2.with_subscription(EventGroup::Path(at), catalogue_changed),
+    Some(at) => {
+      let Ok(path) = console_operating_system::files::file_paths::encode(&at);
+      page_2.with_subscription(EventGroup::Path(path), catalogue_changed)
+    }
     None => Ok(page_2),
   }
 }
@@ -440,7 +443,7 @@ fn album_list(held: &Panel, albums: &[albums::Album<'_>]) -> Result<Vec<Row>, Ne
 
     let does = action(held, Request::Browse(Some(album.key.clone())))?;
     let aside = format!("{} tracks", album.tracks.len());
-    let cover = console_core_atomic_writes::Effect::run(
+    let cover = console_operating_system_atomic_writes::Effect::run(
       album_art::cached(&album.key),
       &mut (LocalPlaces, LocalFiles),
     )?;
@@ -469,7 +472,7 @@ fn album_tracks(
   let Ok(back_2) = Row::back("Albums", move |showing| {
     let Ok(()) = manage(&back, Request::Browse(None), showing);
   });
-  let Ok(cover) = console_core_atomic_writes::Effect::run(
+  let Ok(cover) = console_operating_system_atomic_writes::Effect::run(
     album_art::cached(&album.key),
     &mut (LocalPlaces, LocalFiles),
   );
@@ -862,7 +865,8 @@ fn trash_track(
   path: &Path,
   expected: Option<FileRevision>,
 ) -> Result<(), Never> {
-  let Ok(current) = console_core_atomic_writes::LocalFiles::run(FileRevision::of(path));
+  let Ok(current) =
+    console_operating_system_atomic_writes::LocalFiles::run(FileRevision::of(path));
   let application = console_notifications_client::Application("Music Library");
 
   match current.reject(|revision| Some(*revision) != expected) {

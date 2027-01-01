@@ -90,9 +90,9 @@ LL |   let _ = std::fs::write("state", []);
 error: service limit excludes `Service::FileSystem`
   --> $DIR/services.rs:82:15
    |
-LL |         let _ = console_core_atomic_writes::LocalFiles::run(
+LL |         let _ = console_operating_system_atomic_writes::LocalFiles::run(
    |  _______________^
-LL | |         |_: &mut console_core_atomic_writes::LocalFiles| Ok::<(), ()>(()),
+LL | |         |_: &mut console_operating_system_atomic_writes::LocalFiles| Ok::<(), ()>(()),
 LL | |       );
    | |_______^
    |
@@ -187,9 +187,9 @@ LL |     let _ = std::time::Instant::now();
 error: service limit excludes `Service::FileSystem`
   --> $DIR/services.rs:157:13
    |
-LL |       let _ = console_core_atomic_writes::LocalFiles::run(
+LL |       let _ = console_operating_system_atomic_writes::LocalFiles::run(
    |  _____________^
-LL | |       |_: &mut console_core_atomic_writes::LocalFiles| Ok::<(), ()>(()),
+LL | |       |_: &mut console_operating_system_atomic_writes::LocalFiles| Ok::<(), ()>(()),
 LL | |     );
    | |_____^
    |
@@ -309,25 +309,21 @@ LL |     callback();
    |     ^^^^^^^^^^
 
 error: effect `Save` uses undeclared service `Service::FileSystem`
-  --> $DIR/services.rs:256:5
+  --> $DIR/services.rs:258:5
    |
-LL |     Generated::Save => save(),
-   |     ^^^^^^^^^^^^^^^
+LL |     Misdeclared::Save => save(),
+   |     ^^^^^^^^^^^^^^^^^
    |
 note: services declared here
-  --> $DIR/services.rs:248:1
+  --> $DIR/services.rs:251:21
    |
-LL | / console_core_state_machine::effect_services! {
-LL | |   Generated {
-LL | |     Self::Save => [Clock],
-LL | |   }
-LL | | }
-   | |_^
+LL |       Self::Save => &[Service::Clock],
+   |                     ^^^^^^^^^^^^^^^^^
 note: through this call
-  --> $DIR/services.rs:256:24
+  --> $DIR/services.rs:258:26
    |
-LL |     Generated::Save => save(),
-   |                        ^^^^^^
+LL |     Misdeclared::Save => save(),
+   |                          ^^^^^^
 note: through this call
   --> $DIR/services.rs:24:3
    |
@@ -338,16 +334,15 @@ note: service used here
    |
 LL |   let _ = std::fs::write("state", []);
    |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   = note: this error originates in the macro `console_core_state_machine::effect_services` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error: unknown service requirements for `indirect call`
-  --> $DIR/services.rs:264:5
+  --> $DIR/services.rs:266:5
    |
 LL |     (self.0)();
    |     ^^^^^^^^^^
    |
 note: declare the service limit on the callee or its trait method
-  --> $DIR/services.rs:264:5
+  --> $DIR/services.rs:266:5
    |
 LL |     (self.0)();
    |     ^^^^^^^^^^

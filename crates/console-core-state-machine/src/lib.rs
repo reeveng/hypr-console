@@ -7,7 +7,7 @@
 //! `initialize`d from its input and, when it was saved, from the state it had
 //! before; it `handle`s one request at a time; one that can be written down
 //! and read back is a `SerializableMachine`; an `Actor` is one running on a
-//! thread of its own, and that is `console-actor`. What is not effect's is
+//! thread of its own, and that is `console_core_concurrency_actors`. What is not effect's is
 //! that nothing here performs anything. A handler in effect forks the work it
 //! wants; a handler here describes the work as values, and whatever drives the
 //! machine carries it out. That is what lets a recorded run replay on a laptop
@@ -30,7 +30,7 @@
 //! exhausted. Pass that transition back to resume without repeating effects.
 //! A driver that waits for external events can handle each turn itself.
 //! Enable `alloc` for growable queues, snapshots, and transcripts on targets
-//! with an allocator. The default `std` feature also enables Unix path snapshots.
+//! with an allocator. The default `std` feature includes `alloc`.
 //! A driver can drain a queue in order while retaining its storage. An initial
 //! reservation is limited to 4096 entries. The queue can grow past that as
 //! effects are offered.
@@ -68,154 +68,13 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-#[cfg(feature = "alloc")]
-extern crate alloc;
-#[cfg(feature = "std")]
-extern crate std;
-
-#[cfg(feature = "alloc")]
-use alloc::{collections::BTreeSet, vec, vec::Vec};
-
-pub mod admission;
-pub mod assignment;
-pub mod batch;
-pub mod bounded;
-pub mod checkpoint;
-pub mod confirmed;
-pub mod control;
-pub mod deadline;
-mod dependency;
-pub mod distinct;
-#[cfg(feature = "alloc")]
-pub mod exploration;
-pub mod feed;
-pub mod handoff;
-pub mod identity;
-#[cfg(feature = "alloc")]
-mod interleavings;
-pub mod join;
-pub mod latest;
-pub mod observation;
-pub mod pausable;
-pub mod portable;
-pub mod process;
-pub mod prompt;
-pub mod refresh;
-pub mod registration;
-#[cfg(feature = "alloc")]
-mod schema;
-pub mod scope;
-pub mod sequence;
-mod single;
-pub mod single_flight;
-#[cfg(feature = "alloc")]
-mod snapshot;
-pub mod startup;
-#[cfg(feature = "alloc")]
-mod transcript;
-
-pub use dependency::{EffectDependencies, Service};
-#[cfg(feature = "alloc")]
-pub use interleavings::{ExplorationError, interleavings};
-#[cfg(feature = "alloc")]
-pub use schema::{Decoder, Encoder, ParseError, RecoveryRecord, Serializable};
-pub use single::{RestorableMachine, SingleEffectMachine, SingleTransition};
-#[cfg(feature = "alloc")]
-pub use snapshot::{SerializableMachine, Version, restore, snapshot};
-#[cfg(feature = "alloc")]
-pub use transcript::{Observation, Step, Trace, Transcript, run, run_from, verify};
-
-pub use console_core_never::Never;
-
-#[doc = "Declare a message enum and an exhaustive view grouped by handler."]
-#[doc = "The original variants keep their order and payloads. Tuple field names"]
-#[doc = "are bindings for the conversion. The view moves each payload, or borrows"]
-#[doc = "it when the view and its groups carry a lifetime. A group containing"]
-#[doc = "only unit variants needs no lifetime. The handlers remain ordinary Rust."]
-#[macro_export]
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "a single declaration preserves public message variants while keeping handler groups and their exhaustive payload conversions in sync"
-  )
-)]
-macro_rules! message_groups {
-  (
-    $(#[$attr:meta])*
-    $public:vis enum $message:ident => $scope:vis enum $view:ident $(<$life:lifetime>)?
-    { $($groups:tt)* }
-  ) => {
-    $crate::message_groups! {
-      @declare [$($life)?] $(#[$attr])* $public enum $message =>
-      $scope enum $view $(<$life>)? { $($groups)* }
-    }
-  };
-  (
-    @declare $mode:tt $(#[$attr:meta])*
-    $public:vis enum $message:ident => $scope:vis enum $view:ident $(<$life:lifetime>)? {
-      $(
-        $group:ident $(<$borrow:lifetime>)? {
-          $(
-            $(#[doc = $doc:literal])*
-            $variant:ident
-            $(($($binding:ident: $payload:ty),+ $(,)?))?
-            $({$($key:ident: $field:ty),+ $(,)?})?
-          ),+ $(,)?
-        }
-      ),+ $(,)?
-    }
-  ) => {
-    $(#[$attr])*
-    $public enum $message {
-      $($(
-        $(#[doc = $doc])*
-        $variant $(($($payload),+))? $({$($key: $field),+})?,
-      )+)+
-    }
-
-    $scope enum $view $(<$life>)? {
-      $($group($group $(<$borrow>)?),)+
-    }
-
-    $(
-      $scope enum $group $(<$borrow>)? {
-        $(
-          $variant
-            $(($($crate::message_groups!(@field $mode $payload)),+))?
-            $({$($key: $crate::message_groups!(@field $mode $field)),+})?,
-        )+
-      }
-    )+
-
-    impl $(<$life>)? ::core::convert::From<$(&$life)? $message> for $view $(<$life>)? {
-      fn from(message: $(&$life)? $message) -> Self {
-        match message {
-          $($(
-            $message::$variant $(($($binding),+))? $({$($key),+})? =>
-              Self::$group($group::$variant $(($($binding),+))? $({$($key),+})?),
-          )+)+
-        }
-      }
-    }
-  };
-  (@field [] $ty:ty) => { $ty };
-  (@field [$life:lifetime] $ty:ty) => { &$life $ty };
-}
-
-#[doc = "The driver supplies a destination for one or more turns. A closure taking"]
-#[doc = "an effect works without an allocator. With `alloc`, `Queue` stores the effects."]
-#[doc = ""]
-#[doc = "Accept each effect in order. Collect or inspect the values here and leave"]
-#[doc = "execution to the driver after the transition. Offers are infallible, so a"]
-#[doc = "bounded collector must have room for the turn or handle overflow itself."]
 #[doc = r"
 The driver can change collectors between requests. A refresh with a pending
 follow-up emits at most two effects on completion.
 
 ```
 use console_core_state_machine::{EffectCollector, MultiEffectMachine, Never, Service};
-use console_core_state_machine::refresh::{Effect, Policy, Publish, Refresh, Request};
+use console_core_state_machine::refresh::{Effect, Policy, Publish, ReadId, Refresh, Request};
 
 struct Batch<'a> {
     slots: core::slice::IterMut<'a, Option<Effect<u8>>>,
@@ -238,329 +97,81 @@ let policy = Policy {
     reading: &[Service::FileSystem],
     publishing: &[],
 };
-let mut check = |effect| assert_eq!(effect, Effect::Read(policy.reading));
+let mut check = |effect| assert_eq!(effect, Effect::Read(ReadId(1), policy.reading));
 let Ok(idle) = Reader::initialize(&policy, None, &mut check);
-let Ok(reading) = Reader::handle(idle, Request::Refresh, &mut check);
-let Ok(pending) = Reader::handle(reading, Request::Refresh, &mut check);
+let Ok(reading) = Reader::handle(idle, Request::Refresh(ReadId(1)), &mut check);
+let Ok(pending) = Reader::handle(reading, Request::Refresh(ReadId(2)), &mut check);
 
 let mut work = [None, None];
 let mut batch = Batch { slots: work.iter_mut(), overflow: None };
-let Ok(next) = Reader::handle(pending, Request::Completed(7), &mut batch);
+let Ok(next) = Reader::handle(pending, Request::Completed(ReadId(1), 7), &mut batch);
 assert_eq!(batch.overflow, None);
-assert_eq!(work, [Some(Effect::Publish(&[], 7)), Some(Effect::Read(policy.reading))]);
-assert_eq!(next, reading);
+assert_eq!(work, [Some(Effect::Publish(&[], 7)), Some(Effect::Read(ReadId(2), policy.reading))]);
+assert_eq!(next.activity(), reading.activity());
 ```
 "]
-pub trait EffectCollector<E> {
-  #[doc = "Uses no services."]
-  fn offer(&mut self, effect: E) -> Result<(), Never>;
+pub use console_core_state_machine_contract::EffectCollector;
+#[doc = r"
+Declare the services each effect needs with an exhaustive match. A driver
+can inspect the returned slice before running the effect.
 
-  #[doc = "Uses no services."]
-  fn offer_all(&mut self, effects: impl IntoIterator<Item = E>) -> Result<(), Never> {
-    for effect in effects {
-      let Ok(()) = self.offer(effect);
-    }
+```
+use console_core_state_machine::{EffectDependencies, Never, Service};
 
-    Ok(())
-  }
-}
+enum Work { Read, Idle }
 
-impl<E, F: FnMut(E)> EffectCollector<E> for F {
-  fn offer(&mut self, effect: E) -> Result<(), Never> {
-    self(effect);
-    Ok(())
-  }
-}
-
-#[doc = "Initialization and each request send zero or more effects to a supplied collector."]
-#[doc = "With `alloc`, `initial_transition` and `transition` collect them in an owned vector."]
-#[doc = "Use [`Queued`] to adapt a [`SingleEffectMachine`] to this interface."]
-pub trait MultiEffectMachine {
-  type Input;
-  type State;
-  type Request;
-  type Effect: EffectDependencies;
-
-  #[doc = "Uses no services."]
-  fn initialize(
-    input: &Self::Input,
-    previous: Option<Self::State>,
-    effects: &mut impl EffectCollector<Self::Effect>,
-  ) -> Result<Self::State, Never>;
-
-  #[doc = "Uses no services."]
-  fn handle(
-    state: Self::State,
-    request: Self::Request,
-    effects: &mut impl EffectCollector<Self::Effect>,
-  ) -> Result<Self::State, Never>;
-
-  #[cfg(feature = "alloc")]
-  #[doc = "Uses no services."]
-  fn initial_transition(
-    input: &Self::Input,
-    previous: Option<Self::State>,
-  ) -> Result<Transition<Self::State, Self::Effect>, Never> {
-    let Ok(mut queued) = Queue::unbounded();
-    let Ok(state) = Self::initialize(input, previous, &mut queued);
-    let Ok(effects) = queued.take_all();
-
-    Ok(Transition { state, effects })
-  }
-
-  #[cfg(feature = "alloc")]
-  #[doc = "Uses no services."]
-  fn transition(
-    state: Self::State,
-    request: Self::Request,
-  ) -> Result<Transition<Self::State, Self::Effect>, Never> {
-    let Ok(mut queued) = Queue::unbounded();
-    let Ok(next) = Self::handle(state, request, &mut queued);
-    let Ok(effects) = queued.take_all();
-
-    Ok(Transition {
-      state: next,
-      effects,
-    })
-  }
-}
-
-#[doc = "Adapt a single-effect machine to a host that requires [`MultiEffectMachine`]."]
-#[doc = "Forward the child's optional effect to the collector supplied by the host."]
-pub struct Queued<M>(core::marker::PhantomData<fn() -> M>);
-
-#[doc = "Owner = The queue adapter forwards ownership to its single-effect machine and collector."]
-#[doc = "Lifetime = 1 delegated transition per call"]
-#[doc = "Cost = 1 collected effect at most per transition"]
-#[doc = "Failure = The underlying machine determines refusal and the collector owns admission."]
-#[doc = "Recovery = Forward previous state to the underlying initializer."]
-#[doc = "Late events = The wrapped machine validates each request against its own pending state."]
-#[doc = "Authorize Initialize by wrapped machine owner -> Effect"]
-#[doc = "Authorize Request by wrapped machine driver -> Effect"]
-impl<M: SingleEffectMachine> MultiEffectMachine for Queued<M> {
-  type Input = M::Input;
-  type State = M::State;
-  type Request = M::Request;
-  type Effect = M::Effect;
-
-  fn initialize(
-    input: &Self::Input,
-    previous: Option<Self::State>,
-    effects: &mut impl EffectCollector<Self::Effect>,
-  ) -> Result<Self::State, Never> {
-    let Ok(turn) = M::initialize(input, previous);
-    let Ok(()) = effects.offer_all(turn.effect);
-    Ok(turn.state)
-  }
-
-  fn handle(
-    state: Self::State,
-    request: Self::Request,
-    effects: &mut impl EffectCollector<Self::Effect>,
-  ) -> Result<Self::State, Never> {
-    let Ok(turn) = M::handle(state, request);
-    let Ok(()) = effects.offer_all(turn.effect);
-    Ok(turn.state)
-  }
-}
-
-#[cfg(feature = "alloc")]
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Transition<S, E> {
-  pub state: S,
-  pub effects: Vec<E>,
-}
-
-#[cfg(feature = "alloc")]
-impl<S, E> Transition<S, E> {
-  pub fn new(state: S, effects: Vec<E>) -> Result<Self, Never> {
-    Ok(Transition { state, effects })
-  }
-
-  pub fn without_effects(state: S) -> Result<Self, Never> {
-    Ok(Transition {
-      state,
-      effects: Vec::new(),
-    })
-  }
-
-  #[doc = "Check every effect against the resulting state before handing any work to a driver. The policy may capture permissions derived from the previous state and request. On denial the entire transition is discarded."]
-  pub fn authorize<F>(self, policy: impl Fn(&S, &E) -> Result<(), F>) -> Result<Self, F> {
-    for effect in &self.effects {
-      policy(&self.state, effect)?;
-    }
-
-    Ok(self)
-  }
-
-  pub fn offered(self, to: &mut impl EffectCollector<E>) -> Result<S, Never> {
-    let Transition { state, effects } = self;
-    let Ok(()) = to.offer_all(effects);
-
-    Ok(state)
-  }
-}
-
-#[cfg(feature = "alloc")]
-impl<S, E: EffectDependencies> Transition<S, E> {
-  pub fn services(&self) -> Result<BTreeSet<Service>, Never> {
-    Ok(
-      self
-        .effects
-        .iter()
-        .flat_map(|effect| {
-          let Ok(services) = effect.services();
-          services.iter().copied()
+impl EffectDependencies for Work {
+    fn services(&self) -> Result<&'static [Service], Never> {
+        Ok(match self {
+            Self::Read => &[Service::FileSystem],
+            Self::Idle => &[],
         })
-        .collect(),
-    )
-  }
+    }
 }
+
+assert_eq!(Work::Read.services(), Ok([Service::FileSystem].as_slice()));
+assert_eq!(Work::Idle.services(), Ok([].as_slice()));
+```
+"]
+pub use console_core_state_machine_contract::EffectDependencies;
+pub use console_core_state_machine_contract::{
+  Fit, MultiEffectMachine, Never, Queued, RestorableMachine, Service, SingleEffectMachine,
+  SingleTransition, identity, portable, scope,
+};
 
 #[cfg(feature = "alloc")]
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Queue<T> {
-  items: Vec<T>,
-}
-
+pub use console_core_state_machine_contract::{Queue, Transition};
 #[cfg(feature = "alloc")]
-impl<T> EffectCollector<T> for Queue<T> {
-  fn offer(&mut self, item: T) -> Result<(), Never> {
-    Queue::offer(self, item)
-  }
-
-  fn offer_all(&mut self, items: impl IntoIterator<Item = T>) -> Result<(), Never> {
-    Queue::offer_all(self, items)
-  }
-}
-
+pub use console_core_state_machine_recovery::{
+  Decoder, Encoder, ParseError, RecoveryRecord, Serializable, SerializableMachine, Version,
+  restore, snapshot,
+};
 #[cfg(feature = "alloc")]
-impl<T> Queue<T> {
-  pub fn unbounded() -> Result<Self, Never> {
-    Ok(Queue { items: Vec::new() })
-  }
+pub use console_core_state_machine_replay::{
+  ExplorationError, Observation, Step, Trace, Transcript, exploration, interleavings, run,
+  run_from, verify,
+};
 
-  pub fn with_capacity(capacity: u32) -> Result<Self, Never> {
-    let Ok(requested) = console_core_number_conversion::index(capacity);
-
-    Ok(Queue {
-      items: Vec::with_capacity(requested.min(4096)),
-    })
-  }
-
-  #[doc = "Uses no services."]
-  #[doc = "Reject unknown services."]
-  pub fn offer(&mut self, item: T) -> Result<(), Never> {
-    self.items.push(item);
-
-    Ok(())
-  }
-
-  pub fn offer_all(&mut self, items: impl IntoIterator<Item = T>) -> Result<(), Never> {
-    self.items.extend(items);
-
-    Ok(())
-  }
-
-  pub fn take_all(&mut self) -> Result<Vec<T>, Never> {
-    Ok(core::mem::take(&mut self.items))
-  }
-
-  pub fn drain(&mut self) -> Result<vec::Drain<'_, T>, Never> {
-    Ok(self.items.drain(..))
-  }
-}
-
-#[cfg(test)]
-mod grouping {
-  message_groups! {
-    enum Request => enum Incoming {
-      Controls {
-        Start,
-        Stop,
-      },
-      Items {
-        Replace(old: u8, new: u8),
-        Remove { id: u8 },
-      },
-    }
-  }
-
-  message_groups! {
-    enum Reply => enum Outgoing<'a> {
-      Status {
-        Done,
-      },
-      Changed<'a> {
-        Moved { id: u8, at: u16 },
-        Removed(item: u8),
-      },
-    }
-  }
-
-  #[test]
-  fn routing_keeps_the_variant_and_moves_its_fields_in_order() {
-    assert!(matches!(
-      Incoming::from(Request::Start),
-      Incoming::Controls(Controls::Start)
-    ));
-    assert!(matches!(
-      Incoming::from(Request::Stop),
-      Incoming::Controls(Controls::Stop)
-    ));
-    assert!(matches!(
-      Incoming::from(Request::Replace(3, 5)),
-      Incoming::Items(Items::Replace(3, 5))
-    ));
-    assert!(matches!(
-      Incoming::from(Request::Remove { id: 8 }),
-      Incoming::Items(Items::Remove { id: 8 })
-    ));
-  }
-
-  #[test]
-  fn a_borrowed_view_points_into_the_original_message() {
-    let reply = Reply::Removed(21);
-    let original = match &reply {
-      Reply::Removed(item) => Some(item),
-      Reply::Moved { .. } | Reply::Done => None,
-    };
-    let routed = match Outgoing::from(&reply) {
-      Outgoing::Changed(Changed::Removed(item)) => Some(item),
-      Outgoing::Changed(Changed::Moved { .. }) | Outgoing::Status(Status::Done) => None,
-    };
-    assert_eq!(original, Some(&21));
-    assert_eq!(
-      original.map(core::ptr::from_ref),
-      routed.map(core::ptr::from_ref)
-    );
-    assert!(matches!(
-      Outgoing::from(&Reply::Done),
-      Outgoing::Status(Status::Done)
-    ));
-    assert!(matches!(
-      Outgoing::from(&Reply::Moved { id: 5, at: 13 }),
-      Outgoing::Changed(Changed::Moved { id: &5, at: &13 })
-    ));
-  }
-}
-
-#[cfg(all(test, feature = "alloc"))]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn draining_preserves_effect_order_and_reserved_storage() {
-    let Ok(mut queue) = Queue::with_capacity(2);
-    let storage = queue.items.as_ptr();
-
-    for effects in [[1, 2], [3, 4]] {
-      let Ok(()) = queue.offer_all(effects);
-      let Ok(drained) = queue.drain();
-
-      assert!(drained.eq(effects));
-      assert_eq!(queue.items.as_ptr(), storage);
-      assert!(queue.items.is_empty());
-    }
-  }
-}
+pub use console_core_state_machine_admission::admission;
+pub use console_core_state_machine_assignment::assignment;
+pub use console_core_state_machine_batch::batch;
+pub use console_core_state_machine_bounded::bounded;
+pub use console_core_state_machine_checkpoint::checkpoint;
+pub use console_core_state_machine_confirmed::confirmed;
+pub use console_core_state_machine_control::control;
+pub use console_core_state_machine_deadline::deadline;
+pub use console_core_state_machine_distinct::distinct;
+pub use console_core_state_machine_feed::feed;
+pub use console_core_state_machine_handoff::handoff;
+pub use console_core_state_machine_join::join;
+pub use console_core_state_machine_latest::latest;
+pub use console_core_state_machine_observation::observation;
+pub use console_core_state_machine_pair::pair;
+pub use console_core_state_machine_pausable::pausable;
+pub use console_core_state_machine_process::process;
+pub use console_core_state_machine_prompt::prompt;
+pub use console_core_state_machine_refresh::refresh;
+pub use console_core_state_machine_registration::registration;
+pub use console_core_state_machine_sequence::sequence;
+pub use console_core_state_machine_single_flight::single_flight;
+pub use console_core_state_machine_startup::startup;

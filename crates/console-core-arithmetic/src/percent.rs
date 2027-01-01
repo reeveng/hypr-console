@@ -9,14 +9,7 @@ use crate::{WithinLimitsAdd, WithinLimitsMultiply};
 use console_core_never::Never;
 use core::str::FromStr;
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
-#[cfg_attr(
-  dylint_lib = "explicit065_checked_constructors",
-  expect(
-    explicit065_checked_constructors,
-    reason = "the default is zero percent, the valid starting point for saved progress"
-  )
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Percent(u8);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -139,13 +132,16 @@ mod tests {
 
   #[test]
   fn input_is_checked_and_readings_are_clamped() {
-    for number in 0..=u8::MAX {
-      let Ok(value) = Percent::of(number);
-      assert_eq!(
-        value.map(Percent::get),
-        (number <= 100).then_some(Ok(number))
-      );
-      assert_eq!(Percent::clamped(number), Ok(Percent(number.min(100))));
+    for number in 0..=100 {
+      let expected = Percent(number);
+      assert_eq!(Percent::of(number), Ok(Some(expected)));
+      assert_eq!(expected.get(), Ok(number));
+      assert_eq!(Percent::clamped(number), Ok(expected));
+    }
+
+    for number in 101..=u8::MAX {
+      assert_eq!(Percent::of(number), Ok(None));
+      assert_eq!(Percent::clamped(number), Ok(Percent::FULL));
     }
 
     assert_eq!(Percent::clamped(i64::MIN), Ok(Percent::ZERO));
@@ -176,12 +172,11 @@ mod tests {
           1.. => {
             let points = used.within_limits_multiply(100);
             let complete = points.div_euclid(total);
-            let remainder = points.rem_euclid(total);
-            let extra = u64::from(remainder >= total.div_ceil(2));
+            let half_points = used.within_limits_multiply(200).div_euclid(total);
             assert_eq!(u64::from(down.0), complete.min(100));
             assert_eq!(
               nearest.map(|p| u64::from(p.0)),
-              Some(complete.within_limits_add(extra).min(100))
+              Some(half_points.div_ceil(2).min(100))
             );
           }
         }
@@ -197,12 +192,9 @@ mod tests {
       for total in 0..=255_u64 {
         let product = total.within_limits_multiply(u64::from(points));
         let whole = product.div_euclid(100);
-        let extra = u64::from(product.rem_euclid(100) >= 50);
+        let half_units = product.div_euclid(50);
         assert_eq!(percent.scale_floor(total), Ok(whole));
-        assert_eq!(
-          percent.scale_nearest(total),
-          Ok(whole.within_limits_add(extra))
-        );
+        assert_eq!(percent.scale_nearest(total), Ok(half_units.div_ceil(2)));
       }
     }
   }

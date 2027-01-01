@@ -2,7 +2,7 @@
 
 use super::{Client, Failure, Result, Server, applied, host, write_configuration};
 use console_core_computer_concepts::Equality;
-use console_core_temporary_directories::{LocalTemporaryDirectories, private};
+use console_operating_system_temporary_directories::{LocalTemporaryDirectories, private};
 use console_operating_system::wayland::client::protocol::{wl_seat, wl_surface::WlSurface, wl_touch};
 use console_operating_system::wayland::client::{EventResult, HandleEvent, QueueEvents, delegate_dispatch};
 use console_operating_system::wayland::client::{QueueHandle, WEnum};

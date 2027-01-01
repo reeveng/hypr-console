@@ -8,7 +8,7 @@ use crate::{
 use console_core_arithmetic::WithinLimitsAdd;
 use console_core_never::Never;
 use console_core_number_conversion::fixed_index;
-use console_waiting::clock::SystemMonotonicClock;
+use console_operating_system_waiting::clock::SystemMonotonicClock;
 use std::{cmp::Ordering, io, os::unix::net::UnixStream, path::PathBuf};
 
 const INPUT_BYTES: u64 = 16 << 10;

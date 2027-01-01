@@ -12,7 +12,7 @@ host-services = ["FileSystem"]
 [dependencies]
 console-core-iteration.workspace = true
 console-core-arithmetic.workspace = true
-console-core-atomic-writes.workspace = true
+console-operating-system-atomic-writes.workspace = true
 console-core-computer-concepts.workspace = true
 console-core-geometry.workspace = true
 console-core-never.workspace = true

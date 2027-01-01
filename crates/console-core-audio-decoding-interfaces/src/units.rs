@@ -28,13 +28,6 @@ const LOW_64_BITS: u128 = 0xffff_ffff_ffff_ffff;
 
 #[derive(Copy, Clone, Default, PartialEq, PartialOrd)]
 #[repr(transparent)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "this is the representation of a fraction of one second"
-  )
-)]
 pub struct FractionalSeconds(f64);
 
 impl fmt::Debug for FractionalSeconds {
@@ -143,13 +136,6 @@ pub struct TimeBase {
 }
 
 impl TimeBase {
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    allow(
-      explicit024_no_swappable_params,
-      reason = "a numerator and a denominator are the two halves of a ratio written in that order everywhere a time base is made"
-    )
-  )]
   pub fn new(numer: u32, denom: u32) -> Result<Self> {
     match (NonZeroU32::new(numer), NonZeroU32::new(denom)) {
       (Some(numer_2), Some(denom_2)) => Ok(TimeBase {

@@ -36,9 +36,7 @@ impl<'a> LargeNeonOutput<'a> {
   ) -> Rav1dResult<Self> {
     let (first, pitch) = origin;
     let layout = RowLayout::new(size, first, pitch).map_err(|_layout| EINVAL)?;
-    layout
-      .validate_len(pixels.len())
-      .map_err(|_extent| EINVAL)?;
+    layout.validate_slice(pixels).map_err(|_extent| EINVAL)?;
 
     Ok(Self {
       pixels,

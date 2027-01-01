@@ -20,29 +20,7 @@
 //! bounded turn. Use [`transaction::atomic`] to stage local updates before
 //! committing a machine's state. Run external work after commit.
 //!
-//! The `host` feature adds reusable async recipes, scoped children, and a
-//! runtime clock. A pipeline can set one inherited concurrency limit for
-//! multiple collections. Each collection admits work as slots free up and
-//! returns values in input order after child cleanup.
-//!
-//! ```
-//! # #[cfg(feature = "host")]
-//! # {
-//! use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
-//! use core::num::NonZeroU32;
-//! use console_core_effect::{Concurrency, Effect, Exit, Runtime};
-//!
-//! let recipes = Effect::<u32, &'static str>::for_each(
-//!   vec![1_u32, 2, 3],
-//!   Concurrency::Inherit,
-//!   |value| Effect::succeed(value.within_limits_multiply(2)),
-//! )
-//! .pipe(|work| work.with_concurrency(NonZeroU32::MIN.within_limits_add(1)));
-//!
-//! assert!(matches!(Runtime::default().run(recipes, ()),
-//!   Exit::Success(values) if values == [2, 4, 6]));
-//! # }
-//! ```
+//! Use `console-core-effect-hosted` for the asynchronous runtime and scoped threads.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -63,14 +41,7 @@ pub use reconnect::{Wait, retry_scheduled};
 pub use console_core_schedules::{Policy, Schedule};
 
 pub use console_program_lifetime::layer::{Context, Layer, Merged};
-#[cfg(feature = "host")]
-pub use console_program_lifetime::threads::{Fiber, Scope, ScopeStatus};
 pub use console_program_lifetime::{Cause, Defect, Exit, Resource, acquire_release};
-#[cfg(feature = "host")]
-pub use console_waiting::clock::{Clock, LiveClock, TestClock};
-
-#[cfg(feature = "host")]
-pub use async_effect::{AsyncLayer, Concurrency, Effect, Runtime};
 
 mod platform_services;
 pub use platform_services::*;

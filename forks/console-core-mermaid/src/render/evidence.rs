@@ -1,4 +1,3 @@
-use console_core_arithmetic::WithinLimits;
 use console_core_arithmetic::WithinLimitsAdd;
 pub use merman_render::family::ThemeDiagnostic;
 
@@ -73,9 +72,7 @@ pub(crate) struct ThemeEvidenceScopeProjection {
 impl ThemeEvidenceScopeProjection {
     #[must_use]
     pub(crate) const fn incomplete_count(self) -> usize {
-        match WithinLimits(self.required_count).subtract(self.accounted_count) {
-            Ok(remaining) => remaining,
-        }
+        self.required_count.saturating_sub(self.accounted_count)
     }
 
     #[must_use]

@@ -15,7 +15,7 @@
 //! write that goes nowhere and reports nothing. `Nowhere` writes nothing and
 //! the first press says why.
 
-use console_core_internal_programs::InternalProgram;
+use console_device_internal_programs::InternalProgram;
 
 use crate::Unmapped;
 use console_core_arguments::{Flag, Presence, Takes};
@@ -25,7 +25,7 @@ use console_core_state_machine::{
   EffectCollector, EffectDependencies, MultiEffectMachine, Service, Transition,
 };
 use console_input_bindings::{Shortcuts, Tasks};
-use console_input_controller::actions::special_workspace_job;
+use console_input_actions::actions::special_workspace_job;
 use console_program_contract::{Command, Effect, Event, FilePath, Notification};
 
 use crate::rows::{Part, question};
@@ -380,8 +380,8 @@ mod tests {
   fn part() -> Result<Part, Never> {
     Ok(Part {
       slug: "open-the-menu".to_string(),
-      action: console_input_controller::actions::MappedAction::Builtin(
-        console_input_controller::actions::Action::Menu,
+      action: console_input_actions::actions::MappedAction::Builtin(
+        console_input_actions::actions::Action::Menu,
       ),
       does: "Open the menu".to_string(),
       on: console_input_bindings::bound::Input::Pad,

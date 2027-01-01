@@ -29,9 +29,11 @@ use console_core_time::DurationArithmetic;
 
 use console_input_event_devices::{EventType, KeyCode};
 
-use console_core_internal_programs::InternalProgram;
+use console_device_internal_programs::InternalProgram;
 use console_core_never::Never;
-use console_core_state_machine::{SingleEffectMachine, SingleTransition, effect_services};
+use console_core_state_machine::{
+  EffectDependencies, Service, SingleEffectMachine, SingleTransition,
+};
 use console_program_contract::{Command, Elapsed, Event, Subscription, Timer};
 
 use crate::clock::Seconds;
@@ -62,9 +64,9 @@ enum Gesture {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Leave;
 
-effect_services! {
-  Leave {
-    Self => [],
+impl EffectDependencies for Leave {
+  fn services(&self) -> Result<&'static [Service], Never> {
+    Ok(&[])
   }
 }
 
@@ -223,13 +225,6 @@ impl SingleEffectMachine for Return {
     _: &(),
     _: Option<Coming>,
   ) -> Result<SingleTransition<Coming, Self::Effect>, Never> {
-    #[cfg_attr(
-      dylint_lib = "explicit043_no_unmatched_listen",
-      allow(
-        explicit043_no_unmatched_listen,
-        reason = "a held button is measured on this clock, and watching for one is the whole of what this program does for as long as it runs"
-      )
-    )]
     let opening = SingleTransition {
       state: Coming::default(),
       effect: Some(console_program_contract::Effect::Subscribe(
@@ -523,13 +518,6 @@ mod tests {
   }
 
   #[test]
-  #[cfg_attr(
-    dylint_lib = "explicit043_no_unmatched_listen",
-    allow(
-      explicit043_no_unmatched_listen,
-      reason = "the subscription is named as what the program is expected to ask for, and nothing is subscribed to here"
-    )
-  )]
   fn it_asks_to_be_woken_and_wants_nothing_else_said_to_it() {
     let Ok(said) = run::<Queued<Return>>(&(), &[]);
 

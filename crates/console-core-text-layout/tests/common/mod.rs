@@ -5,7 +5,7 @@ use console_core_geometry::Size;
 use console_core_path_rasterizer::{FloatRectangle, Paint, Pixmap, Transform};
 use console_core_text_layout::{
   Align, Attrs, AttrsOwned, Buffer, Color, Ellipsize, Family, FontSize, FontSystem, GlyphCache,
-  LineHeight, Metrics, Shaping, Wrap, console_core_font_database::Database,
+  LineHeight, Metrics, Shaping, Wrap, console_operating_system_font_database::Database,
 };
 
 #[derive(Debug)]
@@ -166,8 +166,8 @@ impl DrawTestCfg {
     let reference = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
       .join("tests/images")
       .join(name);
-    let bytes = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read(reference),
+    let bytes = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read(reference),
     )?;
     let expected = Pixmap::decode_png(&bytes)?;
 
@@ -181,7 +181,7 @@ impl DrawTestCfg {
     let Ok(mut database) = Database::new();
 
     let Ok(()) =
-      console_core_font_database::LocalFontSources::run(database.load_fonts_dir(fonts));
+      console_operating_system_font_database::LocalFontSources::run(database.load_fonts_dir(fonts));
 
     let Ok(mut fonts_2) = FontSystem::new_with_locale_and_db(String::from("En-US"), database);
     let Ok(metrics) = Metrics::new(self.font_size.0, self.line_height);

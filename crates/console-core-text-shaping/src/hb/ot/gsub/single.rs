@@ -15,7 +15,11 @@ impl WouldApply for SingleSubstFormat1<'_> {
 
     match GlyphMatch::from(fixed_index == 1) {
       GlyphMatch::Matched => GlyphMatch::from(match self.coverage() {
-        Ok(cov) => cov.get(gid).is_some(),
+        Ok(cov) => {
+          let Ok(parsed) = cov.get(gid);
+          parsed
+        }
+        .is_some(),
         Err(_invalid_coverage) => false,
       }),
       GlyphMatch::Mismatched => GlyphMatch::Mismatched,
@@ -46,8 +50,8 @@ impl Apply for SingleSubstFormat1<'_> {
     })
     .get(glyph)
     {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
+      Ok(Some(explicit_value)) => explicit_value,
+      Ok(None) => return Ok(None),
     });
     let Ok(subst) = console_core_number_conversion::wrapped::<_, u16>(i32::wrapping_add(
       {
@@ -78,12 +82,14 @@ impl WouldApply for SingleSubstFormat2<'_> {
 
     match GlyphMatch::from(fixed_index == 1) {
       GlyphMatch::Matched => GlyphMatch::from(match self.coverage() {
-        Ok(cov) => cov
-          .get(*match ctx.glyphs.first() {
+        Ok(cov) => {
+          let Ok(parsed) = cov.get(*match ctx.glyphs.first() {
             Some(element) => element,
             None => return GlyphMatch::Mismatched,
-          })
-          .is_some(),
+          });
+          parsed
+        }
+        .is_some(),
         Err(_invalid_coverage) => false,
       }),
       GlyphMatch::Mismatched => GlyphMatch::Mismatched,
@@ -116,8 +122,8 @@ impl Apply for SingleSubstFormat2<'_> {
         })
         .get(glyph)
         {
-          Some(explicit_value) => explicit_value,
-          None => return Ok(None),
+          Ok(Some(explicit_value)) => explicit_value,
+          Ok(None) => return Ok(None),
         },
       );
       migrated_value

@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use console_core_computer_concepts::Equality;
-use console_core_font_database::{Database, ID};
+use console_operating_system_font_database::{Database, ID};
 use console_core_scalable_vector_graphics_values::FontFamily;
 
 use self::layout::DatabaseExt;
@@ -30,23 +30,9 @@ impl From<GlyphId> for console_core_font_metrics::console_core_font_reading::typ
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "The public callback can extend its private copy of the immutable font catalogue before selecting a face"
-  )
-)]
 pub type FontSelectionFn<'a> =
   Box<dyn Fn(&Font, &mut Arc<Database>) -> Option<ID> + Send + Sync + 'a>;
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "The public fallback callback can extend its private copy of the immutable font catalogue before selecting a face"
-  )
-)]
 pub type FallbackSelectionFn<'a> =
   Box<dyn Fn(char, &[ID], &mut Arc<Database>) -> Option<ID> + Send + Sync + 'a>;
 
@@ -67,16 +53,9 @@ impl Default for FontResolver<'_> {
 
 impl FontResolver<'_> {
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "The public resolver factory returns a ready-to-install font selection callback"
-    )
-  )]
   pub fn default_font_selector() -> FontSelectionFn<'static> {
-    Box::new(move |font, console_core_font_database| {
-      let Ok(id) = select_default_font(font, console_core_font_database);
+    Box::new(move |font, console_operating_system_font_database| {
+      let Ok(id) = select_default_font(font, console_operating_system_font_database);
 
       id.or_else(|| {
         console_core_logging::warn!(
@@ -95,16 +74,9 @@ impl FontResolver<'_> {
   }
 
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "The public resolver factory returns a ready-to-install fallback callback"
-    )
-  )]
   pub fn default_fallback_selector() -> FallbackSelectionFn<'static> {
-    Box::new(|c, exclude_fonts, console_core_font_database| {
-      let Ok(chosen) = fallback_face(c, exclude_fonts, console_core_font_database);
+    Box::new(|c, exclude_fonts, console_operating_system_font_database| {
+      let Ok(chosen) = fallback_face(c, exclude_fonts, console_operating_system_font_database);
 
       chosen
     })
@@ -122,12 +94,12 @@ fn select_default_font(
     name_list.push(mapped);
   }
 
-  name_list.push(console_core_font_database::Family::Serif);
-  let stretch = console_core_font_database::Stretch::from(font.stretch);
+  name_list.push(console_operating_system_font_database::Family::Serif);
+  let stretch = console_operating_system_font_database::Stretch::from(font.stretch);
   let Ok(style) = database_style(font.style);
-  let query = console_core_font_database::Query {
+  let query = console_operating_system_font_database::Query {
     families: &name_list,
-    weight: console_core_font_database::Weight(font.weight),
+    weight: console_operating_system_font_database::Weight(font.weight),
     stretch,
     style,
   };
@@ -137,12 +109,12 @@ fn select_default_font(
 
 fn database_family(
   family: &FontFamily,
-) -> core::result::Result<console_core_font_database::Family<'_>, console_core_never::Never> {
+) -> core::result::Result<console_operating_system_font_database::Family<'_>, console_core_never::Never> {
   Ok(match family {
-    FontFamily::Serif => console_core_font_database::Family::Serif,
-    FontFamily::SansSerif => console_core_font_database::Family::SansSerif,
-    FontFamily::Cursive => console_core_font_database::Family::Cursive,
-    FontFamily::Fantasy => console_core_font_database::Family::Fantasy,
+    FontFamily::Serif => console_operating_system_font_database::Family::Serif,
+    FontFamily::SansSerif => console_operating_system_font_database::Family::SansSerif,
+    FontFamily::Cursive => console_operating_system_font_database::Family::Cursive,
+    FontFamily::Fantasy => console_operating_system_font_database::Family::Fantasy,
     FontFamily::Monospace | FontFamily::Named(_) => {
       let Ok(mapped) = database_family_tail(family);
 
@@ -153,10 +125,10 @@ fn database_family(
 
 fn database_family_tail(
   family: &FontFamily,
-) -> core::result::Result<console_core_font_database::Family<'_>, console_core_never::Never> {
+) -> core::result::Result<console_operating_system_font_database::Family<'_>, console_core_never::Never> {
   Ok(match family {
-    FontFamily::Monospace => console_core_font_database::Family::Monospace,
-    FontFamily::Named(name) => console_core_font_database::Family::Name(name),
+    FontFamily::Monospace => console_operating_system_font_database::Family::Monospace,
+    FontFamily::Named(name) => console_operating_system_font_database::Family::Name(name),
     FontFamily::Serif | FontFamily::SansSerif | FontFamily::Cursive | FontFamily::Fantasy => {
       let Ok(mapped) = database_family_known(family);
 
@@ -167,53 +139,53 @@ fn database_family_tail(
 
 fn database_family_known(
   family: &FontFamily,
-) -> core::result::Result<console_core_font_database::Family<'_>, console_core_never::Never> {
+) -> core::result::Result<console_operating_system_font_database::Family<'_>, console_core_never::Never> {
   use crate::Presence;
 
   match Presence::from(matches!(family, FontFamily::Serif)) {
-    Presence::Present => Ok(console_core_font_database::Family::Serif),
+    Presence::Present => Ok(console_operating_system_font_database::Family::Serif),
     Presence::Absent => database_family_sans(family),
   }
 }
 
 fn database_family_sans(
   family: &FontFamily,
-) -> core::result::Result<console_core_font_database::Family<'_>, console_core_never::Never> {
+) -> core::result::Result<console_operating_system_font_database::Family<'_>, console_core_never::Never> {
   use crate::Presence;
 
   match Presence::from(matches!(family, FontFamily::SansSerif)) {
-    Presence::Present => Ok(console_core_font_database::Family::SansSerif),
+    Presence::Present => Ok(console_operating_system_font_database::Family::SansSerif),
     Presence::Absent => database_family_cursive(family),
   }
 }
 
 fn database_family_cursive(
   family: &FontFamily,
-) -> core::result::Result<console_core_font_database::Family<'_>, console_core_never::Never> {
+) -> core::result::Result<console_operating_system_font_database::Family<'_>, console_core_never::Never> {
   use crate::Presence;
 
   match Presence::from(matches!(family, FontFamily::Cursive)) {
-    Presence::Present => Ok(console_core_font_database::Family::Cursive),
-    Presence::Absent => Ok(console_core_font_database::Family::Fantasy),
+    Presence::Present => Ok(console_operating_system_font_database::Family::Cursive),
+    Presence::Absent => Ok(console_operating_system_font_database::Family::Fantasy),
   }
 }
 
 fn database_style(
   style: FontStyle,
-) -> core::result::Result<console_core_font_database::Style, console_core_never::Never> {
+) -> core::result::Result<console_operating_system_font_database::Style, console_core_never::Never> {
   Ok(match style {
-    FontStyle::Normal => console_core_font_database::Style::Normal,
-    FontStyle::Italic => console_core_font_database::Style::Italic,
-    FontStyle::Oblique => console_core_font_database::Style::Oblique,
+    FontStyle::Normal => console_operating_system_font_database::Style::Normal,
+    FontStyle::Italic => console_operating_system_font_database::Style::Italic,
+    FontStyle::Oblique => console_operating_system_font_database::Style::Oblique,
   })
 }
 
 struct FallbackBase<'a> {
-  style: console_core_font_database::Style,
-  weight: console_core_font_database::Weight,
-  stretch: console_core_font_database::Stretch,
+  style: console_operating_system_font_database::Style,
+  weight: console_operating_system_font_database::Weight,
+  stretch: console_operating_system_font_database::Stretch,
   excluded: std::collections::HashSet<ID>,
-  base_family: Option<&'a (String, console_core_font_database::Language)>,
+  base_family: Option<&'a (String, console_operating_system_font_database::Language)>,
 }
 
 fn fallback_face(
@@ -253,7 +225,7 @@ fn fallback_base<'a>(
     None => return Ok(None),
   };
   let excluded = exclude_fonts.iter().copied().collect();
-  let english = console_core_font_database::Language::English_UnitedStates;
+  let english = console_operating_system_font_database::Language::English_UnitedStates;
   let base_family = base_face
     .families
     .iter()
@@ -272,7 +244,7 @@ fn fallback_base<'a>(
 fn consider_fallback(
   character: char,
   base: &FallbackBase,
-  face: &console_core_font_database::FaceInfo,
+  face: &console_operating_system_font_database::FaceInfo,
   database: &Database,
 ) -> core::result::Result<Option<ID>, console_core_never::Never> {
   base.excluded.get(&face.id).map_or_else(
@@ -284,7 +256,7 @@ fn consider_fallback(
 fn matching_fallback(
   character: char,
   base: &FallbackBase,
-  face: &console_core_font_database::FaceInfo,
+  face: &console_operating_system_font_database::FaceInfo,
   database: &Database,
 ) -> core::result::Result<Option<ID>, console_core_never::Never> {
   match (
@@ -300,7 +272,7 @@ fn matching_fallback(
 fn covered_fallback(
   character: char,
   base: &FallbackBase,
-  face: &console_core_font_database::FaceInfo,
+  face: &console_operating_system_font_database::FaceInfo,
   database: &Database,
 ) -> core::result::Result<Option<ID>, console_core_never::Never> {
   match database.glyph_coverage(face.id, character) {
@@ -314,10 +286,10 @@ fn covered_fallback(
 }
 
 fn note_fallback(
-  base_family: Option<&(String, console_core_font_database::Language)>,
-  face: &console_core_font_database::FaceInfo,
+  base_family: Option<&(String, console_operating_system_font_database::Language)>,
+  face: &console_operating_system_font_database::FaceInfo,
 ) -> Result<(), console_core_never::Never> {
-  let english = console_core_font_database::Language::English_UnitedStates;
+  let english = console_operating_system_font_database::Language::English_UnitedStates;
 
   match base_family {
     Some(previous_family) => {
@@ -348,19 +320,12 @@ impl std::fmt::Debug for FontResolver<'_> {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Flattened color glyph documents enter the same SVG document depth limit"
-  )
-)]
 pub(crate) fn convert(
   text: &mut Text,
   resolver: &FontResolver,
   cache: &mut Cache,
 ) -> Result<Option<()>, console_core_never::Never> {
-  let Ok(layout) = layout::layout_text(text, resolver, &mut cache.console_core_font_database);
+  let Ok(layout) = layout::layout_text(text, resolver, &mut cache.console_operating_system_font_database);
 
   match layout {
     Some(layout_2) => store_layouted_text(text, layout_2, cache),
@@ -368,13 +333,6 @@ pub(crate) fn convert(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Flattened color glyphs that contain SVG enter the document depth guard before converting their own text"
-  )
-)]
 fn store_layouted_text(
   text: &mut Text,
   layout: (Vec<layout::Span>, crate::NonZeroRect),
@@ -395,13 +353,6 @@ fn store_layouted_text(
   store_flattened_text(text, cache)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Flattened color glyphs that contain SVG enter the document depth guard before converting their own text"
-  )
-)]
 fn store_flattened_text(
   text: &mut Text,
   cache: &mut Cache,

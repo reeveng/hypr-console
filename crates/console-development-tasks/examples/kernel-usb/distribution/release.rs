@@ -1,10 +1,11 @@
 //! Only a verified, anonymous template may enter the offline generation registry.
 use super::*;
 use console_core_computer_concepts::Equality;
-use console_core_external_programs::{Program, command_for};
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::{Program, command_for};
 use console_core_iteration::{Reject, RejectSome};
 use console_core_number_conversion::fixed_index;
-use console_core_processes::commands::CaptureBudget;
+use console_operating_system_processes::commands::CaptureBudget;
 use console_repository::distribution::{
   CONSOLE_OS, GENERATION, RELEASE_API, RELEASE_DIRECTORY, REPOSITORY, TAG_PREFIX,
 };
@@ -20,7 +21,7 @@ fn capture(command: &mut Command, limit: u64) -> Result<Vec<u8>> {
     stdout_bytes: limit,
     stderr_bytes: 64 * 1024,
   };
-  let output = console_core_processes::Effect::run(capture_command(budget), command)?;
+  let output = console_operating_system_processes::Effect::run(capture_command(budget), command)?;
 
   match output.status.code() {
     Some(0) => Ok(output.stdout),

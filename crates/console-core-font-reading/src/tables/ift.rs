@@ -21,59 +21,21 @@ impl MatchModeAndCount {
 
   pub const COUNT_MASK: u8 = 0b01111111;
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `MatchModeAndCount::bits` method returns `u8` directly in the existing parser interface"
-    )
-  )]
-  pub fn bits(self) -> u8 {
-    self.0
+  pub fn bits(self) -> Result<u8, console_core_never::Never> {
+    Ok(self.0)
+  }
+
+  pub fn from_bits(bits: u8) -> Result<Self, console_core_never::Never> {
+    Ok(Self(bits))
   }
 
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `MatchModeAndCount::from_bits` method supports direct construction or chaining with its existing Self return"
-    )
-  )]
-  pub fn from_bits(bits: u8) -> Self {
-    Self(bits)
-  }
-
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `MatchModeAndCount::conjunctive_match` method returns `bool` directly in the existing parser interface"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit007_no_bool_return",
-    expect(
-      explicit007_no_bool_return,
-      reason = "the published `MatchModeAndCount::conjunctive_match` method retains the Boolean result used by existing predicate callers and implementations"
-    )
-  )]
   pub fn conjunctive_match(self) -> bool {
     (self.0 & Self::MATCH_MODE_MASK) != 0
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `MatchModeAndCount::count` method returns `u8` directly in the existing parser interface"
-    )
-  )]
-  pub fn count(self) -> u8 {
-    self.0 & Self::COUNT_MASK
+  pub fn count(self) -> Result<u8, console_core_never::Never> {
+    Ok(self.0 & Self::COUNT_MASK)
   }
 }
 
@@ -81,7 +43,8 @@ impl TryFrom<MatchModeAndCount> for u64 {
   type Error = ReadError;
 
   fn try_from(value: MatchModeAndCount) -> Result<Self, Self::Error> {
-    let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(value.count());
+    let Ok(parsed_count) = value.count();
+    let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(parsed_count);
 
     Ok(migrated_value)
   }
@@ -109,27 +72,11 @@ impl console_core_font_types::Scalar for MatchModeAndCount {
 pub struct CompatibilityId([u8; 16]);
 
 impl CompatibilityId {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `CompatibilityId::new` method supports direct construction or chaining with its existing Self return"
-    )
-  )]
-  pub fn new(value: [u8; 16]) -> Self {
-    CompatibilityId(value)
+  pub fn new(value: [u8; 16]) -> Result<Self, console_core_never::Never> {
+    Ok(CompatibilityId(value))
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `CompatibilityId::from_u32s` method supports direct construction or chaining with its existing Self return"
-    )
-  )]
-  pub fn from_u32s(values: [u32; 4]) -> Self {
+  pub fn from_u32s(values: [u32; 4]) -> Result<Self, console_core_never::Never> {
     let mut data = [0u8; 16];
 
     for (byte, value) in data
@@ -139,19 +86,11 @@ impl CompatibilityId {
       *byte = value;
     }
 
-    CompatibilityId(data)
+    Ok(CompatibilityId(data))
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `CompatibilityId::as_slice` method returns a borrow tied to the source lifetime directly"
-    )
-  )]
-  pub fn as_slice(&self) -> &[u8] {
-    &self.0
+  pub fn as_slice(&self) -> Result<&[u8], console_core_never::Never> {
+    Ok(&self.0)
   }
 }
 
@@ -209,16 +148,8 @@ impl FontReadWithArgs<'_> for U8Or16 {
 
 impl U8Or16 {
   #[inline]
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `U8Or16::get` method returns `u16` directly in the existing parser interface"
-    )
-  )]
-  pub fn get(self) -> u16 {
-    self.0
+  pub fn get(self) -> Result<u16, console_core_never::Never> {
+    Ok(self.0)
   }
 }
 
@@ -262,86 +193,61 @@ impl FontReadWithArgs<'_> for U16Or24 {
 
 impl U16Or24 {
   #[inline]
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `U16Or24::get` method returns `u32` directly in the existing parser interface"
-    )
-  )]
-  pub fn get(self) -> u32 {
-    self.0
+  pub fn get(self) -> Result<u32, console_core_never::Never> {
+    Ok(self.0)
   }
 }
 
 impl<'a> EntryData<'a> {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `EntryData::trailing_data` method returns a borrow tied to the source lifetime directly"
-    )
-  )]
-  pub fn trailing_data(&self) -> &'a [u8] {
+  pub fn trailing_data(&self) -> Result<&'a [u8], console_core_never::Never> {
     let Ok(range) = self.trailing_data_byte_range();
 
-    match match self.data.read_array(range) {
-      Ok(value) => Some(value),
-      Err(_invalid_feature_mask) => None,
-    } {
-      ::core::option::Option::Some(option_value) => option_value,
-      ::core::option::Option::None => &[],
-    }
+    Ok(
+      match match self.data.read_array(range) {
+        Ok(value) => Some(value),
+        Err(_invalid_feature_mask) => None,
+      } {
+        ::core::option::Option::Some(option_value) => option_value,
+        ::core::option::Option::None => &[],
+      },
+    )
   }
 }
 
 impl<'a> PatchMapFormat1<'a> {
   #[must_use = "iterators are lazy and must be consumed"]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `PatchMapFormat1::gid_to_entry_iter` method returns its iterator or trait value directly for existing callers to compose"
-    )
-  )]
-  pub fn gid_to_entry_iter(&'a self) -> impl Iterator<Item = (GlyphId, u16)> + 'a {
+  pub fn gid_to_entry_iter(
+    &'a self,
+  ) -> Result<impl Iterator<Item = (GlyphId, u16)> + 'a, console_core_never::Never> {
     let Ok(glyph_count) = self.glyph_count();
     let Ok(value_4) = glyph_count.to_u32();
 
-    GidToEntryIter {
-      glyph_map: (match self.glyph_map() {
-        Ok(value) => Some(value),
-        Err(_unavailable_glyph_map) => None,
+    Ok(
+      GidToEntryIter {
+        glyph_map: (match self.glyph_map() {
+          Ok(value) => Some(value),
+          Err(_unavailable_glyph_map) => None,
+        }),
+        glyph_count: value_4,
+        gid: (match self.glyph_map().map(|glyph_map| {
+          let Ok(first_mapped_glyph) = glyph_map.first_mapped_glyph();
+          let Ok(migrated_value) =
+            console_core_number_conversion::wrapped::<_, u32>(first_mapped_glyph);
+          migrated_value
+        }) {
+          Ok(value) => value,
+          Err(_unavailable_glyph_map) => 0,
+        }),
+      }
+      .flat_map(|entry| match entry {
+        (_, 0) => None,
+        mapped => Some(mapped),
       }),
-      glyph_count: value_4,
-      gid: (match self.glyph_map().map(|glyph_map| {
-        let Ok(first_mapped_glyph) = glyph_map.first_mapped_glyph();
-        let Ok(migrated_value) =
-          console_core_number_conversion::wrapped::<_, u32>(first_mapped_glyph);
-        migrated_value
-      }) {
-        Ok(value) => value,
-        Err(_unavailable_glyph_map) => 0,
-      }),
-    }
-    .flat_map(|entry| match entry {
-      (_, 0) => None,
-      mapped => Some(mapped),
-    })
+    )
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `PatchMapFormat1::entry_count` method returns `u32` directly in the existing parser interface"
-    )
-  )]
-  pub fn entry_count(&self) -> u32 {
-    ::core::primitive::u32::wrapping_add(
+  pub fn entry_count(&self) -> Result<u32, console_core_never::Never> {
+    Ok(::core::primitive::u32::wrapping_add(
       {
         let Ok(max_entry_index) = self.max_entry_index();
         let Ok(migrated_value) =
@@ -349,24 +255,10 @@ impl<'a> PatchMapFormat1<'a> {
         migrated_value
       },
       1,
-    )
+    ))
   }
 
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `PatchMapFormat1::is_entry_applied` method returns `bool` directly in the existing parser interface"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit007_no_bool_return",
-    expect(
-      explicit007_no_bool_return,
-      reason = "the published `PatchMapFormat1::is_entry_applied` method retains the Boolean result used by existing predicate callers and implementations"
-    )
-  )]
   pub fn is_entry_applied(&self, entry_index: u16) -> bool {
     let byte_index = ::core::primitive::u16::wrapping_div(entry_index, 8);
     let bit_mask = ::core::primitive::u8::wrapping_shl(
@@ -398,7 +290,7 @@ impl FeatureMap<'_> {
     for record in records {
       let record_2 = record?;
       let Ok(entry_map_count) = record_2.entry_map_count();
-      let value_8 = entry_map_count.get();
+      let Ok(value_8) = entry_map_count.get();
 
       let entries_size = ::core::primitive::u64::wrapping_mul(
         {
@@ -475,17 +367,13 @@ impl Iterator for GidToEntryIter<'_> {
 
 impl<'a> GlyphPatches<'a> {
   #[must_use = "iterators are lazy and must be consumed"]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `GlyphPatches::glyph_data_for_table` method returns its iterator or trait value directly for existing callers to compose"
-    )
-  )]
   pub fn glyph_data_for_table(
     &'a self,
     table_index: u64,
-  ) -> impl Iterator<Item = Result<(GlyphId, &'a [u8]), ReadError>> {
+  ) -> Result<
+    impl Iterator<Item = Result<(GlyphId, &'a [u8]), ReadError>>,
+    console_core_never::Never,
+  > {
     let glyph_count = {
       let Ok(own_glyph_count) = self.glyph_count();
       let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(own_glyph_count);
@@ -522,11 +410,11 @@ impl<'a> GlyphPatches<'a> {
 
       (gid, start_2, end_2)
     });
-    GlyphDataIterator {
+    Ok(GlyphDataIterator {
       patches: self,
       offset_iterator: it,
       state: GlyphPatchIteration::First,
-    }
+    })
   }
 }
 
@@ -571,7 +459,8 @@ where
   }
 
   fn read_glyph_id(&self, glyph: U16Or24) -> Result<GlyphId, ReadError> {
-    let Ok(glyph_id) = GlyphId::new(glyph.get());
+    let Ok(parsed_get) = glyph.get();
+    let Ok(glyph_id) = GlyphId::new(parsed_get);
 
     match self.state {
       GlyphPatchIteration::After(previous) => match glyph_id.cmp(&previous) {
@@ -639,7 +528,8 @@ mod tests {
       }
     };
 
-    let entries: Vec<(GlyphId, u16)> = map.gid_to_entry_iter().collect();
+    let Ok(parsed_gid_to_entry_iter) = map.gid_to_entry_iter();
+    let entries: Vec<(GlyphId, u16)> = parsed_gid_to_entry_iter.collect();
 
     assert_eq!(
       entries,
@@ -681,7 +571,8 @@ mod tests {
       }
     };
 
-    let entries: Vec<(GlyphId, u16)> = map.gid_to_entry_iter().collect();
+    let Ok(parsed_gid_to_entry_iter_2) = map.gid_to_entry_iter();
+    let entries: Vec<(GlyphId, u16)> = parsed_gid_to_entry_iter_2.collect();
 
     assert_eq!(
       entries,
@@ -965,7 +856,10 @@ mod tests {
 
     assert_eq!(
       map.compatibility_id(),
-      Ok(CompatibilityId::from_u32s([1, 2, 3, 4]))
+      Ok({
+        let Ok(parsed) = CompatibilityId::from_u32s([1, 2, 3, 4]);
+        parsed
+      })
     );
 
     Ok(())
@@ -1011,7 +905,7 @@ mod tests {
       "fixture value",
     )?;
 
-    let it = table.glyph_data_for_table(0);
+    let Ok(it) = table.glyph_data_for_table(0);
 
     assert_eq!(
       it.collect::<Vec<_>>(),
@@ -1054,7 +948,14 @@ mod tests {
       ]
     );
 
-    assert_eq!(table.glyph_data_for_table(1).collect::<Vec<_>>(), vec![]);
+    assert_eq!(
+      {
+        let Ok(parsed) = table.glyph_data_for_table(1);
+        parsed
+      }
+      .collect::<Vec<_>>(),
+      vec![]
+    );
 
     Ok(())
   }
@@ -1074,7 +975,7 @@ mod tests {
       "fixture value",
     )?;
 
-    let it = table.glyph_data_for_table(0);
+    let Ok(it) = table.glyph_data_for_table(0);
 
     assert_eq!(
       it.collect::<Vec<_>>(),
@@ -1117,7 +1018,14 @@ mod tests {
       ]
     );
 
-    assert_eq!(table.glyph_data_for_table(1).collect::<Vec<_>>(), vec![]);
+    assert_eq!(
+      {
+        let Ok(parsed) = table.glyph_data_for_table(1);
+        parsed
+      }
+      .collect::<Vec<_>>(),
+      vec![]
+    );
 
     Ok(())
   }
@@ -1137,62 +1045,29 @@ mod tests {
       "fixture value",
     )?;
 
+    let Ok(first) = GlyphId::new(2);
+    let Ok(second) = GlyphId::new(7);
+    let Ok(third) = GlyphId::new(8);
+    let Ok(glyf) = table.glyph_data_for_table(0);
+    let Ok(gvar) = table.glyph_data_for_table(1);
+    let Ok(missing) = table.glyph_data_for_table(2);
     assert_eq!(
-      table.glyph_data_for_table(0).collect::<Vec<_>>(),
+      glyf.collect::<Vec<_>>(),
       vec![
-        Ok((
-          {
-            let Ok(value) = GlyphId::new(2);
-            value
-          },
-          b"abc".as_slice()
-        )),
-        Ok((
-          {
-            let Ok(value) = GlyphId::new(7);
-            value
-          },
-          b"defg".as_slice()
-        )),
-        Ok((
-          {
-            let Ok(value) = GlyphId::new(8);
-            value
-          },
-          b"hijkl".as_slice()
-        )),
+        Ok((first, b"abc".as_slice())),
+        Ok((second, b"defg".as_slice())),
+        Ok((third, b"hijkl".as_slice())),
       ]
     );
-
     assert_eq!(
-      table.glyph_data_for_table(1).collect::<Vec<_>>(),
+      gvar.collect::<Vec<_>>(),
       vec![
-        Ok((
-          {
-            let Ok(value) = GlyphId::new(2);
-            value
-          },
-          b"mn".as_slice()
-        )),
-        Ok((
-          {
-            let Ok(value) = GlyphId::new(7);
-            value
-          },
-          b"opq".as_slice()
-        )),
-        Ok((
-          {
-            let Ok(value) = GlyphId::new(8);
-            value
-          },
-          b"r".as_slice()
-        )),
+        Ok((first, b"mn".as_slice())),
+        Ok((second, b"opq".as_slice())),
+        Ok((third, b"r".as_slice())),
       ]
     );
-
-    assert_eq!(table.glyph_data_for_table(2).collect::<Vec<_>>(), vec![]);
-
+    assert_eq!(missing.collect::<Vec<_>>(), vec![]);
     Ok(())
   }
 
@@ -1212,7 +1087,7 @@ mod tests {
       "fixture value",
     )?;
 
-    let it = table.glyph_data_for_table(0);
+    let Ok(it) = table.glyph_data_for_table(0);
 
     assert_eq!(
       it.collect::<Vec<_>>(),
@@ -1256,7 +1131,7 @@ mod tests {
       "fixture value",
     )?;
 
-    let it = table.glyph_data_for_table(0);
+    let Ok(it) = table.glyph_data_for_table(0);
 
     assert_eq!(
       it.collect::<Vec<_>>(),
@@ -1300,7 +1175,7 @@ mod tests {
       "fixture value",
     )?;
 
-    let it = table.glyph_data_for_table(0);
+    let Ok(it) = table.glyph_data_for_table(0);
 
     assert_eq!(
       it.collect::<Vec<_>>(),
@@ -1332,7 +1207,14 @@ mod tests {
       ]
     );
 
-    assert_eq!(table.glyph_data_for_table(1).collect::<Vec<_>>(), vec![]);
+    assert_eq!(
+      {
+        let Ok(parsed) = table.glyph_data_for_table(1);
+        parsed
+      }
+      .collect::<Vec<_>>(),
+      vec![]
+    );
 
     Ok(())
   }
@@ -1406,7 +1288,7 @@ mod tests {
       "fixture value",
     )?;
 
-    let it = table.glyph_data_for_table(0);
+    let Ok(it) = table.glyph_data_for_table(0);
 
     assert_eq!(
       it.collect::<Vec<_>>(),

@@ -18,12 +18,12 @@
 //! or of what a person was looking at. What the panel walks for browsing is a
 //! different question with a different answer and it stays where it is.
 
-use console_core_atomic_writes::filesystem::{self, FileSystem};
-use console_core_atomic_writes::{Effect, Reader, read_prefix};
-use console_core_directory_listing::Directories;
+use console_operating_system_atomic_writes::filesystem::{self, FileSystem};
+use console_operating_system_atomic_writes::{Effect, Reader, read_prefix};
+use console_operating_system_directory_listing::Directories;
 use console_core_iteration::reject::*;
 use console_core_never::Never;
-use console_core_places::{Base, Locations};
+use console_device_locations::{Base, Locations};
 use console_core_state_machine::portable::run_shared;
 use std::cmp::Ordering;
 use std::ffi::OsString;
@@ -174,7 +174,7 @@ pub fn songs_under<Walk: Directories, Files: FileSystem>(
   folder: &Path,
 ) -> impl Effect<Vec<PathBuf>, Never, (Walk, Files)> {
   move |(directories, files): &mut (Walk, Files)| {
-    let Ok(listing) = run_shared(console_core_directory_listing::files(folder), directories);
+    let Ok(listing) = run_shared(console_operating_system_directory_listing::files(folder), directories);
 
     let mut songs = Vec::new();
 
@@ -208,7 +208,7 @@ pub fn album_argument(album: &AlbumQueue) -> Result<String, Never> {
   let mut argument = format!("{}\n", album.first);
 
   for path in &album.tracks {
-    let Ok(url) = console_core_file_uniform_resource_locators::url(path);
+    let Ok(url) = console_operating_system_file_uniform_resource_locators::url(path);
     let _written = writeln!(argument, "{url}");
   }
 
@@ -244,7 +244,7 @@ fn album_queue(tracks: Option<Vec<PathBuf>>, first: u32) -> Result<Option<AlbumQ
 pub fn folder<Places: Locations, Files: FileSystem>()
 -> impl Effect<PathBuf, Never, (Places, Files)> {
   |(places, files): &mut (Places, Files)| {
-    let Ok(home) = console_core_places::home().run(places);
+    let Ok(home) = console_device_locations::home().run(places);
     let Ok(said) = ours(places, files);
 
     folder_under(home.as_deref(), said)
@@ -300,7 +300,7 @@ fn album_tracks<'a>(lines: impl Iterator<Item = &'a str>) -> Result<Option<Vec<P
   let mut tracks = Vec::new();
 
   for line in lines {
-    let Ok(location) = console_core_file_uniform_resource_locators::path(line);
+    let Ok(location) = console_operating_system_file_uniform_resource_locators::path(line);
 
     match location.reject(|path| !path.is_absolute()) {
       Some(path) => tracks.push(path),
@@ -357,25 +357,25 @@ pub fn said_in(file: &str) -> Result<Option<String>, Never> {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use console_core_atomic_writes::LocalFiles;
+  use console_operating_system_atomic_writes::LocalFiles;
 
   #[test]
   fn queue_validation_follows_links_and_requires_a_readable_regular_file() -> std::io::Result<()>
   {
-    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::private("queueable"),
+    let folder = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::private("queueable"),
     )
     .map_err(std::io::Error::other)?;
     let song = folder.join("song.opus");
     let link = folder.join("link.opus");
     let directory = folder.join("directory.opus");
-    LocalFiles::run(console_core_atomic_writes::whole(&song, b"audio"))
+    LocalFiles::run(console_operating_system_atomic_writes::whole(&song, b"audio"))
       .map_err(std::io::Error::other)?;
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::symbolic_link(&song, &link),
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::symbolic_link(&song, &link),
     )?;
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::create_directory(&directory),
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::create_directory(&directory),
     )?;
 
     assert_eq!(LocalFiles::run(queueable(&song)), Ok(Playable::Yes));
@@ -385,7 +385,7 @@ mod tests {
       LocalFiles::run(queueable(&folder.join("missing.opus"))),
       Ok(Playable::No)
     );
-    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+    LocalFiles::run(console_operating_system_atomic_writes::filesystem::remove_folder_tree(
       folder,
     ))?;
 

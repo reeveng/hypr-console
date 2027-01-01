@@ -1,5 +1,6 @@
 use console_core_iteration::reject::*;
 use console_core_never::Never;
+use console_core_schema::{Identity, Schema};
 use console_core_time::Duration;
 use console_core_time::DurationArithmetic;
 use std::cmp::Ordering;
@@ -14,11 +15,12 @@ use console_compositor::setup::{
   self, Mode, ModeMatch, Output, OutputRule, Outputs, WorkspaceLocations, workspace_selector,
 };
 use console_compositor::{DispatchResult, HyprctlError, Operation, Script};
-use console_core_internal_programs::LocalInternalPrograms;
-use console_core_internal_programs::{CONFIRM_DOES, InternalProgram};
+use console_device_internal_programs::InternalCommand as _;
+use console_device_internal_programs::LocalInternalPrograms;
+use console_device_internal_programs::{CONFIRM_DOES, InternalProgram};
 use console_program_lifetime::{Children, Effect, LocalChildren};
-use console_waiting::clock::{Clock, LiveClock};
-use console_waiting::{Ready, Schedule};
+use console_operating_system_waiting::clock::{Clock, LiveClock};
+use console_operating_system_waiting::{Ready, Schedule};
 
 const APPLY_WAIT: Duration = Duration::from_secs(2);
 const KEEP_WAIT: Duration = Duration::from_secs(15);
@@ -61,7 +63,7 @@ pub(super) fn edit_for_restore() -> Result<File, DisplayError> {
   let deadline = KEEP_WAIT.within_limits_add(APPLY_WAIT.within_limits_multiply(2));
   let Ok(schedule) = Schedule::asking_every(deadline, POLL);
   let Ok(available) =
-    console_waiting::clock::LiveClock::run(console_waiting::until_some(schedule, || {
+    console_operating_system_waiting::clock::LiveClock::run(console_operating_system_waiting::until_some(schedule, || {
       Ok(
         match console_compositor::LocalCompositor::run(setup::try_edit()) {
           Ok(Some(editing)) => Some(Ok(editing)),
@@ -106,12 +108,24 @@ fn expected(
   Ok(Ready::from(matches))
 }
 
+fn connected<'a>(
+  outputs: &'a [Output],
+  connector: &str,
+  id: i64,
+) -> Result<Option<&'a Output>, Never> {
+  Identity::<(&str, i64)>::SCHEMA
+    .unique_by_key(outputs, &(connector, id), |output| {
+      (output.connector.as_str(), output.id)
+    })
+    .run(&mut ())
+}
+
 pub(super) fn apply(rule: OutputRule<'_>, id: i64) -> Result<(), DisplayError> {
   let applied_rule = console_compositor::LocalCompositor::run(setup::configure_output(rule, id))
     .map_err(|fault| DisplayError::Rejected(fault.to_string()))?;
 
   let Ok(patience) = Schedule::asking_every(APPLY_WAIT, POLL);
-  let confirmed = LiveClock::run(console_waiting::confirm(
+  let confirmed = LiveClock::run(console_operating_system_waiting::confirm(
     patience,
     &mut (),
     applied_rule,
@@ -120,10 +134,8 @@ pub(super) fn apply(rule: OutputRule<'_>, id: i64) -> Result<(), DisplayError> {
         .map_err(DisplayError::Compositor)
     },
     |desired, outputs| {
-      let current = outputs
-        .iter()
-        .find(|output| (output.connector.as_str(), &output.id) == (desired.connector, &id))
-        .ok_or(DisplayError::Disconnected)?;
+      let Ok(found) = connected(outputs, desired.connector, id);
+      let current = found.ok_or(DisplayError::Disconnected)?;
       let Ok(agreement) = expected(*desired, current, outputs);
       Ok(agreement)
     },
@@ -160,9 +172,7 @@ fn restore(
   let live = console_compositor::LocalCompositor::run(console_compositor::ask(Outputs))
     .map_err(DisplayError::Compositor)?;
 
-  let current = live
-    .iter()
-    .find(|output| (&output.id, output.connector.as_str()) == (&id, previous.connector));
+  let Ok(current) = connected(&live, previous.connector, id);
   let connected = match current {
     Some(output) => output,
     None => return Ok(()),
@@ -224,7 +234,7 @@ fn poll_confirmation(
   let Ok(patience) = Schedule::asking_every(KEEP_WAIT, POLL);
   let mut checking = (dialog, children);
 
-  console_waiting::until_some_handed_result(
+  console_operating_system_waiting::until_some_handed_result(
     patience,
     &mut checking,
     |(process, child_service)| {
@@ -649,4 +659,24 @@ pub(super) fn run(
       explicit_value
     }
   })
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn confirmation_and_rollback_require_the_same_unique_output() -> Result<(), HyprctlError> {
+    let mut outputs = console_compositor::read(
+      Outputs,
+      r#"[{"id":2,"name":"DP-1","width":1920,"height":1080,
+           "refreshRate":60,"x":0,"y":0,"scale":1,"transform":0}]"#,
+    )?;
+    assert_eq!(connected(&outputs, "DP-1", 2), Ok(outputs.first()));
+    assert_eq!(connected(&outputs, "DP-1", 3), Ok(None));
+    assert_eq!(connected(&outputs, "DP-2", 2), Ok(None));
+    outputs.extend_from_within(..);
+    assert_eq!(connected(&outputs, "DP-1", 2), Ok(None));
+    Ok(())
+  }
 }

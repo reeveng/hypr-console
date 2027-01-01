@@ -16,7 +16,7 @@ use console_core_geometry::Size;
 use console_core_iteration::Step;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
-use console_core_parallel_execution::Workers;
+use console_core_concurrency::Workers;
 use console_core_video_planes::Plane;
 
 use crate::{Colour, Decoded, Matrix, Planes, Range, Strides};
@@ -506,8 +506,8 @@ mod plane_tests {
 #[cfg(test)]
 mod worker_tests {
   use super::*;
-  use console_concurrency::HostWorkers;
-  use console_core_parallel_execution::{Failed, Worker};
+  use console_operating_system_workers::HostWorkers;
+  use console_core_concurrency::{Failed, Worker};
   use std::cell::Cell;
   use std::io;
   use std::num::NonZeroU32;

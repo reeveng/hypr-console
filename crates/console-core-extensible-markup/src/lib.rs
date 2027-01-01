@@ -16,7 +16,6 @@ License: ISC.
 #![no_std]
 #![forbid(unsafe_code)]
 
-use console_core_application_programming_interface_compatibility::NativeSize;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_iteration::reject::*;
 extern crate alloc;
@@ -1514,7 +1513,7 @@ impl<'a, 'input> Iterator for Attributes<'a, 'input> {
   }
 
   #[inline]
-  fn nth(&mut self, n: NativeSize) -> Option<Self::Item> {
+  fn nth(&mut self, n: usize) -> Option<Self::Item> {
     self.attrs.nth(n).map(|attr| Attribute {
       doc: self.doc,
       data: attr,
@@ -1522,7 +1521,7 @@ impl<'a, 'input> Iterator for Attributes<'a, 'input> {
   }
 
   #[inline]
-  fn size_hint(&self) -> (NativeSize, Option<NativeSize>) {
+  fn size_hint(&self) -> (usize, Option<usize>) {
     self.attrs.size_hint()
   }
 }
@@ -1665,7 +1664,7 @@ impl<'a, 'input> Iterator for Descendants<'a, 'input> {
     })
   }
 
-  fn nth(&mut self, n: NativeSize) -> Option<Self::Item> {
+  fn nth(&mut self, n: usize) -> Option<Self::Item> {
     self.nodes.nth(n).and_then(|position| {
       let Ok(found) = self.doc.node_at(position);
 
@@ -1673,7 +1672,7 @@ impl<'a, 'input> Iterator for Descendants<'a, 'input> {
     })
   }
 
-  fn size_hint(&self) -> (NativeSize, Option<NativeSize>) {
+  fn size_hint(&self) -> (usize, Option<usize>) {
     self.nodes.size_hint()
   }
 }
@@ -1717,7 +1716,7 @@ impl<'a, 'input> Iterator for NamespaceIter<'a, 'input> {
   }
 
   #[inline]
-  fn nth(&mut self, n: NativeSize) -> Option<Self::Item> {
+  fn nth(&mut self, n: usize) -> Option<Self::Item> {
     self.namespaces.nth(n).and_then(|idx| {
       let Ok(namespace) = self.doc.namespaces.get(*idx);
 
@@ -1726,7 +1725,7 @@ impl<'a, 'input> Iterator for NamespaceIter<'a, 'input> {
   }
 
   #[inline]
-  fn size_hint(&self) -> (NativeSize, Option<NativeSize>) {
+  fn size_hint(&self) -> (usize, Option<usize>) {
     self.namespaces.size_hint()
   }
 }

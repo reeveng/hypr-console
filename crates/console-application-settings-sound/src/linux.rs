@@ -1,4 +1,4 @@
-use crate::playback::{MAX_GAIN, MIN_GAIN};
+use crate::preferences::{BOOLEAN, Leveling, Preference};
 use crate::preview::{Preview, VolumeChange};
 use crate::rocker;
 use crate::rocker::sound_server;
@@ -11,13 +11,15 @@ use console_application_settings_controls::{Freshness, Linux, Reading};
 use console_core_audio_stream_contract::microphone::{Change, Input, Inputs, Microphones, Mute};
 use console_core_controls::Switch;
 use console_core_effect::portable::Effect;
-use console_core_external_programs::{LocalPrograms, Program, Programs};
 use console_core_iteration::reject::*;
 use console_core_never::Never;
+use console_core_schema::Codec;
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::{LocalPrograms, Program, Programs};
+use console_media_sound_effects::SoundEffects;
 use console_panel_user_interface::before::{LocalObservations, keep, last, query};
 use console_panel_user_interface::page::{Handler, Level};
 use console_panel_user_interface::running::run_output;
-use console_sound_effects::SoundEffects;
 use std::io;
 
 fn pactl(arguments: &[&str]) -> Result<String, Never> {
@@ -166,34 +168,20 @@ fn reset_app_volumes(
   Ok(())
 }
 
-#[must_use = "this effect does nothing until it is run"]
-fn set_playback_switch<Dependency: Programs>(
-  setting: &str,
-  next: Switch,
-) -> impl Effect<(), Never, Dependency> {
-  let value = match next {
-    Switch::On => "true",
-    Switch::Off => "false",
-  };
-  save_playback_setting(PlaybackSetting { setting, value })
-}
-
-struct PlaybackSetting<'a> {
-  pub setting: &'a str,
-  pub value: &'a str,
-}
-
-#[must_use = "this effect does nothing until it is run"]
-fn save_playback_setting<Dependency: Programs>(
-  setting: PlaybackSetting<'_>,
-) -> impl Effect<(), Never, Dependency> {
-  move |programs: &mut Dependency| {
-    let Ok(mut control) = Program::Wpctl.command();
-    let response =
-      programs.capture(control.args(["settings", "--save", setting.setting, setting.value]));
-
-    report_leveling(setting.setting, response)
+fn save<S>(setting: Preference<S>, next: S::Value) -> Result<(), Never>
+where
+  S: Codec<Encoded = str>,
+  S::Error: std::fmt::Debug,
+{
+  match LocalPrograms::run(setting.save(next)) {
+    Ok(()) => {}
+    Err(fault) => {
+      let Ok(key) = setting.key();
+      console_core_logging::warn!("could not change {key}: {fault}");
+    }
   }
+
+  Ok(())
 }
 
 #[must_use = "this effect does nothing until it is run"]
@@ -203,9 +191,12 @@ fn set_app_leveling<Dependency: Programs>(
 ) -> impl Effect<(), Never, Dependency> {
   move |programs: &mut Dependency| {
     let Ok(mut metadata) = Program::PwMetadata.command();
-    let value = match next {
-      Switch::On => "true",
-      Switch::Off => "false",
+    let value = match BOOLEAN.spelling(&next) {
+      Ok(value) => value,
+      Err(fault) => {
+        console_core_logging::warn!("could not encode app leveling: {fault:?}");
+        return Ok(());
+      }
     };
     let written = programs.capture(metadata.args([
       "-n",
@@ -289,74 +280,39 @@ fn cached_outputs() -> Result<(Vec<sound::Thing>, String), Never> {
   Ok((outputs, selected))
 }
 
-const OUTPUT_LEVELING: &str = "console.balanced-playback.output-leveling";
-
-fn gain(report: &str) -> Result<Option<i32>, Never> {
-  let present = match report
-    .strip_prefix("Value: ")
-    .and_then(|value| value.split_whitespace().next())
-  {
-    Some(value) => value,
-    None => return Ok(None),
+fn observed<S>(reading: Reading, setting: Preference<S>) -> Result<Option<S::Value>, Never>
+where
+  S: Codec<Encoded = str>,
+  S::Error: std::fmt::Debug,
+{
+  let Ok(key) = setting.key();
+  let report = match reading {
+    Reading::Cached => {
+      let Ok(previous) = LocalObservations::run(last(key));
+      previous
+    }
+    Reading::Fresh => match LocalObservations::run(query(Program::Wpctl, &["settings", key])) {
+      Ok(report) => report,
+      Err(_unavailable) => return Ok(None),
+    },
   };
-
-  let value = match present.parse::<i32>() {
+  let value = match setting.reported(&report) {
     Ok(value) => value,
+    Err(_missing) if report.is_empty() => return Ok(None),
     Err(fault) => {
-      console_core_logging::warn!("could not read equalizer gain {present:?}: {fault}");
+      console_core_logging::warn!("could not read playback preference: {fault}");
       return Ok(None);
     }
   };
 
-  Ok((MIN_GAIN..=MAX_GAIN).contains(&value).then_some(value))
-}
-
-fn key(band: Band) -> Result<&'static str, Never> {
-  Ok(match band {
-    Band::Bass => "console.balanced-playback.bass",
-    Band::Midrange => "console.balanced-playback.mid",
-    Band::Treble => "console.balanced-playback.treble",
-  })
-}
-
-enum GainReport {
-  Missing,
-  Read(String),
-}
-
-fn gain_report(reading: Reading, key: &str) -> Result<GainReport, Never> {
-  Ok(match reading {
-    Reading::Cached => {
-      let Ok(previous) = LocalObservations::run(last(key));
-
-      GainReport::Read(previous)
+  match reading {
+    Reading::Fresh => {
+      let Ok(()) = LocalObservations::run(keep(key, report.as_bytes()));
     }
-    Reading::Fresh => match LocalObservations::run(query(Program::Wpctl, &["settings", key])) {
-      Ok(value) => GainReport::Read(value),
-      Err(_unavailable) => GainReport::Missing,
-    },
-  })
-}
-
-fn remembered_gain(
-  reading: Reading,
-  key: &str,
-  report: GainReport,
-) -> Result<Option<i32>, Never> {
-  let text = match report {
-    GainReport::Missing => return Ok(None),
-    GainReport::Read(text) => text,
-  };
-  let Ok(value) = gain(&text);
-
-  match (reading, value) {
-    (Reading::Fresh, Some(_)) => {
-      let Ok(()) = LocalObservations::run(keep(key, text.as_bytes()));
-    }
-    (Reading::Fresh, None) | (Reading::Cached, _) => {}
+    Reading::Cached => {}
   }
 
-  Ok(value)
+  Ok(Some(value))
 }
 
 fn playing_now(freshness: Freshness) -> Result<Vec<sound::Thing>, Never> {
@@ -397,19 +353,6 @@ fn bypassed_metadata() -> Result<Option<std::collections::BTreeSet<String>>, Nev
   }
 }
 
-fn setting(reading: Reading, key: &str) -> Result<String, Never> {
-  match reading {
-    Reading::Fresh => match LocalObservations::run(query(Program::Wpctl, &["settings", key])) {
-      Ok(value) => {
-        let Ok(()) = LocalObservations::run(keep(key, value.as_bytes()));
-        Ok(value)
-      }
-      Err(_unavailable) => Ok(String::new()),
-    },
-    Reading::Cached => LocalObservations::run(last(key)),
-  }
-}
-
 impl crate::MicrophoneSettings for Linux {
   type Inputs = LinuxInputs;
 
@@ -419,49 +362,46 @@ impl crate::MicrophoneSettings for Linux {
 }
 
 impl Sound for Linux {
-  fn changed(line: &str) -> Result<console_events_client::again::Worth, Never> {
-    console_events_client::again::mixer(line)
+  fn changed(line: &str) -> Result<console_device_events_client::again::Worth, Never> {
+    console_device_events_client::again::mixer(line)
   }
 
   fn effects() -> Result<SoundEffects, Never> {
-    console_sound_effects::LocalDefaults::run(SoundEffects::current())
+    console_media_sound_effects::LocalDefaults::run(SoundEffects::current())
   }
 
   fn set_effects(next: SoundEffects) -> Result<(), Never> {
-    console_sound_effects::LocalDefaults::run(next.choose())
+    console_media_sound_effects::LocalDefaults::run(next.choose())
   }
 
   fn automatic_leveling(next: Switch) -> Result<(), Never> {
-    LocalPrograms::run(set_playback_switch(sound::AUTOMATIC_LEVELING, next))
+    let Ok(setting) = Leveling::Automatic.preference();
+    save(setting, next)
   }
 
   fn night_mode(next: Switch) -> Result<(), Never> {
-    LocalPrograms::run(set_playback_switch(sound::NIGHT_MODE, next))
+    let Ok(setting) = Leveling::Night.preference();
+    save(setting, next)
   }
 
   fn output_leveling(reading: Reading) -> Result<Option<Switch>, Never> {
-    let Ok(report) = setting(reading, OUTPUT_LEVELING);
-    sound::automatic_leveling(&report)
+    let Ok(setting) = Leveling::Output.preference();
+    observed(reading, setting)
   }
 
   fn set_output_leveling(next: Switch) -> Result<(), Never> {
-    LocalPrograms::run(set_playback_switch(OUTPUT_LEVELING, next))
+    let Ok(setting) = Leveling::Output.preference();
+    save(setting, next)
   }
 
   fn gain(reading: Reading, band: Band) -> Result<Option<i32>, Never> {
-    let Ok(key) = key(band);
-    let Ok(report) = gain_report(reading, key);
-
-    remembered_gain(reading, key, report)
+    let Ok(setting) = band.preference();
+    observed(reading, setting)
   }
 
   fn set_gain(band: Band, value: i32) -> Result<(), Never> {
-    let Ok(setting) = key(band);
-    let numeric_json = format!(" {value}");
-    LocalPrograms::run(save_playback_setting(PlaybackSetting {
-      setting,
-      value: &numeric_json,
-    }))
+    let Ok(setting) = band.preference();
+    save(setting, value)
   }
 
   fn playback(reading: Reading) -> Result<Playback, Never> {
@@ -469,10 +409,10 @@ impl Sound for Linux {
       reading.snapshot("audio outputs", current_outputs, cached_outputs);
     let Ok(playing) = playing_now(freshness);
     let Ok(settings) = settings_for(freshness);
-    let Ok(report) = setting(settings, sound::AUTOMATIC_LEVELING);
-    let Ok(leveling) = sound::automatic_leveling(&report);
-    let Ok(mode) = setting(settings, sound::NIGHT_MODE);
-    let Ok(night) = sound::automatic_leveling(&mode);
+    let Ok(automatic) = Leveling::Automatic.preference();
+    let Ok(night_mode) = Leveling::Night.preference();
+    let Ok(leveling) = observed(settings, automatic);
+    let Ok(night) = observed(settings, night_mode);
     let Ok(bypassed) = bypassed_now(&playing, leveling);
     let controls = SoundControls {
       select: (|explicit_argument_0| {

@@ -7,6 +7,7 @@ license = "AGPL-3.0-only"
 description = "AV1 quantization matrices and dequantization coefficients."
 
 [package.metadata.console]
+freestanding = "core"
 portable = true
 
 [dependencies]

@@ -16,6 +16,7 @@ use std::os::fd::BorrowedFd;
 
 mod commands;
 mod device;
+mod display;
 mod dma;
 mod pipeline;
 mod scene;
@@ -29,7 +30,7 @@ use commands::Commands;
 use device::{Buffer, Device};
 pub use dma::LinearLayout;
 use pipeline::Pipeline;
-pub use scene::{Alpha, Image, Scene};
+pub use scene::{Alpha, Image, PixelOrder, Plane, Scene};
 use submission::Completion;
 pub use viewport::ResidentScene;
 
@@ -42,11 +43,11 @@ pub enum DeviceSelection {
 
 impl DeviceSelection {
   pub fn display(card: impl std::os::fd::AsFd) -> io::Result<Self> {
-    let node = console_operating_system_files_local::transactions::descriptor_metadata(&card)?;
+    let node = console_operating_system_files_local::transactions::device(&card)?;
 
     Ok(Self::Display {
-      major: rustix::fs::major(node.st_rdev),
-      minor: rustix::fs::minor(node.st_rdev),
+      major: node.major,
+      minor: node.minor,
     })
   }
 }
@@ -68,6 +69,8 @@ struct QueueResources {
   upload: Option<Buffer>,
   download: Option<Buffer>,
   external: Option<Buffer>,
+  display: Option<display::Buffers>,
+  imports: display::Imports,
   device: Device,
 }
 
@@ -83,6 +86,8 @@ impl Vulkan {
       upload: None,
       download: None,
       external: None,
+      display: None,
+      imports: display::Imports::default(),
       device,
     };
 
@@ -118,8 +123,14 @@ impl Vulkan {
   pub fn check_import(&self, descriptor: BorrowedFd<'_>, layout: LinearLayout) -> io::Result<()> {
     let resources = active_resources(self.resources.as_ref())?;
     let plan = dma::CopyPlan::try_from(layout)?;
-    let _fence = dma::read_fence(descriptor).run(&mut dma::LocalFenceSource)?;
-    let _imported = dma::import(&resources.device, descriptor, plan)?;
+    let _fence =
+      dma::export_fence(descriptor, dma::Access::Read).run(&mut dma::LocalFenceSource)?;
+    let _imported = dma::import(
+      &resources.device,
+      descriptor,
+      plan,
+      vk::BufferUsageFlags::TRANSFER_SRC,
+    )?;
 
     Ok(())
   }
@@ -223,7 +234,7 @@ impl QueueResources {
     self
       .commands
       .submit(self.device.queue, Completion::Bounded, |command| {
-        let Ok(()) = pipeline.record(command, input, output, dispatch.target);
+        let Ok(()) = pipeline.record(command, input, output, dispatch.target, None);
       })?;
 
     read(output, pixels)
@@ -243,9 +254,15 @@ impl QueueResources {
   ) -> io::Result<Vec<u8>> {
     let plan = dma::CopyPlan::try_from(layout)?;
     self.commands.ready()?;
-    let fence = dma::read_fence(descriptor).run(&mut dma::LocalFenceSource)?;
+    let fence =
+      dma::export_fence(descriptor, dma::Access::Read).run(&mut dma::LocalFenceSource)?;
     dma::wait_for_fence(fence).run(&mut LocalPolling)?;
-    let source = dma::import(&self.device, descriptor, plan)?;
+    let source = dma::import(
+      &self.device,
+      descriptor,
+      plan,
+      vk::BufferUsageFlags::TRANSFER_SRC,
+    )?;
     let (output, mut pixels) = snapshot_output(&self.device, &mut self.download, plan)?;
     let imported = self.external.insert(source);
     let transfer = vk::BufferMemoryBarrier::default()
@@ -341,13 +358,6 @@ fn snapshot_output<'slot>(
   let output = buffer(device, storage, required, usage)?;
   let mut pixels = Vec::new();
 
-  #[cfg_attr(
-    dylint_lib = "explicit088_no_arriving_length",
-    expect(
-      explicit088_no_arriving_length,
-      reason = "the validated copy plan determines the requested byte count and the Vulkan staging allocation checked it against the device storage limit"
-    )
-  )]
   {
     pixels.try_reserve_exact(length).map_err(io::Error::other)?;
     pixels.resize(length, 0);
@@ -385,13 +395,6 @@ fn buffer<'slot>(
 }
 
 #[must_use]
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "Result::map_err needs a callback returning the converted error itself at the Vulkan boundary"
-  )
-)]
 fn fault(value: vk::Result) -> io::Error {
   let kind = match value {
     vk::Result::TIMEOUT => io::ErrorKind::TimedOut,

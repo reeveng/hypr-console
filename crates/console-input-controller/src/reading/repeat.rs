@@ -2,7 +2,9 @@
 //! step, then the next delay starts from that tick.
 
 use console_core_computer_concepts::Equality;
-use console_core_state_machine::{Never, SingleEffectMachine, SingleTransition, effect_services};
+use console_core_state_machine::{
+  EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
+};
 use core::cmp::Ordering;
 
 use super::{POLL, STEP_AFTER, STEP_FASTEST, STEP_FIRST, STEP_GATHER, Seconds, Wake};
@@ -28,8 +30,10 @@ pub(super) enum Request {
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Due(pub &'static str);
 
-effect_services! {
-  Due { Self(_) => [] }
+impl EffectDependencies for Due {
+  fn services(&self) -> Result<&'static [Service], Never> {
+    Ok(&[])
+  }
 }
 
 type Turn = SingleTransition<Repeat, Due>;

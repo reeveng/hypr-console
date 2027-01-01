@@ -54,10 +54,10 @@
 
 #![forbid(unsafe_code)]
 
+use console_core_concurrency::{Serial, Worker, Workers};
 use console_core_geometry::{Point, Size};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
-use console_core_parallel_execution::{Serial, Worker, Workers};
 use console_core_pixel_buffers::{RowLayout, RowLayoutError};
 use std::marker::PhantomData;
 
@@ -131,13 +131,6 @@ impl From<bool> for Strictness {
 
 #[derive(Clone, Debug)]
 #[non_exhaustive]
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  expect(
-    explicit048_no_unreal_state,
-    reason = "grain synthesis, layer copying, invisible frame output and the legacy strictness flag are independent public settings"
-  )
-)]
 pub struct Settings {
   pub threads: u32,
 
@@ -266,13 +259,6 @@ impl InloopFilters {
   }
 
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the public filter-set query returns its coverage enum directly"
-    )
-  )]
   pub const fn coverage(&self, other: Self) -> FilterCoverage {
     match other.bits & !self.bits {
       0 => FilterCoverage::Included,
@@ -426,13 +412,6 @@ impl std::fmt::Display for CpuLevel {
 }
 
 pub struct Decoder {
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "the decoder keeps the context live for its decode workers and joins those workers on drop"
-    )
-  )]
   ctx: Arc<Rav1dContext>,
   worker_handles: Vec<Worker>,
 }
@@ -444,13 +423,6 @@ pub enum PixelAccess {
 }
 
 #[must_use]
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "this public const query returns the build's immutable pixel access mode"
-  )
-)]
 pub const fn pixel_access() -> PixelAccess {
   #[cfg(feature = "unchecked")]
   return PixelAccess::Unchecked;
@@ -495,13 +467,6 @@ impl Decoder {
     })
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "the public cancellation API accepts a stop token shared with the caller that requests cancellation"
-    )
-  )]
   pub fn set_stop(
     &mut self,
     stop: Option<Arc<dyn Stop>>,
@@ -613,13 +578,6 @@ impl Decoder {
     let mut frames = Vec::new();
     let mut next = self.get_frame();
 
-    #[cfg_attr(
-      dylint_lib = "explicit053_no_while",
-      expect(
-        explicit053_no_while,
-        reason = "draining continues only for an available picture and retains the end-of-stream or error outcome for the caller"
-      )
-    )]
     while let Ok(Some(frame)) = next {
       frames.push(frame);
       next = self.get_frame();
@@ -988,13 +946,6 @@ pub struct ColorInfo {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
-#[cfg_attr(
-  dylint_lib = "explicit070_spaced_discriminants",
-  expect(
-    explicit070_spaced_discriminants,
-    reason = "the public discriminants preserve the AV1 CICP color primaries values"
-  )
-)]
 pub enum ColorPrimaries {
   Unknown = 0,
   BT709 = 1,
@@ -1032,13 +983,6 @@ impl From<Rav1dColorPrimaries> for ColorPrimaries {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
-#[cfg_attr(
-  dylint_lib = "explicit070_spaced_discriminants",
-  expect(
-    explicit070_spaced_discriminants,
-    reason = "the public discriminants preserve the AV1 CICP transfer characteristic values"
-  )
-)]
 pub enum TransferCharacteristics {
   Reserved = 0,
   BT709 = 1,
@@ -1088,13 +1032,6 @@ impl From<Rav1dTransferCharacteristics> for TransferCharacteristics {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
-#[cfg_attr(
-  dylint_lib = "explicit070_spaced_discriminants",
-  expect(
-    explicit070_spaced_discriminants,
-    reason = "the public discriminants preserve the AV1 CICP matrix coefficient values"
-  )
-)]
 pub enum MatrixCoefficients {
   Identity = 0,
   BT709 = 1,
@@ -1179,11 +1116,9 @@ impl MasteringDisplay {
     Ok(f64::from(self.min_luminance) / 10000.0)
   }
 
-  pub fn primary_chromaticity(
-    &self,
-    index: ::console_core_application_programming_interface_compatibility::NativeSize,
-  ) -> Result<[f64; 2], PrimaryColorIndexError> {
-    let &[x, y] = self.primaries.get(index).ok_or(PrimaryColorIndexError)?;
+  pub fn primary_chromaticity(&self, index: u8) -> Result<[f64; 2], PrimaryColorIndexError> {
+    let Ok(position) = console_core_number_conversion::index(index);
+    let &[x, y] = self.primaries.get(position).ok_or(PrimaryColorIndexError)?;
 
     Ok([f64::from(x) / 50000.0, f64::from(y) / 50000.0])
   }

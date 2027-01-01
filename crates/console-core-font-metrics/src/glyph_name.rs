@@ -54,7 +54,7 @@ fn glyph_count(font: &FontRef<'_>) -> core::result::Result<u32, Never> {
 
 fn post_names<'a>(font: &FontRef<'a>) -> core::result::Result<Option<Post<'a>>, Never> {
   Ok(match font.post() {
-    Ok(post) => Some(post).reject(|table| table.num_names() == 0),
+    Ok(post) => Some(post).reject(|table| { let Ok(parsed) = table.num_names(); parsed } == 0),
     Err(_missing_post_table) => None,
   })
 }
@@ -132,7 +132,10 @@ impl<'a> GlyphNames<'a> {
   pub fn num_glyphs(&self) -> core::result::Result<u32, Never> {
     Ok(match &self.inner {
       Inner::Post(_, n) | Inner::Synthesized(n) => *n,
-      Inner::Cff(_, charset) => charset.num_glyphs(),
+      Inner::Cff(_, charset) => {
+        let Ok(parsed) = charset.num_glyphs();
+        parsed
+      }
     })
   }
 
@@ -193,7 +196,10 @@ impl<'a> GlyphNames<'a> {
   ) -> core::result::Result<impl Iterator<Item = (GlyphId, GlyphName)> + 'a + Clone, Never> {
     Ok(match &self.inner {
       Inner::Post(post, n) => Iter::Post(0..*n, post.clone()),
-      Inner::Cff(cff, charset) => Iter::Cff(cff.clone(), charset.iter()),
+      Inner::Cff(cff, charset) => Iter::Cff(cff.clone(), {
+        let Ok(parsed) = charset.iter();
+        parsed
+      }),
       Inner::Synthesized(n) => Iter::Synthesized(0..*n),
     })
   }
@@ -271,7 +277,10 @@ impl GlyphName {
         Ok(value) => Some(value),
         Err(_out_of_range) => None,
       }
-      .and_then(|id| post.glyph_name(id))
+      .and_then(|id| {
+        let Ok(parsed) = post.glyph_name(id);
+        parsed
+      })
       .map(|s| s.as_bytes())
       .map(|explicit_argument_0| {
         let Ok(explicit_value) = Self::from_bytes(explicit_argument_0);
@@ -282,9 +291,9 @@ impl GlyphName {
 
   #[must_use]
   fn from_cff_sid(cff: &Cff, sid: Sid) -> core::result::Result<Option<Self>, Never> {
+    let Ok(parsed_string) = cff.string(sid);
     Ok(
-      cff
-        .string(sid)
+      parsed_string
         .and_then(|s| match core::str::from_utf8(s) {
           ::core::result::Result::Ok(value_) => Some(value_),
           ::core::result::Result::Err(_invalid_utf8) => None,
@@ -571,12 +580,10 @@ mod tests {
     let short_id = gid.try_into().map_err(|_out_of_range| {
       console_core_font_reading::ReadError::MalformedData("fixture glyph ID exceeds 16 bits")
     })?;
-    let empty_name =
-      post
-        .glyph_name(short_id)
-        .ok_or(console_core_font_reading::ReadError::MalformedData(
-          "missing fixture name",
-        ))?;
+    let Ok(parsed_glyph_name) = post.glyph_name(short_id);
+    let empty_name = parsed_glyph_name.ok_or(
+      console_core_font_reading::ReadError::MalformedData("missing fixture name"),
+    )?;
     assert!(empty_name.is_empty());
     let names = GlyphNames {
       inner: Inner::Post(post, 10),

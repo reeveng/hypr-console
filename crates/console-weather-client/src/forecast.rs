@@ -31,12 +31,12 @@ use std::path::{Path, PathBuf};
 use serde::de::IgnoredAny;
 use serde_json::Number;
 
-use console_core_atomic_writes::LocalFiles;
-use console_core_atomic_writes::Stored;
+use console_operating_system_atomic_writes::LocalFiles;
+use console_operating_system_atomic_writes::Stored;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, whole_i32, whole_u8, whole_u32};
-use console_core_places::{Base, Locations};
-use console_location::Coordinates;
+use console_device_locations::{Base, Locations};
+use console_device_geolocation::Coordinates;
 
 use crate::conditions::{self, FetchError, SERVICE, Service};
 use crate::{Effect, Local};
@@ -358,20 +358,20 @@ pub fn fetch<ServiceProvider: Service + Cache>(
 fn write_forecast(at: &Path, reply: &str) -> std::io::Result<()> {
   match at.parent() {
     Some(folder) => {
-      LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+      LocalFiles::run(console_operating_system_atomic_writes::filesystem::create_folders(
         folder,
       ))?;
     }
     None => {}
   }
 
-  LocalFiles::run(console_core_atomic_writes::whole(at, reply.as_bytes()))
+  LocalFiles::run(console_operating_system_atomic_writes::whole(at, reply.as_bytes()))
     .map_err(std::io::Error::other)
 }
 
 impl Cache for Local {
   fn load(&mut self, at: &Path) -> Result<Stored, Never> {
-    LocalFiles::run(console_core_atomic_writes::read(at))
+    LocalFiles::run(console_operating_system_atomic_writes::read(at))
   }
 
   fn store(&mut self, at: &Path, reply: &str) -> Result<(), Never> {
@@ -386,8 +386,8 @@ impl Cache for Local {
   }
 
   fn forget(&mut self, at: &Path) -> std::io::Result<()> {
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::remove_file(at),
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::remove_file(at),
     )
   }
 }
@@ -588,7 +588,7 @@ fn code(said: Option<u64>) -> Result<Option<u32>, Never> {
 mod tests {
   use super::*;
   use console_core_arithmetic::WithinLimitsAdd;
-  use console_location::{Latitude, Longitude};
+  use console_device_geolocation::{Latitude, Longitude};
   use std::error::Error;
 
   const ANSWER: &str = r#"{
@@ -711,8 +711,8 @@ mod tests {
 
   #[test]
   fn a_kept_answer_is_read_back_as_the_same_forecast() -> Result<(), Box<dyn Error>> {
-    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("weather"),
+    let folder = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("weather"),
     )?;
     let Ok(at) = kept_at(&folder);
     let expected = forecast()?;
@@ -720,7 +720,7 @@ mod tests {
     let Ok(()) = Local.store(&at, ANSWER);
 
     assert_eq!(read_cache(&at).run(&mut Local), Ok(Some(expected)));
-    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+    LocalFiles::run(console_operating_system_atomic_writes::filesystem::remove_folder_tree(
       &folder,
     ))?;
     assert_eq!(read_cache(&at).run(&mut Local), Ok(None));

@@ -23,7 +23,7 @@ use console_core_state_machine::{
   Never,
   identity::{Grant, Operation, User},
 };
-use console_kernel_handles::{ChannelHandle, Kernel, ProcessId};
+use console_kernel::handles::{ChannelHandle, Kernel, ProcessId};
 use console_program_contract::save::Event;
 use console_program_contract::services::storage::BlockDevice;
 

@@ -2,8 +2,8 @@
 
 #![cfg(unix)]
 
-use console_core_atomic_writes::{LocalFiles, filesystem};
-use console_core_external_programs::{
+use console_operating_system_atomic_writes::{LocalFiles, filesystem};
+use console_device_external_programs::{
   Installed, LocalPrograms, Program, Unprinted, capture_output, installed, provide, provide_with,
 };
 
@@ -71,12 +71,12 @@ fn a_folder_on_the_path_is_not_a_program() {
 
 #[test]
 fn a_file_nobody_can_run_is_not_a_program() -> Result<(), Failure> {
-  let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
-    console_core_temporary_directories::fresh("installed"),
+  let folder = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+    console_operating_system_temporary_directories::fresh("installed"),
   )?;
   let at = folder.join("unrunnable");
 
-  console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(&at, b""))?;
+  console_operating_system_atomic_writes::LocalFiles::run(console_operating_system_atomic_writes::whole(&at, b""))?;
 
   let spelled = at
     .to_str()
@@ -95,8 +95,8 @@ fn a_file_nobody_can_run_is_not_a_program() -> Result<(), Failure> {
 
 #[test]
 fn providing_a_symlink_keeps_its_name_and_checks_platform_access() -> Result<(), Failure> {
-  let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
-    console_core_temporary_directories::fresh("program-symlink"),
+  let folder = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+    console_operating_system_temporary_directories::fresh("program-symlink"),
   )?;
   let link = folder.join("shell");
   console_operating_system_files_local::transactions::symbolic_link(

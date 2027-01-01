@@ -25,7 +25,7 @@
 
 use console_core_never::Never;
 use console_core_schema::Catalog;
-use console_defaults::{LocalDefaults, Preference};
+use console_device_preferences::{LocalDefaults, Preference};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Language {

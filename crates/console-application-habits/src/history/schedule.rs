@@ -3,16 +3,16 @@
 use console_core_iteration::reject::*;
 use console_core_time::Duration;
 use console_core_time::ElapsedTime;
-use console_waiting::clock::Instant;
+use console_operating_system_waiting::clock::Instant;
 use std::cmp::Ordering;
 use std::io;
 use std::path::Path;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::{Arc, Mutex, TryLockError};
 
-use console_concurrency::HostWorkers;
+use console_operating_system_workers::HostWorkers;
 use console_core_computer_concepts::Equality;
-use console_core_parallel_execution::{Worker, Workers};
+use console_core_concurrency::{Worker, Workers};
 use console_core_state_machine::identity::{Generation, Tagged};
 use console_core_state_machine::{
   EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
@@ -212,24 +212,10 @@ struct Pending {
   scan: Scan,
   worker: Worker,
   reply: Receiver<History>,
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "the worker publishes its latest snapshot and the window polls the slot without waiting"
-    )
-  )]
   progress: Arc<Mutex<Option<History>>>,
 }
 
 impl Pending {
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "the scan and its window share one latest snapshot, which the window can take without blocking"
-    )
-  )]
   fn start(home: &Path, config: &Path, scan: Scan) -> io::Result<Self> {
     let browser_home = home.to_path_buf();
     let browser_config = config.to_path_buf();
@@ -262,13 +248,6 @@ impl Pending {
   }
 
   fn publish(latest: &Mutex<Option<History>>, update: History) -> Result<(), Never> {
-    #[cfg_attr(
-      dylint_lib = "explicit057_no_unbounded_wait",
-      expect(
-        explicit057_no_unbounded_wait,
-        reason = "the window acquires this mutex only to take an owned snapshot before releasing it"
-      )
-    )]
     match latest.lock() {
       Ok(mut slot) => *slot = Some(update),
       Err(_interrupted) => {
@@ -408,7 +387,7 @@ impl RefreshHistory {
     match turn.effect {
       None => Ok(Refresh::Unchanged),
       Some(Effect::Scan(requested)) => {
-        let Ok(config) = xdg(console_core_places::Base::Configuration, &paths.home);
+        let Ok(config) = xdg(console_device_locations::Base::Configuration, &paths.home);
 
         match Pending::start(&paths.home, &config, requested) {
           Ok(pending) => {

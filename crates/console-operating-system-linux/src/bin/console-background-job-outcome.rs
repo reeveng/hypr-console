@@ -3,7 +3,7 @@
 use std::io;
 use std::process::ExitCode;
 
-use console_core_places::{LocalPlaces, Locations};
+use console_device_locations::{LocalPlaces, Locations};
 use console_operating_system_linux::program_runtime::background_job::{
   ServiceExit, ServiceReport, parse_id, parse_key, record,
 };

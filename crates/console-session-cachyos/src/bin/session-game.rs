@@ -4,9 +4,9 @@
 //! powers the adapter down when its session comes up and nothing here would
 //! otherwise know it had ever been on. `console_session::radio` is the rest.
 
-use console_core_external_programs::Effect;
+use console_device_external_programs::Effect;
 use console_core_never::Never;
-use console_core_places::LocalPlaces;
+use console_device_locations::LocalPlaces;
 use console_session::{LocalSessionCommands, Session, current, radio, run};
 
 use console_session_cachyos::CachyOs;
@@ -24,7 +24,7 @@ fn main() {
 }
 
 fn remember_session() -> Result<(), Never> {
-  let Ok(runtime) = LocalPlaces::run(console_core_places::application_runtime());
+  let Ok(runtime) = LocalPlaces::run(console_device_locations::application_runtime());
 
   let runtime_3 = match runtime {
     Some(runtime_2) => runtime_2,

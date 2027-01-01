@@ -26,7 +26,7 @@
 //! into is watched by the pool, so the books, the music and the films hear it
 //! from the kernel, the same way they hear a file anybody else put there.
 
-use console_core_atomic_writes::LocalFiles;
+use console_operating_system_atomic_writes::LocalFiles;
 use console_core_iteration::reject::*;
 use std::ffi::OsStr;
 use std::io;
@@ -40,10 +40,10 @@ use console_application_downloads::looking;
 use console_application_downloads::store::{self, Kind};
 use console_core_arguments::{Operands, Reason, ValidationError, read};
 use console_core_never::Never;
-use console_core_places::LocalPlaces;
+use console_device_locations::LocalPlaces;
 use console_notifications_client::saying::Content;
 use console_program_lifetime::{Effect, wait_for_exit};
-use console_repository::RelativePath;
+use console_operating_system_relative_paths::RelativePath;
 
 const KIND: &str = "download";
 
@@ -122,7 +122,7 @@ fn fetch(request: Request) -> Result<ExitCode, Never> {
   };
   let Ok(nothing) = sentence(&request.title, NOTHING);
 
-  match LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(into)) {
+  match LocalFiles::run(console_operating_system_atomic_writes::filesystem::create_folders(into)) {
     Ok(()) => {}
     Err(fault) => {
       return failed(Content {
@@ -208,7 +208,7 @@ fn staged(destination: Fetch<'_>) -> io::Result<PathBuf> {
 }
 
 fn staged_in(destination: Fetch<'_>, folder: &Path) -> io::Result<PathBuf> {
-  let absolute = LocalFiles::run(console_core_atomic_writes::filesystem::canonicalize(folder))?;
+  let absolute = LocalFiles::run(console_operating_system_atomic_writes::filesystem::canonicalize(folder))?;
   let arguments = getting::arguments(Fetch {
     into: &absolute,
     ..destination
@@ -220,7 +220,7 @@ fn staged_in(destination: Fetch<'_>, folder: &Path) -> io::Result<PathBuf> {
   let done = console_program_lifetime::Effect::run(
     console_program_lifetime::capture_output(),
     {
-      let Ok(prepared_command) = console_core_external_programs::command_for(program);
+      let Ok(prepared_command) = console_device_external_programs::command_for(program);
       prepared_command
     }
     .args(rest),
@@ -256,8 +256,8 @@ fn staged_in_part(
 }
 
 fn staged_in_with_part(destination: Fetch<'_>, part: &PathBuf) -> io::Result<PathBuf> {
-  let entry = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::link_metadata(part),
+  let entry = console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::link_metadata(part),
   )?;
 
   match FetchedFile::from(entry.is_file()) {
@@ -285,8 +285,8 @@ impl From<bool> for FetchedFile {
 
 fn reported_file(folder: &Path, reported: &[u8]) -> io::Result<PathBuf> {
   let Ok(bytes) = reported_file_strip_suffix(reported);
-  let entries = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_directory(folder),
+  let entries = console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_directory(folder),
   )?;
 
   for entry in entries {
@@ -321,7 +321,7 @@ fn publish(destination: Fetch<'_>, part: &Path) -> io::Result<PathBuf> {
     Kind::Sound | Kind::Film => {
       let name = RelativePath::new(Path::new(from)).map_err(io::Error::other)?;
       let to = destination.into.join(name);
-      LocalFiles::run(console_core_atomic_writes::rename_without_overwriting(
+      LocalFiles::run(console_operating_system_atomic_writes::rename_without_overwriting(
         part, &to,
       ))?;
 
@@ -355,7 +355,7 @@ fn publish_for_book(destination: Fetch<'_>, part: &Path, encoded: &[u8]) -> io::
     },
   );
 
-  LocalFiles::run(console_core_atomic_writes::filesystem::rename(part, &to))?;
+  LocalFiles::run(console_operating_system_atomic_writes::filesystem::rename(part, &to))?;
   let Ok(()) = remove_copies(copies, &to);
 
   Ok(to)
@@ -380,8 +380,8 @@ fn already(into: &Path, url: &str) -> Result<Option<String>, Never> {
     Ok(None) | Err(_) => return Ok(None),
   };
 
-  let reading = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_directory(into),
+  let reading = match console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_directory(into),
   ) {
     Ok(reading) => reading,
     Err(fault) => {
@@ -413,8 +413,8 @@ fn id_of(url: &str) -> Result<String, Never> {
 }
 
 fn book_copies(into: &Path, book: getting::Book<'_>) -> Result<Vec<PathBuf>, Never> {
-  let reading = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_directory(into),
+  let reading = match console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_directory(into),
   ) {
     Ok(reading) => reading,
     Err(fault) => {
@@ -528,7 +528,7 @@ mod tests {
     let child = RelativePath::new(Path::new(OsStr::from_bytes(b"live\nset \xff [x].opus")))
       .map_err(io::Error::other)?;
     let at = folder.join(child);
-    LocalFiles::run(console_core_atomic_writes::whole(
+    LocalFiles::run(console_operating_system_atomic_writes::whole(
       &at,
       b"the downloaded contents",
     ))

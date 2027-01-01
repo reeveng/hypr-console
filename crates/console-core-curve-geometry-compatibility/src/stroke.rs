@@ -34,13 +34,6 @@ pub enum Cap {
   Round,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  allow(
-    explicit067_no_unit_less_quantity,
-    reason = "Kurbo clients supply Stroke coordinates and curve parameters as f64"
-  )
-)]
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Stroke {
@@ -81,27 +74,6 @@ impl Default for Stroke {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  allow(
-    explicit002_infallible_result,
-    reason = "Stroke preserves its signature because Kurbo clients use its return values directly"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit007_no_bool_return",
-  allow(
-    explicit007_no_bool_return,
-    reason = "Stroke preserves its signature because Kurbo callers use these predicates directly in iterator adapters and geometric tests"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  allow(
-    explicit067_no_unit_less_quantity,
-    reason = "Kurbo clients supply Stroke coordinates and curve parameters as f64"
-  )
-)]
 impl Stroke {
   #[must_use]
   pub const fn new(width: f64) -> Self {
@@ -194,20 +166,6 @@ impl Stroke {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  allow(
-    explicit002_infallible_result,
-    reason = "StrokeOpts preserves its signature because Kurbo clients use its return values directly"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit008_no_bool_param",
-  allow(
-    explicit008_no_bool_param,
-    reason = "StrokeOpts preserves its signature because the upstream entry point accepts a boolean from existing callers"
-  )
-)]
 impl StrokeOpts {
   #[must_use]
   pub fn opt_level(mut self, opt_level: StrokeOptLevel) -> Self {
@@ -242,13 +200,6 @@ pub struct StrokeCtx {
   join_thresh: JoinThreshold<f64>,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  allow(
-    explicit002_infallible_result,
-    reason = "StrokeCtx preserves its signature because Kurbo clients use its return values directly"
-  )
-)]
 impl StrokeCtx {
   #[must_use]
   pub fn output(&self) -> &BezPath {
@@ -271,20 +222,6 @@ impl StrokeCtx {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  allow(
-    explicit002_infallible_result,
-    reason = "stroke preserves its signature because Kurbo clients use its return values directly"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  allow(
-    explicit067_no_unit_less_quantity,
-    reason = "Kurbo clients supply stroke coordinates and curve parameters as f64"
-  )
-)]
 #[must_use]
 pub fn stroke(
   path: impl IntoIterator<Item = PathEl>,
@@ -298,20 +235,6 @@ pub fn stroke(
   ctx.output
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  allow(
-    explicit002_infallible_result,
-    reason = "stroke_with preserves its signature because Kurbo clients use its return values directly"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  allow(
-    explicit067_no_unit_less_quantity,
-    reason = "Kurbo clients supply stroke_with coordinates and curve parameters as f64"
-  )
-)]
 pub fn stroke_with(
   path: impl IntoIterator<Item = PathEl>,
   style: &Stroke,
@@ -810,20 +733,6 @@ impl Projection<f64> {
 mod dashes;
 use dashes::{Length, Order, dash_iter};
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  allow(
-    explicit002_infallible_result,
-    reason = "dash preserves its signature because Kurbo clients use its return values directly"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  allow(
-    explicit067_no_unit_less_quantity,
-    reason = "Kurbo clients supply dash coordinates and curve parameters as f64"
-  )
-)]
 #[must_use = "Path iteration is lazy. Consume the iterator to visit its elements."]
 pub fn dash<'a>(
   inner: impl Iterator<Item = PathEl> + 'a,

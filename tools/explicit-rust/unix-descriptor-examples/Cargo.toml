@@ -1,0 +1,19 @@
+[package]
+name = "console-operating-system-unix-descriptor-examples"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "Unix descriptor implementations for compiler lint tests."
+
+[target.'cfg(unix)'.dev-dependencies]
+rustix = { version = "1", features = ["pipe", "fs", "net", "event", "process"] }
+
+[[example]]
+name = "main"
+path = "examples/main.rs"
+
+[[example]]
+name = "contracts"
+path = "../explicit145_portable_contracts/ui/contracts.rs"

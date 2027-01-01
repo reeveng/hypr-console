@@ -4,7 +4,7 @@ use console_core_iteration::reject::*;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use super::resolver::{ExpectedFace, FontCandidate};
 use super::*;
-use usvg::console_core_font_database::{Database, FaceInfo, ID, Source};
+use usvg::console_operating_system_font_database::{Database, FaceInfo, ID, Source};
 
 struct InitialSources {
     files: BTreeMap<PathBuf, Arc<Vec<u8>>>,

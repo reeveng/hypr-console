@@ -4,7 +4,7 @@ use super::{Failure, Result};
 use console_compositor_core::input::{Press, RelativeMotion};
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use console_core_computer_concepts::Equality;
-use console_core_effect::{
+use console_core_effect_hosted::{
   Clock, LiveClock, Step, iterate_effect,
   portable::{Effect, run_shared},
 };
@@ -245,13 +245,6 @@ impl Host {
 
           match accepted {
             Some(connection) => {
-              #[cfg_attr(
-                dylint_lib = "explicit081_no_shared_ownership",
-                expect(
-                  explicit081_no_shared_ownership,
-                  reason = "Wayland requires Arc<ClientData> when registering a client, and this test supplies an empty record"
-                )
-              )]
               let _client = display_handle.insert_client(connection, Arc::new(()))?;
             }
             None => {}
@@ -472,13 +465,6 @@ impl Host {
     self.finish_driver()
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit057_no_unbounded_wait",
-    expect(
-      explicit057_no_unbounded_wait,
-      reason = "the nonblocking Wayland fixture finishes on Quit or at its 30-second deadline"
-    )
-  )]
   fn finish_driver(&mut self) -> Result<()> {
     let driver = match std::mem::replace(&mut self.driver, Driver::Joined) {
       Driver::Running(driver) => driver,
@@ -838,13 +824,6 @@ where
 }
 
 #[doc = "Implement the Wayland request trait for one protocol object in the nested test host."]
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "the fixture shares the Wayland Dispatch signature across its protocol objects and keeps their request handlers together"
-  )
-)]
 macro_rules! requests {
   ($interface:ty, $data:ty, |$state:ident, $resource:ident, $request:ident, $user:ident, $init:ident| $body:block) => {
     impl Dispatch<$interface, $data> for State {

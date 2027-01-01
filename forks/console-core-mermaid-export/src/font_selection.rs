@@ -2,7 +2,7 @@
 
 use console_core_iteration::reject::*;
 use std::collections::BTreeMap;
-use usvg::console_core_font_database::{
+use usvg::console_operating_system_font_database::{
     Database, FaceInfo, Family, ID, Pitch, Query, Stretch, Style, Weight,
 };
 
@@ -189,7 +189,7 @@ impl FontSelectionPolicy {
 
 #[cfg(all(feature = "native-fonts", feature = "system-fonts"))]
 pub(crate) fn allows_implicit_binary_face(face: &FaceInfo) -> bool {
-    let usvg::console_core_font_database::Source::Binary(bytes) = &face.source else {
+    let usvg::console_operating_system_font_database::Source::Binary(bytes) = &face.source else {
         return false;
     };
     !matches!(
@@ -266,7 +266,7 @@ pub(crate) fn face_family_name(face: &FaceInfo) -> Option<String> {
     face.families
         .iter()
         .find(|(_, language)| {
-            *language == usvg::console_core_font_database::Language::English_UnitedStates
+            *language == usvg::console_operating_system_font_database::Language::English_UnitedStates
         })
         .or_else(|| face.families.first())
         .map(|(family, _)| family.clone())

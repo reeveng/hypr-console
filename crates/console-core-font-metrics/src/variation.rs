@@ -107,15 +107,8 @@ impl Axis {
 
   #[doc = " Returns the index of the axis in its owning collection."]
   #[must_use]
-  pub fn index(
-    &self,
-  ) -> core::result::Result<
-    ::console_core_application_programming_interface_compatibility::NativeSize,
-    console_core_never::Never,
-  > {
-    let Ok(index) = console_core_number_conversion::index(self.index);
-
-    Ok(index)
+  pub fn index(&self) -> core::result::Result<u64, console_core_never::Never> {
+    Ok(self.index)
   }
 
   #[doc = " Returns the localized string identifier for the name of the axis."]
@@ -167,24 +160,15 @@ impl Axis {
   #[doc = ""]
   #[doc = " This does not apply any axis variation remapping."]
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "The selected variation axis defines the numeric domain of this coordinate"
-    )
-  )]
   pub fn normalize(
     &self,
     coord: f32,
   ) -> core::result::Result<NormalizedCoord, console_core_never::Never> {
-    let Ok(value) = self
-      .record
-      .normalize({
-        let Ok(value) = Fixed::from_f64(f64::from(coord));
-        value
-      })
-      .to_f2dot14();
+    let Ok(parsed_normalize) = self.record.normalize({
+      let Ok(value) = Fixed::from_f64(f64::from(coord));
+      value
+    });
+    let Ok(value) = parsed_normalize.to_f2dot14();
 
     Ok(value)
   }
@@ -224,17 +208,11 @@ impl<'a> AxisCollection<'a> {
     clippy::len_without_is_empty,
     reason = "is_empty returns the named Emptiness outcome"
   )]
-  pub fn len(
-    &self,
-  ) -> core::result::Result<
-    ::console_core_application_programming_interface_compatibility::NativeSize,
-    console_core_never::Never,
-  > {
+  pub fn len(&self) -> core::result::Result<u64, console_core_never::Never> {
     Ok(
       match self.fvar.as_ref().map(|fvar| {
         let Ok(axis_count) = fvar.axis_count();
-        let Ok(migrated_value) = console_core_number_conversion::index(axis_count);
-        migrated_value
+        u64::from(axis_count)
       }) {
         ::core::option::Option::Some(option_value) => option_value,
         ::core::option::Option::None => 0,
@@ -256,19 +234,15 @@ impl<'a> AxisCollection<'a> {
 
   #[doc = " Returns the axis at the given index."]
   #[must_use]
-  pub fn get(
-    &self,
-    index: ::console_core_application_programming_interface_compatibility::NativeSize,
-  ) -> core::result::Result<Option<Axis>, console_core_never::Never> {
-    let Ok(fixed_index) = console_core_number_conversion::fixed_index(index);
-    let Ok(record) = axis_record(self, fixed_index);
+  pub fn get(&self, index: u64) -> core::result::Result<Option<Axis>, console_core_never::Never> {
+    let Ok(record) = axis_record(self, index);
     let record_2 = match record {
       Some(explicit_value) => explicit_value,
       None => return Ok(None),
     };
 
     Ok(Some(Axis {
-      index: fixed_index,
+      index,
       record: record_2,
     }))
   }
@@ -378,7 +352,7 @@ impl<'a> AxisCollection<'a> {
   {
     match self.fvar.as_ref() {
       Some(fvar) => {
-        fvar.user_to_normalized(
+        let Ok(()) = fvar.user_to_normalized(
           self.avar.as_ref(),
           settings
             .into_iter()
@@ -443,13 +417,6 @@ impl<'a> AxisCollection<'a> {
     I::Item: Into<VariationSetting>,
   {
     #[derive(Copy, Clone, Default)]
-    #[cfg_attr(
-      dylint_lib = "explicit067_no_unit_less_quantity",
-      expect(
-        explicit067_no_unit_less_quantity,
-        reason = "Each tagged axis supplies its own numeric domain for the value and both clamp bounds"
-      )
-    )]
     struct Entry {
       tag: Tag,
       min: f32,
@@ -458,13 +425,9 @@ impl<'a> AxisCollection<'a> {
       present: bool,
     }
 
-    let mut results = vec![
-      Entry::default();
-      match self.len() {
-        Ok(position) => position,
-      }
-      .min(65_535)
-    ];
+    let Ok(count) = self.len();
+    let Ok(length) = console_core_number_conversion::index(count.min(65_535));
+    let mut results = vec![Entry::default(); length];
 
     let Ok(axes) = self.iter();
 
@@ -668,17 +631,11 @@ impl<'a> NamedInstanceCollection<'a> {
     clippy::len_without_is_empty,
     reason = "is_empty returns the named Emptiness outcome"
   )]
-  pub fn len(
-    &self,
-  ) -> core::result::Result<
-    ::console_core_application_programming_interface_compatibility::NativeSize,
-    console_core_never::Never,
-  > {
+  pub fn len(&self) -> core::result::Result<u64, console_core_never::Never> {
     Ok(
       match self.axes.fvar.as_ref().map(|fvar| {
         let Ok(instance_count) = fvar.instance_count();
-        let Ok(migrated_value) = console_core_number_conversion::index(instance_count);
-        migrated_value
+        u64::from(instance_count)
       }) {
         ::core::option::Option::Some(option_value) => option_value,
         ::core::option::Option::None => 0,
@@ -702,10 +659,9 @@ impl<'a> NamedInstanceCollection<'a> {
   #[must_use]
   pub fn get(
     &self,
-    index: ::console_core_application_programming_interface_compatibility::NativeSize,
+    index: u64,
   ) -> core::result::Result<Option<NamedInstance<'a>>, console_core_never::Never> {
-    let Ok(position) = console_core_number_conversion::fixed_index(index);
-    let Ok(record) = instance_record(self, position);
+    let Ok(record) = instance_record(self, index);
     let record_2 = match record {
       Some(explicit_value) => explicit_value,
       None => return Ok(None),
@@ -752,9 +708,7 @@ mod tests {
       .map_err(|_unreadable_fixture| "could not read glyph fixture")?;
     let Ok(found) = font.axes().get(0);
     let axis = found.ok_or("missing weight axis")?;
-    let Ok(position) = match axis.index() {
-      Ok(raw) => console_core_number_conversion::fixed_index(raw),
-    };
+    let Ok(position) = axis.index();
     let Ok(tag) = axis.tag();
     let Ok(weight) = Tag::new(b"wght");
     let Ok(minimum) = axis.min_value();

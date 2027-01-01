@@ -1,13 +1,13 @@
 //! Deliver bus and popup requests in order. Only the driver contacts other
 //! services. A timer starts after the reply, even if sending the reply failed.
 
-use console_waiting::clock::Instant;
+use console_operating_system_waiting::clock::Instant;
 use std::cmp::Ordering;
 
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_iteration::{Reject, RejectSome};
 use console_core_state_machine::{
-  EffectCollector, MultiEffectMachine, Never, SingleEffectMachine, effect_services,
+  EffectCollector, EffectDependencies, MultiEffectMachine, Never, Service, SingleEffectMachine,
   portable::Effect,
 };
 use console_core_time::{Duration, ElapsedTime};
@@ -53,12 +53,18 @@ pub enum Work {
   Publish,
 }
 
-effect_services! {
-  Work {
-    Self::Send(_) => [Session],
-    Self::Start(_) => [Clock],
-    Self::Open(_) => [WorkQueue],
-    Self::Publish => [Configuration, FileSystem, Session],
+impl EffectDependencies for Work {
+  fn services(&self) -> Result<&'static [Service], Never> {
+    Ok(match self {
+      Self::Send(_) => &[Service::Session],
+      Self::Start(_) => &[Service::Clock],
+      Self::Open(_) => &[Service::WorkQueue],
+      Self::Publish => &[
+        Service::Configuration,
+        Service::FileSystem,
+        Service::Session,
+      ],
+    })
   }
 }
 

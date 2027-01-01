@@ -22,7 +22,6 @@
 use console_core_arithmetic::SignedValue;
 use std::{cmp::Ordering, io};
 
-use console_core_application_programming_interface_compatibility::NativeSize;
 use console_core_bytes::endian;
 use console_core_iteration::Endless;
 use console_core_never::Never;
@@ -116,14 +115,7 @@ impl<R: io::Read + Send + Sync> MediaSource for ReadOnlySource<R> {
 }
 
 impl<R: io::Read> io::Read for ReadOnlySource<R> {
-  #[cfg_attr(
-    dylint_lib = "explicit057_no_unbounded_wait",
-    expect(
-      explicit057_no_unbounded_wait,
-      reason = "this adapter forwards to the reader supplied by the caller, which owns any I/O deadline"
-    )
-  )]
-  fn read(&mut self, buf: &mut [u8]) -> io::Result<NativeSize> {
+  fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
     self.inner.read(buf)
   }
 }
@@ -286,13 +278,6 @@ pub trait ReadBytes {
     let Ok(size) = index(bounded);
     let mut bytes = Vec::new();
 
-    #[cfg_attr(
-      dylint_lib = "explicit088_no_arriving_length",
-      expect(
-        explicit088_no_arriving_length,
-        reason = "size comes from the MAX_BOXED_READ_LEN check above through the exact index conversion"
-      )
-    )]
     let reserved = bytes.try_reserve_exact(size);
 
     reserved.map_err(|fault| io::Error::new(io::ErrorKind::OutOfMemory, fault))?;

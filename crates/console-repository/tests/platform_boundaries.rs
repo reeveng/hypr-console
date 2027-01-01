@@ -5,8 +5,8 @@ use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::path::{Component, Path};
 
-use console_core_atomic_writes::{LocalFiles, filesystem};
-use console_core_directory_listing::{Descend, LocalDirectories, recursive};
+use console_operating_system_atomic_writes::{LocalFiles, filesystem};
+use console_operating_system_directory_listing::{Descend, LocalDirectories, recursive};
 use console_core_iteration::{Endless, Step, iterate};
 use console_core_never::Never;
 use console_repository::sources::PlatformRole;

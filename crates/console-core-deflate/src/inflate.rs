@@ -466,10 +466,12 @@ pub fn inflate(packed: &[u8], size: u32) -> Result<Vec<u8>, DeflateError> {
   stream(packed, size).map(|(bytes, _consumed)| bytes)
 }
 
+type InflatedWithTrailer<'a, const WIDTH: usize> = (Vec<u8>, &'a [u8; WIDTH], &'a [u8]);
+
 pub(crate) fn with_trailer<const WIDTH: usize>(
   packed: &[u8],
   limit: u32,
-) -> Result<(Vec<u8>, &[u8; WIDTH], &[u8]), DeflateError> {
+) -> Result<InflatedWithTrailer<'_, WIDTH>, DeflateError> {
   let (payload, _) = packed
     .split_last_chunk::<WIDTH>()
     .ok_or(DeflateError::Truncated)?;
@@ -496,14 +498,9 @@ fn stream(packed: &[u8], size: u32) -> Result<(Vec<u8>, u32), DeflateError> {
   }
 }
 
-fn stream_inflated(
-  packed: &[u8],
-  size: u32,
-  bits: Bits<'_>,
-) -> core::result::Result<
-  core::result::Result<core::result::Result<(Vec<u8>, u32), DeflateError>, Endless>,
-  Never,
-> {
+type StreamResult = Result<Result<(Vec<u8>, u32), DeflateError>, Endless>;
+
+fn stream_inflated(packed: &[u8], size: u32, bits: Bits<'_>) -> Result<StreamResult, Never> {
   let Ok(room) = index(size.min(INITIAL_OUTPUT_BYTES));
   let output = Output {
     bytes: Vec::with_capacity(packed.len().min(room)),

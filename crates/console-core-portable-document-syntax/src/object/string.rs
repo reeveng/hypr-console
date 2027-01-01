@@ -178,7 +178,7 @@ fn skip_hex(r: &mut Reader<'_>) -> core::result::Result<Option<()>, console_core
 fn read_hex(
   r: &mut Reader<'_>,
 ) -> core::result::Result<Option<Vec<u8>>, console_core_never::Never> {
-  let Ok(start) = r.fixed_offset();
+  let Ok(start) = r.offset();
   let Ok(read) = skip_hex(r);
 
   match Advance::from(read) {
@@ -193,10 +193,8 @@ fn string_contents<'a>(
   r: &Reader<'a>,
   start: u64,
 ) -> core::result::Result<Option<&'a [u8]>, console_core_never::Never> {
-  let Ok(end) = r.fixed_offset();
-  let Ok(first) = console_core_number_conversion::index(start.wrapping_add(1));
-  let Ok(last) = console_core_number_conversion::index(end.wrapping_sub(1));
-  r.range(first..last)
+  let Ok(end) = r.offset();
+  r.range(start.wrapping_add(1)..end.wrapping_sub(1))
 }
 
 fn read_offset(
@@ -269,7 +267,7 @@ impl From<bool> for LiteralEncoding {
 fn read_literal<'a>(
   r: &mut Reader<'a>,
 ) -> core::result::Result<Option<StringInner<'a>>, console_core_never::Never> {
-  let Ok(start) = r.fixed_offset();
+  let Ok(start) = r.offset();
   let Ok(read) = skip_literal(r);
 
   match Advance::from(read) {

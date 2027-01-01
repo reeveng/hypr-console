@@ -1,6 +1,5 @@
 //! Constant calculations return the same limited values as the integer methods.
 
-use console_core_application_programming_interface_compatibility::{NativeOffset, NativeSize};
 use console_core_never::Never;
 use core::num::{NonZeroU8, NonZeroU32, NonZeroU64};
 
@@ -60,16 +59,6 @@ impl WithinLimits<u64> {
 
 impl WithinLimits<u128> {
   pub const fn subtract(self, amount: u128) -> Result<u128, Never> {
-    Ok(self.0.saturating_sub(amount))
-  }
-}
-
-impl WithinLimits<NativeSize> {
-  pub const fn add(self, amount: NativeSize) -> Result<NativeSize, Never> {
-    Ok(self.0.saturating_add(amount))
-  }
-
-  pub const fn subtract(self, amount: NativeSize) -> Result<NativeSize, Never> {
     Ok(self.0.saturating_sub(amount))
   }
 }
@@ -136,12 +125,6 @@ impl WithinLimits<i64> {
 
 impl WithinLimits<i128> {
   pub const fn subtract(self, amount: i128) -> Result<i128, Never> {
-    Ok(self.0.saturating_sub(amount))
-  }
-}
-
-impl WithinLimits<NativeOffset> {
-  pub const fn subtract(self, amount: NativeOffset) -> Result<NativeOffset, Never> {
     Ok(self.0.saturating_sub(amount))
   }
 }

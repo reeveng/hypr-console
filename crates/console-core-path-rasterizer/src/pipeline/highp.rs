@@ -699,13 +699,6 @@ fn lerp_1_float(p: &mut Pipeline) -> core::result::Result<(), console_core_never
   Ok(())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "the compositing modes share the same four lane writes and dispatch, while each testable formula is listed at its call site"
-  )
-)]
 macro_rules! blend_fn {
   ($name:ident, $f:expr) => {
     fn $name(p: &mut Pipeline) -> core::result::Result<(), console_core_never::Never> {
@@ -800,13 +793,6 @@ blend_fn!(plus, |s: f32x8, d: f32x8, _, _| {
   explicit_value
 });
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "the separable modes share the alpha equation and four dispatch writes, with only their blend formula varying"
-  )
-)]
 macro_rules! blend_fn2 {
   ($name:ident, $f:expr) => {
     fn $name(p: &mut Pipeline) -> core::result::Result<(), console_core_never::Never> {
@@ -1098,13 +1084,6 @@ blend_fn2!(soft_light, |s: f32x8, d: f32x8, sa: f32x8, da: f32x8| {
     })
 });
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "the nonseparable modes share the same color and alpha setup, compositing, and stage dispatch for three color channels"
-  )
-)]
 macro_rules! blend_fn3 {
   ($name:ident, $f:expr) => {
     fn $name(p: &mut Pipeline) -> core::result::Result<(), console_core_never::Never> {

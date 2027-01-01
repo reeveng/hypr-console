@@ -44,7 +44,7 @@
 //! it rather than typing one more.
 
 use console_core_arguments::{Flag, Operands, Presence, Takes};
-use console_core_atomic_writes::filesystem;
+use console_operating_system_atomic_writes::filesystem;
 use console_core_computer_concepts::Equality;
 use console_core_geometry::{Point, Size};
 use console_core_highlight::Activation;
@@ -71,9 +71,9 @@ use console_input_keyboard_service::layout::{
 };
 use console_input_keyboard_service::paint;
 use console_operating_system::wayland::scale::Scale;
-use console_response_times::{Wait, Waiting};
-use console_screen::Shape;
-use console_waiting::clock::Instant;
+use console_program_response_times::{Wait, Waiting};
+use console_device_screen::Shape;
+use console_operating_system_waiting::clock::Instant;
 use surface::{Closed, PointerEvent, Retention, Screen, Showing, SurfaceError, Visibility};
 use typing::{After, Typist};
 
@@ -119,7 +119,7 @@ const ON_THE_SCREEN: console_core_arguments::Command = console_core_arguments::C
   operands: Operands::None,
 };
 
-fn shape_of(screen: Option<console_screen::Screen>) -> Result<Shape, Never> {
+fn shape_of(screen: Option<console_device_screen::Screen>) -> Result<Shape, Never> {
   match screen {
     Some(screen_2) => screen_2.shape(),
     None => Ok(Shape::Wider),
@@ -1135,7 +1135,7 @@ fn run<Dependency: Services>(
 }
 
 struct Placed {
-  output: Option<console_screen::Screen>,
+  output: Option<console_device_screen::Screen>,
   shape: Shape,
   height: u32,
   opening: Option<LayoutKind>,
@@ -1276,7 +1276,7 @@ fn connect_screen(
   configuration: &Configuration,
   waiting: &mut Waiting,
   services: &mut impl Services,
-  output: Option<console_screen::Screen>,
+  output: Option<console_device_screen::Screen>,
   height: u32,
 ) -> Result<(UnixDatagram, Screen, Option<((u32, u32), Scale)>), Unopened> {
   let told = bind_socket().run(services)?;
@@ -1554,7 +1554,7 @@ impl KeyboardState {
 }
 
 fn left_on(shape: Shape, services: &mut impl Services) -> Result<Option<LayoutKind>, Never> {
-  let Ok(home) = console_core_places::home().run(services.places());
+  let Ok(home) = console_device_locations::home().run(services.places());
 
   let home_3 = match home {
     Some(home_2) => home_2,
@@ -1578,7 +1578,7 @@ fn left_on(shape: Shape, services: &mut impl Services) -> Result<Option<LayoutKi
 }
 
 fn keeps_its_own(showing: LayoutKind, services: &mut impl Services) -> Result<(), Never> {
-  let Ok(home) = console_core_places::home().run(services.places());
+  let Ok(home) = console_device_locations::home().run(services.places());
 
   let home_3 = match home {
     Some(home_2) => home_2,
@@ -1826,14 +1826,14 @@ mod tests {
     Ok(())
   }
 
-  const HANDHELD: console_screen::Screen = console_screen::Screen {
+  const HANDHELD: console_device_screen::Screen = console_device_screen::Screen {
     mode: Size {
       width: 1600,
       height: 2560,
     },
     refresh: 144,
     scale: 2.5,
-    transform: console_screen::Transform::Degrees90,
+    transform: console_device_screen::Transform::Degrees90,
   };
 
   #[test]
@@ -1876,8 +1876,8 @@ mod tests {
 
   #[test]
   fn the_board_stands_the_way_the_screen_does_and_not_always_across() {
-    let upright = console_screen::Screen {
-      transform: console_screen::Transform::Normal,
+    let upright = console_device_screen::Screen {
+      transform: console_device_screen::Transform::Normal,
       ..HANDHELD
     };
 

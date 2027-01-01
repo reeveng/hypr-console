@@ -1,63 +1,29 @@
 use super::*;
-use console_core_places::Base;
-use console_core_search::{Match, Query};
+use console_core_schema::Codec;
+use console_device_locations::Base;
+pub(super) use console_device_preferences::setup::Platform;
+use console_device_preferences::setup::{self, Answers, Category, Defaults, Item, Saved};
+use console_manifest_records::machines;
 use console_package_manager::{flatpak, system};
 
-pub(super) const DESKTOP: [&str; 6] =
-  ["gtk", "qt", "terminal", "handlers", "services", "launchers"];
-const ENGINES: [&str; 3] = ["webkit", "servo", "chromium"];
 const FREETUBE: &str = "io.freetubeapp.FreeTube";
-const ITEMS: [(&str, &str); 16] = [
-  (
-    "login",
-    "Use Console's pattern login instead of SDDM after reboot",
-  ),
-  ("gtk", "Use Console colors and dark styling in GTK apps"),
-  (
-    "qt",
-    "Use Console colors, icons and widget style in Qt apps",
-  ),
-  (
-    "terminal",
-    "Use Console's Alacritty configuration and set the XDG terminal",
-  ),
-  (
-    "handlers",
-    "Use Console file defaults and LibreWolf for links",
-  ),
-  (
-    "services",
-    "Connect desktop services to Console and move Syncthing startup",
-  ),
-  (
-    "launchers",
-    "Refresh launchers and add a separate LibreWolf profile allowing unsigned extensions",
-  ),
-  ("delay", "Allow up to 15 seconds for locking before sleep"),
-  (
-    "zram",
-    "Enable RAM-sized compressed swap at priority 100 next boot",
-  ),
-  ("watches", "Raise a smaller inotify watch limit to 524288"),
-  (
-    "plumber",
-    "Enable InputPlumber at boot for external controllers",
-  ),
-  ("freetube", "Install FreeTube from Flathub"),
-  ("pamac", "Install Pamac from the AUR using yay"),
-  ("webkit", "Install WPE WebKit for Console Browser"),
-  ("servo", "Install experimental Servo for Console Browser"),
-  ("chromium", "Install Chromium for Console Browser"),
-];
 
-type Answers = BTreeMap<String, bool>;
+fn keys(category: Category) -> Result<impl Iterator<Item = &'static str>, Never> {
+  let Ok(items) = Item::in_category(category);
+  Ok(items.map(|item| {
+    let Ok(key) = item.key();
+    key
+  }))
+}
 
 fn engine_argument(names: &[String]) -> Result<String> {
+  let Ok(engines) = keys(Category::Browser);
+  let engines = engines.collect::<Vec<_>>();
   names
     .first()
-    .is_some_and(|_| names.iter().all(|n| ENGINES.contains(&n.as_str())))
+    .is_some_and(|_| names.iter().all(|n| engines.contains(&n.as_str())))
     .require("Choose one or more engines from webkit, servo and chromium")?;
-  let chosen = ENGINES
+  let chosen = engines
     .into_iter()
     .reject(|key| !names.iter().any(|name| name == key))
     .map(|name| format!("\"{name}\""))
@@ -82,12 +48,6 @@ pub(super) fn install_engines(user: &Account, names: &[String]) -> Result<()> {
   Ok(())
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Platform {
-  Desktop,
-  Handheld,
-}
-
 pub(super) enum Visit {
   First,
   Manual,
@@ -109,53 +69,37 @@ fn probe(path: impl AsRef<Path>) -> Result<String, Never> {
   })
 }
 
-pub(super) fn platform() -> Result<Platform, Never> {
-  let Ok(product) = probe("/sys/class/dmi/id/product_name");
-  let Ok(family) = probe("/sys/class/dmi/id/product_family");
-  Platform::identified([&product, &family])
+// The privileged login path repeats this check with the same built-in table.
+// Neither the user's release path nor their saved choices supply a platform.
+pub(super) fn platform() -> Result<Platform> {
+  let Ok(names) = machines::called(Path::new(machines::FIRMWARE));
+  identified(machines::SHIPPED, &names)
 }
 
-impl Platform {
-  fn identified(names: [&str; 2]) -> Result<Self, Never> {
-    let Ok(legion) = Query::new("Legion Go");
-
-    for name in names {
-      let Ok(found) = legion.matches_text(name);
-
-      match found {
-        Match::Found => return Ok(Self::Handheld),
-        Match::Absent => {}
-      }
-    }
-
-    Ok(Self::Desktop)
-  }
-
-  fn groups(self) -> Result<&'static [&'static str], Never> {
-    Ok(match self {
-      Self::Handheld => &["services", "launchers"],
-      Self::Desktop => &DESKTOP,
-    })
-  }
-
-  fn offer(self, (key, manager): (&str, &str)) -> Result<Membership, Never> {
-    let Ok(allowed) = self.groups();
-
-    Ok(match (key, self, manager) {
-      ("login", Self::Desktop, "sddm") => Membership::Included,
-      ("login", _, _) => Membership::Excluded,
-      _ => Membership::from(!matches!(
-        (DESKTOP.contains(&key), allowed.contains(&key)),
-        (true, false)
-      )),
-    })
-  }
+fn identified(table: &str, names: &[String]) -> Result<Platform> {
+  let rows = machines::Profiles.decode(table)?;
+  let selected = machines::identify(&rows, names)?;
+  Ok(match selected {
+    None => Platform::Desktop,
+    Some(machine) => match machine.platform {
+      Some(machines::Platform::Desktop) => Platform::Desktop,
+      Some(machines::Platform::Handheld) => Platform::Handheld,
+      None => return Err(format!("Missing setup platform for [{}]", machine.named).into()),
+    },
+  })
 }
 
 pub(super) fn apply_desktop(user: &Account) -> Result<()> {
-  let Ok(target) = platform();
-  let Ok(groups) = target.groups();
-  desktop::apply(user, groups)
+  let target = platform()?;
+  let Ok(items) = Item::in_category(Category::Desktop);
+  let groups = items
+    .reject(|item| item.offered(target, "") == Ok(Membership::Excluded))
+    .map(|item| {
+      let Ok(key) = item.key();
+      key
+    })
+    .collect::<Vec<_>>();
+  desktop::apply(user, &groups)
 }
 
 fn detected(folder: &str, predicate: impl Fn(&Path) -> bool) -> Result<Presence, Never> {
@@ -173,7 +117,7 @@ fn device() -> Result<Device> {
     .map(str::parse::<u64>)
     .transpose()?;
   let ram = capacity.map_or(0, |kb| ::core::primitive::u64::wrapping_shr(kb, 10_u32));
-  let Ok(platform) = platform();
+  let platform = platform()?;
   let manager = login::manager()?;
   let Ok(gamepad) = detected("/sys/class/input", |p| {
     p.file_name()
@@ -272,7 +216,8 @@ fn report(user: &Account) -> Result<()> {
 }
 
 fn desktop_status(user: &Account) -> Result<()> {
-  for group in DESKTOP {
+  let Ok(groups) = keys(Category::Desktop);
+  for group in groups {
     match desktop::pending(user, group) {
       Ok(count) => println!("{group} — {count} pending"),
       Err(error) => println!("{group} — review {error}"),
@@ -305,7 +250,9 @@ fn displays() -> Result<()> {
 }
 
 fn host_status() -> Result<()> {
-  for name in host::NAMES {
+  let Ok(presets) = host::items();
+  for item in presets {
+    let Ok(name) = item.key();
     let state = host::status(name)?;
     println!("{name} — {}", state.as_deref().map_or("available", |s| s));
   }
@@ -343,7 +290,8 @@ fn apps(user: &Account) -> Result<()> {
   let Ok(state) = user.setup_state();
   let folder = state.join("browser-engines/bin");
 
-  for engine in ENGINES {
+  let Ok(engines) = keys(Category::Browser);
+  for engine in engines {
     let binary = under(&folder, format!("console-browser-renderer-{engine}"))?;
     let Ok(selected) = file(&binary);
     println!("{engine} selected through Nix {selected:?}");
@@ -364,6 +312,7 @@ fn describe(user: &Account, facts: &Device) -> Result<(), Never> {
   let Ok(revision) = probe(user.release.join(".git/console-release"));
   let Ok(pattern) = file(&user.config.join(PATTERN));
   println!("Console Setup {revision} ({model})");
+  println!("Detected setup profile: {:?}", facts.platform);
   println!(
     "Memory {} MiB, battery {:?}, lid {:?}, gamepad {:?}",
     facts.ram, facts.battery, facts.lid, facts.gamepad
@@ -388,66 +337,8 @@ pub(super) fn status(user: &Account) -> Result<Device> {
   Ok(facts)
 }
 
-fn category(key: &str) -> Result<&'static str> {
-  let desktop = DESKTOP.contains(&key);
-  let browser = ENGINES.contains(&key);
-  let known = ITEMS.iter().any(|(id, _)| *id == key);
-
-  match (known, desktop, browser) {
-    (true, true, false) => Ok("desktop"),
-    (true, false, true) => Ok("browser"),
-    (true, false, false) => Ok("host"),
-    _ => Err(Box::<dyn std::error::Error>::from(format!(
-      "Unknown or ambiguous preference {key}"
-    ))),
-  }
-}
-
-fn preference(answers: &mut Answers, section: Option<&str>, row: &str) -> Result<()> {
-  let (name, value) = row.split_once('=').ok_or("Malformed setup preference")?;
-  let key = name.trim();
-  let expected = category(key)?;
-  (section == Some(expected)).require(format!("Expected {key} under [{expected}]"))?;
-  let enabled = setting(value)?;
-  let _old = answers.insert(key.to_owned(), enabled == Choice::Yes);
-  Ok(())
-}
-
-fn setting(value: &str) -> Result<Choice> {
-  match value.trim().to_ascii_lowercase().as_str() {
-    "1" | "yes" | "true" | "on" => Ok(Choice::Yes),
-    "0" | "no" | "false" | "off" => Ok(Choice::No),
-    _ => Err(Box::<dyn std::error::Error>::from(format!(
-      "Expected yes or no, got {value}"
-    ))),
-  }
-}
-
-fn settings(answers: &mut Answers, body: &str) -> Result<()> {
-  let mut section = None;
-
-  for row in body
-    .lines()
-    .map(str::trim)
-    .reject(|row| matches!(row.as_bytes(), [] | [b'#' | b';', ..]))
-  {
-    let Ok(group) = console_core_initialization_files::heading(row);
-
-    match group {
-      Some(name) => section = Some(name),
-      None => preference(answers, section, row)?,
-    }
-  }
-
-  Ok(())
-}
-
 fn defaults(user: &Account) -> Result<Answers> {
-  let mut answers = Answers::new();
-  settings(
-    &mut answers,
-    include_str!("../../../files/usr/local/share/console/setup/defaults.ini"),
-  )?;
+  let mut answers = Defaults.decode(setup::SHIPPED)?;
 
   for path in [
     PathBuf::from("/usr/local/share/console/setup/defaults.ini"),
@@ -455,7 +346,8 @@ fn defaults(user: &Account) -> Result<Answers> {
     user.config.join("setup.ini"),
   ] {
     let body = optional(path)?;
-    settings(&mut answers, &body)?;
+    let layer = Defaults.decode(&body)?;
+    answers.extend(layer);
   }
 
   Ok(answers)
@@ -465,10 +357,10 @@ fn preserve(user: &Account, answers: &mut Answers) -> Result<()> {
   let Ok(config) = Base::Configuration.under(&user.home);
 
   for (key, name) in [
-    ("gtk", "gtk-3.0/gtk.css"),
-    ("qt", "kdeglobals"),
-    ("terminal", "alacritty/alacritty.toml"),
-    ("handlers", "mimeapps.list"),
+    (Item::Gtk, "gtk-3.0/gtk.css"),
+    (Item::Qt, "kdeglobals"),
+    (Item::Terminal, "alacritty/alacritty.toml"),
+    (Item::Handlers, "mimeapps.list"),
   ] {
     let path = under(&config, name)?;
     let Ok(present) = file(&path);
@@ -478,7 +370,7 @@ fn preserve(user: &Account, answers: &mut Answers) -> Result<()> {
       Presence::Absent => continue,
     }
 
-    let _old = answers.insert(key.to_owned(), false);
+    let _old = answers.insert(key, false);
   }
 
   preserve_terminal(&config, answers)
@@ -496,13 +388,13 @@ fn preserve_terminal(config: &Path, answers: &mut Answers) -> Result<()> {
     Presence::Absent => return Ok(()),
   }
 
-  let _old = answers.insert(String::from("terminal"), false);
+  let _old = answers.insert(Item::Terminal, false);
   Ok(())
 }
 
 fn restore_choices(user: &Account, answers: &mut Answers) -> Result<()> {
   let Ok(state) = user.setup_state();
-  let choices = state.join("choices.json");
+  let choices = state.join(setup::FILE);
   let Ok(present) = file(&choices);
 
   match present {
@@ -511,11 +403,12 @@ fn restore_choices(user: &Account, answers: &mut Answers) -> Result<()> {
   }
 
   let body = text(choices)?;
-  let saved: Answers = serde_json::from_str(&body)?;
+  let raw = serde_json::from_str(&body)?;
+  let saved = Saved.decode(&raw)?;
   answers.extend(
     saved
       .into_iter()
-      .reject(|(key, _)| !DESKTOP.contains(&key.as_str())),
+      .reject(|(key, _)| key.category() != Ok(Category::Desktop)),
   );
   Ok(())
 }
@@ -527,7 +420,7 @@ fn recommendations(user: &Account, facts: &Device) -> Result<Answers> {
 
   match (facts.lid, facts.battery) {
     (Presence::Absent, Presence::Absent) => {
-      let _old = answers.insert(String::from("delay"), false);
+      let _old = answers.insert(Item::Delay, false);
     }
     _ => {}
   }
@@ -536,38 +429,45 @@ fn recommendations(user: &Account, facts: &Device) -> Result<Answers> {
 }
 
 fn save(user: &Account, answers: &Answers) -> Result<()> {
-  let groups = DESKTOP
-    .into_iter()
-    .reject(|key| answers.get(*key) != Some(&true))
+  let saved = Saved.encode(answers)?;
+  let data = serde_json::to_vec_pretty(&saved)?;
+  let Ok(groups) = keys(Category::Desktop);
+  let groups = groups
+    .reject(|key| saved.get(*key) != Some(&true))
     .collect::<Vec<_>>();
   desktop::apply(user, &groups)?;
-  let data = serde_json::to_vec_pretty(answers)?;
   let Ok(state) = user.setup_state();
-  write(&state.join("choices.json"), &data, 0o600)
+  write(&state.join(setup::FILE), &data, 0o600)
 }
 
-fn chosen(answers: &Answers, options: [&str; 3]) -> Result<Vec<String>, Never> {
+fn chosen(
+  answers: &Answers,
+  options: impl IntoIterator<Item = Item>,
+) -> Result<Vec<String>, Never> {
   Ok(
     options
       .into_iter()
-      .reject(|key| answers.get(*key) != Some(&true))
-      .map(str::to_owned)
+      .reject(|item| answers.get(item) != Some(&true))
+      .map(|item| {
+        let Ok(key) = item.key();
+        key.to_owned()
+      })
       .collect(),
   )
 }
 
-fn install(user: &Account, key: &str) -> Result<()> {
+fn install(user: &Account, key: Item) -> Result<()> {
   match key {
-    "login" => login::preview(user),
-    "plumber" => {
+    Item::Login => login::preview(user),
+    Item::InputPlumber => {
       let Ok(mut sudo) = program(Program::Sudo);
       checked(sudo.args(["/usr/bin/systemctl", "enable", "inputplumber.service"]))
     }
-    "freetube" => {
+    Item::FreeTube => {
       let Ok(mut install) = flatpak::Installation::System.interactive_flathub_install(FREETUBE);
       checked(&mut install)
     }
-    "pamac" => {
+    Item::Pamac => {
       let Ok(mut install) = system::applications::interactive_aur_install("pamac-aur");
       checked(&mut install)
     }
@@ -575,23 +475,10 @@ fn install(user: &Account, key: &str) -> Result<()> {
   }
 }
 
-fn run_group(user: &Account, answers: &Answers, key: &str) -> Result<()> {
-  match key {
-    "presets" => batch(user, answers, host::NAMES, |_, names| {
-      admin("--apply-host", names)
-    }),
-    "browser" => batch(user, answers, ENGINES, install_engines),
-    _ => match answers.get(key) {
-      Some(true) => install(user, key),
-      Some(false) | None => Ok(()),
-    },
-  }
-}
-
 fn batch(
   user: &Account,
   answers: &Answers,
-  options: [&str; 3],
+  options: impl IntoIterator<Item = Item>,
   run: fn(&Account, &[String]) -> Result<()>,
 ) -> Result<()> {
   let Ok(names) = chosen(answers, options);
@@ -606,13 +493,29 @@ fn apply(user: &Account, answers: &Answers) -> Result<()> {
   save(user, answers)?;
   let mut failures = Vec::new();
 
-  for key in [
-    "login", "plumber", "freetube", "pamac", "presets", "browser",
-  ] {
-    match run_group(user, answers, key) {
+  for item in [Item::Login, Item::InputPlumber, Item::FreeTube, Item::Pamac] {
+    match answers.get(&item) {
+      Some(true) => {}
+      Some(false) | None => continue,
+    }
+    let Ok(key) = item.key();
+    match install(user, item) {
       Ok(()) => {}
       Err(fault) => failures.push(format!("{key} — {fault}")),
     }
+  }
+
+  let Ok(presets) = host::items();
+  match batch(user, answers, presets, |_, names| {
+    admin("--apply-host", names)
+  }) {
+    Ok(()) => {}
+    Err(fault) => failures.push(format!("presets — {fault}")),
+  }
+  let Ok(engines) = Item::in_category(Category::Browser);
+  match batch(user, answers, engines, install_engines) {
+    Ok(()) => {}
+    Err(fault) => failures.push(format!("browser — {fault}")),
   }
 
   failures.is_empty().require(failures.join("\n"))?;
@@ -620,27 +523,29 @@ fn apply(user: &Account, answers: &Answers) -> Result<()> {
   Ok(())
 }
 
-fn guidance(key: &str, device: &Device) -> Result<(), Never> {
+fn guidance(key: Item, device: &Device) -> Result<(), Never> {
   match (key, device.ram, device.gamepad) {
-    ("webkit", _, _) => {
+    (Item::WebKit, _, _) => {
       println!("\nChoose one or more engines. Nix may download or build large packages.");
       println!("This replaces your selection. Skip all three to keep the current engines.");
       println!("Other browsers stay installed.");
     }
-    ("zram", 1..=8191, _) => println!("Less than 8 GiB of RAM. Compressed swap may help."),
-    ("plumber", _, Presence::Present) => println!("Controller detected."),
+    (Item::Zram, 1..=8191, _) => println!("Less than 8 GiB of RAM. Compressed swap may help."),
+    (Item::InputPlumber, _, Presence::Present) => println!("Controller detected."),
     _ => {}
   }
 
   Ok(())
 }
 
-fn offer(key: &str, device: &Device) -> Result<Membership> {
-  let Ok(allowed) = device.platform.offer((key, &device.manager));
+fn offer(key: Item, device: &Device) -> Result<Membership> {
+  let Ok(allowed) = key.offered(device.platform, &device.manager);
 
-  match (allowed, host::NAMES.contains(&key)) {
+  let Ok(presets) = host::items();
+  match (allowed, presets.contains(&key)) {
     (Membership::Included, true) => {
-      let state = host::status(key)?;
+      let Ok(name) = key.key();
+      let state = host::status(name)?;
       Ok(Membership::from(state.is_none()))
     }
     _ => Ok(allowed),
@@ -656,7 +561,7 @@ fn ask_choices(device: &Device, suggested: Answers) -> Result<Answers> {
   let mut answers = Answers::new();
   println!("Review each change. Nothing is applied before final confirmation.");
 
-  for (key, label) in ITEMS {
+  for &key in Item::VARIANTS {
     let allowed = offer(key, device)?;
 
     match allowed {
@@ -665,8 +570,9 @@ fn ask_choices(device: &Device, suggested: Answers) -> Result<Answers> {
     }
 
     let Ok(()) = guidance(key, device);
-    let response = confirm(label, Choice::from(suggested.get(key) == Some(&true)))?;
-    let _old = answers.insert(key.to_owned(), response == Choice::Yes);
+    let Ok(label) = host::review_label(key);
+    let response = confirm(&label, Choice::from(suggested.get(&key) == Some(&true)))?;
+    let _old = answers.insert(key, response == Choice::Yes);
   }
 
   Ok(answers)
@@ -692,9 +598,9 @@ fn stamp_first_visit(stamp: &Path) -> Result<Choice> {
     None => {}
   }
 
-  LocalFiles::run(console_core_atomic_writes::whole_in_new_file_with_folders(
-    &stamp, b"",
-  ))?;
+  LocalFiles::run(
+    console_operating_system_atomic_writes::whole_in_new_file_with_folders(&stamp, b""),
+  )?;
   Ok(Choice::Yes)
 }
 
@@ -720,12 +626,13 @@ fn review_first_visit(user: &Account) -> Result<Choice> {
 fn approved(answers: &Answers) -> Result<Choice> {
   println!("\nSelected changes");
 
-  for (key, label) in ITEMS {
-    match answers.get(key) {
+  for &key in Item::VARIANTS {
+    match answers.get(&key) {
       Some(true) => {}
       Some(false) | None => continue,
     }
 
+    let Ok(label) = host::review_label(key);
     println!("  + {label}");
   }
 
@@ -770,7 +677,7 @@ mod tests {
     let Ok(user) = crate::tests::user(&tree);
     check_visits(&user)?;
     let Ok(state) = user.setup_state();
-    let Ok(choices) = file(&state.join("choices.json"));
+    let Ok(choices) = file(&state.join(setup::FILE));
     assert_eq!(choices, Presence::Absent);
     let entry = existing(&user.config)?;
     assert!(entry.is_none());
@@ -791,28 +698,73 @@ mod tests {
   }
 
   #[test]
-  fn product_or_family_can_identify_a_handheld() {
+  fn product_or_family_can_identify_a_handheld() -> Result<()> {
+    for (product, family, expected) in [
+      ("Lenovo Legion GO", "", Platform::Handheld),
+      ("83E1", "LEGION Go", Platform::Handheld),
+      ("Legion", "Go", Platform::Desktop),
+      ("", "", Platform::Desktop),
+    ] {
+      let actual = identified(machines::SHIPPED, &[product.to_owned(), family.to_owned()])?;
+      assert_eq!(actual, expected);
+    }
+    Ok(())
+  }
+
+  #[test]
+  fn only_an_unambiguous_declared_platform_can_offer_profile_options() -> Result<()> {
+    let handheld = "[pad]\nmatches = example\nplatform = handheld\n";
+    let desktop = "[tower]\nmatches = tower\nplatform = desktop\n";
+    let names = ["Example Tower".to_owned()];
+    let profile = identified(handheld, &names)?;
+    let Ok(login) = Item::Login.offered(profile, "sddm");
+    let Ok(services) = Item::Services.offered(profile, "sddm");
     assert_eq!(
-      Platform::identified(["Lenovo Legion GO", ""]),
-      Ok(Platform::Handheld)
+      (login, services),
+      (Membership::Excluded, Membership::Included)
     );
-    assert_eq!(
-      Platform::identified(["83E1", "LEGION Go"]),
-      Ok(Platform::Handheld)
-    );
-    assert_eq!(
-      Platform::identified(["Legion", "Go"]),
-      Ok(Platform::Desktop)
-    );
-    assert_eq!(Platform::identified(["", ""]), Ok(Platform::Desktop));
+    let tower = identified(desktop, &names)?;
+    assert_eq!(tower, Platform::Desktop);
+    assert!(identified(&format!("{desktop}{handheld}"), &names).is_err());
+    assert!(identified("[pad]\nmatches = example\n", &names).is_err());
+    Ok(())
+  }
+
+  #[test]
+  fn restored_answers_cannot_enable_desktop_only_options_on_a_handheld() -> Result<()> {
+    let tree = crate::tests::scratch()?;
+    let Ok(user) = crate::tests::user(&tree);
+    let Ok(state) = user.setup_state();
+    let choices = state.join(setup::FILE);
+    write(&choices, br#"{"gtk":true,"login":true}"#, 0o600)?;
+    let mut suggested = Answers::new();
+    restore_choices(&user, &mut suggested)?;
+    assert_eq!(suggested.get(&Item::Gtk), Some(&true));
+    assert_eq!(suggested.get(&Item::Login), None);
+    let device = Device {
+      platform: identified(machines::SHIPPED, &["Legion Go".to_owned()])?,
+      manager: "sddm".to_owned(),
+      battery: Presence::Present,
+      lid: Presence::Absent,
+      ram: 8192,
+      gamepad: Presence::Present,
+    };
+    for item in [Item::Gtk, Item::Login] {
+      let allowed = offer(item, &device)?;
+      assert_eq!(allowed, Membership::Excluded);
+    }
+    write(&choices, br#"{"platform":true}"#, 0o600)?;
+    assert!(restore_choices(&user, &mut suggested).is_err());
+    Ok(())
   }
 
   #[test]
   fn setup_policy_for_each_platform_and_manager() {
     for platform in [Platform::Handheld, Platform::Desktop] {
       for manager in ["sddm", "Console", "unknown"] {
-        for (key, _) in ITEMS {
-          let Ok(offered) = platform.offer((key, manager));
+        for item in Item::VARIANTS {
+          let Ok(key) = item.key();
+          let Ok(offered) = item.offered(platform, manager);
           let Ok(expected) = expected_offer(platform, (key, manager));
           assert_eq!(offered, expected, "{key} for {platform:?} with {manager}");
         }
@@ -833,6 +785,8 @@ mod tests {
 
   #[test]
   fn engine_selection_is_a_nonempty_set_of_known_names() -> Result<()> {
+    let Ok(engines) = keys(Category::Browser);
+    let engines = engines.collect::<Vec<_>>();
     for names in [
       vec!["webkit"],
       vec!["servo"],
@@ -840,7 +794,7 @@ mod tests {
       vec!["servo", "webkit"],
       vec!["chromium", "webkit"],
       vec!["servo", "chromium"],
-      ENGINES.to_vec(),
+      engines.clone(),
     ] {
       let values = names
         .iter()
@@ -848,8 +802,8 @@ mod tests {
         .collect::<Vec<_>>();
       let argument = engine_argument(&values)?;
 
-      for engine in ENGINES {
-        assert_eq!(argument.contains(engine), names.contains(&engine));
+      for engine in &engines {
+        assert_eq!(argument.contains(*engine), names.contains(engine));
       }
     }
 
@@ -864,18 +818,37 @@ mod tests {
   }
 
   #[test]
+  fn saved_answers_only_suggest_desktop_choices() -> Result<()> {
+    let tree = crate::tests::scratch()?;
+    let Ok(user) = crate::tests::user(&tree);
+    let Ok(state) = user.setup_state();
+    let path = state.join(setup::FILE);
+    let mut defaults = Defaults.decode(setup::SHIPPED)?;
+    write(&path, br#"{"gtk":false,"login":true,"servo":true}"#, 0o600)?;
+    restore_choices(&user, &mut defaults)?;
+    assert_eq!(defaults.get(&Item::Gtk), Some(&false));
+    assert_eq!(defaults.get(&Item::Login), Some(&false));
+    assert_eq!(defaults.get(&Item::Servo), Some(&false));
+    let before = defaults.clone();
+    for invalid in [r#"{"gtk":true,"bad":false}"#, r#"{"gtk":"yes"}"#] {
+      write(&path, invalid.as_bytes(), 0o600)?;
+      assert!(restore_choices(&user, &mut defaults).is_err());
+      assert_eq!(defaults, before);
+    }
+    Ok(())
+  }
+
+  #[test]
   fn defaults_and_overrides_are_bounded_by_the_menu() -> Result<()> {
-    let mut answers = Answers::new();
-    settings(
-      &mut answers,
-      include_str!("../../../files/usr/local/share/console/setup/defaults.ini"),
-    )?;
-    assert_eq!(answers.len(), ITEMS.len());
-    settings(&mut answers, "[browser]\nwebkit=yes\nservo=yes\n")?;
-    let Ok(names) = chosen(&answers, ENGINES);
+    let mut answers = Defaults.decode(setup::SHIPPED)?;
+    assert_eq!(answers.len(), Item::VARIANTS.len());
+    let layer = Defaults.decode("[browser]\nwebkit=yes\nservo=yes\n")?;
+    answers.extend(layer);
+    let Ok(items) = Item::in_category(Category::Browser);
+    let Ok(names) = chosen(&answers, items);
     assert_eq!(names, ["webkit", "servo"]);
     assert!(matches!(
-      settings(&mut answers, "[host]\ncommand=run"),
+      Defaults.decode("[host]\ncommand=run"),
       Err(_invalid_selection)
     ));
     Ok(())

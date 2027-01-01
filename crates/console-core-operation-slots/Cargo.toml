@@ -6,5 +6,8 @@ rust-version.workspace = true
 license.workspace = true
 description = "Reusable storage slots with checked generations."
 
+[package.metadata.console]
+freestanding = "core"
+
 [lints]
 workspace = true

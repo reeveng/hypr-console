@@ -393,8 +393,8 @@ impl Intersect for PairPosFormat1<'_> {
 
         for g in value_34 {
           let i = match coverage.get(g) {
-            Some(i) => i,
-            None => {
+            Ok(Some(i)) => i,
+            Ok(None) => {
               continue;
             }
           };
@@ -420,7 +420,9 @@ impl Intersect for PairPosFormat1<'_> {
       ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {
         let Ok(value_35) = pair_sets.iter_as_nullable();
 
-        for (g, pair_set) in coverage.iter().zip(value_35) {
+        let Ok(parsed_iter) = coverage.iter();
+
+        for (g, pair_set) in parsed_iter.zip(value_35) {
           let Ok(value_14) = glyph_set.contains(GlyphId::from(g));
 
           match value_14 {

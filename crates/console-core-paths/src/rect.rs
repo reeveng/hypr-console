@@ -20,13 +20,6 @@ pub struct IntRect {
 }
 
 impl IntRect {
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "The public rectangle constructor takes x, y, width and height in that order"
-    )
-  )]
   pub fn from_xywh(
     x: i32,
     y: i32,
@@ -57,13 +50,6 @@ impl IntRect {
     )
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "The public rectangle constructor takes left, top, right and bottom in that order"
-    )
-  )]
   pub fn from_ltrb(
     left: i32,
     top: i32,
@@ -172,13 +158,6 @@ impl IntRect {
     Self::from_ltrb(left, top, right, bottom)
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "The public inset takes the horizontal then the vertical extent"
-    )
-  )]
   pub fn inset(
     &self,
     dx: i32,
@@ -213,13 +192,6 @@ impl IntRect {
     Ok(int_rect)
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "The public outset takes the horizontal then the vertical pixel extent"
-    )
-  )]
   pub fn make_outset(
     &self,
     dx: i32,
@@ -248,13 +220,6 @@ impl IntRect {
     Ok(int_rect)
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "The public translation takes the horizontal then the vertical offset"
-    )
-  )]
   pub fn translate(
     &self,
     tx: i32,
@@ -288,13 +253,6 @@ impl IntRect {
     Ok(int_rect)
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "The public position takes x then y"
-    )
-  )]
   pub fn translate_to(
     &self,
     x: i32,
@@ -307,13 +265,6 @@ impl IntRect {
     Ok(int_rect)
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit004_no_panic",
-    expect(
-      explicit004_no_panic,
-      reason = "Increasing signed 32-bit bounds remain ordered and finite in f32, and Rect permits bounds that round to the same coordinate"
-    )
-  )]
   pub fn to_rect(&self) -> core::result::Result<FloatRectangle, console_core_never::Never> {
     let Ok(rect) = FloatRectangle::from_ltrb(
       {
@@ -438,20 +389,6 @@ impl FloatRectangle {
     })
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "The public rectangle constructor takes left, top, right and bottom in that order"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "Floating rectangle bounds are in path coordinate units"
-    )
-  )]
   pub fn from_ltrb(
     left: f32,
     top: f32,
@@ -489,20 +426,6 @@ impl FloatRectangle {
     Ok(width.zip(height).map(|_| Self { bounds }))
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "The public rectangle constructor takes x, y, width and height in that order"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "Floating rectangle dimensions are in path coordinate units"
-    )
-  )]
   pub fn from_xywh(
     x: f32,
     y: f32,
@@ -762,20 +685,6 @@ impl FloatRectangle {
     )
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "The public inset takes the horizontal then the vertical extent"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "The inset extents are in path coordinate units"
-    )
-  )]
   pub fn inset(
     &self,
     dx: f32,
@@ -790,20 +699,6 @@ impl FloatRectangle {
     Ok(rect)
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "The public outset takes the horizontal then the vertical extent"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "The outset extents are in path coordinate units"
-    )
-  )]
   pub fn outset(
     &self,
     dx: f32,
@@ -1053,20 +948,6 @@ impl NonZeroRect {
     },
   };
 
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "The public rectangle constructor takes left, top, right and bottom in that order"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "Floating rectangle bounds are in path coordinate units"
-    )
-  )]
   pub fn from_ltrb(
     left: f32,
     top: f32,
@@ -1089,20 +970,6 @@ impl NonZeroRect {
     })
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "The public rectangle constructor takes x, y, width and height in that order"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "Floating rectangle dimensions are in path coordinate units"
-    )
-  )]
   pub fn from_xywh(
     x: f32,
     y: f32,
@@ -1146,13 +1013,6 @@ impl NonZeroRect {
     Ok(self.bounds.y1.get() - self.bounds.y0.get())
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit004_no_panic",
-    expect(
-      explicit004_no_panic,
-      reason = "NonZeroRect validates both dimensions as strictly positive finite differences at construction"
-    )
-  )]
   pub fn size(&self) -> core::result::Result<Size, console_core_never::Never> {
     let Ok(width) = self.width();
     let Ok(height) = self.height();
@@ -1161,20 +1021,6 @@ impl NonZeroRect {
     Ok(size.unwrap())
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "The public position takes x then y"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "Floating positions are in path coordinate units"
-    )
-  )]
   pub fn translate_to(
     &self,
     x: f32,

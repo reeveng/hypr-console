@@ -1,0 +1,30 @@
+[package]
+name = "console-compositor-wayland-seat"
+version = "0.1.0"
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Wayland seat resources, input delivery and serial ownership."
+
+[package.metadata.console]
+host-services = ["FileSystem"]
+
+[dependencies]
+console-compositor-configuration = { path = "../console-compositor-configuration" }
+console-compositor-core.workspace = true
+console-core-arithmetic.workspace = true
+console-core-computer-concepts.workspace = true
+console-core-geometry.workspace = true
+console-core-interprocess-communication = { workspace = true, features = ["std"] }
+console-core-iteration.workspace = true
+console-core-logging = { workspace = true, features = ["std"] }
+console-core-never.workspace = true
+console-core-number-conversion.workspace = true
+console-input-event-devices.workspace = true
+console-input-keymaps.workspace = true
+console-operating-system = { workspace = true, features = ["wayland-server", "keyboard"] }
+console-operating-system-atomic-writes.workspace = true
+
+[lints]
+workspace = true

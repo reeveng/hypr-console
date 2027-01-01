@@ -10,13 +10,6 @@ use console_core_font_reading::tables::glyf::bytecode::Decoder;
 use console_core_never::Never;
 
 #[derive(Copy, Clone, PartialEq, Eq, Default, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit070_spaced_discriminants",
-  expect(
-    explicit070_spaced_discriminants,
-    reason = "Program exposes stable public numeric discriminants and byte representation"
-  )
-)]
 #[repr(u8)]
 pub enum Program {
   #[default]
@@ -63,7 +56,10 @@ impl<'a> ProgramState<'a> {
       bytecode,
       initial,
       current: initial,
-      decoder: Decoder::new(bytes, 0),
+      decoder: {
+        let Ok(parsed) = Decoder::new(bytes, 0);
+        parsed
+      },
       call_stack: CallStack::default(),
     })
   }
@@ -72,7 +68,10 @@ impl<'a> ProgramState<'a> {
     self.initial = program;
     self.current = program;
     let Ok(bytes) = self.bytecode.get(program);
-    self.decoder = Decoder::new(bytes, 0);
+    self.decoder = {
+      let Ok(parsed) = Decoder::new(bytes, 0);
+      parsed
+    };
     let Ok(()) = self.call_stack.clear();
     Ok(())
   }
@@ -89,7 +88,10 @@ impl<'a> ProgramState<'a> {
       definition,
     })?;
     self.current = program;
-    self.decoder = Decoder::new(bytes, pc);
+    self.decoder = {
+      let Ok(parsed) = Decoder::new(bytes, pc);
+      parsed
+    };
     Ok(())
   }
 

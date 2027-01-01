@@ -1,18 +1,18 @@
 //! Host providers supplied to the notification daemon when it starts.
 
-use console_waiting::clock::Instant;
+use console_operating_system_waiting::clock::Instant;
 use std::io;
 use std::os::unix::net::UnixDatagram;
 
-use console_core_atomic_writes::Unwritten;
+use console_operating_system_atomic_writes::Unwritten;
 use console_core_never::Never;
 use console_core_time::monotonic_time;
 use console_notifications_client::reading::Inbox;
 use console_notifications_service::serving;
-use console_onscreen::focus::{Layer, LocalFocus};
+use console_device_visibility::focus::{Layer, LocalFocus};
 use console_operating_system::latch::{LocalWakeups, Wakeups};
 use console_operating_system::{Effect, run_shared};
-use console_waiting::clock::SystemMonotonicClock;
+use console_operating_system_waiting::clock::SystemMonotonicClock;
 
 pub(super) struct Services<Session, Palette, Display, Executor, System> {
   pub(super) bus: Session,

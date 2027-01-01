@@ -5,12 +5,15 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[package.metadata.console]
+freestanding = "core"
+
 [features]
-directories = ["dep:console-core-places"]
+directories = ["dep:console-device-locations"]
 
 [dependencies]
 console-core-never.workspace = true
-console-core-places = { workspace = true, optional = true }
+console-device-locations = { workspace = true, optional = true }
 console-core-writing-scripts = { path = "../console-core-writing-scripts", version = "0.5.8" }
 
 [lints]

@@ -5,7 +5,7 @@
 
 use core::num::NonZeroU32;
 
-use console_concurrency::{HostWorkers, Workers};
+use console_operating_system_workers::{HostWorkers, Workers};
 use console_core_never::Never;
 use console_operating_system_processor_budget::ProcessorBudget;
 

@@ -37,7 +37,7 @@ use console_compositor::session::{InstanceStatus, responds};
 use console_compositor::socket::{self, Socket};
 use console_core_never::Never;
 use console_panel_user_interface::description::{Description, KeyboardFocus};
-use console_waiting::Schedule;
+use console_operating_system_waiting::Schedule;
 
 use crate::{Process, process_presence, runtime, stages};
 
@@ -89,7 +89,7 @@ fn display_in(directory: &Path) -> Result<Option<String>, Never> {
 fn until<T>(patience: Duration, mut look: impl FnMut() -> Option<T>) -> Result<Option<T>, Never> {
   let Ok(patience_2) = Schedule::asking_every(patience, BREATH);
 
-  console_waiting::clock::LiveClock::run(console_waiting::until_some_handed(
+  console_operating_system_waiting::clock::LiveClock::run(console_operating_system_waiting::until_some_handed(
     patience_2,
     &mut look,
     |look_2| Ok(look_2()),
@@ -143,7 +143,7 @@ pub enum Wrote {
 }
 
 pub fn lines(at: &Path) -> Result<u64, Never> {
-  match console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::filesystem::read(
+  match console_operating_system_atomic_writes::LocalFiles::run(console_operating_system_atomic_writes::filesystem::read(
     at,
   )) {
     Ok(read) => {
@@ -178,8 +178,8 @@ fn wait_for_count_past(
 }
 
 fn last_told(at: &Path) -> Result<Option<Description>, Never> {
-  let read = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_text(at),
+  let read = match console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_text(at),
   ) {
     Ok(read) => read,
     Err(_unreadable) => return Ok(None),
@@ -239,8 +239,8 @@ pub fn wait_for_written(at: &Path, patience: Duration) -> Result<Wrote, Never> {
 }
 
 pub fn remove_tree(at: &Path) -> std::io::Result<()> {
-  console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::remove_folder_tree(at),
+  console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::remove_folder_tree(at),
   )
   .or_else(
     |fault| match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
@@ -295,8 +295,8 @@ pub fn swept() -> Result<(), Never> {
 
 pub fn abandoned() -> Result<Vec<PathBuf>, Never> {
   let Ok(stages) = stages();
-  let entries = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_directory(stages),
+  let entries = match console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_directory(stages),
   ) {
     Ok(entries) => entries,
     Err(_unreadable) => return Ok(Vec::new()),
@@ -345,15 +345,8 @@ fn parsed_session(digits: &str) -> Result<Option<Process>, Never> {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit029_no_asking_per_item",
-  allow(
-    explicit029_no_asking_per_item,
-    reason = "a compositor is asked whether it is still there one at a time because there is no one to ask about all of them at once, and the list is the sessions left behind on this machine"
-  )
-)]
 pub fn dead_instances() -> Result<Vec<PathBuf>, Never> {
-  let Ok(said) = console_core_places::LocalPlaces::run(console_compositor::instance());
+  let Ok(said) = console_device_locations::LocalPlaces::run(console_compositor::instance());
 
   let ours = match said {
     Some(ours) => ours,
@@ -367,7 +360,7 @@ pub fn dead_instances() -> Result<Vec<PathBuf>, Never> {
       .into_iter()
       .reject(|name| *name == ours)
       .reject(|name| {
-        let Ok(status) = console_core_external_programs::LocalPrograms::run(responds(name));
+        let Ok(status) = console_device_external_programs::LocalPrograms::run(responds(name));
 
         status != InstanceStatus::Unreachable
       })
@@ -402,8 +395,8 @@ enum Ready {
 }
 
 fn prepared(stages: &Path) -> Result<Ready, Never> {
-  match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::create_folders(stages),
+  match console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::create_folders(stages),
   ) {
     Ok(()) => Ok(Ready::Yes),
     Err(cause) => {
@@ -416,8 +409,8 @@ fn prepared(stages: &Path) -> Result<Ready, Never> {
 
 fn locked(stages: &Path) -> Result<Starting, Never> {
   let lock = stages.join("starting.lock");
-  let held = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::open_lock_file(&lock),
+  let held = match console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::open_lock_file(&lock),
   ) {
     Ok(file) => {
       let Ok(held) = exclusive(file);
@@ -436,8 +429,8 @@ fn locked(stages: &Path) -> Result<Starting, Never> {
 
 fn exclusive(file: File) -> Result<Option<File>, Never> {
   Ok(
-    match console_core_atomic_writes::run_shared(
-      console_core_atomic_writes::filesystem::lock(),
+    match console_operating_system_atomic_writes::run_shared(
+      console_operating_system_atomic_writes::filesystem::lock(),
       &file,
     ) {
       Ok(()) => Some(file),
@@ -458,7 +451,7 @@ mod tests {
 
   #[test]
   fn the_compositor_running_this_screen_is_never_one_of_the_dead() {
-    let Ok(signature) = console_core_places::LocalPlaces::run(console_compositor::instance());
+    let Ok(signature) = console_device_locations::LocalPlaces::run(console_compositor::instance());
     let running = match signature {
       Some(signature_2) => signature_2,
       None => return,

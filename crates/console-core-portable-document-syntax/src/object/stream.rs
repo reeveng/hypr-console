@@ -17,7 +17,6 @@ use crate::util::{OptionLog, find_needle};
 use alloc::borrow::Cow;
 use alloc::vec::Vec;
 use console_core_never::Never;
-use console_core_number_conversion::index;
 use core::fmt::{Debug, Formatter};
 
 #[derive(Clone)]
@@ -63,13 +62,6 @@ impl<'a> Stream<'a> {
     Ok(Self { dict, data })
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit049_no_recursion",
-    expect(
-      explicit049_no_recursion,
-      reason = "Filter abbreviations and canonical values are resolved under the indirect-object depth limit"
-    )
-  )]
   fn field<T: ObjectLike<'a>>(&self, [short, full]: [&[u8]; 2]) -> Result<Option<T>, Never> {
     let Ok(short_value) = self.dict.get::<T>(short);
 
@@ -79,13 +71,6 @@ impl<'a> Stream<'a> {
     }
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit049_no_recursion",
-    expect(
-      explicit049_no_recursion,
-      reason = "An indirect Filter or DecodeParms field retains the containing object's bounded read context"
-    )
-  )]
   fn filters_and_params(&self) -> Result<Vec<(Filter, Dict<'a>)>, Never> {
     let Ok(single_name) = self.field::<Name<'_>>([F, FILTER]);
 
@@ -149,13 +134,6 @@ impl<'a> Stream<'a> {
     Ok(filters)
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit049_no_recursion",
-    expect(
-      explicit049_no_recursion,
-      reason = "A stream type reference uses indirect resolution with a fixed depth"
-    )
-  )]
   pub fn raw_data(&self) -> core::result::Result<Cow<'a, [u8]>, console_core_never::Never> {
     let Ok(ctx) = self.dict.ctx();
 
@@ -217,26 +195,12 @@ impl<'a> Stream<'a> {
     )
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit049_no_recursion",
-    expect(
-      explicit049_no_recursion,
-      reason = "Decoded globals may reference another stream through the bounded indirect reader"
-    )
-  )]
   pub fn decoded(&self) -> Result<Cow<'a, [u8]>, DecodeFailure> {
     self
       .decoded_image(&ImageDecodeParams::default())
       .map(|r| r.data)
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit049_no_recursion",
-    expect(
-      explicit049_no_recursion,
-      reason = "Filters may load indirect parameters or globals under the reference-depth limit"
-    )
-  )]
   pub fn decoded_image(
     &self,
     image_params: &ImageDecodeParams,
@@ -286,15 +250,14 @@ impl<'a> Readable<'a> for Stream<'a> {
       crate::ContainsKeyAnswer::No => {}
     }
 
-    let Ok(start) = r.fixed_offset();
+    let Ok(start) = r.offset();
     let Ok(proper) = parse_proper(r, &dict);
 
     match proper {
       Some(stream) => Some(stream),
       None => {
         warn!("failed to parse stream, trying to parse it manually");
-        let Ok(offset) = index(start);
-        let Ok(()) = r.jump(offset);
+        let Ok(()) = r.jump(start);
         let Ok(recovered) = parse_fallback(r, &dict);
         recovered.error_none("was unable to manually parse the stream")
       }
@@ -396,8 +359,7 @@ fn parse_read_bytes<'a>(
   dict: &Dict<'a>,
   length: u32,
 ) -> Result<Option<Stream<'a>>, Never> {
-  let Ok(position) = index(length);
-  let Ok(body) = r.read_bytes(position);
+  let Ok(body) = r.read_bytes(u64::from(length));
   let data = match body {
     Some(bytes) => bytes,
     None => return Ok(None),
@@ -432,8 +394,7 @@ fn parse_fallback<'a>(r: &mut Reader<'a>, dict: &Dict<'a>) -> Result<Option<Stre
     Some(offset) => offset,
     None => return Ok(None),
   };
-  let Ok(position) = index(offset);
-  let Ok(body) = r.read_bytes(position);
+  let Ok(body) = r.read_bytes(offset);
   let bytes = match body {
     Some(bytes) => bytes,
     None => return Ok(None),

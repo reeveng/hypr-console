@@ -21,13 +21,6 @@ impl ReadArgs for InstanceRecord<'_> {
 }
 
 impl<'a> InstanceRecord<'a> {
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "the published `InstanceRecord::read` method retains the positional argument order for `data`, `axis_count`, `instance_size`"
-    )
-  )]
   pub fn read(
     data: FontData<'a>,
     axis_count: u16,

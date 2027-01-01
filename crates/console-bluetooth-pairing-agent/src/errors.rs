@@ -35,24 +35,91 @@ console_core_failures::failure! {
   }
 }
 
-console_core_state_machine::message_groups! {
-  #[derive(Debug, Clone, PartialEq, Eq)]
-  pub enum Error => pub(crate) enum Failure<'a> {
-    ServiceFailure<'a> {
-      Unreachable(why:String),
-      Power {power:Power,reason:Reason},
-      Search {reason:Reason},
-    },
-    PairingFailure<'a> {
-      Pair {name:String,reason:Reason},
-      Trust {name:String,reason:Reason},
-      PairedNotConnected {name:String,reason:Reason},
-    },
-    DeviceFailure<'a> {
-      Connect {name:String,reason:Reason},
-      Disconnect {name:String,reason:Reason},
-      Forget {name:String,reason:Reason},
-    },
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Error {
+  Unreachable(String),
+  Power { power: Power, reason: Reason },
+  Search { reason: Reason },
+  Pair { name: String, reason: Reason },
+  Trust { name: String, reason: Reason },
+  PairedNotConnected { name: String, reason: Reason },
+  Connect { name: String, reason: Reason },
+  Disconnect { name: String, reason: Reason },
+  Forget { name: String, reason: Reason },
+}
+
+pub(crate) enum Failure<'a> {
+  ServiceFailure(ServiceFailure<'a>),
+  PairingFailure(PairingFailure<'a>),
+  DeviceFailure(DeviceFailure<'a>),
+}
+
+pub(crate) enum ServiceFailure<'a> {
+  Unreachable(&'a String),
+  Power {
+    power: &'a Power,
+    reason: &'a Reason,
+  },
+  Search {
+    reason: &'a Reason,
+  },
+}
+
+pub(crate) enum PairingFailure<'a> {
+  Pair {
+    name: &'a String,
+    reason: &'a Reason,
+  },
+  Trust {
+    name: &'a String,
+    reason: &'a Reason,
+  },
+  PairedNotConnected {
+    name: &'a String,
+    reason: &'a Reason,
+  },
+}
+
+pub(crate) enum DeviceFailure<'a> {
+  Connect {
+    name: &'a String,
+    reason: &'a Reason,
+  },
+  Disconnect {
+    name: &'a String,
+    reason: &'a Reason,
+  },
+  Forget {
+    name: &'a String,
+    reason: &'a Reason,
+  },
+}
+
+impl<'a> From<&'a Error> for Failure<'a> {
+  fn from(message: &'a Error) -> Self {
+    match message {
+      Error::Unreachable(why) => Self::ServiceFailure(ServiceFailure::Unreachable(why)),
+      Error::Power { power, reason } => {
+        Self::ServiceFailure(ServiceFailure::Power { power, reason })
+      }
+      Error::Search { reason } => Self::ServiceFailure(ServiceFailure::Search { reason }),
+      Error::Pair { name, reason } => Self::PairingFailure(PairingFailure::Pair { name, reason }),
+      Error::Trust { name, reason } => {
+        Self::PairingFailure(PairingFailure::Trust { name, reason })
+      }
+      Error::PairedNotConnected { name, reason } => {
+        Self::PairingFailure(PairingFailure::PairedNotConnected { name, reason })
+      }
+      Error::Connect { name, reason } => {
+        Self::DeviceFailure(DeviceFailure::Connect { name, reason })
+      }
+      Error::Disconnect { name, reason } => {
+        Self::DeviceFailure(DeviceFailure::Disconnect { name, reason })
+      }
+      Error::Forget { name, reason } => {
+        Self::DeviceFailure(DeviceFailure::Forget { name, reason })
+      }
+    }
   }
 }
 

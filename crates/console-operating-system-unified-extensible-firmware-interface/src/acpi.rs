@@ -225,13 +225,6 @@ fn bytes(address: u64, length: u32) -> Result<&'static [u8], Error> {
 }
 
 #[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "the firmware address and validated byte length become a Rust pointer and slice only here"
-  )
-)]
-#[cfg_attr(
   dylint_lib = "explicit096_no_unchecked_memory",
   expect(
     explicit096_no_unchecked_memory,

@@ -9,9 +9,9 @@ use std::ops::Range;
 use std::path::Path;
 use std::process::{Command, ExitStatus};
 
-use console_core_atomic_writes::{LocalFiles, publish};
+use console_operating_system_atomic_writes::{LocalFiles, publish};
 use console_core_bounded_reads::{ReadError, bytes, run};
-use console_core_external_programs::command_for;
+use console_device_external_programs::command_for;
 use console_program_lifetime::Effect;
 
 pub trait BuildTools {
@@ -28,7 +28,7 @@ pub struct LocalBuildTools;
 
 impl LocalBuildTools {
   pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
-    effect.provide_service(Self).run(&mut ())
+    effect.provide(Self).run(&mut ())
   }
 }
 

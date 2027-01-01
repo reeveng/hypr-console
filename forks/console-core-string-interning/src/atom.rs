@@ -246,13 +246,6 @@ impl<Static> Drop for Atom<Static> {
         if self.tag() == DYNAMIC_TAG {
             let entry = self.dynamic_ptr();
 
-            #[cfg_attr(
-              dylint_lib = "explicit112_blocking_scope",
-              expect(
-                explicit112_blocking_scope,
-                reason = "the last dynamic reference must unlink the entry under its bucket lock before reclaiming its allocation"
-              )
-            )]
             if unsafe { &*entry }.ref_count.fetch_sub(1, SeqCst) == 1 {
                 drop_slow(self)
             }

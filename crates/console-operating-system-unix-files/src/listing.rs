@@ -72,13 +72,6 @@ pub fn read_directory(directory: &Path) -> Result<Vec<Described>, Unlisted> {
   )
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit086_no_climbing_join",
-  expect(
-    explicit086_no_climbing_join,
-    reason = "the kernel supplies one directory entry name with no slash, and read_directory has removed dot and dot-dot"
-  )
-)]
 fn describe(entry: DirEntry, fd: &OwnedFd, directory: &Path) -> Result<Listed, Unlisted> {
   let name = std::ffi::OsStr::from_bytes(entry.file_name().to_bytes());
   let path = directory.join(name);

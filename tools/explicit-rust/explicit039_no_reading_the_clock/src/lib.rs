@@ -12,7 +12,7 @@
 //! one thing that takes it back.
 //!
 //! The tree already writes it the right way in the places that were hard
-//! enough to make someone think about it. `console-central-processing-unit-boost` decides nothing
+//! enough to make someone think about it. `console-operating-system-linux-processor-boost` decides nothing
 //! from the clock: `hurrying.asked(now)` takes the instant as a parameter, and
 //! the binary reads it. `console-program-runtime` does the same across its
 //! loop. What this rule does is say that out loud and stop the other spelling,
@@ -21,7 +21,7 @@
 //!
 //! So: a library may not ask. A binary may, because a binary is where the
 //! program meets the machine it is running on -- it is the same boundary
-//! `console-core-places` draws for `HOME` and `console-core-external-programs`
+//! `console-device-locations` draws for `HOME` and `console-device-external-programs`
 //! draws for a program's name, and the reason it is drawn at the crate type
 //! rather than at a list of function names is that the list would be every
 //! `main` in the tree and would say nothing.
@@ -143,7 +143,7 @@ impl<'tcx> LateLintPass<'tcx> for Explicit039NoReadingTheClock {
             format!("`{named}` reads the clock: {harm}"),
             None,
             "take the instant as a parameter and let whoever is at the edge read it, the way \
-             `console_central_processing_unit_boost`'s `asked(now)` does and its binary does the reading. A decision that \
+             `console_operating_system_linux_processor_boost`'s `asked(now)` does and its binary does the reading. A decision that \
              reads its own clock is one that cannot be pressed twice and answered the same way, which is \
              the shape `console_input_controller` is written in. Where this crate is the edge -- a \
              binary, or a wait that is measuring itself -- allow this rule here and let the reason say so",

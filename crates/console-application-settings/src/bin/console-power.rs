@@ -16,13 +16,14 @@ use console_application_settings::adaptive_sleep;
 use console_application_settings::power::Request;
 use console_application_settings::power_profile::Profile;
 use console_core_arguments::{Operand, Operands, Reason, Subcommand, ValidationError, read_with};
-use console_core_atomic_writes::LocalFiles;
-use console_core_external_programs::{LocalPrograms, Program, Programs};
+use console_operating_system_atomic_writes::LocalFiles;
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::{LocalPrograms, Program, Programs};
 use console_core_never::Never;
 use console_core_schema::Codec;
 use console_core_words::Words;
-use console_lock_screen::idle::{self, Action, Delay};
-use console_lock_screen::{LocalPreferences, LockScreen};
+use console_device_lock_configuration::idle::{self, Action, Delay};
+use console_device_lock_configuration::{LocalPreferences, LockScreen};
 
 const COMMAND: console_core_arguments::Command = console_core_arguments::Command {
   name: "console-power",
@@ -289,7 +290,7 @@ fn current_mode() -> Result<Vec<String>, PowerFault> {
 
 fn background_interval() -> Result<Vec<String>, PowerFault> {
   let Ok(mode) = refresh_profile(output(Program::Powerprofilesctl, &["get"]));
-  let cost = LocalPrograms::run(console_bus::cli::capture(&[
+  let cost = LocalPrograms::run(console_bus_freedesktop::cli::capture(&[
     "--system",
     "--timeout=1s",
     "get-property",
@@ -336,7 +337,7 @@ fn set_mode(profile: Profile) -> Result<Vec<String>, PowerFault> {
 fn show_idle() -> Result<Vec<String>, PowerFault> {
   let mut lines = Vec::new();
 
-  let Ok(snapshot) = LocalPreferences::run(console_defaults::snapshot());
+  let Ok(snapshot) = LocalPreferences::run(console_device_preferences::snapshot());
 
   for &profile in idle::Profile::VARIANTS {
     let Ok(profile_label) = profile.word();
@@ -409,7 +410,7 @@ fn output(program: Program, arguments: &[&str]) -> Result<String, PowerFault> {
 #[must_use = "this effect does nothing until it is run"]
 fn capture<Dependency: Programs>(
   mut command: std::process::Command,
-) -> impl console_core_external_programs::Effect<String, std::io::Error, Dependency> {
+) -> impl console_device_external_programs::Effect<String, std::io::Error, Dependency> {
   move |programs: &mut Dependency| {
     let output = programs.capture(&mut command)?;
 

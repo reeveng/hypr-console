@@ -14,7 +14,7 @@ use console_input_gamepad::go::LegionGo;
 use console_input_gamepad::router::every_profile;
 use console_input_gamepad::script::play;
 use console_input_gamepad::world::World;
-use console_waiting::clock::TestClock;
+use console_operating_system_waiting::clock::TestClock;
 
 fn scenarios() -> Result<Vec<PathBuf>, Box<dyn Error>> {
   let root = console_repository::LocalFiles::run(console_repository::root())?;
@@ -24,8 +24,8 @@ fn scenarios() -> Result<Vec<PathBuf>, Box<dyn Error>> {
 fn scenarios_with_root(root: &PathBuf) -> Result<Vec<PathBuf>, Box<dyn Error>> {
   let mut found = Vec::new();
 
-  let entries = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_directory(root.join("scenarios")),
+  let entries = console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_directory(root.join("scenarios")),
   )?;
 
   for entry in entries {
@@ -88,8 +88,8 @@ fn check_path(
     TestClock::default(),
     console_input_gamepad::router::NAME,
   )?;
-  let said = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_text(path),
+  let said = console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_text(path),
   )?;
   Ok((go, said))
 }

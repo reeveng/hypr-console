@@ -5,7 +5,7 @@ use core::cmp::Ordering;
 use core::num::FpCategory;
 
 use console_core_never::Never;
-use console_core_number_conversion::{fixed_index, index, nearest_f32_from_f64};
+use console_core_number_conversion::{index, nearest_f32_from_f64};
 use console_core_paths::path_geometry::valid_unit_divide;
 use console_core_paths::{NormalizedF32, NormalizedF32Exclusive, Point, StrictNum};
 
@@ -15,9 +15,6 @@ use crate::path64::{
   cubic64::Cubic64,
   line_cubic_intersections,
 };
-
-#[cfg(all(not(feature = "std"), feature = "no-std-float"))]
-use console_core_paths::NoStdFloat;
 
 pub use console_core_paths::path_geometry::{
   CubicCoeff, QuadCoeff, chop_cubic_at2, chop_quad_at, find_cubic_max_curvature,
@@ -137,7 +134,7 @@ fn chop_cubic_at_extrema(
   let axis = src.map(|mut point| *coordinate(&mut point));
   let Ok([na, nb, nc]) = bezier::cubic_derivative_coefficients(axis, 2.0, 3.0);
   let Ok(mut roots) = new_t_values();
-  let Ok(raw_count) = find_unit_quad_roots(na, nb, nc, &mut roots).and_then(fixed_index);
+  let Ok(raw_count) = find_unit_quad_roots(na, nb, nc, &mut roots);
   let [first_root, second_root, _] = roots;
   let both = [first_root, second_root];
   let (parameters, count): (&[NormalizedF32Exclusive], u8) = match raw_count {

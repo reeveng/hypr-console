@@ -17,13 +17,6 @@ use core::fmt::{Debug, Formatter};
 use std::{collections::HashMap, sync::Arc};
 
 #[derive(Clone)]
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "The public PDF byte owner is cloned by readers of the same immutable input"
-  )
-)]
 pub struct PdfData {
   #[cfg(feature = "std")]
   inner: Arc<dyn AsRef<[u8]> + Send + Sync>,
@@ -44,13 +37,6 @@ impl AsRef<[u8]> for PdfData {
 }
 
 #[cfg(feature = "std")]
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "The public conversion retains the caller's immutable shared PDF bytes"
-  )
-)]
 impl<T: AsRef<[u8]> + Send + Sync + 'static> From<Arc<T>> for PdfData {
   fn from(data: Arc<T>) -> Self {
     Self { inner: data }
@@ -58,13 +44,6 @@ impl<T: AsRef<[u8]> + Send + Sync + 'static> From<Arc<T>> for PdfData {
 }
 
 #[cfg(not(feature = "std"))]
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "The public conversion retains the caller's immutable single-threaded PDF bytes"
-  )
-)]
 impl<T: AsRef<[u8]> + 'static> From<Rc<T>> for PdfData {
   fn from(data: Rc<T>) -> Self {
     Self { inner: data }
@@ -72,13 +51,6 @@ impl<T: AsRef<[u8]> + 'static> From<Rc<T>> for PdfData {
 }
 
 impl From<Vec<u8>> for PdfData {
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "Multiple document objects borrow slices from this immutable byte owner"
-    )
-  )]
   fn from(data: Vec<u8>) -> Self {
     Self {
       inner: cfg_select! {
@@ -123,13 +95,6 @@ impl Data {
     Ok(&self.data)
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit049_no_recursion",
-    expect(
-      explicit049_no_recursion,
-      reason = "The cache marks a stream's slot before decoding it and indirect references are depth-limited"
-    )
-  )]
   pub(crate) fn decoded_stream(
     &self,
     id: ObjectIdentifier,

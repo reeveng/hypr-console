@@ -118,13 +118,6 @@ impl core::ops::Deref for BeBuffer {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "four scalar, tag, array and iterator forms share serialization for hundreds of heterogeneous font fixtures through the exported buffer macro"
-  )
-)]
 #[macro_export]
 macro_rules! be_buffer_add {
     ($b:ident, {$v:tt : $tag:literal}) => {
@@ -141,13 +134,6 @@ macro_rules! be_buffer_add {
     };
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "hundreds of fixtures combine different scalar widths and named patch locations; the macro writes these fields once in binary order instead of repeating mutable serialization statements"
-  )
-)]
 #[macro_export]
 macro_rules! be_buffer {
     ( $( $x:tt ),+ $(,)? ) => {

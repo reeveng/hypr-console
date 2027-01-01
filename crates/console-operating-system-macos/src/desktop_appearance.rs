@@ -1,7 +1,8 @@
 //! The user's effective macOS appearance and accent color.
 
 use console_core_color::palette::Appearance;
-use console_core_external_programs::{Effect, LocalPrograms, Program, Programs, capture_text};
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::{Effect, LocalPrograms, Program, Programs, capture_text};
 use console_core_never::Never;
 
 const APPEARANCE: &str = r#"

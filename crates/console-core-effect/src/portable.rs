@@ -1,8 +1,8 @@
 //! Single-use effects and service layers for borrowed inputs and freestanding targets.
 //!
-//! Service traits identify requirements. Use [`Effect::requiring`] to select a
-//! field of a larger environment, or [`Layer::provide`] to construct it once
-//! for the whole program. Both defer all work until [`Effect::run`].
+//! Use [`Effect::provide`] to bind a service and [`Effect::requiring`] to select
+//! a field of a larger environment. A [`Layer::provide`] call constructs the
+//! service once for the whole program. All defer work until [`Effect::run`].
 //!
 //! Use [`Provides`] when callers should name a role without knowing which
 //! field implements it. Each tag selects one statically typed borrow.

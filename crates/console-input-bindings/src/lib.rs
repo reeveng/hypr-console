@@ -46,18 +46,18 @@ console_core_failures::failure! {
     AModifier(pressed: String, binding: String) =>
       "{pressed:?} is a modifier, and a modifier is what is held: {binding}",
     AKey(word: String) => "{word:?} is a key, and a key is what is pressed rather than held",
-    Untabled(fault: toml::de::Error) => "the button table does not parse: {fault}",
+    Untabled(fault: String) => "the button table does not parse: {fault}",
     UnderAJob(job: String, fault: Box<Unbound>) => "{job}: {fault}",
     Rootless => "the remembered input has no directory",
     Holding(under: PathBuf, fault: std::io::Error) => ("{}: {fault}", under.display()),
-    Writing(fault: console_core_atomic_writes::Unwritten) => "{fault}",
+    Writing(fault: console_operating_system_atomic_writes::Unwritten) => "{fault}",
   }
 }
 
 impl std::error::Error for Unbound {}
 
-impl From<console_core_atomic_writes::Unwritten> for Unbound {
-  fn from(fault: console_core_atomic_writes::Unwritten) -> Self {
+impl From<console_operating_system_atomic_writes::Unwritten> for Unbound {
+  fn from(fault: console_operating_system_atomic_writes::Unwritten) -> Self {
     Unbound::Writing(fault)
   }
 }

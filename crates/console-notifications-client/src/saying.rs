@@ -24,16 +24,15 @@ use console_core_time::Duration;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use console_core_atomic_writes::{LocalFiles, Reader, Writer};
-use console_core_external_programs::Program;
+use console_operating_system_atomic_writes::{LocalFiles, Reader, Writer};
+use console_device_external_programs::Program;
 use console_core_never::Never;
-use console_core_places::{LocalPlaces, Locations};
+use console_device_locations::{LocalPlaces, Locations};
 pub use console_core_state_machine::portable::Effect;
 use console_core_words::Words;
 use console_operating_system::notification;
-use console_operating_system::program_runtime::commands::reap_in_background;
+use console_operating_system::program_runtime::commands::spawn_in_background;
 use console_operating_system::program_runtime::commands::{CaptureBudget, capture_stdout};
-use console_program_lifetime::let_go;
 
 const NEVER_SAID_BEFORE: u32 = 0;
 
@@ -138,8 +137,8 @@ impl Default for LocalNotifications {
 
 impl Delivery for LocalNotifications {
   fn post(&mut self, mut command: Command) -> Result<(), Never> {
-    match console_program_lifetime::Effect::run(let_go(), &mut command) {
-      Ok(child) => reap_in_background(child),
+    match spawn_in_background().run(&mut command) {
+      Ok(_) => Ok(()),
       Err(fault) => {
         console_core_logging::warn!("Could not send a desktop notification: {fault}");
 
@@ -250,7 +249,7 @@ impl<DeliveryService: Delivery> Drop for LiveNotification<DeliveryService> {
       Some(identifier) => {
         let Ok(effect) = crate::requests::closing_one(identifier);
         let Ok(program) = effect.program.name();
-        let Ok(mut command) = console_core_external_programs::command_for(program);
+        let Ok(mut command) = console_device_external_programs::command_for(program);
         command.args(effect.arguments);
         let Ok(()) = self.delivery.post(command);
       }
@@ -278,7 +277,7 @@ pub fn report<Services: NotificationServices>(
 
         match arguments.split_first() {
           Some((program, parameters)) => {
-            let Ok(mut command) = console_core_external_programs::command_for(program);
+            let Ok(mut command) = console_device_external_programs::command_for(program);
             command.args(parameters).stdout(Stdio::null());
             let Ok(()) = services.post(command);
           }
@@ -441,9 +440,9 @@ pub fn for_the_journal(kind: &str, said: Content<'_>) -> Result<String, Never> {
 #[must_use = "this effect does nothing until it is run"]
 pub fn under<LocationService: Locations>() -> impl Effect<PathBuf, Never, LocationService> {
   |locations: &mut LocationService| {
-    let Ok(runtime) = console_core_places::runtime_or_user().run(locations);
+    let Ok(runtime) = console_device_locations::runtime_or_user().run(locations);
 
-    Ok(runtime.join(console_core_places::APPLICATION))
+    Ok(runtime.join(console_device_locations::APPLICATION))
   }
 }
 
@@ -499,7 +498,7 @@ impl StatePath {
   #[must_use = "this effect does nothing until it is run"]
   pub fn read<FileReader: Reader>(&self) -> impl Effect<Option<u32>, Never, FileReader> {
     move |files: &mut FileReader| match &self.0 {
-      Some(at) => console_core_atomic_writes::number(at).run(files),
+      Some(at) => console_operating_system_atomic_writes::number(at).run(files),
       None => Ok(None),
     }
   }
@@ -512,7 +511,7 @@ impl StatePath {
         None => return Ok(()),
       };
 
-      match console_core_atomic_writes::whole_with_folders(at, format!("{number}\n").as_bytes())
+      match console_operating_system_atomic_writes::whole_with_folders(at, format!("{number}\n").as_bytes())
         .run(files)
       {
         Ok(()) => {}
@@ -533,7 +532,7 @@ impl StatePath {
         None => return Ok(()),
       };
 
-      match console_core_atomic_writes::gone(at).run(files) {
+      match console_operating_system_atomic_writes::gone(at).run(files) {
         Ok(()) => {}
         Err(fault) => {
           console_core_logging::warn!("console: could not clear notification state: {fault}")
@@ -593,7 +592,7 @@ fn said_within(arguments: &[String], waiting: Duration) -> Result<Option<String>
     None => return Ok(None),
   };
 
-  let Ok(mut command) = console_core_external_programs::command_for(program);
+  let Ok(mut command) = console_device_external_programs::command_for(program);
   command.args(rest);
   let asked = capture_stdout(CaptureBudget {
     time: waiting,
@@ -711,7 +710,7 @@ pub fn journal<DeliveryService: Delivery>(said: &str) -> impl Effect<(), Never, 
 mod tests {
   use super::*;
   use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
-  use console_waiting::clock::SystemMonotonicClock;
+  use console_operating_system_waiting::clock::SystemMonotonicClock;
 
   #[test]
   fn something_that_will_not_answer_is_not_waited_on_for_ever() {
@@ -933,9 +932,9 @@ mod tests {
 
   #[test]
   fn a_card_no_one_kept_a_number_for_is_left_alone()
-  -> Result<(), console_core_temporary_directories::Unmade> {
-    let fresh = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("withdraw"),
+  -> Result<(), console_operating_system_temporary_directories::Unmade> {
+    let fresh = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("withdraw"),
     )?;
     let at = fresh.join("kept");
 
@@ -943,11 +942,11 @@ mod tests {
     let Ok(()) = LocalNotifications::run(withdraw(&kept));
 
     assert_eq!(
-      console_core_atomic_writes::LocalFiles::run(kept.read()),
+      console_operating_system_atomic_writes::LocalFiles::run(kept.read()),
       Ok(None)
     );
-    let observed = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::link_metadata(&at),
+    let observed = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::link_metadata(&at),
     )
     .map_err(|fault| fault.kind());
 
@@ -979,7 +978,7 @@ mod tests {
 
       assert_eq!(invalid.0, None);
       assert_eq!(
-        console_core_atomic_writes::LocalFiles::run(invalid.read()),
+        console_operating_system_atomic_writes::LocalFiles::run(invalid.read()),
         Ok(None)
       );
     }

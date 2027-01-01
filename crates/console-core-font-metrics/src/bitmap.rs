@@ -72,32 +72,26 @@ impl<'a> BitmapStrikes<'a> {
     clippy::len_without_is_empty,
     reason = "is_empty returns the named Emptiness outcome"
   )]
-  pub fn len(
-    &self,
-  ) -> core::result::Result<
-    ::console_core_application_programming_interface_compatibility::NativeSize,
-    Never,
-  > {
+  pub fn len(&self) -> core::result::Result<u64, Never> {
     Ok(match &self.0 {
       StrikesKind::None => 0,
       StrikesKind::Sbix(sbix, _) => {
         let Ok(strikes) = sbix.strikes();
         let Ok(value) = strikes.len();
 
-        {
-          let Ok(value_2) = console_core_number_conversion::index(value);
-          value_2
-        }
+        u64::from(value)
       }
       StrikesKind::Cbdt(cbdt) => {
         let Ok(bitmap_sizes) = cbdt.location.bitmap_sizes();
 
-        bitmap_sizes.len()
+        let Ok(count) = console_core_number_conversion::fixed_index(bitmap_sizes.len());
+        count
       }
       StrikesKind::Ebdt(ebdt) => {
         let Ok(bitmap_sizes) = ebdt.location.bitmap_sizes();
 
-        bitmap_sizes.len()
+        let Ok(count) = console_core_number_conversion::fixed_index(bitmap_sizes.len());
+        count
       }
     })
   }
@@ -114,12 +108,7 @@ impl<'a> BitmapStrikes<'a> {
 
   #[doc = " Returns the strike at the given index."]
   #[must_use]
-  pub fn get(
-    &self,
-    index: ::console_core_application_programming_interface_compatibility::NativeSize,
-  ) -> core::result::Result<Option<BitmapStrike<'a>>, Never> {
-    let Ok(position) = console_core_number_conversion::fixed_index(index);
-
+  pub fn get(&self, position: u64) -> core::result::Result<Option<BitmapStrike<'a>>, Never> {
     match &self.0 {
       StrikesKind::None => Ok(None),
       StrikesKind::Sbix(sbix, metrics) => sbix_strike_at(sbix, metrics, position),

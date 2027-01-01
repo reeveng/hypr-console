@@ -63,13 +63,6 @@ impl<T> From<Vector2<T>> for (T, T) {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "f32 path geometry and f64 desktop geometry use the same arithmetic at their own precision"
-  )
-)]
 macro_rules! float_vector {
   ($coordinate:ty) => {
     impl Vector2<$coordinate> {

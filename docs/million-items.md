@@ -11,8 +11,8 @@ commands. The filter selects a million items. Substituting `scene_` in the secon
 command also runs the 64-item bar controls.
 
 ```sh
-cargo bench --locked -p console-applications --bench launcher_search -- 1000000 --noplot --warm-up-time 0.3 --measurement-time 1 --sample-size 10
-cargo bench --locked -p console-status-bar --bench status_bar -p console-application-files --bench folder_listing -- 1000000 --noplot --warm-up-time 0.3 --measurement-time 1 --sample-size 10
+cargo bench --locked -p console-device-applications --bench launcher_search -- 1000000 --noplot --warm-up-time 0.3 --measurement-time 1 --sample-size 10
+cargo bench --locked -p console-application-status-bar --bench status_bar -p console-application-files --bench folder_listing -- 1000000 --noplot --warm-up-time 0.3 --measurement-time 1 --sample-size 10
 ```
 
 The launcher measures copying the input, ordering and index construction separately
@@ -36,7 +36,7 @@ Input copies and filesystem reads are outside the measurement.
 
 ```sh
 cargo test --locked --release -p console-application-downloads -p console-application-settings-sound -p console-core-audio-samples --lib --test million -- million_ --ignored --test-threads=1 -Z unstable-options --report-time
-cargo test --locked --release -p console-status-bar --lib -- million_applet_candidates --ignored --test-threads=1 -Z unstable-options --report-time
+cargo test --locked --release -p console-application-status-bar --lib -- million_applet_candidates --ignored --test-threads=1 -Z unstable-options --report-time
 cargo test --locked --release -p console-notifications-service -p console-music-service -p console-clipboard-service -p console-music-library --lib --bin console-clipboard-service -- million_ --ignored --test-threads=1 -Z unstable-options --report-time
 ```
 

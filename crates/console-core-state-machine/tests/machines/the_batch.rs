@@ -1,6 +1,6 @@
+use console_core_state_machine::Fit;
 use console_core_state_machine::batch::{Batch, Effect, Merge, Request};
 use console_core_state_machine::{EffectDependencies, Never, SingleEffectMachine};
-use core::cmp::Ordering;
 
 #[derive(Debug, PartialEq, Eq)]
 enum Change {
@@ -11,11 +11,17 @@ enum Change {
 impl Merge for Change {
   fn merge(self, later: Self) -> Result<Self, Never> {
     Ok(match (self, later) {
-      (Self::Modified(first), Self::Modified(second)) => match first.cmp(&second) {
-        Ordering::Equal => Self::Modified(first),
-        Ordering::Less | Ordering::Greater => Self::Rescan,
-      },
-      (Self::Rescan, _) | (_, Self::Rescan) => Self::Rescan,
+      (Self::Modified(first), Self::Modified(second)) => {
+        let Ok(fit) = Fit::between(&first, &second);
+
+        match fit {
+          Fit::Same => Self::Modified(first),
+          Fit::Different => Self::Rescan,
+        }
+      }
+      (Self::Rescan, Self::Modified(_) | Self::Rescan) | (Self::Modified(_), Self::Rescan) => {
+        Self::Rescan
+      }
     })
   }
 }
@@ -32,14 +38,16 @@ fn repeated_notices_share_one_wake_and_distinct_paths_require_a_rescan() {
     first.as_ref().map(EffectDependencies::services),
     Some(Ok([].as_slice()))
   );
-  assert_eq!(Batch::apply_to(&mut turn.state, modified("a")), Ok(None));
+  let Ok(duplicate) = Batch::apply_to(&mut turn.state, modified("a"));
+  assert_eq!(duplicate, None);
   assert_eq!(
     turn.state,
     Batch::Pending(Change::Modified(String::from("a")))
   );
 
   for path in ["b", "a"] {
-    assert_eq!(Batch::apply_to(&mut turn.state, modified(path)), Ok(None));
+    let Ok(merged) = Batch::apply_to(&mut turn.state, modified(path));
+    assert_eq!(merged, None);
     assert_eq!(turn.state, Batch::Pending(Change::Rescan));
   }
 
@@ -50,11 +58,10 @@ fn repeated_notices_share_one_wake_and_distinct_paths_require_a_rescan() {
     Some(Ok([].as_slice()))
   );
   assert_eq!(turn.state, Batch::Empty);
-  assert_eq!(Batch::apply_to(&mut turn.state, Request::Flush), Ok(None));
-  assert_eq!(
-    Batch::apply_to(&mut turn.state, modified("b")),
-    Ok(Some(Effect::Schedule))
-  );
+  let Ok(empty) = Batch::apply_to(&mut turn.state, Request::Flush);
+  assert_eq!(empty, None);
+  let Ok(scheduled) = Batch::apply_to(&mut turn.state, modified("b"));
+  assert_eq!(scheduled, Some(Effect::Schedule));
 }
 
 #[test]
@@ -63,11 +70,10 @@ fn a_new_driver_reschedules_only_pending_batches() {
   assert_eq!((empty.state, empty.effect), (Batch::Empty, None));
   let Ok(mut restored) = Batch::initialize(&(), Some(Batch::Pending(())));
   assert_eq!(restored.effect, Some(Effect::Schedule));
-  assert_eq!(restored.state.observe(Request::Push(())), Ok(None));
-  assert_eq!(
-    restored.state.observe(Request::Flush),
-    Ok(Some(Effect::Ready(())))
-  );
+  let Ok(added) = restored.state.observe(Request::Push(()));
+  assert_eq!(added, None);
+  let Ok(flushed) = restored.state.observe(Request::Flush);
+  assert_eq!(flushed, Some(Effect::Ready(())));
   assert_eq!(restored.state, Batch::Empty);
 }
 
@@ -76,9 +82,11 @@ fn a_fixed_flush_boundary_starts_each_burst_empty() {
   let mut batch = Batch::Empty;
 
   for _ in 0..2 {
-    assert_eq!(batch.flush(), Ok(None));
+    let Ok(before) = batch.flush();
+    assert_eq!(before, None);
     let Ok(()) = batch.accumulate(());
     let Ok(()) = batch.accumulate(());
-    assert_eq!(batch.flush(), Ok(Some(())));
+    let Ok(after) = batch.flush();
+    assert_eq!(after, Some(()));
   }
 }

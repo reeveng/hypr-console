@@ -2,7 +2,8 @@
 //! directory, session bus, display, agent sockets or inherited environment.
 //! Offline commands keep per-process files and descriptor links while hiding host hardware and boot identity.
 
-use console_core_external_programs::Program;
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::Program;
 use console_core_never::Never;
 use std::path::Path;
 use std::process::Command;
@@ -17,13 +18,6 @@ impl Isolation {
   pub fn command(self) -> Result<Command, Never> {
     let Ok(mut command) = Program::Bubblewrap.command_from(Path::new("/usr/bin"));
 
-    #[cfg_attr(
-      dylint_lib = "explicit085_no_shared_temporary",
-      expect(
-        explicit085_no_shared_temporary,
-        reason = "These are private tmpfs mount points in the new bubblewrap namespace. No host files are opened here."
-      )
-    )]
     command.env_clear().current_dir("/").args([
       "--unshare-all",
       "--new-session",
@@ -32,7 +26,7 @@ impl Isolation {
       "ALL",
       "--clearenv",
       "--setenv",
-      console_core_places::HOME,
+      console_device_locations::HOME,
       "/home/app",
       "--setenv",
       "PATH",
@@ -156,7 +150,7 @@ mod tests {
   #[test]
   #[ignore = "requires Bubblewrap and unprivileged user namespaces"]
   fn restricted_procfs_hides_hardware_and_keeps_descriptor_access() -> std::io::Result<()> {
-    use console_core_external_programs::{LocalPrograms, Programs};
+    use console_device_external_programs::{LocalPrograms, Programs};
 
     let Ok(mut command) = Isolation::Offline.command();
     command.args(["--", "/bin/sh", "-ec", r#"

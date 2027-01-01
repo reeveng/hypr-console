@@ -31,6 +31,7 @@
 //! it is shown at first, and only the pixels that are shown are coloured.
 
 #![cfg_attr(not(feature = "std"), no_std)]
+#![forbid(unsafe_code)]
 
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 extern crate alloc;

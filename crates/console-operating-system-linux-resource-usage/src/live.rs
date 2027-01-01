@@ -4,7 +4,7 @@
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use std::path::Path;
 
-use console_core_atomic_writes::{LocalFiles, Reader, filesystem, read_bounded_text};
+use console_operating_system_atomic_writes::{LocalFiles, Reader, filesystem, read_bounded_text};
 use console_core_computer_concepts::ByteCount;
 use console_core_never::Never;
 use console_operating_system_resource_usage::{Memory, Percent, Portion, ResourceUsage, Usage};

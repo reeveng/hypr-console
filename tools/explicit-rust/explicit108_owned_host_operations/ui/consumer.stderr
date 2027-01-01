@@ -4,7 +4,7 @@ error: `std::fs::rename` reaches the host filesystem outside its owning boundary
 LL | pub use std::fs::rename as rename_file;
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    |
-   = help: use `console_core_atomic_writes::filesystem` for host file operations, `whole*` for durable writes, or `console_core_directory_listing::recursive` for a tree walk
+   = help: use `console_operating_system_atomic_writes::filesystem` for host file operations, `whole*` for durable writes, or `console_operating_system_directory_listing::recursive` for a tree walk
    = note: `#[deny(explicit108_owned_host_operations)]` on by default
 
 error: `std::fs::read` reaches the host filesystem outside its owning boundary
@@ -13,7 +13,7 @@ error: `std::fs::read` reaches the host filesystem outside its owning boundary
 LL |     let _ = host::read(path);
    |             ^^^^^^^^^^
    |
-   = help: use `console_core_atomic_writes::filesystem` for host file operations, `whole*` for durable writes, or `console_core_directory_listing::recursive` for a tree walk
+   = help: use `console_operating_system_atomic_writes::filesystem` for host file operations, `whole*` for durable writes, or `console_operating_system_directory_listing::recursive` for a tree walk
 
 error: `std::fs::create_dir_all` reaches the host filesystem outside its owning boundary
   --> $DIR/consumer.rs:18:28
@@ -21,7 +21,7 @@ error: `std::fs::create_dir_all` reaches the host filesystem outside its owning 
 LL |     let _ = Some(path).map(std::fs::create_dir_all);
    |                            ^^^^^^^^^^^^^^^^^^^^^^^
    |
-   = help: use `console_core_atomic_writes::filesystem` for host file operations, `whole*` for durable writes, or `console_core_directory_listing::recursive` for a tree walk
+   = help: use `console_operating_system_atomic_writes::filesystem` for host file operations, `whole*` for durable writes, or `console_operating_system_directory_listing::recursive` for a tree walk
 
 error: `std::path::Path::exists` reaches the host filesystem outside its owning boundary
   --> $DIR/consumer.rs:19:13
@@ -29,7 +29,7 @@ error: `std::path::Path::exists` reaches the host filesystem outside its owning 
 LL |     let _ = path.exists();
    |             ^^^^^^^^^^^^^
    |
-   = help: use `console_core_atomic_writes::filesystem` for host file operations, `whole*` for durable writes, or `console_core_directory_listing::recursive` for a tree walk
+   = help: use `console_operating_system_atomic_writes::filesystem` for host file operations, `whole*` for durable writes, or `console_operating_system_directory_listing::recursive` for a tree walk
 
 error: `std::fs::File::open` reaches the host filesystem outside its owning boundary
   --> $DIR/consumer.rs:20:13
@@ -37,7 +37,7 @@ error: `std::fs::File::open` reaches the host filesystem outside its owning boun
 LL |     let _ = host::File::open(path);
    |             ^^^^^^^^^^^^^^^^
    |
-   = help: use `console_core_atomic_writes::filesystem` for host file operations, `whole*` for durable writes, or `console_core_directory_listing::recursive` for a tree walk
+   = help: use `console_operating_system_atomic_writes::filesystem` for host file operations, `whole*` for durable writes, or `console_operating_system_directory_listing::recursive` for a tree walk
 
 error: `std::fs::remove_file` reaches the host filesystem outside its owning boundary
   --> $DIR/consumer.rs:12:23
@@ -48,7 +48,7 @@ LL |     ($path:expr) => { std::fs::remove_file($path) };
 LL |     let _ = remove_file!(path);
    |             ------------------ in this macro invocation
    |
-   = help: use `console_core_atomic_writes::filesystem` for host file operations, `whole*` for durable writes, or `console_core_directory_listing::recursive` for a tree walk
+   = help: use `console_operating_system_atomic_writes::filesystem` for host file operations, `whole*` for durable writes, or `console_operating_system_directory_listing::recursive` for a tree walk
    = note: this error originates in the macro `remove_file` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error: `std::fs::OpenOptions::open` reaches the host filesystem outside its owning boundary
@@ -57,7 +57,7 @@ error: `std::fs::OpenOptions::open` reaches the host filesystem outside its owni
 LL |     let _ = std::fs::OpenOptions::new().read(true).open(path);
    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    |
-   = help: use `console_core_atomic_writes::filesystem` for host file operations, `whole*` for durable writes, or `console_core_directory_listing::recursive` for a tree walk
+   = help: use `console_operating_system_atomic_writes::filesystem` for host file operations, `whole*` for durable writes, or `console_operating_system_directory_listing::recursive` for a tree walk
 
 error: `std::process::Command::new` reaches executable selection outside its owning boundary
   --> $DIR/consumer.rs:23:23
@@ -65,7 +65,7 @@ error: `std::process::Command::new` reaches executable selection outside its own
 LL |     let mut command = Command::new(path);
    |                       ^^^^^^^^^^^^
    |
-   = help: construct the command through `console_core_external_programs::Program` or `console_core_internal_programs::InternalProgram`. Use a reasoned local expectation for an intentionally caller-supplied executable
+   = help: construct the command through `console_device_external_programs::Program` or `console_device_internal_programs::InternalProgram`. Use a reasoned local expectation for an intentionally caller-supplied executable
 
 error: `std::process::Command::output` reaches child process execution outside its owning boundary
   --> $DIR/consumer.rs:24:13
@@ -73,7 +73,7 @@ error: `std::process::Command::output` reaches child process execution outside i
 LL |     let _ = command.output();
    |             ^^^^^^^^^^^^^^^^
    |
-   = help: use `console_core_processes::commands` for bounded capture or status, or `console_program_lifetime` for a managed child
+   = help: use `console_operating_system_processes::commands` for bounded capture or status, or `console_program_lifetime` for a managed child
 
 error: `std::time::Instant::now` reaches the host monotonic clock outside its owning boundary
   --> $DIR/consumer.rs:25:13
@@ -81,7 +81,7 @@ error: `std::time::Instant::now` reaches the host monotonic clock outside its ow
 LL |     let _ = Instant::now();
    |             ^^^^^^^^^^^^
    |
-   = help: request `console_core_time::monotonic_time` with a clock supplied by the caller. Host drivers can supply `console_waiting::clock::SystemMonotonicClock`
+   = help: request `console_core_time::monotonic_time` with a clock supplied by the caller. Host drivers can supply `console_operating_system_waiting::clock::SystemMonotonicClock`
 
 error: `std::time::SystemTime::elapsed` reaches the host wall clock outside its owning boundary
   --> $DIR/consumer.rs:26:13
@@ -97,7 +97,7 @@ error: `std::thread::sleep` reaches host thread sleeping outside its owning boun
 LL |     std::thread::sleep(std::time::Duration::ZERO);
    |     ^^^^^^^^^^^^^^^^^^
    |
-   = help: use `console_waiting::until*` for scheduled polling, or wait for an event with a deadline
+   = help: use `console_operating_system_waiting::until*` for scheduled polling, or wait for an event with a deadline
 
 error: `std::thread::Builder::spawn` reaches host thread creation outside its owning boundary
   --> $DIR/consumer.rs:28:13
@@ -105,7 +105,7 @@ error: `std::thread::Builder::spawn` reaches host thread creation outside its ow
 LL |     let _ = std::thread::Builder::new().spawn(|| ());
    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    |
-   = help: use `console_concurrency::HostWorkers` for host workers, `console_core_parallel_execution::Workers` for an injected executor, or a scoped thread from `console_program_lifetime`
+   = help: use `console_operating_system_workers::HostWorkers` for host workers, `console_core_concurrency::Workers` for an injected executor, or a scoped thread from `console_program_lifetime`
 
 error: `std::sync::mpsc::channel` reaches unbounded channel creation outside its owning boundary
   --> $DIR/consumer.rs:29:13
@@ -113,7 +113,7 @@ error: `std::sync::mpsc::channel` reaches unbounded channel creation outside its
 LL |     let _ = std::sync::mpsc::channel::<u8>();
    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    |
-   = help: use a bounded `sync_channel` with a named capacity or a `console_concurrency` worker queue, and decide how to handle a full queue
+   = help: use a bounded `sync_channel` with a named capacity or a `console_operating_system_workers` worker queue, and decide how to handle a full queue
 
 error: `std::env::temp_dir` reaches temporary directories outside its owning boundary
   --> $DIR/consumer.rs:30:13
@@ -121,7 +121,7 @@ error: `std::env::temp_dir` reaches temporary directories outside its owning bou
 LL |     let _ = std::env::temp_dir();
    |             ^^^^^^^^^^^^^^^^^^
    |
-   = help: use `console_core_temporary_directories::configured_root`, `private_under` or `fresh`, according to how the directory is used
+   = help: use `console_operating_system_temporary_directories::configured_root`, `private_under` or `fresh`, according to how the directory is used
 
 error: `XDG_CONFIG_HOME` reaches user and session locations outside its owning boundary
   --> $DIR/consumer.rs:31:13
@@ -129,7 +129,7 @@ error: `XDG_CONFIG_HOME` reaches user and session locations outside its owning b
 LL |     let _ = std::env::var_os(CONFIG_HOME);
    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    |
-   = help: use the corresponding `console_core_places` location or session API and pass the resolved value inward
+   = help: use the corresponding `console_device_locations` location or session API and pass the resolved value inward
 
 error: `PATH` reaches executable search paths outside its owning boundary
   --> $DIR/consumer.rs:32:13
@@ -137,7 +137,7 @@ error: `PATH` reaches executable search paths outside its owning boundary
 LL |     let _ = std::env::var("PATH");
    |             ^^^^^^^^^^^^^^^^^^^^^
    |
-   = help: use `console_core_external_programs::path` or `path_entries`
+   = help: use `console_device_external_programs::path` or `path_entries`
 
 error: `std::os::unix::net::UnixStream::connect` reaches Linux Unix sockets outside its owning boundary
   --> $DIR/consumer.rs:41:13

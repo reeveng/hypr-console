@@ -210,7 +210,7 @@ fn update_cdf(cdf: &mut [u16], update: CdfUpdate) -> EntropyResult {
     .get_mut(..=counter_position)
     .ok_or(EntropyError::InvalidData)?;
 
-  #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+  #[cfg(all(feature = "simd", target_arch = "x86_64", target_feature = "sse2"))]
   {
     use archmage::SimdToken;
 
@@ -253,7 +253,7 @@ fn update_cdf(cdf: &mut [u16], update: CdfUpdate) -> EntropyResult {
   Ok(())
 }
 
-#[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+#[cfg(all(feature = "simd", target_arch = "x86_64", target_feature = "sse2"))]
 #[archmage::arcane]
 fn update_cdf3_simd(
   _token: archmage::X64V1Token,
@@ -1155,7 +1155,7 @@ mod tests {
     Ok(())
   }
 
-  #[cfg(all(target_arch = "x86_64", target_feature = "sse2"))]
+  #[cfg(all(feature = "simd", target_arch = "x86_64", target_feature = "sse2"))]
   #[test]
   fn cdf_update_preserves_arithmetic_with_baseline_token_disabled() {
     use archmage::SimdToken;

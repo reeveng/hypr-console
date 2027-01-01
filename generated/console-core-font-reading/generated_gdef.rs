@@ -264,10 +264,6 @@ impl<'a> core::fmt::Debug for Gdef<'a> {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[repr(u16)]
-#[cfg_attr(
-    dylint_lib = "explicit070_spaced_discriminants",
-    expect(explicit070_spaced_discriminants, reason = "the glyph class values are the OpenType GDEF numeric encoding")
-)]
 pub enum GlyphClassDef {
     #[default]
     Base = 1,

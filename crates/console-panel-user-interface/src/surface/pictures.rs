@@ -143,7 +143,7 @@ pub(super) fn place_picture<P: std::borrow::Borrow<Pixels>>(
 }
 
 pub(super) fn picture_part(moving: &Moving, source: Size<u32>) -> Result<Part, Never> {
-  let Ok(size) = console_pictures::fit_within(source, moving.room);
+  let Ok(size) = console_media_pictures::fit_within(source, moving.room);
   let Ok(spare_wide) = fitted::<u32, i32>(moving.room.width.within_limits_subtract(size.width));
   let Ok(spare_tall) = fitted::<u32, i32>(moving.room.height.within_limits_subtract(size.height));
 

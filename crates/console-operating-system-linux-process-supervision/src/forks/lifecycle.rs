@@ -3,7 +3,9 @@
 //! The caller's deadline governs subsequent polls.
 
 use crate::{Effect, Exit};
-use console_core_state_machine::{Never, SingleEffectMachine, SingleTransition};
+use console_core_state_machine::{
+  EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
+};
 use rustix::io::Errno;
 use std::io;
 use std::process::ExitStatus;
@@ -48,9 +50,11 @@ enum Work {
   Reap,
 }
 
-console_core_state_machine::effect_services! {
-  Work {
-    Self::Inspect | Self::Stop | Self::Reap => [Process],
+impl EffectDependencies for Work {
+  fn services(&self) -> Result<&'static [Service], Never> {
+    Ok(match self {
+      Self::Inspect | Self::Stop | Self::Reap => &[Service::Process],
+    })
   }
 }
 

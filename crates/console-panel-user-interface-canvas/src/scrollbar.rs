@@ -25,13 +25,6 @@ pub struct Scrollbar {
 }
 
 #[derive(Clone, Copy)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "a Grab preserves the vertical offset from the thumb in logical pixels"
-  )
-)]
 pub struct Grab(f64);
 
 #[derive(Clone, Copy, Default)]

@@ -50,8 +50,8 @@ fn nothing_hands_gtk_an_icon_name_it_spelled_itself() -> Result<(), Failure> {
   let Ok(every) = sources();
 
   for at in every {
-    let said = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(&at),
+    let said = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read_text(&at),
     )?;
 
     for door in &doors {
@@ -78,8 +78,8 @@ fn nothing_named_here_has_stopped_being_drawn() -> Result<(), Failure> {
   let read: Vec<String> = every
     .iter()
     .map(|path| {
-      console_core_atomic_writes::LocalFiles::run(
-        console_core_atomic_writes::filesystem::read_text(path),
+      console_operating_system_atomic_writes::LocalFiles::run(
+        console_operating_system_atomic_writes::filesystem::read_text(path),
       )
     })
     .collect::<Result<_, _>>()?;

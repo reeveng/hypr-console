@@ -6,6 +6,9 @@ rust-version.workspace = true
 license.workspace = true
 description = "Maps single-byte font character codes to glyph names."
 
+[package.metadata.console]
+freestanding = "core"
+
 [dependencies]
 console-core-never.workspace = true
 console-core-perfect-hash.workspace = true

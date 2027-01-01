@@ -1,8 +1,8 @@
-use console_core_atomic_writes::{Effect, LocalFiles};
+use console_operating_system_atomic_writes::{Effect, LocalFiles};
 use console_core_never::Never;
-use console_core_places::Base;
-use console_core_places::LocalPlaces;
-use console_defaults::input::{self, Field};
+use console_device_locations::Base;
+use console_device_locations::LocalPlaces;
+use console_device_preferences::input::{self, Field};
 use console_operating_system::keyboard::{self, Keyboard};
 
 pub(super) fn script() -> Result<String, Never> {

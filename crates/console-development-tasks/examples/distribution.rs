@@ -1,13 +1,14 @@
 //! One release per operating system and architecture, independent of input devices.
 use console_core_arguments::Presence;
-use console_core_atomic_writes::{LocalFiles, filesystem, whole};
+use console_operating_system_atomic_writes::{LocalFiles, filesystem, whole};
 use console_core_computer_concepts::{Equality, Membership};
-use console_core_external_programs::{Installed, LocalPrograms, Program, installed};
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::{Installed, LocalPrograms, Program, installed};
 use console_core_iteration::RejectSome;
 use console_core_never::Never;
 use console_core_number_conversion::fixed_index;
-use console_core_processes::Effect;
-use console_core_processes::commands::{COMMAND_BUDGET, capture_command, command_status};
+use console_operating_system_processes::Effect;
+use console_operating_system_processes::commands::{COMMAND_BUDGET, capture_command, command_status};
 use console_core_time::Duration;
 use console_repository::distribution::{
   CONSOLE_OS, FIRMWARE, GENERATION, LINUX, OperatingSystem, RELEASE_DIRECTORY,
@@ -429,7 +430,7 @@ mod tests {
 
   #[test]
   fn a_smaller_selection_excludes_previous_archives() -> Result<()> {
-    use console_core_temporary_directories::{LocalTemporaryDirectories, private};
+    use console_operating_system_temporary_directories::{LocalTemporaryDirectories, private};
     let directory = LocalTemporaryDirectories::run(private("os-manifest"))?;
     let result = check_inventory(&directory);
     LocalFiles::run(filesystem::remove_folder_tree(directory))?;

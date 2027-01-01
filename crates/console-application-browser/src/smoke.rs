@@ -1,6 +1,6 @@
 //! Exercise the live renderer and native window against the browser fixture.
 
-use console_waiting::clock::Instant;
+use console_operating_system_waiting::clock::Instant;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -8,7 +8,7 @@ use console_browser_renderer::{Effect, invalid};
 use console_core_geometry::{Point, Size};
 use console_core_highlight::Heading;
 use console_core_never::Never;
-use console_core_places::Locations;
+use console_device_locations::Locations;
 use console_core_schema::{Identity, Schema};
 use console_core_time::{Duration, ElapsedTime};
 use console_core_web_engine::DownloadState;

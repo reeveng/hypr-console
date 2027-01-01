@@ -120,13 +120,6 @@ impl<'a> Deref for Pages<'a> {
 
 const MAX_PAGE_TREE_DEPTH: u16 = 256;
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "The page walker has a fixed 256-level limit and records each indirect page tree node"
-  )
-)]
 fn resolve_pages<'a>(
   pages_dict: &Dict<'a>,
   entries: &mut Vec<Page<'a>>,
@@ -730,13 +723,6 @@ pub(crate) mod cached {
   use console_core_never::Never;
 
   mod storage {
-    #![cfg_attr(
-      dylint_lib = "explicit002_infallible_result",
-      allow(
-        explicit002_infallible_result,
-        reason = "self_cell generates owner accessors whose signatures are fixed by its self-referential storage contract"
-      )
-    )]
 
     use super::{Pages, XRef};
 

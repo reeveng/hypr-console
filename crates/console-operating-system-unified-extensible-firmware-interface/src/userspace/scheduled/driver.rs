@@ -7,16 +7,17 @@
 //! the reservation can be reused.
 
 use super::{
-  Error, ExperimentError, Kernel, Task, Turn,
+  Error, ExperimentError, Task,
   frame::{Call, Entry},
+  providers::{Behavior, Dispatch},
 };
-use crate::virtio_block::recovery::Disk;
+use crate::virtio_block::recovery::{Disk, command::Location};
 use console_core_never::Never;
 use console_kernel::handles::ProcessId;
 use console_operating_system_consoleos::{
-  block_channel::{self, Channel, Grant, Provider},
+  block_channel::{self, Channel, Grant},
   interprocess_communication::block::{
-    Operation, Reply, Request, Sector, Volume,
+    Completion, Operation, Reply, Request, Sector, Volume,
     driver::{self, Command, Driver},
   },
 };
@@ -88,40 +89,58 @@ impl<'task> Process<'task> {
     Ok(())
   }
 
-  pub(super) fn bind<'a, 'cpu>(
-    &'a mut self,
-    kernel: &'a mut Kernel,
+  pub(super) async fn transfer(
+    &mut self,
+    cpu: &Dispatch<'_, '_>,
     caller: ProcessId,
-    disk: &'a mut Disk,
-    turn: Turn<'cpu>,
-  ) -> Result<block_channel::Client<'a, Port<'a, 'cpu>>, Never> {
-    let provider = Port {
+    target: &mut Target<'_>,
+    operation: Operation,
+    bytes: &[u8],
+  ) -> Result<Completion, block_channel::Error<Error>> {
+    let pending = self.channel.begin(
+      &mut *cpu.kernel().map_err(block_channel::Error::Device)?,
+      caller,
+      operation,
+      bytes,
+    )?;
+    let Ok(request) = pending.request();
+    let mut provider = Port {
       task: self.task,
       gate: &mut self.gate,
-      disk,
-      turn,
+      target,
       remaining: MAX_TRAPS,
       transfers: &mut self.transfers,
       traps: &mut self.traps,
     };
-    self.channel.client(kernel, caller, provider)
+    let returned = provider.exchange(cpu, request).await;
+    pending.finish(
+      &mut *cpu.kernel().map_err(block_channel::Error::Device)?,
+      returned,
+    )
   }
 }
 
-pub(super) struct Port<'a, 'cpu> {
+pub(super) struct Target<'a> {
+  pub(super) disk: &'a mut Disk,
+  pub(super) location: Location,
+  pub(super) behavior: Behavior,
+}
+
+struct Port<'a, 'disk> {
   task: &'a mut Task,
   gate: &'a mut Driver,
-  disk: &'a mut Disk,
-  turn: Turn<'cpu>,
+  target: &'a mut Target<'disk>,
   remaining: u32,
   transfers: &'a mut u64,
   traps: &'a mut u32,
 }
 
-impl Provider for Port<'_, '_> {
-  type Fault = Error;
-
-  fn exchange(&mut self, request: &Request) -> Result<Reply, block_channel::Error<Error>> {
+impl Port<'_, '_> {
+  async fn exchange(
+    &mut self,
+    cpu: &Dispatch<'_, '_>,
+    request: &Request,
+  ) -> Result<Reply, block_channel::Error<Error>> {
     let registers = self.gate.offer(request)?;
     let Ok(endpoint) = self.task.endpoint.wire_number();
     let Ok(()) = self.task.context.supply(Entry {
@@ -132,13 +151,15 @@ impl Provider for Port<'_, '_> {
         extra: registers.sector,
         action: registers.operation,
       },
-      extension: 0,
+      extension: self.target.behavior.extension(),
     });
-    let command = resume(self.task, &mut self.turn, &mut self.remaining)
+    let command = resume(self.task, cpu, &mut self.remaining)
+      .await
       .map_err(block_channel::Error::Device)?;
     let operation = self.gate.post(command)?;
     let bytes = self
-      .submit(command, operation, request)
+      .submit(cpu, command, operation, request)
+      .await
       .map_err(block_channel::Error::Device)?;
     let payload: &[u8] = match operation {
       Operation::Read(_) => &bytes,
@@ -161,13 +182,18 @@ impl Provider for Port<'_, '_> {
 }
 
 impl Port<'_, '_> {
-  fn submit(
+  async fn submit(
     &mut self,
+    cpu: &Dispatch<'_, '_>,
     command: Command,
     operation: Operation,
     request: &Request,
   ) -> Result<Sector, Error> {
-    let mut pending = self.disk.post(operation, request).map_err(storage)?;
+    let mut pending = self
+      .target
+      .disk
+      .post(self.target.location, operation, request)
+      .map_err(storage)?;
 
     for _ in 0..MAX_TRAPS {
       let result = pending.poll().map_err(storage)?;
@@ -175,7 +201,7 @@ impl Port<'_, '_> {
       match result {
         Poll::Pending => {
           let Ok(()) = self.task.context.respond(driver::PENDING);
-          let poll = resume(self.task, &mut self.turn, &mut self.remaining)?;
+          let poll = resume(self.task, cpu, &mut self.remaining).await?;
           authorize(
             poll,
             Command {
@@ -186,7 +212,7 @@ impl Port<'_, '_> {
         }
         Poll::Ready(bytes) => {
           let Ok(()) = self.task.context.respond(driver::FINISHED);
-          let done = resume(self.task, &mut self.turn, &mut self.remaining)?;
+          let done = resume(self.task, cpu, &mut self.remaining).await?;
           authorize(
             done,
             Command {
@@ -211,8 +237,12 @@ fn authorize(observed: Command, expected: Command) -> Result<(), Error> {
   (observed == expected).then_some(()).ok_or(Error::Transport)
 }
 
-fn resume(task: &mut Task, turn: &mut Turn<'_>, remaining: &mut u32) -> Result<Command, Error> {
-  let call = task.until_call(turn, remaining)?;
+async fn resume(
+  task: &mut Task,
+  cpu: &Dispatch<'_, '_>,
+  remaining: &mut u32,
+) -> Result<Command, Error> {
+  let call = task.until_call(cpu, remaining).await?;
   Ok(Command {
     generation: call.argument,
     request: call.value,

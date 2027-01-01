@@ -12,22 +12,8 @@
 //! value, with ties to even. Building the representation directly preserves the
 //! integer cast's rounding when an intermediate f64 would round twice.
 
-use crate::Sign;
 use console_core_never::Never;
-
-enum Rounding {
-  Increment,
-  Retain,
-}
-
-impl From<bool> for Rounding {
-  fn from(round_up: bool) -> Self {
-    match round_up {
-      true => Self::Increment,
-      false => Self::Retain,
-    }
-  }
-}
+use core::cmp::Ordering;
 
 pub trait IntegerBits {
   fn integer_bits(self) -> Result<u128, Never>;
@@ -113,13 +99,13 @@ impl IntegerBits for i128 {
 
 impl IntegerBits for usize {
   fn integer_bits(self) -> Result<u128, Never> {
-    super::fitted::<usize, u128>(self)
+    super::fitted(self)
   }
 }
 
 impl IntegerBits for isize {
   fn integer_bits(self) -> Result<u128, Never> {
-    let Ok(signed) = super::fitted::<isize, i128>(self);
+    let Ok(signed) = super::fitted::<_, i128>(self);
 
     Ok(u128::from_le_bytes(signed.to_le_bytes()))
   }
@@ -274,9 +260,9 @@ pub fn wrapped_offset<F: IntegerBits>(value: F) -> Result<isize, Never> {
 pub fn nearest_f32_from_i64(value: i64) -> Result<f32, Never> {
   let Ok(magnitude) = nearest_f32_from_u64(value.unsigned_abs());
 
-  Ok(match Sign::from(value.is_negative()) {
-    Sign::Negative => -magnitude,
-    Sign::Nonnegative => magnitude,
+  Ok(match value {
+    ..=-1 => -magnitude,
+    0.. => magnitude,
   })
 }
 
@@ -292,6 +278,19 @@ pub fn nearest_f32_from_usize(value: usize) -> Result<f32, Never> {
   nearest_f32_from_u64(fixed_width)
 }
 
+fn round_to_even(value: u64, shift: u32) -> Result<u64, Never> {
+  let retained = value.wrapping_shr(shift);
+  let remainder = value & 1u64.wrapping_shl(shift).wrapping_sub(1);
+  let halfway = 1u64.wrapping_shl(shift.wrapping_sub(1));
+  let increment = match remainder.cmp(&halfway) {
+    Ordering::Less => 0,
+    Ordering::Equal => retained & 1,
+    Ordering::Greater => 1,
+  };
+
+  Ok(retained.wrapping_add(increment))
+}
+
 pub fn nearest_f32_from_u64(value: u64) -> Result<f32, Never> {
   match value {
     0 => return Ok(0.0),
@@ -302,23 +301,9 @@ pub fn nearest_f32_from_u64(value: u64) -> Result<f32, Never> {
   let mut biased_exponent = exponent.wrapping_add(127);
   let significand = match exponent {
     24.. => {
-      let shift = exponent.wrapping_sub(23);
-      let retained = value.wrapping_shr(shift);
-      let remainder = value & 1u64.wrapping_shl(shift).wrapping_sub(1);
-      let halfway = 1u64.wrapping_shl(shift.wrapping_sub(1));
-      let rounding = match Rounding::from(remainder > halfway) {
-        Rounding::Increment => Rounding::Increment,
-        Rounding::Retain => match Rounding::from(remainder == halfway) {
-          Rounding::Increment => Rounding::from(retained & 1 != 0),
-          Rounding::Retain => Rounding::Retain,
-        },
-      };
-      let increment = match rounding {
-        Rounding::Increment => 1,
-        Rounding::Retain => 0,
-      };
+      let Ok(rounded) = round_to_even(value, exponent.wrapping_sub(23));
 
-      retained.wrapping_add(increment)
+      rounded
     }
     0..=23 => value.wrapping_shl(23u32.wrapping_sub(exponent)),
   };

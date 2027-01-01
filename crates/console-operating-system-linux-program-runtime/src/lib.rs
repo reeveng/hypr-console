@@ -55,9 +55,9 @@ mod executables;
 mod jobs;
 mod reaper;
 
-pub use console_concurrency::{Cores, for_each};
+pub use console_operating_system_workers::{Cores, for_each};
 
-use console_waiting::clock::Instant;
+use console_operating_system_waiting::clock::Instant;
 use std::collections::BTreeMap;
 use std::process::ExitCode;
 use std::sync::mpsc::{
@@ -65,9 +65,9 @@ use std::sync::mpsc::{
 };
 
 use commands::Timing;
-use console_core_atomic_writes::LocalFiles;
-use console_core_atomic_writes::Unwritten;
-use console_core_effect::portable::{self, Layer, layer};
+use console_operating_system_atomic_writes::LocalFiles;
+use console_operating_system_atomic_writes::Unwritten;
+use console_core_effect_hosted::portable::{self, Layer, layer};
 use console_core_iteration::Step;
 use console_core_never::Never;
 use console_core_number_conversion::index;
@@ -81,7 +81,7 @@ use console_program_contract::{
 };
 use console_program_runtime::commands::{Launch, Streams};
 use console_program_runtime::{Completed, ExecutionError, Invocation, Limit, Platform, Wake};
-use console_waiting::clock::SystemMonotonicClock;
+use console_operating_system_waiting::clock::SystemMonotonicClock;
 
 use console_operating_system_linux_events::subscription::{self, Received, Subscriptions};
 use jobs::Tasks;
@@ -113,7 +113,7 @@ impl Clock {
   #[must_use = "this effect does nothing until it is run"]
   pub fn sample<'clock, Dependency: WallClock>(
     &self,
-  ) -> impl console_core_effect::portable::Effect<Time, Never, &'clock Dependency> {
+  ) -> impl console_core_effect_hosted::portable::Effect<Time, Never, &'clock Dependency> {
     move |clock: &mut &'clock Dependency| {
       let Ok(monotonic) = console_core_time::Effect::run(monotonic_time(), &mut &*self);
       let Ok(wall) = console_core_time::Effect::run(wall_time(), clock);
@@ -229,7 +229,7 @@ struct Linux<'a, C: Interpreter> {
 pub fn run<Subject, Context>(
   called: &str,
   input: &Subject::Input,
-) -> impl console_core_effect::portable::Effect<ExitCode, Never, Context>
+) -> impl console_core_effect_hosted::portable::Effect<ExitCode, Never, Context>
 where
   Subject: MultiEffectMachine<Request = Event<Context::Event>, Effect = Effect<Context::Effect>>,
   Context: Interpreter<Event: Send + 'static>,
@@ -248,7 +248,7 @@ where
 pub fn execute<Subject, Context>(
   called: &str,
   input: &Subject::Input,
-) -> impl console_core_effect::portable::Effect<
+) -> impl console_core_effect_hosted::portable::Effect<
   Completed<Subject::State>,
   ExecutionError<Context::Error>,
   Context,
@@ -382,13 +382,6 @@ impl<C: Interpreter> services::Notifications<Notification> for Linux<'_, C> {
 impl<C: Interpreter> services::Console for Linux<'_, C> {
   type Error = Never;
 
-  #[cfg_attr(
-    dylint_lib = "explicit041_no_unsaid_printing",
-    allow(
-      explicit041_no_unsaid_printing,
-      reason = "the Linux platform is the edge that carries Effect::Print out"
-    )
-  )]
   fn print(&mut self, line: &str) -> Result<(), Never> {
     println!("{line}");
     Ok(())
@@ -465,8 +458,8 @@ impl<C: Interpreter<Event: Send + 'static>> Platform for Linux<'_, C> {
     let Ok(progress) = self.jobs.progress();
 
     match progress {
-      console_concurrency::WorkerState::Pending => return Ok(None),
-      console_concurrency::WorkerState::Finished => {}
+      console_operating_system_workers::WorkerState::Pending => return Ok(None),
+      console_operating_system_workers::WorkerState::Finished => {}
     }
 
     let arrived = match &self.inbox {
@@ -490,13 +483,6 @@ impl<C: Interpreter<Event: Send + 'static>> Platform for Linux<'_, C> {
         Inbox::Closed => return Ok(Step::Halt(Ok(Wake::Disconnected))),
       };
 
-      #[cfg_attr(
-        dylint_lib = "explicit057_no_unbounded_wait",
-        expect(
-          explicit057_no_unbounded_wait,
-          reason = "the Linux event loop is the owning waiter. With no timer due it may sleep idle until the next event, while scheduled timers always pass a deadline"
-        )
-      )]
       let arrival = match deadline {
         Some(due) => match receive_before(arrived, due.within_limits_subtract(now)) {
           Ok(arrived_2) => arrived_2,
@@ -532,13 +518,13 @@ impl<C: Interpreter<Event: Send + 'static>> Platform for Linux<'_, C> {
     let events = match effect {
       Effect::Run(command) => {
         let Ok(answer) =
-          console_core_effect::portable::Effect::run(services::capture(command), self);
+          console_core_effect_hosted::portable::Effect::run(services::capture(command), self);
 
         vec![Event::Replied(answer)]
       }
       Effect::Stream(command) => {
         let Ok(answer) =
-          console_core_effect::portable::Effect::run(services::stream(command), self);
+          console_core_effect_hosted::portable::Effect::run(services::stream(command), self);
 
         vec![Event::Replied(answer)]
       }
@@ -553,7 +539,7 @@ impl<C: Interpreter<Event: Send + 'static>> Platform for Linux<'_, C> {
       }
       Effect::Prompt(prompt) => {
         let Ok(answer) =
-          console_core_effect::portable::Effect::run(services::prompt(prompt), self);
+          console_core_effect_hosted::portable::Effect::run(services::prompt(prompt), self);
 
         match answer {
           console_core_state_machine::prompt::Answer::Chosen(choice) => {
@@ -598,12 +584,12 @@ impl<C: Interpreter<Event: Send + 'static>> Platform for Linux<'_, C> {
       }
       Effect::Notify(notification) => {
         let Ok(()) =
-          console_core_effect::portable::Effect::run(services::notify(notification), self);
+          console_core_effect_hosted::portable::Effect::run(services::notify(notification), self);
 
         Vec::new()
       }
       Effect::Print(line) => {
-        let Ok(()) = console_core_effect::portable::Effect::run(services::print(line), self);
+        let Ok(()) = console_core_effect_hosted::portable::Effect::run(services::print(line), self);
 
         Vec::new()
       }
@@ -668,13 +654,6 @@ fn run_command(
   })
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit041_no_unsaid_printing",
-  allow(
-    explicit041_no_unsaid_printing,
-    reason = "a question asked of whoever is at the terminal, whose answer is read back off stdin on the same line -- there is no effect for the half of a conversation that is waiting for a person"
-  )
-)]
 fn chose(prompt: &Prompt) -> Result<Choice, Never> {
   print!("{} ", prompt.message);
 
@@ -690,13 +669,6 @@ fn chose(prompt: &Prompt) -> Result<Choice, Never> {
   let mut said = String::new();
   let terminal = std::io::stdin();
 
-  #[cfg_attr(
-    dylint_lib = "explicit057_no_unbounded_wait",
-    expect(
-      explicit057_no_unbounded_wait,
-      reason = "the interactive prompt waits for the user's line; a timeout must not be reported as a choice, because callers can start recording on any choice"
-    )
-  )]
   match terminal.read_line(&mut said) {
     Ok(0) => Ok(prompt.default),
     Err(_the_terminal_failed) => Ok(prompt.default),
@@ -714,7 +686,7 @@ fn parse_choice(said: &str, default: Choice) -> Result<Choice, Never> {
 
 fn wrote(called: &str, write: &FileWrite) -> Result<WriteAnswer, Never> {
   let Ok(path) = console_operating_system_unix::file_paths::decode(&write.path);
-  let result = LocalFiles::run(console_core_atomic_writes::whole(
+  let result = LocalFiles::run(console_operating_system_atomic_writes::whole(
     path,
     write.contents.as_ref(),
   ))
@@ -850,16 +822,9 @@ mod write_tests {
   #[test]
   fn a_write_reply_reports_the_target_and_the_stage_that_failed()
   -> Result<(), Box<dyn std::error::Error>> {
-    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("linux-write-reply"),
+    let folder = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("linux-write-reply"),
     )?;
-    #[cfg_attr(
-      dylint_lib = "explicit086_no_climbing_join",
-      expect(
-        explicit086_no_climbing_join,
-        reason = "this fixed test filename contains a non-UTF-8 byte but no slash or parent component"
-      )
-    )]
     let path = folder.join(OsStr::from_bytes(b"report-\xff"));
     let Ok(requested) = file_paths::encode(&path);
     let binary = [0x00, 0x80, 0xff];
@@ -878,8 +843,8 @@ mod write_tests {
         result: Ok(())
       }
     );
-    let contents = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read(&path),
+    let contents = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read(&path),
     )?;
 
     assert_eq!(contents, binary);

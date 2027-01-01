@@ -190,13 +190,6 @@ fn compile_programs(output: &Path, compiler: Compiler<'_>) -> io::Result<()> {
   Ok(())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit026_env_read_once",
-  expect(
-    explicit026_env_read_once,
-    reason = "This build script owns the Cargo target, compiler, output directory and optional calculator system path. It reads them together before building either program."
-  )
-)]
 fn main() -> io::Result<()> {
   println!("cargo:rerun-if-env-changed=CONSOLE_SYSTEM");
   println!("cargo:rustc-check-cfg=cfg(console_generation)");

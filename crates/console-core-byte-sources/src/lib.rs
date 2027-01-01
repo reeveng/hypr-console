@@ -4,8 +4,9 @@
 //! and file implementations. A file passed to both had to implement both,
 //! although the question was identical. This is that question once, with a
 //! positioned file read and a seekable reader as different implementations.
-//! Slice-backed sources and caller implementations work with `core` and
-//! `alloc`. The `std` feature supplies file and seekable-stream adapters.
+//! Slice-backed sources work with `core` alone. The `alloc` feature adds
+//! vector and boxed sources and buffer resizing. The `std` feature supplies
+//! file and seekable-stream adapters.
 //!
 //! Length can fail for a file. Turning that failure into zero made an unreadable
 //! file look empty to both containers, so measuring it carries the fault. A
@@ -14,7 +15,7 @@
 //! `FileSource` measures once, so reading each sample in a film does not ask
 //! for the file's metadata again. The caller opens the file it means to read.
 //! Callers of ReadSeekSource also supply any I/O deadline their reader needs.
-//! Callers of [`resize_read_buffer`] bound the requested size by a measured
+//! Callers of `resize_read_buffer` bound the requested size by a measured
 //! source extent or a fixed window, including any prefix they add.
 //!
 //! The implementations were ported from FilmCraft; `LICENSE-MIT` carries its
@@ -23,12 +24,16 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+#[cfg(feature = "alloc")]
 use console_core_arithmetic::WithinLimitsSubtract;
+#[cfg(feature = "alloc")]
 extern crate alloc;
 #[cfg(feature = "std")]
 extern crate std;
 
+#[cfg(feature = "alloc")]
 use alloc::boxed::Box;
+#[cfg(feature = "alloc")]
 use alloc::vec::Vec;
 #[cfg(feature = "std")]
 use core::cell::RefCell;
@@ -37,7 +42,9 @@ use std::io::{self, Read, Seek, SeekFrom};
 
 #[cfg(feature = "std")]
 use console_core_never::Never;
-use console_core_number_conversion::{checked_index, index};
+#[cfg(feature = "alloc")]
+use console_core_number_conversion::checked_index;
+use console_core_number_conversion::index;
 
 mod fault;
 pub use fault::{SourceError, SourceErrorKind};
@@ -63,13 +70,7 @@ pub trait ByteSource {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit088_no_arriving_length",
-  expect(
-    explicit088_no_arriving_length,
-    reason = "readers bound the requested length by a measured source or a fixed window before resizing"
-  )
-)]
+#[cfg(feature = "alloc")]
 pub fn resize_read_buffer(bytes: &mut Vec<u8>, length: u64) -> Result<(), SourceError> {
   let count = checked_index(length)
     .map_err(|_outside_index_range| SourceError::from(SourceErrorKind::OutOfMemory))?;
@@ -136,6 +137,7 @@ impl ByteSource for [u8] {
   }
 }
 
+#[cfg(feature = "alloc")]
 impl ByteSource for Vec<u8> {
   fn len(&self) -> Result<u64, SourceError> {
     ByteSource::len(self.as_slice())
@@ -156,6 +158,7 @@ impl<T: ByteSource + ?Sized> ByteSource for &T {
   }
 }
 
+#[cfg(feature = "alloc")]
 impl<T: ByteSource + ?Sized> ByteSource for Box<T> {
   fn len(&self) -> Result<u64, SourceError> {
     T::len(self)
@@ -280,13 +283,6 @@ impl<R: Read + Seek> ByteSource for ReadSeekSource<R> {
 
     *position = None;
 
-    #[cfg_attr(
-      dylint_lib = "explicit057_no_unbounded_wait",
-      expect(
-        explicit057_no_unbounded_wait,
-        reason = "the caller owns the reader and sets any I/O deadline before constructing ReadSeekSource"
-      )
-    )]
     let read = reader.read_exact(into);
 
     read?;

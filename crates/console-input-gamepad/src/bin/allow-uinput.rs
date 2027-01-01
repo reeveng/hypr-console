@@ -8,8 +8,9 @@ use std::process::{ExitCode, ExitStatus};
 use console_core_arguments::{
   Command, Flag, Operands, Presence, Takes, ValidationError, run_main,
 };
-use console_core_external_programs::Program;
-use console_core_internal_programs::{InternalPrograms, LocalInternalPrograms};
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::Program;
+use console_device_internal_programs::{InternalPrograms, LocalInternalPrograms};
 use console_input_gamepad::allowing::{
   DEVICE, InstallError, InstallUinputConfiguration, LocalUinputInstaller,
 };

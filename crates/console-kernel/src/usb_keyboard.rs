@@ -5,7 +5,6 @@
 
 #![forbid(unsafe_code)]
 
-use console_core_application_programming_interface_compatibility::NativeSize;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use core::cmp::Ordering;
 
@@ -149,7 +148,7 @@ pub struct BootReport {
 }
 
 impl BootReport {
-  pub const LENGTH: NativeSize = 8;
+  pub const LENGTH: usize = 8;
   pub const BYTES: u32 = 8;
   pub const EMPTY: Self = Self {
     modifiers: 0,

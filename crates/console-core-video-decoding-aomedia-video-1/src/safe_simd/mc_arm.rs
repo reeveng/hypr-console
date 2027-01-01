@@ -1276,7 +1276,10 @@ fn h_filter_8tap_16bpc_neon(
   }
 
   for _ in (::core::ops::Range { start: col, end: w }) {
-    let sum = convolve8(filter, |tap| i32::from(src[col.wrapping_add(tap)]));
+    let sum = convolve8(filter, |ordinal| {
+      let Ok(tap) = console_core_number_conversion::index(ordinal);
+      i32::from(src[col.wrapping_add(tap)])
+    });
     dst[col] = (sum + rnd) >> sh;
     col = (::core::num::Wrapping(col) + ::core::num::Wrapping(1)).0;
   }

@@ -12,9 +12,9 @@ use console_core_time::monotonic_time;
 use console_draw_surface::{
   KeyPress, KeyPressKind, KeyboardFocus, Keysym, PhysicalKeyPress, PointerEvent, Surface,
 };
-use console_sound_effects::catalogue::Sound;
-use console_sound_effects::{Degree, SoundEffects};
-use console_waiting::clock::SystemMonotonicClock;
+use console_media_sound_effects::catalogue::Sound;
+use console_media_sound_effects::{Degree, SoundEffects};
+use console_operating_system_waiting::clock::SystemMonotonicClock;
 
 use crate::field::{self, gesture, menu};
 use crate::fitting;
@@ -1031,7 +1031,7 @@ pub(super) fn pointer_position((x, y): (f64, f64)) -> Result<Point<i32>, Never> 
 }
 
 fn step_sound(landed: u32) -> Result<(), Never> {
-  let Ok(effects) = console_sound_effects::LocalDefaults::run(SoundEffects::current());
+  let Ok(effects) = console_media_sound_effects::LocalDefaults::run(SoundEffects::current());
 
   step_sound_with_effects(landed, effects)
 }
@@ -1042,7 +1042,7 @@ fn step_sound_with_effects(landed: u32, effects: SoundEffects) -> Result<(), Nev
       let Ok(root) = Degree::degree_at(landed);
       let Ok(cue) = Sound::Step.cue();
 
-      match console_sound_effects::LocalAudio::run(console_sound_effects::play(&cue, root)) {
+      match console_media_sound_effects::LocalAudio::run(console_media_sound_effects::play(&cue, root)) {
         Ok(()) => {}
         Err(fault) => console_core_logging::warn!("console-panel: a step went unheard: {fault}"),
       }

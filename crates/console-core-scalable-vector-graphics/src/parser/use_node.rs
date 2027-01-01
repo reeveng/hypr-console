@@ -8,13 +8,6 @@ use super::{converter, style};
 use crate::tree::{ContextElement, GroupPaintContext};
 use crate::{Group, IsValidLength, Node, NonZeroRect, Path, Size, Transform, ViewBox};
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Use children consume the same element or clip conversion budget as their enclosing context"
-  )
-)]
 pub(crate) fn convert(
   node: SvgNode,
   state: &converter::State,
@@ -29,13 +22,6 @@ pub(crate) fn convert(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Use children consume the same element or clip conversion budget as their enclosing context"
-  )
-)]
 fn convert_use_target(
   node: SvgNode,
   child: SvgNode,
@@ -75,13 +61,6 @@ struct UseTarget<'a, 'input> {
   target_tag: Option<EId>,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "The use element holds a ConversionDepth guard and referenced children must enter convert_element again"
-  )
-)]
 fn prepared_use(
   target: UseTarget<'_, '_>,
   state: &converter::State,
@@ -106,13 +85,6 @@ fn prepared_use(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "The use element holds a ConversionDepth guard and referenced children must enter convert_element again"
-  )
-)]
 fn use_context<'state>(
   node: SvgNode<'_, '_>,
   state: &'state converter::State<'state>,
@@ -149,13 +121,6 @@ fn use_offset(
   Ok(pre_translate)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Use children consume the same element or clip conversion budget as their enclosing context"
-  )
-)]
 fn symbol_use(
   mut draw: UseDraw<'_, '_>,
   cache: &mut converter::Cache,
@@ -247,13 +212,6 @@ fn apply_viewbox(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Use children consume the same element or clip conversion budget as their enclosing context"
-  )
-)]
 fn unclipped_symbol(
   draw: UseDraw<'_, '_>,
   cache: &mut converter::Cache,
@@ -294,13 +252,6 @@ fn unclipped_symbol(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Use children consume the same element or clip conversion budget as their enclosing context"
-  )
-)]
 fn plain_use(
   mut draw: UseDraw<'_, '_>,
   cache: &mut converter::Cache,
@@ -346,13 +297,6 @@ fn authored_use_size(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Children of nested SVG viewports share the enclosing element conversion budget"
-  )
-)]
 pub(crate) fn convert_svg(
   node: SvgNode,
   state: &converter::State,
@@ -460,13 +404,6 @@ struct SvgClip<'a, 'input> {
   new_state: &'a converter::State<'a>,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Each child of the clipped subtree enters the conversion depth guard in convert_element"
-  )
-)]
 fn clipped_svg(
   clip: SvgClip<'_, '_>,
   cache: &mut converter::Cache,
@@ -497,13 +434,6 @@ fn clipped_svg(
   Ok(())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Children of nested SVG viewports share the enclosing element conversion budget"
-  )
-)]
 fn unclipped_svg(
   node: SvgNode,
   placed: SvgPlacement,
@@ -538,13 +468,6 @@ struct SymbolCall<'a, 'input> {
   transforms: SymbolTransforms,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Each child of the clipped subtree enters the conversion depth guard in convert_element"
-  )
-)]
 fn append_clipped_symbol(
   call: SymbolCall<'_, '_>,
   state: &converter::State,
@@ -602,13 +525,6 @@ fn append_clipped_symbol(
   Ok(())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "The viewport clip and its outline are immutable when published in the SVG scene"
-  )
-)]
 fn clip_element(
   node: SvgNode,
   clip_rect: NonZeroRect,
@@ -657,13 +573,6 @@ struct ChildWalk<'a, 'input> {
   paint_context: GroupPaintContext,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Both drawing and clip children reenter a guarded conversion entry point"
-  )
-)]
 fn convert_children(
   walk: ChildWalk<'_, '_>,
   state: &converter::State,
@@ -699,13 +608,6 @@ fn child_requirement(
   })
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Both drawing and clip children reenter a guarded conversion entry point"
-  )
-)]
 fn place_child_group(
   walk: ChildWalk<'_, '_>,
   parent_abs_transform: Transform,

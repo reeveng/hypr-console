@@ -26,9 +26,9 @@ use std::error::Error;
 use std::fmt;
 use std::path::Path;
 
-use console_core_external_programs::Program;
+use console_device_external_programs::Program;
 use console_core_never::Never;
-use console_manifest_engine::manifest::{Manifest, Reading};
+use console_manifest_records::manifest::{Manifest, Reading};
 use console_manifest_migrations::history::EVERY;
 use console_manifest_migrations::sweeping::{self, ON_PURPOSE};
 use console_manifest_migrations::{Recorded, Section, holds, recording_state, unswept};
@@ -53,7 +53,7 @@ impl AsRef<Path> for FileName {
 
 fn read_as(file: FileName, said: &str) -> Result<String, Never> {
   match file {
-    FileName::Machines => console_manifest_engine::machines::of_every(said),
+    FileName::Machines => console_manifest_records::machines::of_every(said),
     FileName::Manifest => Ok(said.to_string()),
   }
 }
@@ -116,7 +116,7 @@ fn git(root: &Path, arguments: &[&str]) -> Result<String, Unread> {
   let said = console_program_lifetime::Effect::run(
     console_program_lifetime::capture_output(),
     {
-      let Ok(prepared_command) = console_core_external_programs::command_for(name);
+      let Ok(prepared_command) = console_device_external_programs::command_for(name);
       prepared_command
     }
     .current_dir(root)
@@ -203,8 +203,8 @@ fn now(root: &Path) -> Result<BTreeSet<String>, Box<dyn Error>> {
 
   for file in FILES {
     let Ok(name) = file.name();
-    let said = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(root.join(file)),
+    let said = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read_text(root.join(file)),
     )
     .map_err(|fault| format!("{name}: {fault}"))?;
     let Ok(read) = read_as(file, &said);
@@ -226,8 +226,8 @@ fn nothing_has_left_the_manifest_with_no_migration_and_no_reason() -> Result<(),
   let Ok(under) = sweeping::beside(&root);
   let Ok(swept) = sweeping::all_claimed(EVERY);
 
-  let on_purpose = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_text(under.join(ON_PURPOSE)),
+  let on_purpose = match console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_text(under.join(ON_PURPOSE)),
   ) {
     Ok(said) => {
       let Ok(on_purpose) = sweeping::on_purpose(&said);

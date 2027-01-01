@@ -5,17 +5,49 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[package.metadata.console]
+freestanding = "core"
+
 [features]
 default = ["std"]
 std = ["alloc"]
-alloc = ["dep:console-core-bytes", "dep:console-core-checksums"]
+alloc = [
+  "console-core-state-machine-contract/alloc",
+  "dep:console-core-state-machine-recovery",
+  "dep:console-core-state-machine-replay",
+]
 
 [dependencies]
-console-core-arithmetic.workspace = true
-console-core-bytes = { workspace = true, features = ["alloc"], optional = true }
-console-core-checksums = { workspace = true, optional = true }
-console-core-never.workspace = true
-console-core-number-conversion = { path = "../console-core-number-conversion", default-features = false }
+console-core-state-machine-admission = { path = "../console-core-state-machine-admission" }
+console-core-state-machine-assignment = { path = "../console-core-state-machine-assignment" }
+console-core-state-machine-batch = { path = "../console-core-state-machine-batch" }
+console-core-state-machine-bounded = { path = "../console-core-state-machine-bounded" }
+console-core-state-machine-checkpoint = { path = "../console-core-state-machine-checkpoint" }
+console-core-state-machine-confirmed = { path = "../console-core-state-machine-confirmed" }
+console-core-state-machine-contract = { path = "../console-core-state-machine-contract" }
+console-core-state-machine-control = { path = "../console-core-state-machine-control" }
+console-core-state-machine-deadline = { path = "../console-core-state-machine-deadline" }
+console-core-state-machine-distinct = { path = "../console-core-state-machine-distinct" }
+console-core-state-machine-feed = { path = "../console-core-state-machine-feed" }
+console-core-state-machine-handoff = { path = "../console-core-state-machine-handoff" }
+console-core-state-machine-join = { path = "../console-core-state-machine-join" }
+console-core-state-machine-latest = { path = "../console-core-state-machine-latest" }
+console-core-state-machine-observation = { path = "../console-core-state-machine-observation" }
+console-core-state-machine-pair = { path = "../console-core-state-machine-pair" }
+console-core-state-machine-pausable = { path = "../console-core-state-machine-pausable" }
+console-core-state-machine-process = { path = "../console-core-state-machine-process" }
+console-core-state-machine-prompt = { path = "../console-core-state-machine-prompt" }
+console-core-state-machine-recovery = { path = "../console-core-state-machine-recovery", optional = true }
+console-core-state-machine-refresh = { path = "../console-core-state-machine-refresh" }
+console-core-state-machine-registration = { path = "../console-core-state-machine-registration" }
+console-core-state-machine-replay = { path = "../console-core-state-machine-replay", optional = true }
+console-core-state-machine-sequence = { path = "../console-core-state-machine-sequence" }
+console-core-state-machine-single-flight = { path = "../console-core-state-machine-single-flight" }
+console-core-state-machine-startup = { path = "../console-core-state-machine-startup" }
+
+[dev-dependencies]
+console-core-bytes = { workspace = true, features = ["alloc"] }
+console-core-number-conversion.workspace = true
 
 [lints]
 workspace = true

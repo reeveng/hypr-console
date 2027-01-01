@@ -2,23 +2,23 @@
 
 use console_core_time::Duration;
 use console_core_time::DurationArithmetic;
-use console_waiting::clock::Instant;
+use console_operating_system_waiting::clock::Instant;
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
 
-use console_bus::connection::Bus;
-pub use console_bus::connection::LocalBus;
-use console_bus::connection::{ConnectionError, Connector, Effect};
-use console_bus::messages::{Kind, Message, Value, Whom};
-use console_core_atomic_writes::{LocalFiles, filesystem};
+use console_bus_freedesktop::connection::Bus;
+pub use console_bus_freedesktop::connection::LocalBus;
+use console_bus_freedesktop::connection::{ConnectionError, Connector, Effect};
+use console_bus_freedesktop::messages::{Kind, Message, Value, Whom};
+use console_operating_system_atomic_writes::{LocalFiles, filesystem};
 use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_login_session::{Request, Rules, authenticate_without_secret};
 use console_operating_system::program_lifetime::{BoundToParent, alongside};
-use console_waiting::Schedule;
-use console_waiting::clock::{Clock, LiveClock, SystemMonotonicClock};
+use console_operating_system_waiting::Schedule;
+use console_operating_system_waiting::clock::{Clock, LiveClock, SystemMonotonicClock};
 
 use crate::authentication::{
   Availability, LocalAuthenticationFiles, PAM_DIRECTORY, PamService, Verification, worker_path,
@@ -69,7 +69,7 @@ impl Check {
   ) -> io::Result<Worker> {
     let executable = worker_path().run(system)?;
     let Ok(operation) = self.argument();
-    let Ok(mut command) = console_core_external_programs::command_for(executable);
+    let Ok(mut command) = console_device_external_programs::command_for(executable);
     command
       .args([WORKER, operation, person])
       .env_remove("DBUS_SYSTEM_BUS_ADDRESS")
@@ -358,7 +358,7 @@ pub(crate) fn session_account(login_name: Option<&str>) -> Result<Option<&str>, 
   Ok(
     (person.user == {
       let Ok(user) =
-        console_core_places::Locations::user_id(&mut console_core_places::LocalPlaces);
+        console_device_locations::Locations::user_id(&mut console_device_locations::LocalPlaces);
       user
     })
     .then_some(name),
@@ -448,7 +448,7 @@ fn discover<Context, Timer: Clock>(
     let Ok(backoff) = Schedule::exponential(Duration::from_millis(250), Duration::from_secs(1));
     let Ok(schedule) =
       backoff.up_to(DISCOVERY_BUDGET.within_limits_subtract(Duration::from_secs(1)));
-    let Ok(found) = console_waiting::until_some_handed(
+    let Ok(found) = console_operating_system_waiting::until_some_handed(
       schedule,
       &mut (context, access),
       |(subject, reader)| {
@@ -670,7 +670,7 @@ fn enrollment_reply(reply: &Message) -> Result<Enrollment, Never> {
 mod tests {
   use super::*;
   use console_core_time::ElapsedTime;
-  use console_waiting::clock::TestClock;
+  use console_operating_system_waiting::clock::TestClock;
 
   #[test]
   fn worker_operations_use_the_launch_arguments_and_reject_unknown_names() {
@@ -833,7 +833,7 @@ mod tests {
   #[test]
   fn an_interrupted_lookup_can_find_an_enrollment_after_the_daemon_restarts() {
     let Ok(now) =
-      console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
+      console_operating_system_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
     let mut deadlines = Vec::new();
     let Ok(result) = retry_enrollment(now, &mut deadlines, |history, deadline| {
       history.push(deadline.time_since_or_zero(now));
@@ -853,7 +853,7 @@ mod tests {
     let Ok(result) = retry_enrollment(
       {
         let Ok(now) =
-          console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
+          console_operating_system_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
         now
       },
       &mut deadlines,

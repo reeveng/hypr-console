@@ -27,11 +27,11 @@ use std::os::fd::{AsFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
-use console_audio_streams::{LocalAudio, finish_recording, record_wav};
+use console_media_audio_streams::{LocalAudio, finish_recording, record_wav};
 use console_core_arguments::{Presence, Reason, ValidationError};
-use console_core_atomic_writes::LocalFiles;
-use console_core_atomic_writes::Stored;
-use console_core_external_programs::Program;
+use console_operating_system_atomic_writes::LocalFiles;
+use console_operating_system_atomic_writes::Stored;
+use console_device_external_programs::Program;
 use console_core_never::Never;
 use console_core_state_machine::{SingleEffectMachine, portable::Effect};
 #[doc = "Uses no services."]
@@ -50,7 +50,7 @@ use console_operating_system::program_runtime::background_job::{BackgroundJobs, 
 use console_operating_system::program_runtime::commands::{COMMAND_BUDGET, capture_stdout};
 use console_program_contract::background_job::{Pausable, Work};
 use console_program_lifetime::let_go;
-use console_response_times::{LocalTiming, Wait, Waiting};
+use console_program_response_times::{LocalTiming, Wait, Waiting};
 use transcript::{Reply, Transcript};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -214,7 +214,7 @@ fn dictate() -> impl Effect<(), io::Error, (LocalAudio, LocalFiles)> {
         }
 
         let Ok(()) = LocalTiming::run(context.0.waited.finish());
-        let Ok(()) = console_response_times::LocalJournal::run(console_response_times::flush());
+        let Ok(()) = console_program_response_times::LocalJournal::run(console_program_response_times::flush());
       }
       None => {}
     }
@@ -273,7 +273,7 @@ fn microphone_with_active(
 }
 
 fn holder(at: &Path, files: &mut LocalFiles) -> io::Result<Option<Recorder>> {
-  let Ok(held) = console_core_atomic_writes::read(at).run(files);
+  let Ok(held) = console_operating_system_atomic_writes::read(at).run(files);
   let note = match held {
     Stored::Text(note) => note,
     Stored::Absent => return Ok(None),
@@ -323,7 +323,7 @@ fn verify_recorder(recorder: Recorder, inode: Option<&str>) -> io::Result<Option
 fn matching_recorder(recorder: Recorder, identity: u64) -> io::Result<Option<Recorder>> {
   let named = descriptor_metadata(&recorder.process)?;
 
-  Ok(match Equality::from(named.st_ino == identity) {
+  Ok(match Equality::from(named.inode == identity) {
     Equality::Equal => Some(recorder),
     Equality::Unequal => None,
   })
@@ -354,7 +354,7 @@ fn listen(note_at: &Path) -> impl Effect<(), io::Error, LocalAudio> {
     let Ok(()) = LocalTiming::run(waiting.mark("microphone"));
     let Ok(()) = notify("Listening", UNTIL_IT_CHANGES);
     let Ok(()) = LocalTiming::run(waiting.finish());
-    let Ok(()) = console_response_times::LocalJournal::run(console_response_times::flush());
+    let Ok(()) = console_program_response_times::LocalJournal::run(console_program_response_times::flush());
 
     Ok(())
   }
@@ -381,9 +381,9 @@ fn save_recorder(note: Note, at: &Path) -> io::Result<()> {
   let process = console_operating_system::processes::observe_exit(pid)?;
   let named = descriptor_metadata(&process)?;
   let Ok(record) = serialize_note(note);
-  let identified = format!("{record} {}", named.st_ino);
+  let identified = format!("{record} {}", named.inode);
 
-  LocalFiles::run(console_core_atomic_writes::whole(at, identified.as_bytes()))
+  LocalFiles::run(console_operating_system_atomic_writes::whole(at, identified.as_bytes()))
     .map_err(io::Error::other)
 }
 
@@ -493,7 +493,7 @@ impl std::error::Error for DictationError {}
 #[must_use = "this effect does nothing until it is run"]
 fn transcribe(recorded: &Path) -> impl Effect<String, DictationError, LocalFiles> {
   move |files: &mut LocalFiles| {
-    let wav = console_core_atomic_writes::filesystem::read(recorded)
+    let wav = console_operating_system_atomic_writes::filesystem::read(recorded)
       .run(files)
       .map_err(DictationError::Machine)?;
 
@@ -527,7 +527,7 @@ fn recognize_words(arguments: &[OsString]) -> Result<String, DictationError> {
   let answered = console_program_lifetime::Effect::run(
     capture_stdout(COMMAND_BUDGET),
     {
-      let Ok(prepared_command) = console_core_external_programs::command_for(program);
+      let Ok(prepared_command) = console_device_external_programs::command_for(program);
       prepared_command
     }
     .args(rest)
@@ -580,7 +580,7 @@ fn write_program(program: &str, rest: &[String]) -> Result<(), Never> {
   match console_program_lifetime::Effect::run(
     console_program_lifetime::wait_for_exit(),
     {
-      let Ok(prepared_command) = console_core_external_programs::command_for(program);
+      let Ok(prepared_command) = console_device_external_programs::command_for(program);
       prepared_command
     }
     .args(rest),
@@ -648,7 +648,7 @@ enum Artifact {
 }
 
 fn artifact(at: &Path) -> io::Result<Artifact> {
-  let file = match open_path_descriptor(at).map_err(io::Error::from) {
+  let file = match open_path_descriptor(at) {
     Ok(file) => file,
     Err(fault) => match console_core_computer_concepts::Equality::from(
       fault.kind() == io::ErrorKind::NotFound,
@@ -660,10 +660,10 @@ fn artifact(at: &Path) -> io::Result<Artifact> {
   checked_artifact(at, &file)
 }
 
-fn checked_artifact(at: &Path, file: &impl std::os::fd::AsFd) -> io::Result<Artifact> {
+fn checked_artifact(at: &Path, file: &std::fs::File) -> io::Result<Artifact> {
   let facts = descriptor_metadata(file)?;
 
-  match EntryKind::from(facts.st_mode) {
+  match facts.kind {
     EntryKind::Regular => Ok(Artifact::Ready),
     EntryKind::Other => Err(io::Error::new(
       io::ErrorKind::InvalidData,
@@ -673,13 +673,12 @@ fn checked_artifact(at: &Path, file: &impl std::os::fd::AsFd) -> io::Result<Arti
 }
 
 fn lock_directory(at: &Path) -> io::Result<Option<OwnedFd>> {
-  LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(at))?;
+  LocalFiles::run(console_operating_system_atomic_writes::filesystem::create_folders(at))?;
 
-  let opened = open_readable_directory(at)?;
-  let directory = std::fs::File::from(opened);
+  let directory = open_readable_directory(at)?;
 
-  match console_core_atomic_writes::run_shared(
-    console_core_atomic_writes::filesystem::try_lock(),
+  match console_operating_system_atomic_writes::run_shared(
+    console_operating_system_atomic_writes::filesystem::try_lock(),
     &directory,
   ) {
     Ok(()) => Ok(Some(OwnedFd::from(directory))),
@@ -688,17 +687,17 @@ fn lock_directory(at: &Path) -> io::Result<Option<OwnedFd>> {
   }
 }
 
-use console_core_atomic_writes::filesystem::missing_is_gone;
+use console_operating_system_atomic_writes::filesystem::missing_is_gone;
 
 fn remove_file(at: &Path) -> io::Result<()> {
-  console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::remove_file(at),
+  console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::remove_file(at),
   )
   .or_else(missing_is_gone)
 }
 
 fn remove_tree(at: &Path) -> io::Result<()> {
-  LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+  LocalFiles::run(console_operating_system_atomic_writes::filesystem::remove_folder_tree(
     at,
   ))
   .or_else(missing_is_gone)
@@ -787,7 +786,7 @@ fn build_remove_tree() -> Result<PathBuf, BuildError> {
   remove_tree(&at).map_err(BuildError::Machine)?;
 
   match at.parent() {
-    Some(parent) => LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+    Some(parent) => LocalFiles::run(console_operating_system_atomic_writes::filesystem::create_folders(
       parent,
     ))
     .map_err(BuildError::Machine)?,
@@ -808,9 +807,9 @@ fn prepare_engine(at: &Path, ours: &Path) -> Result<(), BuildError> {
 
   let coming = ours.with_extension("coming");
   let Ok(made) = whisper_binary(at);
-  let stage = LocalFiles::run(console_core_atomic_writes::filesystem::copy(made, &coming))
+  let stage = LocalFiles::run(console_operating_system_atomic_writes::filesystem::copy(made, &coming))
     .and_then(|_copied_bytes| {
-      LocalFiles::run(console_core_atomic_writes::filesystem::rename(
+      LocalFiles::run(console_operating_system_atomic_writes::filesystem::rename(
         &coming, ours,
       ))
     });
@@ -834,7 +833,7 @@ fn prepare_arguments(arguments: &[OsString]) -> Result<(), BuildError> {
   let answered = console_program_lifetime::Effect::run(
     console_program_lifetime::wait_for_exit(),
     {
-      let Ok(prepared_command) = console_core_external_programs::command_for(program);
+      let Ok(prepared_command) = console_device_external_programs::command_for(program);
       prepared_command
     }
     .args(rest)
@@ -912,7 +911,7 @@ fn download(model: &Path, coming: &Path) -> Result<(), DictationError> {
   let answered = console_program_lifetime::Effect::run(
     console_program_lifetime::wait_for_exit(),
     {
-      let Ok(prepared_command) = console_core_external_programs::command_for(program);
+      let Ok(prepared_command) = console_device_external_programs::command_for(program);
       prepared_command
     }
     .args(rest),
@@ -923,7 +922,7 @@ fn download(model: &Path, coming: &Path) -> Result<(), DictationError> {
     .then_some(())
     .ok_or(DictationError::CommandFailed("curl", answered))?;
 
-  LocalFiles::run(console_core_atomic_writes::filesystem::rename(
+  LocalFiles::run(console_operating_system_atomic_writes::filesystem::rename(
     coming, model,
   ))
   .map_err(DictationError::Machine)
@@ -999,8 +998,8 @@ mod tests {
   fn check_process(pid: std::num::NonZero<i32>, process: &OwnedFd) -> io::Result<()> {
     let named = descriptor_metadata(process)?;
     let legacy = format!("{} 42", pid.get());
-    let matching = format!("{legacy} {}", named.st_ino);
-    let different = format!("{legacy} {}", named.st_ino ^ 1);
+    let matching = format!("{legacy} {}", named.inode);
+    let different = format!("{legacy} {}", named.inode ^ 1);
     let old = recorder_from_note(&legacy)?;
     let current = recorder_from_note(&matching)?;
     let reused = recorder_from_note(&different)?;

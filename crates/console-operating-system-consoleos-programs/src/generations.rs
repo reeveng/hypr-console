@@ -4,7 +4,7 @@
 
 use super::{Digest, Fault, Generation, Known, Never, Store, StorePath};
 use console_core_state_machine::{
-  SingleEffectMachine, SingleTransition, effect_services, portable::Effect,
+  EffectDependencies, Service, SingleEffectMachine, SingleTransition, portable::Effect,
 };
 
 pub(super) struct Held {
@@ -139,10 +139,12 @@ pub(super) enum Work {
   Refused(Fault),
 }
 
-effect_services! {
-  Work {
-    Self::Retain(_) | Self::CheckDuplicate(_) | Self::Release(_) => [Software],
-    Self::Refused(_) => [],
+impl EffectDependencies for Work {
+  fn services(&self) -> Result<&'static [Service], Never> {
+    Ok(match self {
+      Self::Retain(_) | Self::CheckDuplicate(_) | Self::Release(_) => &[Service::Software],
+      Self::Refused(_) => &[],
+    })
   }
 }
 

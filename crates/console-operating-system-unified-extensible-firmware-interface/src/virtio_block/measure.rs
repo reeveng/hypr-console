@@ -5,13 +5,6 @@ use crate::pci::Function;
 
 use super::{Completion, Error, Wake, start, timestamp};
 
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "this fixed trial count is an array length"
-  )
-)]
 const TRIALS: usize = 21;
 
 pub(super) struct Summary {

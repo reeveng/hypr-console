@@ -38,7 +38,7 @@ dylint_linting::declare_late_lint! {
     /// that nothing happened. They are why `settle` is still `pub`: all but
     /// the gap are written outside the crate that holds it, and each says at
     /// its own site why a number is the thing being named. That is the same
-    /// place `console_waiting::between` stands.
+    /// place `console_operating_system_waiting::between` stands.
     ///
     /// Tests are not exempt, unlike the rest of the suite. The checks that
     /// break this rule are written in test targets, and a rule that skipped

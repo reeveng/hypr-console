@@ -8,10 +8,11 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
 
-use console_core_atomic_writes::LocalFiles;
-use console_core_atomic_writes::filesystem::{self, AppendFile};
-use console_core_external_programs::{Effect, Program};
-use console_core_internal_programs::{InternalPrograms, LocalInternalPrograms};
+use console_operating_system_atomic_writes::LocalFiles;
+use console_operating_system_atomic_writes::filesystem::{self, AppendFile};
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::{Effect, Program};
+use console_device_internal_programs::{InternalPrograms, LocalInternalPrograms};
 use console_core_iteration::RejectSome;
 use console_program_lifetime::{let_go, wait_for_exit};
 
@@ -165,7 +166,7 @@ fn standalone_recorder(paths: &Paths, launcher: &mut impl RecorderLauncher) -> R
   private_directory(&paths.runtime).run(launcher)?;
   let log = launcher.log(&paths.runtime.join("recorder.log"))?;
   let executable = executable().run(launcher)?;
-  let Ok(mut recorder) = console_core_external_programs::command_for(executable);
+  let Ok(mut recorder) = console_device_external_programs::command_for(executable);
   recorder
     .arg("record")
     .process_group(0)

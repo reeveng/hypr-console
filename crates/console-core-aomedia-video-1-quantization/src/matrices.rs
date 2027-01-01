@@ -1600,20 +1600,6 @@ static TRIANGLE_32_BY_32: [[[u8; (32 * (32 + 1)) / 2]; 2]; 15] = [
   ],
 ];
 
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "a const array address must use the standard library's native index type"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit011_no_as_cast",
-  expect(
-    explicit011_no_as_cast,
-    reason = "all fixed-width coefficient positions fit a native array address and this widening is evaluated while generating the tables"
-  )
-)]
 const fn table_index(position: u16) -> core::result::Result<usize, console_core_never::Never> {
   Ok(position as usize)
 }
@@ -1624,13 +1610,6 @@ struct Subsampling {
   vertical_step: u16,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit004_no_panic",
-  expect(
-    explicit004_no_panic,
-    reason = "the fixed quantization tables are generated in static initialization, where incompatible dimensions fail compilation"
-  )
-)]
 const fn subsampled<const N: usize, const M: usize>(
   src: &[u8; N],
   sampling: Subsampling,
@@ -1675,13 +1654,6 @@ const fn subsampled<const N: usize, const M: usize>(
   Ok(dst)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit004_no_panic",
-  expect(
-    explicit004_no_panic,
-    reason = "the fixed quantization tables are generated in static initialization, where incompatible dimensions fail compilation"
-  )
-)]
 const fn transposed<const N: usize, const M: usize>(
   src: &[u8; N],
   shape: Size<u16>,
@@ -1708,13 +1680,6 @@ const fn transposed<const N: usize, const M: usize>(
   Ok(dst)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit004_no_panic",
-  expect(
-    explicit004_no_panic,
-    reason = "the fixed quantization tables are generated in static initialization, where incompatible dimensions fail compilation"
-  )
-)]
 const fn untriangled<const N: usize, const M: usize>(
   src: &[u8; N],
   size: u16,
@@ -1760,13 +1725,6 @@ const fn untriangled<const N: usize, const M: usize>(
   Ok(dst)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "thirteen constant quantization tables use the same per-tier and per-plane iteration around a size-specific matrix transformation"
-  )
-)]
 macro_rules! generate_table {
   ($convert:ident, $source:expr, $shape:expr) => {{
     const fn generate<const N: usize, const M: usize>(

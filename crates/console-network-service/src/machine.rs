@@ -1,6 +1,6 @@
 use core::cmp::Ordering;
 
-use console_concurrency::pair::Completions;
+use console_core_state_machine::pair::Completions;
 use console_core_networking::interface::{ReceivePollOutcome, SocketPollOutcome};
 use console_core_networking::time::Instant;
 use console_core_state_machine::{

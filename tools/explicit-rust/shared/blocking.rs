@@ -22,7 +22,10 @@ pub fn operation(path: &str) -> Option<Operation> {
   let (module, method) = path.rsplit_once("::")?;
   let module = module.split_once("::<").map_or(module, |(name, _)| name);
   match (module, method) {
-    ("console_core_state_machine::portable", "run_on_drop") => Some(Operation::Finalizer),
+    (
+      "console_core_state_machine::portable" | "console_core_state_machine_contract::portable",
+      "run_on_drop",
+    ) => Some(Operation::Finalizer),
     ("std::sync::Mutex" | "console_core_synchronization::nonpoison::Mutex", "lock")
     | (
       "std::sync::RwLock" | "console_core_synchronization::nonpoison::RwLock",
@@ -36,15 +39,21 @@ pub fn operation(path: &str) -> Option<Operation> {
     | ("std::sync::mpsc::Receiver", "recv" | "recv_timeout" | "recv_deadline")
     | ("std::sync::mpsc::SyncSender", "send")
     | ("std::sync::Barrier", "wait")
-    | ("console_actor::Actor", "send" | "get")
-    | ("console_actor::Scope", "close")
-    | ("console_actor::Completions" | "console_actor::events::Completions", "recv_timeout")
+    | ("console_core_concurrency_actors::Actor", "send" | "get")
+    | ("console_core_concurrency_actors::Scope", "close")
     | (
-      "console_core_parallel_execution::Worker" | "console_core_parallel_execution::Workers",
+      "console_core_concurrency_actors::Completions" | "console_core_concurrency_actors::events::Completions",
+      "recv_timeout",
+    )
+    | (
+      "console_core_concurrency::Worker"
+      | "console_core_concurrency::Workers"
+      | "console_operating_system_workers::Worker"
+      | "console_operating_system_workers::Workers",
       "join",
     )
     | (
-      "console_core_atomic_writes::LocalFiles" | "console_operating_system_atomic_writes::LocalFiles",
+      "console_operating_system_atomic_writes::LocalFiles" | "console_operating_system_unix_atomic_writes::LocalFiles",
       "run",
     ) => Some(Operation::Wait),
     _ => blocking_service::blocking_service(module, method).map(|_| Operation::Wait),

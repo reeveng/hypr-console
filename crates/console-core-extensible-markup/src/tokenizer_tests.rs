@@ -94,13 +94,6 @@ pub enum ElementEnd<'a> {
   Empty,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "each token fixture gets its own named test without repeating the same token comparison loop"
-  )
-)]
 macro_rules! test {
     ($name:ident, $text:expr, $($token:expr),*) => (
         #[test]
@@ -283,13 +276,6 @@ test!(comment_09, "<!--<-->", Token::Comment("<", 0..8));
 test!(comment_10, "<!--<!-->", Token::Comment("<!", 0..9));
 test!(comment_11, "<!---->", Token::Comment("", 0..7));
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "each invalid syntax fixture gets its own named test without repeating parser setup and error checking"
-  )
-)]
 macro_rules! test_err {
   ($name:ident, $text:expr) => {
     #[test]

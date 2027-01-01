@@ -6,6 +6,9 @@ rust-version.workspace = true
 license.workspace = true
 description = "Bézier arithmetic and path traversal for Console"
 
+[package.metadata.console]
+freestanding = "alloc"
+
 [dependencies]
 console-core-fixed-capacity-vectors.workspace = true
 console-core-geometry.workspace = true

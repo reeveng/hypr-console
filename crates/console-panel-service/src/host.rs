@@ -1,18 +1,18 @@
 //! Host services for the resident panel loop and its drawing workers.
 
-use console_waiting::clock::Instant;
+use console_operating_system_waiting::clock::Instant;
 use std::io;
 use std::os::fd::OwnedFd;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 
-use console_concurrency::{HostWorkers, Workers};
+use console_operating_system_workers::{HostWorkers, Workers};
 use console_core_never::Never;
 use console_core_time::{Duration, MonotonicClock};
 use console_operating_system::Effect;
 use console_operating_system::descriptor_wait::{LocalPolling, Polling, Wake};
 use console_operating_system_descriptors::WatchSource;
 use console_panel_user_interface::surface::Drawing;
-use console_waiting::clock::SystemMonotonicClock;
+use console_operating_system_waiting::clock::SystemMonotonicClock;
 
 pub trait Host: MonotonicClock<Instant = Instant> + Polling {
   type Workers: Workers<StartError = io::Error>;
@@ -70,7 +70,10 @@ impl Host for LocalHost {
   fn drawing_lifetime(&mut self) -> io::Result<DrawingLifetime> {
     let (drawing, monitor) = console_operating_system_descriptors::transfer_pipe()?;
 
-    Ok(DrawingLifetime { monitor, drawing })
+    Ok(DrawingLifetime {
+      monitor: OwnedFd::from(monitor),
+      drawing: OwnedFd::from(drawing),
+    })
   }
 
   fn drawing_within(

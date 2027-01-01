@@ -41,7 +41,7 @@ layer. The second release requires no further Wayland work.
 
 ## Which listing wins
 
-The existing [refresh machine](../../crates/console-core-state-machine/src/refresh.rs)
+The existing [refresh machine](../../crates/console-core-state-machine-refresh/src/refresh.rs)
 uses `Publish::Latest` for panels. Apply an invalidation before a completion
 observed on the same wakeup. A request that must wait for the first frame
 enters the same driver after presentation.
@@ -58,7 +58,7 @@ sender and wakes the loop. There is no timer-based retry.
 
 ## What survives a frame
 
-* A [palette snapshot](../../crates/console-palette/src/lib.rs) pairs the exact
+* A [palette snapshot](../../crates/console-device-palette/src/lib.rs) pairs the exact
   saved settings with resolved colors. An explicit default and absent settings
   can select different sources. An idle turn skips the settings read.
 * The visible row cache owns label data, button faces and measurements.
@@ -92,7 +92,7 @@ sender and wakes the loop. There is no timer-based retry.
   Fall back to a full paint when the device geometry,
   clip, or retained storage cannot support that update. A palette change
   always upgrades marker work to a scene rebuild.
-* The [compositor](../../crates/console-compositor-wayland-service/src/desktop/scene_damage.rs)
+* The [compositor](../../crates/console-compositor-wayland-desktop/src/desktop/scene_damage.rs)
   uses the same [pixel regions](../../crates/console-core-geometry-rectangle/src/regions.rs)
   as the client. A matching shared-memory frame can refresh two bands with
   two positioned reads. Narrower regions read just the affected spans on
@@ -454,13 +454,13 @@ direction changes, font fallback and different byte offsets.
 
 ## Repeating the status bar comparison
 
-The [handheld fixture](../../crates/console-status-bar/benches/status_bar.rs)
+The [handheld fixture](../../crates/console-application-status-bar/benches/status_bar.rs)
 separates building the shape list from painting a prepared list. The two
 hover cases each enter and leave the sound button and copy the result into
 shared memory. The retained case can skip layout entirely.
 
 ```sh
-cargo bench --locked -p console-status-bar --bench status_bar -- \
+cargo bench --locked -p console-application-status-bar --bench status_bar -- \
   'status_bar/(layout|paint|hover_full_redraw|hover_retained)/top_handheld' \
   --noplot --warm-up-time 1 --measurement-time 2 --sample-size 20
 ```

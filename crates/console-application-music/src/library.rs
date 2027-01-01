@@ -8,8 +8,8 @@
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-use console_core_atomic_writes::Effect;
-use console_core_atomic_writes::filesystem::{self, DirectoryEntry, FileSystem};
+use console_operating_system_atomic_writes::Effect;
+use console_operating_system_atomic_writes::filesystem::{self, DirectoryEntry, FileSystem};
 use console_core_never::Never;
 
 pub use console_music_library::library::{
@@ -159,7 +159,7 @@ impl From<std::fs::FileType> for EntryKind {
 pub(crate) fn visible_name(name: &OsStr) -> Result<String, Never> {
   match name.to_str() {
     Some(text) => Ok(text.to_owned()),
-    None => console_core_file_uniform_resource_locators::escaped(Path::new(name)),
+    None => console_operating_system_file_uniform_resource_locators::escaped(Path::new(name)),
   }
 }
 
@@ -186,23 +186,23 @@ mod tests {
   fn music_follows_track_links_and_leaves_directory_links_alone()
   -> Result<(), Box<dyn std::error::Error>> {
     let root = prepare_root()?;
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::create_directory(root.join("albums")),
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::create_directory(root.join("albums")),
     )?;
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::symbolic_link("track.flac", root.join("copy.flac")),
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::symbolic_link("track.flac", root.join("copy.flac")),
     )?;
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::symbolic_link(
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::symbolic_link(
         "missing.flac",
         root.join("broken.flac"),
       ),
     )?;
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::symbolic_link("albums", root.join("other.flac")),
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::symbolic_link("albums", root.join("other.flac")),
     )?;
 
-    let Ok(listed) = console_core_atomic_writes::LocalFiles::run(things(&root));
+    let Ok(listed) = console_operating_system_atomic_writes::LocalFiles::run(things(&root));
     let paths: Vec<_> = listed
       .iter()
       .flat_map(|item| item.path.file_name())
@@ -215,10 +215,10 @@ mod tests {
 
   #[cfg(test)]
   fn prepare_root() -> Result<PathBuf, Box<dyn std::error::Error>> {
-    let root = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("music-library-entry-types"),
+    let root = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("music-library-entry-types"),
     )?;
-    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole_with_folders(
+    console_operating_system_atomic_writes::LocalFiles::run(console_operating_system_atomic_writes::whole_with_folders(
       &root.join("track.flac"),
       &[],
     ))?;

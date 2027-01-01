@@ -6,12 +6,13 @@ use std::os::fd::OwnedFd;
 use std::process::Stdio;
 
 use console_core_bounded_reads::{Line, LineEnding};
-use console_core_external_programs::Program;
 use console_core_number_conversion::index;
-use console_core_processes::pipe::{LocalPipes, TimedReadPipe};
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::Program;
+use console_operating_system_processes::pipe::{LocalPipes, TimedReadPipe};
+use console_operating_system_waiting::clock::Clock;
+use console_operating_system_waiting::{Outcome, Ready, Schedule, until, until_handed};
 use console_program_lifetime::{let_go, reap};
-use console_waiting::clock::Clock;
-use console_waiting::{Outcome, Ready, Schedule, until, until_handed};
 use rustix::process::{Pid, Signal, WaitOptions, kill_process, waitpid};
 
 use super::*;
@@ -24,10 +25,7 @@ struct FixtureOutput {
 }
 
 impl Read for FixtureOutput {
-  fn read(
-    &mut self,
-    buffer: &mut [u8],
-  ) -> io::Result<console_core_application_programming_interface_compatibility::NativeSize> {
+  fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
     let Ok(elapsed) = self.clock.elapsed();
     let remaining = FIXTURE_OUTPUT_TIMEOUT.within_limits_subtract(elapsed);
 
@@ -325,8 +323,10 @@ fn wait_for_one_child(
   started: &mut Vec<console_program_lifetime::Detached>,
 ) -> Result<(), Never> {
   let Ok(patience) = Schedule::of(Duration::from_secs(2));
-  let Ok(_over) =
-    console_waiting::clock::LiveClock::run(until_handed(patience, started, |started_2| {
+  let Ok(_over) = console_operating_system_waiting::clock::LiveClock::run(until_handed(
+    patience,
+    started,
+    |started_2| {
       let Ok(still) =
         console_program_lifetime::LocalChildren::run(reap(std::mem::take(started_2)));
 
@@ -336,7 +336,8 @@ fn wait_for_one_child(
         1 => Ready::Yes,
         _more => Ready::NotYet,
       })
-    }));
+    },
+  ));
 
   Ok(())
 }
@@ -366,7 +367,7 @@ fn a_parent_killed_outright_takes_the_child_with_it() -> Result<(), Box<dyn Erro
 
 fn start_fixture_parent() -> Result<BoundToParent, Box<dyn Error>> {
   let this_test = std::env::current_exe()?;
-  let Ok(mut command) = console_core_external_programs::command_for(this_test);
+  let Ok(mut command) = console_device_external_programs::command_for(this_test);
 
   command
     .args(["--nocapture", "the_child_this_test_starts"])
@@ -431,7 +432,7 @@ fn terminate_parent(mut parent: BoundToParent) -> Result<(), Box<dyn Error>> {
 fn assert_child_ended(id: u32) -> Result<(), Box<dyn Error>> {
   let process = process_of(id)?;
   let Ok(patience) = Schedule::of(Duration::from_secs(10));
-  let Ok(gone) = console_waiting::clock::LiveClock::run(until(patience, || {
+  let Ok(gone) = console_operating_system_waiting::clock::LiveClock::run(until(patience, || {
     let Ok(state) = process_presence(process);
 
     Ok(match state {
@@ -451,20 +452,6 @@ fn assert_child_ended(id: u32) -> Result<(), Box<dyn Error>> {
 
 const HOLDING: &str = "CONSOLE_CHILD_PROCESSES_HOLDING";
 
-#[cfg_attr(
-  dylint_lib = "explicit026_env_read_once",
-  allow(
-    explicit026_env_read_once,
-    reason = "the test above starts this one with HOLDING set, and the environment is the only thing a test harness passes through to the test it runs"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit041_no_unsaid_printing",
-  allow(
-    explicit041_no_unsaid_printing,
-    reason = "the child tells whoever started it which process to watch by printing the id, and a test binary is not a program written to the contract"
-  )
-)]
 #[test]
 fn the_child_this_test_starts() -> Result<(), Box<dyn Error>> {
   match std::env::var(HOLDING) {
@@ -479,7 +466,10 @@ fn the_child_this_test_starts() -> Result<(), Box<dyn Error>> {
   println!("{id}");
 
   let Ok(patience) = Schedule::of(Duration::from_secs(120));
-  let Ok(_held) = console_waiting::clock::LiveClock::run(until(patience, || Ok(Ready::NotYet)));
+  let Ok(_held) =
+    console_operating_system_waiting::clock::LiveClock::run(until(patience, || {
+      Ok(Ready::NotYet)
+    }));
 
   Ok(())
 }

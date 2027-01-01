@@ -20,13 +20,6 @@ use crate::error::Error;
 
 pub use console_core_base_media_boxes::FourCharacterCode;
 
-#[cfg_attr(
-  dylint_lib = "explicit089_no_lossy_text",
-  expect(
-    explicit089_no_lossy_text,
-    reason = "these labels and metadata values are presented to a reader, while codec selection and metadata key matching use their own validated fields"
-  )
-)]
 pub(crate) fn display_text(bytes: &[u8]) -> Result<String, Never> {
   Ok(String::from_utf8_lossy(bytes).into_owned())
 }

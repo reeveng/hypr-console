@@ -15,8 +15,8 @@
 //! grabbed it and to nothing else.
 
 use console_core_arithmetic::WithinLimitsAdd;
-use console_core_atomic_writes::filesystem::TemporaryPath;
-use console_core_atomic_writes::{LocalFiles, filesystem};
+use console_operating_system_atomic_writes::filesystem::TemporaryPath;
+use console_operating_system_atomic_writes::{LocalFiles, filesystem};
 use console_core_time::Duration;
 use std::collections::BTreeSet;
 use std::error::Error;
@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::thread::Builder;
 
-use console_core_external_programs::{LocalPrograms, path_entries};
+use console_device_external_programs::{LocalPrograms, path_entries};
 use console_core_never::Never;
 use console_input_event_devices::{EventType, InputEvent};
 use console_input_gamepad::capture::load_capture;
@@ -38,8 +38,8 @@ use console_operating_system::input::Device;
 use console_operating_system::input::{LocalInput, run_shared};
 use console_operating_system::program_lifetime::{BoundToParent, alongside};
 use console_program_lifetime::threads;
-use console_waiting::clock::TestClock;
-use console_waiting::{Outcome, Ready, Schedule, until, until_handed, until_some};
+use console_operating_system_waiting::clock::TestClock;
+use console_operating_system_waiting::{Outcome, Ready, Schedule, until, until_handed, until_some};
 
 pub type Failure = Box<dyn Error>;
 
@@ -80,7 +80,7 @@ fn every_device() -> Result<BTreeSet<PathBuf>, Never> {
 fn wait_for(name: &str, since: &BTreeSet<PathBuf>) -> Result<Option<Device>, Never> {
   let Ok(patience) = Schedule::of(PATIENCE);
 
-  console_waiting::clock::LiveClock::run(until_some(patience, || {
+  console_operating_system_waiting::clock::LiveClock::run(until_some(patience, || {
     let Ok(every) = LocalInput::run(Device::every());
 
     Ok(
@@ -94,28 +94,21 @@ fn wait_for(name: &str, since: &BTreeSet<PathBuf>) -> Result<Option<Device>, Nev
   }))
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit086_no_climbing_join",
-  expect(
-    explicit086_no_climbing_join,
-    reason = "INSTEAD is a fixed list of executable names without path separators"
-  )
-)]
 fn instead_of_the_desktop(here: &Path) -> Result<PathBuf, Failure> {
   let bin = here.join("bin");
 
-  LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(&bin))?;
+  LocalFiles::run(console_operating_system_atomic_writes::filesystem::create_folders(&bin))?;
   let recorder = bin.join("recorder");
 
-  LocalFiles::run(console_core_atomic_writes::whole_with_permissions(
+  LocalFiles::run(console_operating_system_atomic_writes::whole_with_permissions(
     &recorder,
     RECORDER.as_bytes(),
     std::fs::Permissions::from_mode(0o755),
   ))?;
 
   for name in INSTEAD {
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::symbolic_link(&recorder, bin.join(name)),
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::symbolic_link(&recorder, bin.join(name)),
     )?;
   }
 
@@ -165,10 +158,10 @@ fn a_compositor_that_writes_down(here: &Path) -> Result<Recording, Failure> {
   let socket = instance.join(console_compositor::socket::Socket::Requests);
   let at = here.join("dispatches");
 
-  LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+  LocalFiles::run(console_operating_system_atomic_writes::filesystem::create_folders(
     &instance,
   ))?;
-  LocalFiles::run(console_core_atomic_writes::whole(&at, b""))?;
+  LocalFiles::run(console_operating_system_atomic_writes::whole(&at, b""))?;
   let mut recording = LocalFiles::run(filesystem::open_append(
     &at,
     filesystem::AppendFile::Existing,
@@ -332,8 +325,8 @@ struct Start {
 
 fn prepared() -> Result<Start, Failure> {
   let Ok(root) = root();
-  let location = console_core_temporary_directories::LocalTemporaryDirectories::run(
-    console_core_temporary_directories::private("controller-live"),
+  let location = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+    console_operating_system_temporary_directories::private("controller-live"),
   )?;
   let Ok(here) = TemporaryPath::directory(location, |_, fault| {
     eprintln!("removing test directory: {fault}")
@@ -357,8 +350,8 @@ fn prepared() -> Result<Start, Failure> {
 }
 
 fn written_logs(ran_at: &Path, said_at: &Path) -> Result<std::fs::File, Failure> {
-  LocalFiles::run(console_core_atomic_writes::whole(ran_at, b""))?;
-  LocalFiles::run(console_core_atomic_writes::whole(said_at, b""))?;
+  LocalFiles::run(console_operating_system_atomic_writes::whole(ran_at, b""))?;
+  LocalFiles::run(console_operating_system_atomic_writes::whole(said_at, b""))?;
 
   let voice = LocalFiles::run(filesystem::open_append(
     said_at,
@@ -444,7 +437,7 @@ fn spawn_desktop(
     alongside(),
     {
       let Ok(prepared_command) =
-        console_core_external_programs::command_for(env!("CARGO_BIN_EXE_controller-desktop"));
+        console_device_external_programs::command_for(env!("CARGO_BIN_EXE_controller-desktop"));
       prepared_command
     }
     .env("PATH", path)
@@ -475,7 +468,7 @@ fn gathered(out: &mut Device, duration: Duration) -> Result<Vec<InputEvent>, Fai
   let mut every: Vec<InputEvent> = Vec::new();
   let mut failure = None;
   let Ok(window) = Schedule::asking_every(duration, Duration::from_millis(10));
-  let Ok(_) = console_waiting::clock::LiveClock::run(until_handed(
+  let Ok(_) = console_operating_system_waiting::clock::LiveClock::run(until_handed(
     window,
     &mut (out, &mut every, &mut failure),
     |(out_2, every_2, fault_slot)| read_once(out_2, every_2, fault_slot),
@@ -539,7 +532,7 @@ impl Running {
   fn reading(&self) -> Result<Outcome, Never> {
     let Ok(patience) = Schedule::of(PATIENCE);
 
-    console_waiting::clock::LiveClock::run(until(patience, || {
+    console_operating_system_waiting::clock::LiveClock::run(until(patience, || {
       let Ok(said) = self.said();
 
       for name in READS {
@@ -555,7 +548,7 @@ impl Running {
 
   pub fn ran(&self) -> Result<Vec<Vec<String>>, Failure> {
     let Ok(patience) = Schedule::of(PATIENCE);
-    let Ok(_) = console_waiting::clock::LiveClock::run(until(patience, || {
+    let Ok(_) = console_operating_system_waiting::clock::LiveClock::run(until(patience, || {
       for at in [&self.ran_at, &self.asked.at] {
         let held = match LocalFiles::run(filesystem::read_text(at)) {
           Ok(held) => held,
@@ -599,11 +592,11 @@ impl Running {
   }
 
   pub fn commands(&self) -> Result<Vec<Vec<String>>, Failure> {
-    let recorded = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(&self.ran_at),
+    let recorded = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read_text(&self.ran_at),
     )?;
-    let asked = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(&self.asked.at),
+    let asked = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read_text(&self.asked.at),
     )?;
 
     Ok(
@@ -636,8 +629,8 @@ impl Running {
 
   pub fn said(&self) -> Result<String, Never> {
     Ok(
-      match console_core_atomic_writes::LocalFiles::run(
-        console_core_atomic_writes::filesystem::read_text(&self.said_at),
+      match console_operating_system_atomic_writes::LocalFiles::run(
+        console_operating_system_atomic_writes::filesystem::read_text(&self.said_at),
       ) {
         Ok(said) => said,
         Err(_diagnostic_is_unreadable) => String::new(),
@@ -664,8 +657,8 @@ impl Drop for Running {
 
 #[cfg(test)]
 pub fn required() -> Result<Running, Failure> {
-  let _ = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::metadata("/etc/console-test-vm"),
+  let _ = console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::metadata("/etc/console-test-vm"),
   )
   .map_err(|fault| {
     std::io::Error::new(

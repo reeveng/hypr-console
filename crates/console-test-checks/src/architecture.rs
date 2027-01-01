@@ -32,12 +32,12 @@
 use console_core_iteration::reject::*;
 use std::collections::{BTreeMap, BTreeSet};
 
-use console_architecture::Architecture;
-use console_architecture::facts::{self, Fact, Kind, LIBRARY, Ownership, Target};
-use console_architecture::units::{SERVICE, SERVICE_SUFFIX, Started};
-use console_core_external_programs::Program;
+use console_development_architecture::Architecture;
+use console_development_architecture::facts::{self, Fact, Kind, LIBRARY, Ownership, Target};
+use console_development_architecture::units::{SERVICE, SERVICE_SUFFIX, Started};
+use console_device_external_programs::Program;
 use console_core_initialization_files::{Key, field};
-use console_core_internal_programs::APPS;
+use console_device_internal_programs::APPS;
 use console_core_never::Never;
 use console_test_stages::checking::{Body, Check, CheckResult, cannot, failed};
 use console_test_stages::device::Device;
@@ -196,7 +196,7 @@ fn note_listening<'row>(
   (local, peer): (&str, &'row str),
   peers: &mut BTreeSet<&'row str>,
 ) -> Result<(), Never> {
-  match (local.ends_with(console_events_client::place::SOCKET), peer) {
+  match (local.ends_with(console_device_events_client::place::SOCKET), peer) {
     (true, "0") | (false, _) => Ok(()),
     (true, peer_address) => {
       let _ = peers.insert(peer_address);
@@ -535,26 +535,26 @@ u_str ESTAB  0      0      * 301 * 302 users:((\"pipewire\",pid=30,fd=5))
   fn architecture() -> Result<Architecture, Never> {
     let Ok(facts) = facts(&[
       (
-        "console-status-bar",
+        "console-application-status-bar",
         "console-bar",
         Kind::Builds,
         "console_bar",
       ),
       (
-        "console-status-bar",
+        "console-application-status-bar",
         "console-bar",
         Kind::Links,
-        "console_status_bar",
+        "console_application_status_bar",
       ),
       (
-        "console-status-bar",
+        "console-application-status-bar",
         "lib",
         Kind::Builds,
-        "console_status_bar",
+        "console_application_status_bar",
       ),
-      ("console-status-bar", "lib", Kind::Subscribes, "Sound"),
+      ("console-application-status-bar", "lib", Kind::Subscribes, "Sound"),
       (
-        "console-screen",
+        "console-device-screen",
         "console-scale",
         Kind::Builds,
         "console_scale",
@@ -576,7 +576,7 @@ u_str ESTAB  0      0      * 301 * 302 users:((\"pipewire\",pid=30,fd=5))
     Ok(Architecture {
       facts,
       enabled: vec![String::from("console-bar.service")],
-      units: vec![console_architecture::units::Unit {
+      units: vec![console_development_architecture::units::Unit {
         name: String::from("console-bar.service"),
         text: String::from("[Service]\nExecStart=/usr/local/bin/console-bar\n"),
       }],

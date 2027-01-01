@@ -6,14 +6,24 @@ rust-version.workspace = true
 license = "AGPL-3.0-only"
 description = "AV1 motion compensation and directional filtering arithmetic."
 
+[package.metadata.console]
+freestanding = "alloc"
+
 [lints]
 workspace = true
+
+[features]
+default = ["simd"]
+simd = [
+  "dep:console-core-aomedia-video-1-digital-signal-processing-x86",
+  "dep:console-core-aomedia-video-1-digital-signal-processing-aarch64",
+]
 
 [dependencies]
 console-core-aomedia-video-1-digital-signal-processing-scalar.workspace = true
 
 [target.'cfg(target_arch = "x86_64")'.dependencies]
-console-core-aomedia-video-1-digital-signal-processing-x86.workspace = true
+console-core-aomedia-video-1-digital-signal-processing-x86 = { workspace = true, optional = true }
 
 [target.'cfg(target_arch = "aarch64")'.dependencies]
-console-core-aomedia-video-1-digital-signal-processing-aarch64.workspace = true
+console-core-aomedia-video-1-digital-signal-processing-aarch64 = { workspace = true, optional = true }

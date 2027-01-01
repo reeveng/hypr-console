@@ -3,10 +3,10 @@
 #![forbid(unsafe_code)]
 
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
-use console_core_places::session::LocalSessions;
-use console_core_places::{LocalPlaces, Locations};
 use console_core_time::Duration;
-use console_waiting::clock::Instant;
+use console_device_locations::session::LocalSessions;
+use console_device_locations::{LocalPlaces, Locations};
+use console_operating_system_waiting::clock::Instant;
 use std::error::Error;
 use std::ffi::OsString;
 use std::fs::File;
@@ -20,11 +20,8 @@ use console_browser_renderer::{
   Effect, LocalRenderer, MAX_SIDE, Packet, RendererChannel, invalid, validate,
 };
 use console_core_arguments::{Command, Flag, Operands, Presence, Takes};
-use console_core_atomic_writes::{LocalFiles, filesystem};
 use console_core_byte_sources::{ByteSource, resize_read_buffer};
-use console_core_external_programs::{LocalPrograms, Programs};
 use console_core_geometry::{Containment, Point, Rectangle, Size};
-use console_core_internal_programs::{InternalPrograms, LocalInternalPrograms};
 use console_core_never::Never;
 use console_core_operation_slots::{InsertError, OperationSlot, SlotEntry};
 use console_core_schema::{Equivalence, Identity, Schema};
@@ -36,9 +33,13 @@ use console_core_web_engine::{
   DownloadState, Event, FindDirection, FrameLayout, LoadEvent, PageCommand, PageInput,
   PageUpdate, Request, TabCommand, TextRequest, decoded_event,
 };
-use console_default_applications::engines;
+use console_device_default_applications::engines;
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::{LocalPrograms, Programs};
+use console_device_internal_programs::{InternalPrograms, LocalInternalPrograms};
 use console_input_key_symbols::Keysym;
 use console_operating_system::recovery::{Outcome, Participant};
+use console_operating_system_atomic_writes::{LocalFiles, filesystem};
 use console_panel_user_interface::field::menu;
 use console_panel_user_interface::ui::painting::{self, Frame};
 use console_panel_user_interface::ui::shapes::{Picture, Pixels};
@@ -49,8 +50,9 @@ use console_panel_user_interface::ui::surface::{
 };
 use console_panel_user_interface::ui::tabs::Direction;
 use console_panel_user_interface::ui::{browsing, tabs};
-use console_waiting::clock::SystemMonotonicClock;
+use console_operating_system_waiting::clock::SystemMonotonicClock;
 
+use crate::chooser::{self, Chooser, Ticket, Work};
 use crate::clipboard::LocalClipboard;
 use crate::download_catalogue::{self, FileAction, LocalCatalogueWorkers, Scanner, WatchChange};
 use crate::download_refresh::{self, DownloadRefresh};
@@ -60,13 +62,14 @@ use crate::engine_start::{self, EngineStart};
 use crate::file_picker::{self, Picker, VerticalOffset};
 use crate::presentation::{self, Backdrop, Presentation, Redraw};
 use crate::reader::{Article, Mode, Reader, ReaderText, TextSize};
-use crate::renderer::{PrivateChromium, Renderer, RendererProcesses, Worker};
+use crate::renderer::{PrivateChromium, Renderer, RendererProcesses, Staged, Worker};
 use crate::settings;
 use crate::toolbar::{
   self, Action, ButtonAvailability, DownloadsPanel, Edit, EntryMode, MAX_TABS, Navigation,
   NewTab, PageLoad, PageTool, Status, TAB_ID, TabLabel, TextPrompt, Toolbar, ToolbarChange,
   WindowCommand,
 };
+use console_operating_system_temporary_directories::LocalTemporaryDirectories;
 use console_panel_user_interface::scrolling::LogicalPixels;
 
 #[path = "session_writer.rs"]
@@ -170,13 +173,14 @@ struct Browser {
   download_view: download_view::View,
   download_scanner: Option<Scanner>,
   download_refresh: refresh::State,
+  download_ids: refresh::ReadIds,
   bar: ToolbarFrame,
   backdrop: Backdrop,
 }
 
 enum Prompt {
   Find,
-  Upload { tab: u32, chooser: u64 },
+  Upload(Ticket),
 }
 
 struct DownloadNotice {
@@ -231,7 +235,7 @@ struct Tab {
   mode: Browsing,
   renderer: Renderer,
   opener: Option<String>,
-  upload: Option<u64>,
+  chooser: Chooser,
   local_selection: Option<PathBuf>,
   #[doc = "An accepted selection waits here for clipboard delivery after the renderer batch."]
   selection: OperationSlot<(), Option<String>>,
@@ -366,7 +370,7 @@ fn launch_path(argument: &mut OsString) -> Result<(), Never> {
 
   match LocalAddress::from(path) {
     LocalAddress::Absolute => {
-      let Ok(url) = console_core_file_uniform_resource_locators::url(path);
+      let Ok(url) = console_operating_system_file_uniform_resource_locators::url(path);
       *argument = OsString::from(url);
     }
     LocalAddress::Relative => {}
@@ -380,7 +384,7 @@ fn resolve(typed: &str) -> Result<Option<String>, Never> {
 
   match LocalAddress::from(path) {
     LocalAddress::Absolute => {
-      return console_core_file_uniform_resource_locators::url(path).map(Some);
+      return console_operating_system_file_uniform_resource_locators::url(path).map(Some);
     }
     LocalAddress::Relative => {}
   }
@@ -474,7 +478,7 @@ impl Tab {
       mode,
       renderer,
       opener: None,
-      upload: None,
+      chooser: Chooser::default(),
       local_selection: None,
       selection: OperationSlot::EMPTY,
       find: String::new(),
@@ -519,7 +523,6 @@ impl Tab {
     self.renderer = renderer;
     self.page.picture = None;
     self.opener = None;
-    self.upload = None;
     self.find_status = FindStatus::Unreported;
     let Ok(()) = self.leave_page();
     self.loading = PageLoad::Loading;
@@ -615,7 +618,13 @@ impl Tab {
     }
   }
 
+  fn cancel_chooser(&mut self) -> Result<(), Never> {
+    let Ok(_) = self.chooser.advance(chooser::Request::Cancel);
+    Ok(())
+  }
+
   fn leave_page(&mut self) -> Result<(), Never> {
+    let Ok(()) = self.cancel_chooser();
     let Ok(()) = self.selection.clear(None);
     self.hide_reader()
   }
@@ -731,6 +740,7 @@ impl Tab {
   fn stopped(&mut self, fault: io::Error) -> core::result::Result<(), console_core_never::Never> {
     {
       console_core_logging::debug!("{} tab {} stopped: {fault}", self.renderer, self.id);
+      let Ok(()) = self.cancel_chooser();
       self.connection = RendererConnection::Disconnected;
       let Ok(()) = self.selection.clear(None);
       self.loading = PageLoad::Ready;
@@ -843,7 +853,7 @@ impl Tab {
   fn observe_address(&mut self, address: String) -> Result<(), Never> {
     match address.cmp(&self.address) {
       std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
-        let Ok(()) = self.cancel_pending_text();
+        let Ok(()) = self.cancel_pending_page_work();
       }
       std::cmp::Ordering::Equal => {}
     }
@@ -856,9 +866,8 @@ impl Tab {
   fn observe_load(&mut self, event: LoadEvent) -> Result<(), Never> {
     self.loading = match event {
       LoadEvent::Started => {
-        self.upload = None;
         self.find_status = FindStatus::Unreported;
-        let Ok(()) = self.cancel_pending_text();
+        let Ok(()) = self.cancel_pending_page_work();
         PageLoad::Loading
       }
       LoadEvent::Finished => PageLoad::Ready,
@@ -880,7 +889,12 @@ impl Tab {
           name,
         });
       }
-      PageUpdate::FileChooser(chooser) => self.upload = Some(chooser),
+      PageUpdate::FileChooser(chooser) => {
+        let Ok(_) = self.chooser.advance(chooser::Request::Start {
+          tab: self.id,
+          chooser,
+        });
+      }
       PageUpdate::Popup(true) => {
         let Ok(()) = self.popup(PopupGroup::Open);
       }
@@ -945,7 +959,8 @@ impl Tab {
     }
   }
 
-  fn cancel_pending_text(&mut self) -> Result<(), Never> {
+  fn cancel_pending_page_work(&mut self) -> Result<(), Never> {
+    let Ok(()) = self.cancel_chooser();
     let Ok(()) = self.selection.clear(None);
     let Ok(reader) = self.page.reader.entry();
 
@@ -998,6 +1013,7 @@ impl Browser {
   }
 
   fn controls(&mut self) -> Result<(), Never> {
+    let Ok(()) = self.sync_chooser();
     let workers = std::iter::once(&self.active)
       .chain(&self.background)
       .flat_map(|tab| {
@@ -1108,7 +1124,6 @@ impl Browser {
   }
 
   fn receive(&mut self) -> Result<(), Never> {
-    let previous = self.active.address.clone();
     let Ok(changed) = self.receive_tabs();
     let Ok(selected) = self.active.selected_text();
 
@@ -1119,7 +1134,7 @@ impl Browser {
       None => {}
     }
 
-    let Ok(()) = self.update_picker(&previous);
+    let Ok(()) = self.update_picker();
 
     match changed {
       TabUpdate::Modified => self.controls(),
@@ -1135,54 +1150,77 @@ impl Browser {
         Ok(TabUpdate::Modified) => changed = TabUpdate::Modified,
         Ok(TabUpdate::Unchanged) => {}
       }
+
+      let Ok(()) = tab.cancel_chooser();
     }
 
     Ok(changed)
   }
 
-  fn update_picker(&mut self, previous: &str) -> Result<(), Never> {
-    match previous.cmp(&self.active.address) {
-      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => {
-        let Ok(()) = self.clear_upload();
-      }
-      std::cmp::Ordering::Equal => {}
-    }
-
-    match self.active.upload.take() {
-      Some(chooser) => self.open_picker(chooser),
-      None => Ok(()),
-    }
+  #[doc = "Only present the request still active after the whole renderer batch."]
+  fn update_picker(&mut self) -> Result<(), Never> {
+    let Ok(()) = self.sync_chooser();
+    let result = self.drive_chooser(chooser::Request::Present);
+    self.report_result(result)
   }
 
-  fn clear_upload(&mut self) -> Result<(), Never> {
-    self.file_picker = None;
-
-    match self.prompt {
-      Some(Prompt::Upload { .. }) => {
-        self.prompt = None;
-        let Ok(()) = self.toolbar.blur(&self.active.address);
-        self.dirty_toolbar()
-      }
-      Some(Prompt::Find) | None => Ok(()),
-    }
-  }
-
-  fn open_picker(&mut self, chooser: u64) -> Result<(), Never> {
+  fn open_picker(&mut self, ticket: Ticket) -> io::Result<()> {
     let Ok(()) = self.close_downloads();
     let Ok(()) = self.toolbar.dismiss_settings();
     let Ok(()) = self.toolbar.blur(&self.active.address);
+    self.prompt = None;
     let Ok(()) = self.dirty_toolbar();
 
-    match downloads::LocalDownloads::run(Picker::new(self.active.id, chooser)) {
-      Ok(picker) => self.file_picker = Some(picker),
-      Err(fault) => {
-        console_core_logging::debug!("opening file chooser: {fault}");
-        let Ok(()) = self.upload_prompt(self.active.id, chooser);
+    self.active.page.redraw = Redraw::Requested;
+    let picker = downloads::LocalDownloads::run(Picker::new(ticket))?;
+    self.file_picker = Some(picker);
+    Ok(())
+  }
+
+  fn sync_chooser(&mut self) -> Result<(), Never> {
+    let Ok(view) = self.active.chooser.view();
+    let Ok(()) = self.sync_picker(view);
+    let ticket = match self.prompt {
+      Some(Prompt::Upload(ticket)) => ticket,
+      Some(Prompt::Find) | None => return Ok(()),
+    };
+    let Ok(mode) = self.toolbar.entry_mode();
+    let Ok(relation) = Identity::SCHEMA.equivalent(&view, &chooser::View::Prompt(ticket));
+    self.sync_upload_prompt(mode, relation)
+  }
+
+  fn sync_picker(&mut self, view: chooser::View) -> Result<(), Never> {
+    let Ok(current) = match &self.file_picker {
+      Some(picker) => picker.ticket(),
+      None => return Ok(()),
+    };
+    let Ok(relation) = Identity::SCHEMA.equivalent(&view, &chooser::View::Picker(current));
+
+    match relation {
+      Equivalence::Equal => {}
+      Equivalence::Different => {
+        self.file_picker = None;
+        self.active.page.redraw = Redraw::Requested;
       }
     }
 
-    self.active.page.redraw = Redraw::Requested;
     Ok(())
+  }
+
+  fn sync_upload_prompt(&mut self, mode: EntryMode, relation: Equivalence) -> Result<(), Never> {
+    match (mode, relation) {
+      (EntryMode::Prompt, Equivalence::Equal) => return Ok(()),
+      (EntryMode::Prompt, Equivalence::Different) => {
+        let Ok(()) = self.toolbar.blur(&self.active.address);
+      }
+      (EntryMode::Address, Equivalence::Equal) => {
+        let Ok(()) = self.active.cancel_chooser();
+      }
+      (EntryMode::Address, Equivalence::Different) => {}
+    }
+
+    self.prompt = None;
+    self.dirty_toolbar()
   }
 
   fn new_tab(&mut self, request: NewTab) -> io::Result<()> {
@@ -1213,6 +1251,7 @@ impl Browser {
     mut tab: Tab,
   ) -> core::result::Result<(), console_core_never::Never> {
     {
+      let Ok(()) = tab.cancel_chooser();
       let Ok(()) = tab.selection.clear(None);
 
       match LocalRenderer::run(tab.request(Request::from(TabCommand::Visible(false)))) {
@@ -1579,7 +1618,8 @@ impl Browser {
   }
 
   fn refresh_downloads(&mut self) -> Result<(), Never> {
-    self.advance_download_refresh(refresh::Request::Refresh)
+    let Ok(request) = self.download_ids.request();
+    self.advance_download_refresh(request)
   }
 
   fn advance_download_refresh(
@@ -1591,8 +1631,8 @@ impl Browser {
 
     for effect in turn.effects {
       match effect {
-        refresh::Effect::Read(_) => {
-          let Ok(()) = self.start_download_scan();
+        refresh::Effect::Read(id, _) => {
+          let Ok(()) = self.start_download_scan(id);
         }
         refresh::Effect::Publish(_, Ok(catalogue)) => {
           let Ok(replace) = self.download_view.replace(catalogue);
@@ -1609,27 +1649,37 @@ impl Browser {
     Ok(())
   }
 
-  fn start_download_scan(&mut self) -> Result<(), Never> {
+  fn start_download_scan(&mut self, id: refresh::ReadId) -> Result<(), Never> {
     let result = match &self.download_scanner {
-      Some(scanner) => run_shared(Scanner::refresh(), scanner),
-      None => self.install_scanner(),
+      Some(scanner) => run_shared(Scanner::refresh(id), scanner),
+      None => self.install_scanner(id),
     };
 
     match result {
       Ok(()) => self.download_view.begin(),
       Err(fault) => {
         console_core_logging::warn!("starting download catalogue refresh: {fault}");
-        self.download_scanner = None;
         let Ok(recovered) =
-          DownloadRefresh::transition(self.download_refresh, refresh::Request::Rejected);
+          DownloadRefresh::transition(self.download_refresh, refresh::Request::Rejected(id));
         self.download_refresh = recovered.state;
-        self.download_view.report("Couldn’t refresh downloads")
+        self.disconnect_download_scanner()
       }
     }
   }
 
-  fn install_scanner(&mut self) -> io::Result<()> {
-    let scanner = started_scanner()?;
+  fn disconnect_download_scanner(&mut self) -> Result<(), Never> {
+    self.download_scanner = None;
+    match self.download_view.file_busy() {
+      Ok(FileProgress::Idle) => {}
+      Ok(FileProgress::Working) => {
+        let Ok(()) = self.download_view.file_finished(Some("Couldn’t confirm the file action"));
+      }
+    }
+    self.download_view.report("Couldn’t refresh downloads")
+  }
+
+  fn install_scanner(&mut self, id: refresh::ReadId) -> io::Result<()> {
+    let scanner = started_scanner(id)?;
     self.download_scanner = Some(scanner);
     Ok(())
   }
@@ -1644,8 +1694,14 @@ impl Browser {
     let Ok(()) = self.refresh_after_update(changed, update.as_ref());
 
     match update {
-      Some(download_catalogue::Update::Catalogue(result)) => {
-        self.advance_download_refresh(refresh::Request::Completed(result))
+      Some(download_catalogue::Update::Catalogue(id, result)) => {
+        self.advance_download_refresh(refresh::Request::Completed(id, result))
+      }
+      Some(download_catalogue::Update::NotificationFailed(fault)) => {
+        console_core_logging::warn!("receiving browser download catalogue: {fault}");
+        let Ok(initial) = DownloadRefresh::initial_transition(&download_refresh::POLICY, None);
+        self.download_refresh = initial.state;
+        self.disconnect_download_scanner()
       }
       Some(download_catalogue::Update::File { id, action, result }) => {
         let Ok(message) = file_action_message(&id, action, result);
@@ -1663,6 +1719,7 @@ impl Browser {
     let Ok(visible) = self.download_view.visibility();
 
     match (update, changed, visible) {
+      (Some(download_catalogue::Update::NotificationFailed(_)), _, _) => Ok(()),
       (
         Some(download_catalogue::Update::File {
           action: FileAction::Trash,
@@ -1769,7 +1826,7 @@ impl Browser {
   }
 
   fn open_address(&mut self, address: String) -> io::Result<()> {
-    let Ok(local) = console_core_file_uniform_resource_locators::path(&address);
+    let Ok(local) = console_operating_system_file_uniform_resource_locators::path(&address);
     let destination = match (local, &self.active.connection) {
       (Some(path), RendererConnection::Connected(worker)) => worker.share(&path)?,
       (selection, RendererConnection::Disconnected) => {
@@ -1797,132 +1854,170 @@ impl Browser {
   fn submit(&mut self, text: &str) -> io::Result<()> {
     let pending = self.prompt.take();
     let Ok(mode) = self.toolbar.entry_mode();
-    let prompt = match mode {
-      EntryMode::Prompt => pending,
-      EntryMode::Address => None,
-    };
 
-    match prompt {
-      None => self.open(text),
-      Some(Prompt::Find) => {
+    match (mode, pending) {
+      (EntryMode::Address, Some(Prompt::Upload(_))) => {
+        let Ok(()) = self.active.cancel_chooser();
+        Ok(())
+      }
+      (EntryMode::Address, Some(Prompt::Find) | None) => self.open(text),
+      (EntryMode::Prompt, None) => Ok(()),
+      (EntryMode::Prompt, Some(Prompt::Find)) => {
         self.active.find = text.to_owned();
         let Ok(()) = self.toolbar.blur(&self.active.address);
         self.find(Direction::Next)
       }
-      Some(Prompt::Upload { tab, chooser }) => self.submit_upload(tab, chooser, text),
-    }
-  }
-
-  fn submit_upload(&mut self, tab: u32, chooser: u64, text: &str) -> io::Result<()> {
-    let Ok(relation) = TAB_ID.equivalent(&self.active.id, &tab);
-
-    match relation {
-      Equivalence::Equal => {}
-      Equivalence::Different => return Ok(()),
-    }
-
-    let Ok(usable) = Self::upload_path(text);
-
-    match usable {
-      Some(path) => {
-        let Ok(()) = self.toolbar.blur(&self.active.address);
-        self.upload(chooser, &path)
-      }
-      None => {
-        self.prompt = Some(Prompt::Upload { tab, chooser });
-        let Ok(()) = self.toolbar.prompt(TextPrompt {
-          placeholder: "Choose an existing local file",
-          value: "",
-        });
-        Ok(())
+      (EntryMode::Prompt, Some(Prompt::Upload(ticket))) => {
+        let Ok(path) = Self::upload_path(text);
+        self.drive_chooser(chooser::Request::Reply(ticket, chooser::Reply::Typed(path)))
       }
     }
-  }
-
-  fn upload(&mut self, chooser: u64, path: &Path) -> io::Result<()> {
-    let Ok(connection) = self.active.connection.worker();
-    let worker = connection.ok_or(io::ErrorKind::NotConnected)?;
-    let location = worker.share(path)?;
-    LocalRenderer::run(self.request(Request::Command(PageCommand::Upload { chooser, location })))
   }
 
   fn upload_path(text: &str) -> Result<Option<PathBuf>, Never> {
-    let Ok(url) = resolve(text);
-    let path = url.as_deref().and_then(|address| {
-      let Ok(path) = console_core_file_uniform_resource_locators::path(address);
-      path.and_then(|candidate| candidate.is_absolute().then_some(candidate))
-    });
-    let usable = path.and_then(|candidate| {
-      let checked = console_operating_system::files::access::selected(&candidate).run(&mut ());
+    let path = Path::new(text);
 
-      match checked {
-        Ok(_file) => Some(candidate),
-        Err(fault) => {
-          console_core_logging::debug!("upload selection unavailable: {}", fault.kind());
-          None
-        }
-      }
-    });
+    match LocalAddress::from(path) {
+      LocalAddress::Absolute => return Ok(Some(path.to_owned())),
+      LocalAddress::Relative => {}
+    }
 
-    Ok(usable)
+    let address = text.trim();
+    let Ok(file) = engines::Scheme::File.suffix(address);
+    let local = file.and_then(|rest| {
+      let Ok(local) = crate::session::local_file(rest);
+      local
+    });
+    let decoded = local.and_then(|_| {
+      let Ok(decoded) = console_operating_system_file_uniform_resource_locators::path(address);
+      decoded
+    });
+    Ok(
+      decoded.and_then(|candidate| match LocalAddress::from(candidate.as_path()) {
+        LocalAddress::Absolute => Some(candidate),
+        LocalAddress::Relative => None,
+      }),
+    )
   }
 
-  fn upload_prompt(&mut self, tab: u32, chooser: u64) -> Result<(), Never> {
-    self.prompt = Some(Prompt::Upload { tab, chooser });
+  fn upload_prompt(&mut self, ticket: Ticket, placeholder: &'static str) -> Result<(), Never> {
+    self.prompt = Some(Prompt::Upload(ticket));
     let Ok(()) = self.toolbar.prompt(TextPrompt {
-      placeholder: "File path to upload",
+      placeholder,
       value: "",
     });
     self.dirty_toolbar()
   }
 
-  fn choose(&mut self, choice: io::Result<file_picker::Choice>) -> io::Result<Closed> {
+  fn choose(
+    &mut self,
+    ticket: Ticket,
+    choice: io::Result<file_picker::Choice>,
+  ) -> io::Result<Closed> {
     self.active.page.redraw = Redraw::Requested;
 
     match choice {
       Err(fault) => {
         let Ok(()) = self.report_action(fault);
       }
-      Ok(file_picker::Choice::Waiting) => {}
-      Ok(completed) => match self.file_picker.take() {
-        Some(ticket) => return self.complete_picker(ticket, completed),
-        None => {}
-      },
-    }
-
-    Ok(Closed::No)
-  }
-
-  fn complete_picker(
-    &mut self,
-    ticket: Picker,
-    choice: file_picker::Choice,
-  ) -> io::Result<Closed> {
-    let Ok(request) = ticket.request();
-
-    let Ok(relation) = TAB_ID.equivalent(&request.tab, &self.active.id);
-
-    match relation {
-      Equivalence::Equal => self.pick_file(choice, request)?,
-      Equivalence::Different => {}
-    }
-
-    Ok(Closed::No)
-  }
-
-  fn pick_file(
-    &mut self,
-    choice: file_picker::Choice,
-    request: &file_picker::PickRequest,
-  ) -> io::Result<()> {
-    match choice {
-      file_picker::Choice::PathEntry => {
-        let Ok(()) = self.upload_prompt(request.tab, request.chooser);
-        Ok(())
+      Ok(completed) => {
+        self.drive_chooser(chooser::Request::Picked(ticket, completed))?;
+        let Ok(()) = self.sync_chooser();
       }
-      file_picker::Choice::Selected(path) => self.upload(request.chooser, &path),
-      file_picker::Choice::Waiting | file_picker::Choice::Cancelled => Ok(()),
     }
+
+    Ok(Closed::No)
+  }
+
+  #[doc = "Open can prompt. Prepare can prompt or send. Each chain takes at most two transitions."]
+  fn drive_chooser(&mut self, mut request: chooser::Request) -> io::Result<()> {
+    let mut staged = None;
+
+    for _ in 0..2 {
+      let Ok(work) = self.active.chooser.advance(request);
+      let reply = self.run_chooser_work(work, &mut staged)?;
+      request = match reply {
+        Some(next) => next,
+        None => return Ok(()),
+      };
+    }
+
+    Err(invalid("unexpected file chooser transition"))
+  }
+
+  fn run_chooser_work(
+    &mut self,
+    work: Option<Work>,
+    staged: &mut Option<Staged>,
+  ) -> io::Result<Option<chooser::Request>> {
+    match work {
+      None => Ok(None),
+      Some(Work::Open(ticket)) => self.show_picker(ticket),
+      Some(Work::Prompt(ticket, placeholder)) => {
+        let Ok(()) = self.upload_prompt(ticket, placeholder);
+        Ok(None)
+      }
+      Some(Work::Prepare(ticket, path)) => {
+        let Ok(reply) = self.stage_upload(&path, staged);
+        Ok(Some(chooser::Request::Reply(ticket, reply)))
+      }
+      Some(Work::Upload(chooser)) => self.deliver_upload(chooser, staged.take()).map(|()| None),
+    }
+  }
+
+  fn show_picker(&mut self, ticket: Ticket) -> io::Result<Option<chooser::Request>> {
+    Ok(match self.open_picker(ticket) {
+      Ok(()) => None,
+      Err(fault) => {
+        console_core_logging::debug!("opening file chooser: {fault}");
+        Some(chooser::Request::Picked(
+          ticket,
+          file_picker::Choice::PathEntry,
+        ))
+      }
+    })
+  }
+
+  fn stage_upload(
+    &mut self,
+    path: &Path,
+    staged: &mut Option<Staged>,
+  ) -> Result<chooser::Reply, Never> {
+    Ok(match self.prepare_upload(path) {
+      Ok(copy) => {
+        *staged = Some(copy);
+        chooser::Reply::Prepared
+      }
+      Err(fault) => {
+        console_core_logging::debug!("upload selection unavailable: {}", fault.kind());
+        chooser::Reply::Failed
+      }
+    })
+  }
+
+  fn prepare_upload(&mut self, path: &Path) -> io::Result<Staged> {
+    let Ok(()) = self.toolbar.blur(&self.active.address);
+    let Ok(()) = self.dirty_toolbar();
+    let Ok(connection) = self.active.connection.worker();
+    let worker = match connection {
+      Some(worker) => worker,
+      None => {
+        let Ok(()) = self.active.cancel_chooser();
+        return Err(io::Error::from(io::ErrorKind::NotConnected));
+      }
+    };
+    LocalTemporaryDirectories::run(worker.stage(path))
+  }
+
+  fn deliver_upload(&mut self, chooser: u64, staged: Option<Staged>) -> io::Result<()> {
+    let copy = staged.ok_or_else(|| invalid("upload without a prepared file"))?;
+    let Ok(connection) = self.active.connection.worker();
+    let worker = connection.ok_or(io::ErrorKind::NotConnected)?;
+    let sent = copy.deliver(|location| {
+      let command = Request::Command(PageCommand::Upload { chooser, location });
+      LocalRenderer::run(worker.request(&command))
+    });
+    self.handle_worker_result(sent)
   }
 
   fn find(&mut self, direction: Direction) -> io::Result<()> {
@@ -2081,13 +2176,14 @@ impl Browser {
   fn keyboard(&mut self, physical: PhysicalKeyPress) -> io::Result<Closed> {
     match &mut self.file_picker {
       Some(picker) => {
+        let Ok(ticket) = picker.ticket();
         let Ok(action) = self.shortcuts.picker(physical);
         let choice = match action {
           Some(command) => LocalFiles::run(picker.apply(command, self.viewport.height)),
           None => return Ok(Closed::No),
         };
 
-        self.choose(choice)
+        self.choose(ticket, choice)
       }
       None => self.physical_shortcut(physical),
     }
@@ -2129,6 +2225,7 @@ impl Browser {
       }
       (browsing::Navigation::Location, browsing::Context::Prompt) => {
         let Ok(()) = self.toolbar.blur(&self.active.address);
+        let Ok(()) = self.active.cancel_chooser();
         self.prompt = None;
       }
       _ => {}
@@ -2188,6 +2285,7 @@ impl Browser {
       browsing::Search::Open => {
         let Ok(()) = self.active.hide_reader();
         self.active.find_status = FindStatus::Unreported;
+        let Ok(()) = self.active.cancel_chooser();
         self.prompt = Some(Prompt::Find);
         let Ok(()) = self.toolbar.prompt(TextPrompt {
           placeholder: "Find in page",
@@ -2275,11 +2373,15 @@ impl Browser {
 
   fn pointer(&mut self, pointer: PointerEvent) -> io::Result<Closed> {
     match &mut self.file_picker {
-      Some(picker) => match picker_pointer(picker, self.viewport.height, pointer) {
-        Ok(PickerPointer::Interacted(choice)) => self.choose(Ok(choice)),
-        Ok(PickerPointer::Ignored) => Ok(Closed::No),
-        Err(fault) => self.choose(Err(fault)),
-      },
+      Some(picker) => {
+        let Ok(ticket) = picker.ticket();
+
+        match picker_pointer(picker, self.viewport.height, pointer) {
+          Ok(PickerPointer::Interacted(choice)) => self.choose(ticket, Ok(choice)),
+          Ok(PickerPointer::Ignored) => Ok(Closed::No),
+          Err(fault) => self.choose(ticket, Err(fault)),
+        }
+      }
       None => self.window_pointer(pointer),
     }
   }
@@ -2647,10 +2749,10 @@ fn file_action_message(
   })
 }
 
-fn started_scanner() -> io::Result<Scanner> {
+fn started_scanner(id: refresh::ReadId) -> io::Result<Scanner> {
   let folder = downloads::LocalDownloads::run(downloads::folder())?;
   let scanner = Scanner::new(folder).run(&mut LocalCatalogueWorkers)?;
-  run_shared(Scanner::refresh(), &scanner)?;
+  run_shared(Scanner::refresh(id), &scanner)?;
   Ok(scanner)
 }
 
@@ -3168,6 +3270,7 @@ impl Browser {
   ) -> io::Result<Closed> {
     for input in events {
       let closed = handle(self, input)?;
+      let Ok(()) = self.sync_chooser();
 
       match closed {
         Closed::Yes => return Ok(Closed::Yes),
@@ -3271,7 +3374,7 @@ impl BrowserRun {
 
   fn session(programs: &RendererPrograms) -> Result<Option<SessionWriter>, Never> {
     let started = SessionWriter::start(programs, LocalSessions)
-      .run(&mut console_concurrency::HostWorkers::default());
+      .run(&mut console_operating_system_workers::HostWorkers::default());
 
     Ok(match started {
       Ok(writer) => Some(writer),
@@ -3286,7 +3389,9 @@ impl BrowserRun {
 
   fn close(self) -> Result<(), Never> {
     match self {
-      Self::Interactive(Some(writer)) => console_concurrency::HostWorkers::run(writer.close()),
+      Self::Interactive(Some(writer)) => {
+        console_operating_system_workers::HostWorkers::run(writer.close())
+      }
       Self::Interactive(None) | Self::SmokeTest(_) => Ok(()),
     }
   }
@@ -3567,8 +3672,8 @@ impl WorkerDirectory {
   ) -> Result<Option<PathBuf>, Never> {
     let directory = match (self, renderer) {
       (Self::System(path), Renderer::Chromium) => {
-        let Ok(browser) =
-          console_core_external_programs::Program::Chromium.command_from(Path::new("/usr/bin"));
+        let Ok(browser) = console_device_external_programs::Program::Chromium
+          .command_from(Path::new("/usr/bin"));
         let Ok(installed) = available_worker(PathBuf::from(browser.get_program()), locations);
         installed.map(|_| path)
       }
@@ -3642,7 +3747,7 @@ struct LocalWorkerLocations;
 
 impl WorkerLocations for LocalWorkerLocations {
   fn home(&self) -> Result<Option<PathBuf>, Never> {
-    LocalPlaces::run(console_core_places::home())
+    LocalPlaces::run(console_device_locations::home())
   }
 
   fn current_executable(&self) -> io::Result<PathBuf> {
@@ -3688,14 +3793,18 @@ impl RendererPrograms {
       (overrides.servo, Renderer::Servo),
       (overrides.webkit, Renderer::WebKit),
     ];
-    let discovered =
-      console_concurrency::map_with_threads(3, &candidates, |&(requested, renderer)| {
-        let Ok(found) = paths.find(requested, renderer, &directory, locations);
-        found
-          .as_deref()
-          .map(|worker| locations.absolute(worker))
-          .transpose()
-      })
+    let Ok(budget) = console_operating_system_workers::Cores::for_batch(3);
+    let discovered = budget
+      .run(console_operating_system_workers::map_with_threads(
+        &candidates,
+        |&(requested, renderer)| {
+          let Ok(found) = paths.find(requested, renderer, &directory, locations);
+          found
+            .as_deref()
+            .map(|worker| locations.absolute(worker))
+            .transpose()
+        },
+      ))
       .map_err(|_worker_panicked| io::Error::other("browser worker discovery failed"))?;
     let resolved = discovered.into_iter().collect::<io::Result<Vec<_>>>()?;
     let [chromium, servo, webkit] = <[Option<PathBuf>; 3]>::try_from(resolved)
@@ -3766,7 +3875,7 @@ impl OpenTabs {
   }
 
   fn single(address: String, renderer: Renderer, mode: Browsing) -> Result<Self, Never> {
-    let Ok(local) = console_core_file_uniform_resource_locators::path(&address);
+    let Ok(local) = console_operating_system_file_uniform_resource_locators::path(&address);
     let Ok(mut active) = Tab::new(1, mode, renderer, address);
     active.local_selection = local;
     Ok(Self {
@@ -3946,6 +4055,7 @@ fn open_window(
     download_view: download_view::View::default(),
     download_scanner: None,
     download_refresh: download_refresh.state,
+    download_ids: refresh::ReadIds::default(),
     bar: ToolbarFrame {
       visible: None,
       spare: Vec::new(),
@@ -3978,7 +4088,7 @@ pub fn run(arguments: Vec<OsString>) -> Result<ExitCode, Never> {
 
 fn launch_window(line: &LaunchArguments) -> Result<ExitCode, Never> {
   let result = start_browser(line);
-  let Ok(()) = LocalSessions::run(console_core_places::session::forget());
+  let Ok(()) = LocalSessions::run(console_device_locations::session::forget());
   Ok(match result {
     Ok(()) => ExitCode::SUCCESS,
     Err(error) => {
@@ -4076,6 +4186,93 @@ mod tests {
     let Ok(_) = tab.text_reply(third, "late".to_owned(), TabUpdate::Unchanged);
     assert_eq!(tab.selected_text(), Ok(None));
     Ok(())
+  }
+
+  #[test]
+  fn a_load_in_the_same_batch_revokes_a_queued_chooser() -> io::Result<()> {
+    let Ok(mut tab) = Tab::new(1, Browsing::Private, Renderer::Servo, BLANK.to_owned());
+    let ask = Event::Update(PageUpdate::FileChooser(7));
+    tab.observe(ask, &mut None, TabUpdate::Unchanged)?;
+    tab.observe(
+      Event::Load(LoadEvent::Started),
+      &mut None,
+      TabUpdate::Unchanged,
+    )?;
+    assert_eq!(tab.chooser.advance(chooser::Request::Present), Ok(None));
+
+    Ok(())
+  }
+
+  fn renderer_picker(tab: &mut Tab) -> io::Result<Ticket> {
+    tab.observe(
+      Event::Update(PageUpdate::FileChooser(7)),
+      &mut None,
+      TabUpdate::Unchanged,
+    )?;
+    let Ok(open) = tab.chooser.present();
+    open.ok_or_else(|| io::Error::other("missing file picker"))
+  }
+
+  #[test]
+  fn page_changes_revoke_a_visible_chooser() -> io::Result<()> {
+    let Ok(mut tab) = Tab::new(1, Browsing::Private, Renderer::Servo, BLANK.to_owned());
+
+    for event in [
+      Event::Address("https://example.org".to_owned()),
+      Event::Load(LoadEvent::Started),
+    ] {
+      let ticket = renderer_picker(&mut tab)?;
+      tab.observe(event, &mut None, TabUpdate::Unchanged)?;
+      assert_eq!(tab.chooser.current(), Ok(None));
+      let late = chooser::Request::Picked(
+        ticket,
+        file_picker::Choice::Selected(PathBuf::from("/report")),
+      );
+      assert_eq!(tab.chooser.advance(late), Ok(None));
+    }
+
+    Ok(())
+  }
+
+  #[test]
+  fn renderer_loss_revokes_the_path_prompt() -> io::Result<()> {
+    let Ok(mut tab) = Tab::new(1, Browsing::Private, Renderer::Servo, BLANK.to_owned());
+    let ticket = renderer_picker(&mut tab)?;
+    let Ok(_) = tab.chooser.advance(chooser::Request::Picked(
+      ticket,
+      file_picker::Choice::PathEntry,
+    ));
+    let Ok(()) = tab.stopped(io::Error::from(io::ErrorKind::BrokenPipe));
+    assert_eq!(
+      tab.chooser.advance(chooser::Request::Reply(
+        ticket,
+        chooser::Reply::Typed(Some(PathBuf::from("/report")))
+      )),
+      Ok(None)
+    );
+    assert_eq!(tab.chooser.current(), Ok(None));
+    Ok(())
+  }
+
+  #[test]
+  fn path_entry_accepts_local_paths_without_turning_input_into_a_search() {
+    assert_eq!(
+      Browser::upload_path("/my file"),
+      Ok(Some(PathBuf::from("/my file")))
+    );
+    assert_eq!(
+      Browser::upload_path("file:///my%20file"),
+      Ok(Some(PathBuf::from("/my file")))
+    );
+
+    for refused in [
+      "",
+      "relative",
+      "https://example.org",
+      "file://elsewhere/report",
+    ] {
+      assert_eq!(Browser::upload_path(refused), Ok(None));
+    }
   }
 
   fn renderer_text(tab: &mut Tab, request: TextRequest, text: &str) -> Result<TabUpdate, Never> {
@@ -4415,12 +4612,13 @@ mod tests {
 
   #[test]
   fn restored_worker_paths_can_fall_back_to_the_current_installation() -> io::Result<()> {
-    let at = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("browser-restored-worker"),
+    let at = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("browser-restored-worker"),
     )
     .map_err(io::Error::other)?;
     let worker = at.join("console-browser-renderer-chromium");
-    LocalFiles::run(console_core_atomic_writes::whole(&worker, b"")).map_err(io::Error::other)?;
+    LocalFiles::run(console_operating_system_atomic_writes::whole(&worker, b""))
+      .map_err(io::Error::other)?;
     let mut installation = Installation(at, None);
     let programs = RendererPrograms::discover(
       RendererOverrides {
@@ -4438,7 +4636,7 @@ mod tests {
 
   #[test]
   fn selected_engines_replace_system_workers_and_survive_session_restore() -> io::Result<()> {
-    use console_core_temporary_directories::{LocalTemporaryDirectories, private};
+    use console_operating_system_temporary_directories::{LocalTemporaryDirectories, private};
 
     let home = LocalTemporaryDirectories::run(private("browser-engine-selection"))
       .map_err(io::Error::other)?;
@@ -4449,8 +4647,10 @@ mod tests {
 
     for engine in [Renderer::WebKit, Renderer::Servo] {
       let worker = bin.join(WorkerFile(engine));
-      LocalFiles::run(console_core_atomic_writes::whole_with_folders(&worker, b""))
-        .map_err(io::Error::other)?;
+      LocalFiles::run(console_operating_system_atomic_writes::whole_with_folders(
+        &worker, b"",
+      ))
+      .map_err(io::Error::other)?;
     }
 
     let mut installation =

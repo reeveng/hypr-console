@@ -5,8 +5,9 @@
 use std::io;
 use std::process::{Command, Stdio};
 
-pub use console_core_external_programs::{Effect, LocalPrograms};
-use console_core_external_programs::{Installed, Program, Programs, installed};
+use console_device_external_programs::ExternalCommand as _;
+pub use console_device_external_programs::{Effect, LocalPrograms};
+use console_device_external_programs::{Installed, Program, Programs, installed};
 use console_core_never::Never;
 
 #[must_use = "this effect does nothing until it is run"]
@@ -121,7 +122,7 @@ fn application(line: &str, installation: Installation) -> Result<Option<Applicat
 fn invoke(mut command: Command, programs: &mut impl Programs) -> io::Result<String> {
   let output = programs.capture(command.env("LC_ALL", "C").stdin(Stdio::null()))?;
 
-  console_core_external_programs::checked_text("Flatpak", output)
+  console_device_external_programs::checked_text("Flatpak", output)
 }
 
 impl Reference {

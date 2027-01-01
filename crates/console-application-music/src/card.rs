@@ -13,12 +13,12 @@ mod queue;
 
 use catalogue::{albums_page, manage_effect, review_page};
 use console_core_arguments::{Command, Operands};
-use console_core_atomic_writes::LocalFiles;
+use console_operating_system_atomic_writes::LocalFiles;
 use console_core_iteration::{Step, iterate};
 use console_core_localization::positional;
 use console_core_never::Never;
 use console_core_number_conversion::{Float, fitted};
-use console_core_places::LocalPlaces;
+use console_device_locations::LocalPlaces;
 use console_core_time::Duration;
 use metadata::suggestions_page;
 use std::collections::VecDeque;
@@ -33,8 +33,8 @@ use crate::update::{
   PanelUpdate, PlayerSetting, Standing, closes,
 };
 use crate::{album_art, albums, review};
-use console_actor::Actor;
-use console_events_client::again::Worth;
+use console_core_concurrency_actors::Actor;
+use console_device_events_client::again::Worth;
 use console_music_client::player::{self, Order, Over, Playing, Sound};
 use console_music_library::selection::{Selection, Visibility};
 use console_panel_user_interface::background_job;
@@ -58,7 +58,7 @@ const SCRUB: i64 = 5_000_000;
 type Panel = Actor<Music>;
 
 fn music_folder() -> Result<std::path::PathBuf, Never> {
-  console_core_atomic_writes::Effect::run(library::folder(), &mut (LocalPlaces, LocalFiles))
+  console_operating_system_atomic_writes::Effect::run(library::folder(), &mut (LocalPlaces, LocalFiles))
 }
 
 fn panel_state(held: &Panel) -> Result<Standing, Never> {
@@ -217,7 +217,7 @@ fn play_track(path: &Path, showing: &dyn Showing) -> Result<(), Never> {
   let words = player::opening_words(path, &folder)?;
   let args: Vec<_> = words.iter().map(String::as_str).collect();
   let Ok(command) = console_program_contract::Command::internal(
-    console_core_internal_programs::InternalProgram::MusicPlayer,
+    console_device_internal_programs::InternalProgram::MusicPlayer,
     &args,
   );
   let Ok(start) = running::words_of(&command);
@@ -483,7 +483,7 @@ fn in_the_folder(held: &Panel, folder: &Path, mut listed: Vec<Song>) -> Result<V
 
 fn selection() -> Result<Selection, Never> {
   Ok(
-    match console_core_atomic_writes::Effect::run(
+    match console_operating_system_atomic_writes::Effect::run(
       Selection::load(),
       &mut (LocalPlaces, LocalFiles),
     ) {
@@ -537,7 +537,7 @@ fn answering(held: &Panel, folder: &Path, songs: &[Song], word: &str) -> Result<
 }
 
 fn songs(folder: &Path) -> Result<Vec<Song>, Never> {
-  let Ok(cache) = LocalPlaces::run(console_core_places::Base::Cache.user());
+  let Ok(cache) = LocalPlaces::run(console_device_locations::Base::Cache.user());
 
   let cache_3 = match cache {
     Some(cache_2) => cache_2,
@@ -545,7 +545,7 @@ fn songs(folder: &Path) -> Result<Vec<Song>, Never> {
   };
 
   let at = looking::at(&cache_3)?;
-  let Ok(known) = console_core_atomic_writes::LocalFiles::run(looking::load(&at));
+  let Ok(known) = console_operating_system_atomic_writes::LocalFiles::run(looking::load(&at));
 
   LocalFiles::run(looking::songs(folder, &known))
 }

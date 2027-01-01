@@ -43,13 +43,6 @@ fn parse_named_color<'b, 'a>(
 }
 
 #[derive(Debug, Clone, PartialEq)]
-#[cfg_attr(
-  dylint_lib = "explicit065_checked_constructors",
-  expect(
-    explicit065_checked_constructors,
-    reason = "Each field is an independent PDF operand and TryFrom only checks the instruction variant"
-  )
-)]
 pub struct StrokeColorNamed<'b, 'a>(pub Vec<Number>, pub Option<&'b Name<'a>>);
 
 op_impl!(StrokeColorNamed<'b, 'a>, "SCN", |stack: &'b Stack<'a>| {
@@ -60,13 +53,6 @@ op_impl!(StrokeColorNamed<'b, 'a>, "SCN", |stack: &'b Stack<'a>| {
 });
 
 #[derive(Debug, PartialEq, Clone)]
-#[cfg_attr(
-  dylint_lib = "explicit065_checked_constructors",
-  expect(
-    explicit065_checked_constructors,
-    reason = "Each field is an independent PDF operand and TryFrom only checks the instruction variant"
-  )
-)]
 pub struct NonStrokeColorNamed<'b, 'a>(pub Vec<Number>, pub Option<&'b Name<'a>>);
 
 op_impl!(NonStrokeColorNamed<'b, 'a>, "scn", |stack: &'b Stack<

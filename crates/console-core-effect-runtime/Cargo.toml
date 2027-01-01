@@ -28,7 +28,7 @@ console-core-synchronization.workspace = true
 console-core-time.workspace = true
 console-core-tracing.workspace = true
 console-program-lifetime = { path = "../console-program-lifetime" }
-console-waiting = { path = "../console-waiting" }
+console-operating-system-waiting = { path = "../console-operating-system-waiting" }
 
 [lints]
 workspace = true

@@ -9,7 +9,7 @@
 //! program whose whole surface is a set of method calls -- so what it costs to
 //! have running is a thread carrying samples and a name on the session bus.
 //! There was a glib main loop here, for no reason except that the bus was
-//! gio's; `console-bus` hands over a socket to wait on instead, and waiting on
+//! gio's; `console-bus-freedesktop` hands over a socket to wait on instead, and waiting on
 //! it is this loop.
 //!
 //! A song ending is the one thing that happens without anyone asking, beside
@@ -17,11 +17,11 @@
 //! when the audio worker has an update. The same loop owns the playlist and
 //! sends every reply and notification.
 
-use console_bus::connection::{
+use console_bus_freedesktop::connection::{
   Bus, ConnectionError, Deferred, Incoming, NameRequestResult, Receiver, Sender,
 };
-use console_bus::connection::{Effect, LocalBus};
-use console_bus::messages::{Kind, Message, Value, Whom};
+use console_bus_freedesktop::connection::{Effect, LocalBus};
+use console_bus_freedesktop::messages::{Kind, Message, Value, Whom};
 use console_core_arguments::{Command, Flag, Operands, Reason, Takes, ValidationError};
 use console_core_iteration::{Endless, Step};
 use console_core_never::Never;
@@ -309,7 +309,7 @@ fn wake_fault(
 fn main() -> ExitCode {
   let words: Vec<String> = std::env::args().skip(1).collect();
   let Ok(code) = console_core_arguments::run_main(&COMMAND, &words, starting, |asked| {
-    answering(asked).provide_service(LocalBus).run(&mut ())
+    answering(asked).provide(LocalBus).run(&mut ())
   });
 
   code
@@ -382,7 +382,7 @@ fn uri_path(
     Some(matched_text) => matched_text,
     ::core::option::Option::None => return Ok(None),
   };
-  let Ok(location) = console_core_file_uniform_resource_locators::path(text);
+  let Ok(location) = console_operating_system_file_uniform_resource_locators::path(text);
 
   match location {
     Some(path) => Ok(Some(path)),
@@ -492,7 +492,7 @@ fn tell_or_idle(
     (Some(Ordered::Album(tracks)), _) => tell_existing(bus, OpenRequest::Album(&tracks)),
     (Some(Ordered::Tracks(tracks)), _) => tell_existing(bus, OpenRequest::Tracks(&tracks)),
     (None, Some(path)) => {
-      let Ok(uri) = console_core_file_uniform_resource_locators::url(&path);
+      let Ok(uri) = console_operating_system_file_uniform_resource_locators::url(&path);
 
       tell_existing(bus, OpenRequest::Song(&uri))
     }

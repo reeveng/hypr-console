@@ -1,0 +1,29 @@
+[package]
+name = "console-compositor-configuration"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Checked compositor settings, scripts, display preferences and shortcuts."
+
+[package.metadata.console]
+host-services = []
+
+[dependencies]
+console-compositor-buffers.workspace = true
+console-compositor-commands.workspace = true
+console-compositor-core.workspace = true
+console-compositor-layout.workspace = true
+console-core-computer-concepts.workspace = true
+console-core-display-modes.workspace = true
+console-core-geometry.workspace = true
+console-core-never.workspace = true
+console-core-number-conversion.workspace = true
+console-core-schema.workspace = true
+console-core-screen-orientation.workspace = true
+console-input-event-devices.workspace = true
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[lints]
+workspace = true

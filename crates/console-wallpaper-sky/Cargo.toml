@@ -10,7 +10,7 @@ description = "Place the sun and the moon."
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true
 console-core-words.workspace = true
-console-location.workspace = true
+console-device-geolocation.workspace = true
 serde = "1"
 
 [lints]

@@ -6,9 +6,9 @@ use console_core_arithmetic::WithinLimitsAdd;
 use console_core_never::Never;
 use console_core_number_conversion::toward_zero_u16;
 use console_core_state_machine::{
-  EffectCollector, MultiEffectMachine, SingleEffectMachine, effect_services,
+  EffectCollector, EffectDependencies, MultiEffectMachine, Service, SingleEffectMachine,
 };
-use console_terminal_progress::{Bar, Change, Ending, Watched};
+use console_program_terminal_progress::{Bar, Change, Ending, Watched};
 
 #[derive(Debug)]
 enum Run {
@@ -49,10 +49,12 @@ pub(super) enum Output {
   Notify(u16),
 }
 
-effect_services! {
-  Output {
-    Self::Present(_) => [Console],
-    Self::Notify(_) => [Notifications],
+impl EffectDependencies for Output {
+  fn services(&self) -> Result<&'static [Service], Never> {
+    Ok(match self {
+      Self::Present(_) => &[Service::Console],
+      Self::Notify(_) => &[Service::Notifications],
+    })
   }
 }
 
@@ -148,7 +150,7 @@ impl Apply {
       } => (*start, reached, *weight),
     };
     let part = fraction.0.clamp(0.0, 1.0);
-    let Ok(percent) = console_terminal_progress::percent(part);
+    let Ok(percent) = console_program_terminal_progress::percent(part);
     let Ok(inside) = toward_zero_u16(f64::from(weight) * part);
     let next = start.within_limits_add(inside).min(WHOLE);
     let notify = (next > *reached).then_some(Output::Notify(next));

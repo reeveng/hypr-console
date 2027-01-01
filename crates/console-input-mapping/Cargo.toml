@@ -18,32 +18,32 @@ path = "src/bin/console-input-binding-prompt.rs"
 
 [dependencies]
 console-core-schema.workspace = true
-console-events-client.workspace = true
+console-device-events-client.workspace = true
 console-core-arithmetic.workspace = true
 console-core-failures.workspace = true
 console-core-time.workspace = true
-console-waiting.workspace = true
+console-operating-system-waiting.workspace = true
 console-core-bytes = { workspace = true, features = ["alloc"] }
 console-notifications-client.workspace = true
 console-compositor.workspace = true
-console-core-atomic-writes.workspace = true
-console-core-internal-programs.workspace = true
+console-operating-system-atomic-writes.workspace = true
+console-device-internal-programs.workspace = true
 console-core-iteration.workspace = true
 console-core-arguments.workspace = true
 console-core-never.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }
-console-core-places.workspace = true
+console-device-locations.workspace = true
 console-program-contract.workspace = true
 console-operating-system-unix = { path = "../console-operating-system-unix" }
-console-input-controller.workspace = true
-console-core-external-programs.workspace = true
+console-input-actions.workspace = true
+console-device-external-programs.workspace = true
 console-input-bindings.workspace = true
 console-input-configuration = { workspace = true, features = ["bindings"] }
 console-input-gamepad.workspace = true
 console-input-focus.workspace = true
 console-panel-user-interface.workspace = true
-console-button-guide.workspace = true
-console-onscreen.workspace = true
+console-input-button-guide.workspace = true
+console-device-visibility.workspace = true
 console-core-color.workspace = true
 console-core-geometry.workspace = true
 console-core-shapes.workspace = true
@@ -54,7 +54,7 @@ console-input-event-devices.workspace = true
 console-core-state-machine.workspace = true
 
 [dev-dependencies]
-console-core-temporary-directories.workspace = true
+console-operating-system-temporary-directories.workspace = true
 
 [lints]
 workspace = true

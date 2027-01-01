@@ -64,6 +64,12 @@
 //! compositor in the room while the measuring is checked where there is one. A
 //! measurement kept in the state is the first thing that would undo that.
 
+#![no_std]
+#![forbid(unsafe_code)]
+
+extern crate alloc;
+
+use alloc::{string::String, vec::Vec};
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsDivide, WithinLimitsSubtract};
 use console_core_color::Oklch;
 use console_core_geometry::{Bounds, Containment, Point, Rectangle, Size};

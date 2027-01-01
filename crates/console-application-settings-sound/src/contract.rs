@@ -1,9 +1,9 @@
-use crate::{rows::SoundControls, sound::Thing};
+use crate::{Band, rows::SoundControls, sound::Thing};
 use console_application_settings_controls::Reading;
 use console_core_audio_stream_contract::microphone::Microphones;
 use console_core_controls::Switch;
 use console_core_never::Never;
-use console_sound_effects::SoundEffects;
+use console_media_sound_effects::SoundEffects;
 
 pub struct Playback {
   pub freshness: console_application_settings_controls::Freshness,
@@ -15,13 +15,6 @@ pub struct Playback {
   pub night: Option<Switch>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Band {
-  Bass,
-  Midrange,
-  Treble,
-}
-
 pub trait MicrophoneSettings: 'static {
   type Inputs: Microphones;
 
@@ -29,7 +22,7 @@ pub trait MicrophoneSettings: 'static {
 }
 
 pub trait Sound: 'static {
-  fn changed(line: &str) -> Result<console_events_client::again::Worth, Never>;
+  fn changed(line: &str) -> Result<console_device_events_client::again::Worth, Never>;
 
   fn playback(reading: Reading) -> Result<Playback, Never>;
 

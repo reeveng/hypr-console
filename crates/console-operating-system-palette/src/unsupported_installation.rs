@@ -4,7 +4,7 @@ use std::io;
 
 use console_core_color::palette::{ThemeSettings, WearingError};
 use console_core_never::Never;
-use console_palette::Installation;
+use console_device_palette::Installation;
 
 pub(super) fn installed(_location: Installation) -> Result<Option<String>, WearingError> {
   Ok(None)

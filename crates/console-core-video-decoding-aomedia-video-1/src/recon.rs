@@ -2815,7 +2815,7 @@ fn motion_picture_position<BD: BitDepth>(
   let row = i64::from(position.y).checked_mul(pitch).ok_or(())?;
   let shift = row.checked_add(i64::from(position.x)).ok_or(())?;
   let offset = base.checked_add_signed(shift).ok_or(())?;
-  let Ok(capacity) = console_core_number_conversion::fixed_index(component.pixel_len::<BD>());
+  let capacity = component.pixel_len::<BD>();
 
   match offset.cmp(&capacity) {
     cmp::Ordering::Less => {}

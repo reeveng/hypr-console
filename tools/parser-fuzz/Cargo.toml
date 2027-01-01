@@ -11,7 +11,7 @@ publish = false
 
 [dev-dependencies]
 console-core-iteration = { path = "../../crates/console-core-iteration" }
-console-concurrency = { path = "../../crates/console-concurrency" }
+console-operating-system-workers = { path = "../../crates/console-operating-system-workers" }
 console-core-audio-decoding = { path = "../../crates/console-core-audio-decoding", default-features = false, features = ["metadata"] }
 console-core-cascading-style-sheets = { path = "../../crates/console-core-cascading-style-sheets" }
 console-core-deflate = { path = "../../crates/console-core-deflate" }

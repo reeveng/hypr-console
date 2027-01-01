@@ -27,12 +27,50 @@ pub struct Ticket {
 enum Transmission {
   Available,
   Queued(u32),
-  Submitted,
+  Submitted(u32),
   Invalid,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Traffic {
+  pub frames: u64,
+  pub bytes: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CounterOverflow;
+
+#[doc = "Ethernet lengths at the service boundary, excluding device headers."]
+#[doc = "A submission hands a frame to the adapter. A matching completion releases"]
+#[doc = "its slot and says nothing about receipt at the peer."]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Activity {
+  pub generation: u64,
+  pub delivered: Traffic,
+  pub submitted: Traffic,
+  pub completed: Traffic,
+}
+
+impl Activity {
+  fn record(
+    mut self,
+    length: u32,
+    select: fn(&mut Self) -> &mut Traffic,
+  ) -> Result<Self, CounterOverflow> {
+    let counter = select(&mut self);
+    let frames = counter.frames.checked_add(1).ok_or(CounterOverflow)?;
+    let bytes = counter
+      .bytes
+      .checked_add(u64::from(length))
+      .ok_or(CounterOverflow)?;
+    *counter = Traffic { frames, bytes };
+    Ok(self)
+  }
 }
 
 pub struct Frames {
   last: Ticket,
+  activity: Result<Activity, CounterOverflow>,
   incoming: Option<Incoming>,
   outgoing: [u8; 1514],
   transmission: Transmission,
@@ -46,10 +84,20 @@ impl Frames {
         generation,
         number: 0,
       },
+      activity: Ok(Activity {
+        generation,
+        ..Activity::default()
+      }),
       incoming: None,
       outgoing: EMPTY,
       transmission: Transmission::Available,
     })
+  }
+
+  #[doc = "A snapshot belongs to this opening only. Overflow leaves a gap for"]
+  #[doc = "the rest of the generation without interrupting the data path."]
+  pub fn activity(&self) -> Result<Activity, CounterOverflow> {
+    self.activity
   }
 
   pub fn receive_space(&self) -> Result<Option<()>, Never> {
@@ -69,20 +117,26 @@ impl Frames {
     }
 
     self.incoming = Some(Incoming { bytes, length });
+    self.activity = self
+      .activity
+      .and_then(|a| a.record(length, |t| &mut t.delivered));
     Ok(())
   }
 
   #[doc = "Only the matching ticket can release this slot after submission."]
   pub fn submit(&mut self) -> Result<Option<(Ticket, &[u8])>, Fault> {
     match self.transmission {
-      Transmission::Available | Transmission::Submitted => Ok(None),
+      Transmission::Available | Transmission::Submitted(_) => Ok(None),
       Transmission::Invalid => Err(Fault::InvalidLength),
       Transmission::Queued(length) => {
         let Ok(end) = index(length);
         let frame = self.outgoing.get(..end).ok_or(Fault::InvalidLength)?;
         let number = self.last.number.checked_add(1).ok_or(Fault::Exhausted)?;
         self.last.number = number;
-        self.transmission = Transmission::Submitted;
+        self.transmission = Transmission::Submitted(length);
+        self.activity = self
+          .activity
+          .and_then(|a| a.record(length, |t| &mut t.submitted));
         Ok(Some((self.last, frame)))
       }
     }
@@ -94,8 +148,11 @@ impl Frames {
       .ok_or(Fault::UnexpectedCompletion)?;
 
     match self.transmission {
-      Transmission::Submitted => {
+      Transmission::Submitted(length) => {
         self.transmission = Transmission::Available;
+        self.activity = self
+          .activity
+          .and_then(|a| a.record(length, |t| &mut t.completed));
         Ok(())
       }
       Transmission::Available | Transmission::Queued(_) | Transmission::Invalid => {
@@ -169,5 +226,34 @@ impl Device for Frames {
     capabilities.max_transmission_unit = limit;
     capabilities.max_burst_size = Some(1);
     capabilities
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn overflow_marks_a_gap_without_blocking_traffic() -> Result<(), Fault> {
+    let Ok(mut link) = Frames::new(1);
+    link.activity = Ok(Activity {
+      generation: 1,
+      delivered: Traffic {
+        frames: 1,
+        bytes: u64::MAX,
+      },
+      ..Activity::default()
+    });
+    link.deliver(&[1; 14])?;
+    assert_eq!(link.activity(), Err(CounterOverflow));
+    let (incoming, outgoing) = link.receive(Instant::ZERO).ok_or(Fault::Occupied)?;
+    incoming.consume(|bytes| assert_eq!(bytes, [1; 14]));
+    outgoing.consume(14, |bytes| bytes.fill(2));
+    let submission = link.submit()?;
+    let (ticket, bytes) = submission.ok_or(Fault::Occupied)?;
+    assert_eq!(bytes, [2; 14]);
+    link.complete(ticket)?;
+    assert_eq!(link.activity(), Err(CounterOverflow));
+    Ok(())
   }
 }

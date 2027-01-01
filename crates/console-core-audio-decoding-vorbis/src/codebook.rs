@@ -42,13 +42,6 @@ enum Accumulation {
 }
 
 #[derive(Debug, Clone, Copy)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the scalar representation of a single Vorbis codebook vector coefficient"
-  )
-)]
 struct VectorCoefficient(f32);
 
 #[derive(Debug, Clone, Copy)]

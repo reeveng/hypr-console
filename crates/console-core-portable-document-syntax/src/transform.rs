@@ -20,13 +20,6 @@ impl Transform {
   }
 
   #[inline(always)]
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "Uniform scaling is deliberately a dimensionless ratio"
-    )
-  )]
   pub(crate) const fn scale(s: f64) -> Result<Self, Never> {
     let Ok(transform) = AffineTransform::scale(Size {
       width: s,

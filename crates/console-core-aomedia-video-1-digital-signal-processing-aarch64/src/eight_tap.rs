@@ -87,7 +87,10 @@ fn h_filter_8tap_8bpc_neon(
   }
 
   for _ in (::core::ops::Range { start: col, end: w }) {
-    let sum = convolve8(filter, |tap| i32::from(src[col.wrapping_add(tap)]));
+    let sum = convolve8(filter, |ordinal| {
+      let Ok(tap) = console_core_number_conversion::index(ordinal);
+      i32::from(src[col.wrapping_add(tap)])
+    });
     dst[col] = match ::console_core_number_conversion::wrapped::<_, ::core::primitive::i16>(
       (sum + i32::from(rnd)) >> sh,
     ) {
@@ -200,7 +203,10 @@ fn v_filter_8tap_8bpc_neon(
   }
 
   for _ in (::core::ops::Range { start: col, end: w }) {
-    let sum = convolve8(filter, |tap| i32::from(mid[tap][col]));
+    let sum = convolve8(filter, |ordinal| {
+      let Ok(tap) = console_core_number_conversion::index(ordinal);
+      i32::from(mid[tap][col])
+    });
     dst[col] = match ::console_core_number_conversion::wrapped::<_, ::core::primitive::u8>(
       ((sum + rnd) >> sh).clamp(0, 255),
     ) {
@@ -284,7 +290,10 @@ fn h_filter_8tap_8bpc_put_neon(
   }
 
   for _ in (::core::ops::Range { start: col, end: w }) {
-    let sum = convolve8(filter, |tap| i32::from(src[col.wrapping_add(tap)]));
+    let sum = convolve8(filter, |ordinal| {
+      let Ok(tap) = console_core_number_conversion::index(ordinal);
+      i32::from(src[col.wrapping_add(tap)])
+    });
     dst[col] = match ::console_core_number_conversion::wrapped::<_, ::core::primitive::u8>(
       ::core::primitive::i32::wrapping_shr(sum + 34, 6_u32).clamp(0, 255),
     ) {
@@ -371,7 +380,10 @@ fn h_filter_8tap_8bpc_dotprod(
   }
 
   while col < w {
-    let sum = convolve8(filter, |tap| i32::from(src[col.wrapping_add(tap)]));
+    let sum = convolve8(filter, |ordinal| {
+      let Ok(tap) = console_core_number_conversion::index(ordinal);
+      i32::from(src[col.wrapping_add(tap)])
+    });
     dst[col] = ((sum + rnd) >> sh) as i16;
     col += 1;
   }
@@ -431,7 +443,10 @@ fn h_filter_8tap_8bpc_i8mm(
   }
 
   while col < w {
-    let sum = convolve8(filter, |tap| i32::from(src[col.wrapping_add(tap)]));
+    let sum = convolve8(filter, |ordinal| {
+      let Ok(tap) = console_core_number_conversion::index(ordinal);
+      i32::from(src[col.wrapping_add(tap)])
+    });
     dst[col] = ((sum + rnd) >> sh) as i16;
     col += 1;
   }
@@ -557,7 +572,8 @@ fn v_filter_8tap_8bpc_direct_neon(
   }
 
   for _ in (::core::ops::Range { start: col, end: w }) {
-    let sum = convolve8(filter, |tap| {
+    let sum = convolve8(filter, |ordinal| {
+      let Ok(tap) = console_core_number_conversion::index(ordinal);
       i32::from(src[col.wrapping_add(tap.wrapping_mul(src_stride))])
     });
     dst[col] = match ::console_core_number_conversion::wrapped::<_, ::core::primitive::u8>(
@@ -662,7 +678,10 @@ fn v_filter_8tap_to_i16_neon(
   }
 
   for _ in (::core::ops::Range { start: col, end: w }) {
-    let sum = convolve8(filter, |tap| i32::from(mid[tap][col]));
+    let sum = convolve8(filter, |ordinal| {
+      let Ok(tap) = console_core_number_conversion::index(ordinal);
+      i32::from(mid[tap][col])
+    });
     dst[col] = match ::console_core_number_conversion::wrapped::<_, ::core::primitive::i16>(
       (sum + rnd) >> sh,
     ) {
@@ -847,13 +866,6 @@ fn prep(
   )
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "the three AArch64 tiers install the same row operations with different feature tokens"
-  )
-)]
 macro_rules! motion_compensation {
   ($install:ident, $put:ident, $prep:ident, $token:ty, $horizontal:ident) => {
     pub fn $install(table: &mut MotionCompensation) {

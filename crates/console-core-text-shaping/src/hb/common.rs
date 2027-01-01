@@ -32,13 +32,12 @@ impl Direction {
   #[inline]
   #[must_use]
   pub(crate) fn is_horizontal(self) -> Result<Orientation, Never> {
-    Ok(Orientation::from(match self {
-      Direction::Invalid => false,
-      Direction::LeftToRight => true,
-      Direction::RightToLeft => true,
-      Direction::TopToBottom => false,
-      Direction::BottomToTop => false,
-    }))
+    Ok(match self {
+      Direction::LeftToRight | Direction::RightToLeft => Orientation::Horizontal,
+      Direction::Invalid | Direction::TopToBottom | Direction::BottomToTop => {
+        Orientation::Vertical
+      }
+    })
   }
 
   #[inline]
@@ -1439,13 +1438,6 @@ pub mod script {
   reason = "the registered script tags are identified by their ISO codes"
 )]
 #[derive(Clone, Copy, PartialEq, Hash, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit065_checked_constructors",
-  expect(
-    explicit065_checked_constructors,
-    reason = "The parser validates text syntax while every numeric tag, value and cluster range can be supplied directly"
-  )
-)]
 pub struct Feature {
   pub tag: Tag,
   pub value: u32,
@@ -1456,14 +1448,8 @@ pub struct Feature {
 impl Feature {
   #[doc = " Create a new `Feature` struct."]
   #[must_use]
-  pub fn new(
-    tag: Tag,
-    value: u32,
-    range: impl RangeBounds<
-      ::console_core_application_programming_interface_compatibility::NativeSize,
-    >,
-  ) -> Result<Feature, Never> {
-    let Ok(max) = console_core_number_conversion::index(u32::MAX);
+  pub fn new(tag: Tag, value: u32, range: impl RangeBounds<u64>) -> Result<Feature, Never> {
+    let max = u64::from(u32::MAX);
     let start = match range.start_bound() {
       Bound::Included(&included) => {
         let Ok(migrated_value) =
@@ -1608,13 +1594,6 @@ mod tests_features {
   use super::*;
   use core::str::FromStr;
 
-  #[cfg_attr(
-    dylint_lib = "explicit080_macro_budget",
-    expect(
-      explicit080_macro_budget,
-      reason = "Each of 20 feature strings uses the same parsing and range assertions with a different expected record"
-    )
-  )]
   macro_rules! test {
     ($name:ident, $text:expr, $tag:expr, $value:expr, $range:expr) => {
       #[test]
@@ -1652,19 +1631,7 @@ mod tests_features {
   test!(parse_13, "kern[3:5]=2", b"kern", 2, 3..=5);
   test!(parse_14, "kern[3;5]=2", b"kern", 2, 3..=5);
   test!(parse_15, "kern[:-1]", b"kern", 1, ..);
-  test!(
-    parse_16,
-    "kern[-1]",
-    b"kern",
-    1,
-    match console_core_number_conversion::indices_from(
-      match console_core_number_conversion::index(u32::MAX) {
-        Ok(converted_position) => converted_position,
-      }..
-    ) {
-      Ok(range) => range,
-    }
-  );
+  test!(parse_16, "kern[-1]", b"kern", 1, u64::from(u32::MAX)..);
   test!(parse_17, "kern=on", b"kern", 1, ..);
   test!(parse_18, "kern=off", b"kern", 0, ..);
   test!(parse_19, "kern=oN", b"kern", 1, ..);
@@ -1678,20 +1645,6 @@ mod tests_features {
   reason = "the registered script tags are identified by their ISO codes"
 )]
 #[derive(Clone, Copy, PartialEq, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit065_checked_constructors",
-  expect(
-    explicit065_checked_constructors,
-    reason = "Parsing validates the spelling of an axis setting while the font determines its accepted range"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "The tag supplies the axis specific numeric domain for this variation coordinate"
-  )
-)]
 pub struct Variation {
   pub tag: Tag,
   pub value: f32,

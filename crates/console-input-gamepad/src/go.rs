@@ -28,7 +28,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use console_core_geometry::Point;
 use console_core_never::Never;
 use console_input_event_devices::{EventType, InputEvent, KeyCode};
-use console_waiting::clock::Clock;
+use console_operating_system_waiting::clock::Clock;
 
 use crate::devices::{Devices, Has, Report, Sink, StickDeflection, TriggerTravel};
 use crate::profile::{Kind, Profile, Target};
@@ -40,13 +40,6 @@ const NO_DISTANCE: i32 = 0;
 pub const PRESS_SECONDS: f64 = 0.02;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the inner value holds fractional seconds from the script until each step's delay is rounded"
-  )
-)]
 pub struct DragSeconds(pub f64);
 
 pub struct LegionGo<S: Sink, C: Clock> {

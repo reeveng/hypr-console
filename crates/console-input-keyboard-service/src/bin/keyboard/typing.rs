@@ -41,7 +41,7 @@ use console_core_number_conversion::{fitted, index};
 use console_core_schema::first_by_key;
 use console_core_time::ElapsedTime;
 use console_core_time::{Effect, MonotonicClock};
-use console_waiting::clock::Instant;
+use console_operating_system_waiting::clock::Instant;
 use std::os::fd::AsFd;
 
 use client::QueueHandle;

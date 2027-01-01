@@ -13,7 +13,7 @@ use console_core_arithmetic::WithinLimitsDivide;
 use console_core_iteration::reject::*;
 use console_core_time::Duration;
 
-use console_core_external_programs::Program;
+use console_device_external_programs::Program;
 use console_core_localization::positional;
 use console_core_never::Never;
 use console_core_number_conversion::{Float, toward_zero_u64, whole_u64};
@@ -87,16 +87,9 @@ pub fn search(asked: &str) -> Result<Vec<String>, Never> {
   ])
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit098_no_walked_json",
-  expect(
-    explicit098_no_walked_json,
-    reason = "yt-dlp supplies an open metadata dictionary. This bounded decoder projects only the supported keys and validates each one before constructing a Found value"
-  )
-)]
 fn reply(said: &str) -> Result<Option<Value>, Never> {
   let Ok(bytes) = console_core_number_conversion::fitted::<_, u64>(said.len());
-  let ceiling = u64::from(console_core_atomic_writes::MAX_TEXT_BYTES);
+  let ceiling = u64::from(console_operating_system_atomic_writes::MAX_TEXT_BYTES);
 
   match bytes.cmp(&ceiling) {
     core::cmp::Ordering::Greater => {

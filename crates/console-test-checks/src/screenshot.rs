@@ -106,13 +106,6 @@ fn alone_there(stage: &mut Device) -> CheckResult {
 
   let Ok(()) = stage.press("right-paddle-bottom");
 
-  #[cfg_attr(
-    dylint_lib = "explicit022_no_settling",
-    allow(
-      explicit022_no_settling,
-      reason = "what is being checked is that no picture arrives, and a picture not arriving has no question to ask: the number is the same patience the check above gives one that should"
-    )
-  )]
   let Ok(()) = stage.settle(A_PICTURE);
 
   let Ok(now) = stage.files(&shots);

@@ -176,13 +176,6 @@ impl<'a> Decoder<'a> {
   }
 
   #[inline(always)]
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    allow(
-      explicit051_no_machine_width,
-      reason = "only the slice boundary uses the machine width; positions stay u64 and the decoder stays no_std"
-    )
-  )]
   fn refill(&mut self) -> Result<(), Never> {
     let available = match usize::try_from(self.next_byte) {
       Ok(at) => match self.data.get(at..) {
@@ -223,20 +216,6 @@ impl<'a> Decoder<'a> {
   }
 
   #[inline(always)]
-  #[cfg_attr(
-    dylint_lib = "explicit014_no_index_slice",
-    allow(
-      explicit014_no_index_slice,
-      reason = "the packed context is masked to 0..127 and the range column to 0..3, keeping every table index in bounds"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    allow(
-      explicit051_no_machine_width,
-      reason = "table lookup widths are local conversions of masked u8 states in a no_std decoder"
-    )
-  )]
   pub fn decode_decision(&mut self, context: &mut u8) -> Result<u32, Never> {
     let state = *context & 127;
     let column = (self.range.wrapping_shr(6) & 3).to_le_bytes()[0];

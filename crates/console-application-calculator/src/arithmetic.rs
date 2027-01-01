@@ -1,12 +1,5 @@
 //! Arithmetic shared by the desktop calculator and the native calculator executable.
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the calculator operates on dimensionless real numbers"
-  )
-)]
 pub(crate) struct Number(pub(crate) f64);
 
 pub(crate) struct Operands {

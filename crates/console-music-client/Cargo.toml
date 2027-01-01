@@ -8,18 +8,18 @@ license.workspace = true
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-console-waiting.workspace = true
+console-operating-system-waiting.workspace = true
 console-program-runtime.workspace = true
 console-program-contract.workspace = true
 console-operating-system.workspace = true
-console-events-client.workspace = true
+console-device-events-client.workspace = true
 console-core-walking.workspace = true
 console-core-time.workspace = true
 console-core-iteration.workspace = true
-console-core-atomic-writes.workspace = true
-console-bus.workspace = true
+console-operating-system-atomic-writes.workspace = true
+console-bus-freedesktop.workspace = true
 console-core-arithmetic.workspace = true
-console-core-file-uniform-resource-locators.workspace = true
+console-operating-system-file-uniform-resource-locators.workspace = true
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true
 console-core-operation-slots.workspace = true

@@ -30,18 +30,18 @@
 //! property was a fault that came back as a line of text; what comes back now
 //! is the bus that would not be reached or bluez's error by name.
 
-pub use console_core_atomic_writes::LocalFiles;
-use console_core_atomic_writes::filesystem::FileSystem;
-use console_core_atomic_writes::{Reader, Writer, filesystem};
+pub use console_operating_system_atomic_writes::LocalFiles;
+use console_operating_system_atomic_writes::filesystem::FileSystem;
+use console_operating_system_atomic_writes::{Reader, Writer, filesystem};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
 use console_bluetooth_client::adapter::{self, Power};
 use console_bluetooth_client::errors::Error;
 use console_bluetooth_client::objects::{self, Objects};
-pub use console_bus::connection::LocalBus;
-use console_bus::connection::{Bus, ConnectionError, Connector, Effect};
-use console_bus::properties::ObjectPath;
+pub use console_bus_freedesktop::connection::LocalBus;
+use console_bus_freedesktop::connection::{Bus, ConnectionError, Connector, Effect};
+use console_bus_freedesktop::properties::ObjectPath;
 use console_core_never::Never;
 use console_core_words::Words;
 
@@ -221,7 +221,7 @@ fn save(
     Err(fault) => return Err(Unkept::Unwritten(fault.to_string())),
   }
 
-  match console_core_atomic_writes::whole(&at, word.as_bytes()).run(files) {
+  match console_operating_system_atomic_writes::whole(&at, word.as_bytes()).run(files) {
     Ok(()) => Ok(()),
     Err(fault) => Err(Unkept::Unwritten(fault.to_string())),
   }
@@ -236,12 +236,12 @@ pub fn load_saved<Dependency: Reader>(
 
 fn read_saved(runtime: &Path, files: &mut impl Reader) -> Result<Option<Radio>, Unkept> {
   let Ok(at) = beside(runtime);
-  let Ok(held) = console_core_atomic_writes::read(&at).run(files);
+  let Ok(held) = console_operating_system_atomic_writes::read(&at).run(files);
 
   match held {
-    console_core_atomic_writes::Stored::Absent => Ok(None),
-    console_core_atomic_writes::Stored::Failed(why) => Err(Unkept::Read(why)),
-    console_core_atomic_writes::Stored::Text(said) => {
+    console_operating_system_atomic_writes::Stored::Absent => Ok(None),
+    console_operating_system_atomic_writes::Stored::Failed(why) => Err(Unkept::Read(why)),
+    console_operating_system_atomic_writes::Stored::Text(said) => {
       let Ok(radio) = Radio::of_word(&said);
 
       Ok(radio)
@@ -341,8 +341,8 @@ mod tests {
 
   #[test]
   fn what_was_written_down_is_what_comes_back() -> Result<(), Box<dyn std::error::Error>> {
-    let held = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("radio"),
+    let held = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("radio"),
     )?;
 
     assert_eq!(
@@ -359,7 +359,7 @@ mod tests {
 
     assert_eq!(LocalFiles::run(load_saved(&held)), Ok(None));
 
-    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+    LocalFiles::run(console_operating_system_atomic_writes::filesystem::remove_folder_tree(
       &held,
     ))?;
     Ok(())

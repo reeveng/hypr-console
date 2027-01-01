@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use console_core_iteration::{Reject, Step};
 use console_core_logging::warn;
 use console_core_never::Never;
-use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use console_operating_system_descriptors::{Conditions, WatchSource, wait_sources};
 use rustix::fs::inotify::WatchFlags;
 
 use crate::EMPTY_BATCH;
@@ -122,13 +122,6 @@ impl Devices {
     Ok(())
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit057_no_unbounded_wait",
-    expect(
-      explicit057_no_unbounded_wait,
-      reason = "Devices::open creates the inotify descriptor with NONBLOCK, so draining an empty queue returns immediately"
-    )
-  )]
   fn drain(&mut self) -> Result<(), Never> {
     let _drained =
       console_core_iteration::iterate((&mut self.told, [0_u8; 4096]), |(told, mut buffer)| {
@@ -175,31 +168,32 @@ impl Devices {
     patience: Option<Duration>,
   ) -> io::Result<Option<Woke>> {
     let (timed_out, plugged, also_ready, readable) = {
-      let mut waiting = vec![PollFd::new(&self.told, PollFlags::IN)];
-      waiting.extend(also.map(|fd| PollFd::from_borrowed_fd(fd, PollFlags::IN)));
+      let mut waiting = vec![WatchSource::from((&self.told, Conditions::READABLE))];
+      waiting.extend(also.map(|fd| WatchSource::from((fd, Conditions::READABLE))));
       waiting.extend(
         self
           .held
           .iter()
-          .map(|device| PollFd::new(&device.file, PollFlags::IN)),
+          .map(|device| WatchSource::from((&device.file, Conditions::READABLE))),
       );
-      let timeout = patience
-        .map(|duration| {
-          let milliseconds = duration
-            .as_millis()
-            .min(u128::from(i32::MAX.unsigned_abs()));
-          let Ok(milliseconds_2) = console_core_number_conversion::fitted::<_, u64>(milliseconds);
-          Timespec::try_from(Duration::from_millis(milliseconds_2))
-        })
-        .transpose()
-        .map_err(io::Error::other)?;
-      let timed_out = poll(&mut waiting, timeout.as_ref()).map(|ready| ready == 0)?;
+      let timeout = patience.map(|duration| {
+        let milliseconds = duration
+          .as_millis()
+          .min(u128::from(i32::MAX.unsigned_abs()));
+        let Ok(milliseconds_2) = console_core_number_conversion::fitted::<_, u64>(milliseconds);
+        Duration::from_millis(milliseconds_2)
+      });
+      let timed_out = wait_sources(&mut waiting, timeout.as_ref()).map(|ready| ready == 0)?;
       let mut waiting_2 = waiting.into_iter();
-      let plugged = Ready::from(waiting_2.next().is_some_and(|fd| !fd.revents().is_empty()));
+      let plugged = Ready::from(
+        waiting_2
+          .next()
+          .is_some_and(|fd| fd.observed != Conditions::EMPTY),
+      );
       let Ok(also_ready) = Self::waited_also_ready(also, &mut waiting_2);
       let readable = (0..)
         .zip(waiting_2)
-        .flat_map(|(index, fd)| (!fd.revents().is_empty()).then_some(index))
+        .flat_map(|(index, fd)| (fd.observed != Conditions::EMPTY).then_some(index))
         .collect();
 
       (timed_out, plugged, also_ready, readable)
@@ -221,14 +215,14 @@ impl Devices {
 
   fn waited_also_ready(
     also: Option<BorrowedFd<'_>>,
-    waiting_2: &mut std::vec::IntoIter<PollFd<'_>>,
+    waiting_2: &mut std::vec::IntoIter<WatchSource<'_>>,
   ) -> core::result::Result<Ready, Never> {
     let also_poll = match also {
       Some(_descriptor) => waiting_2.next(),
       None => None,
     };
     Ok(Ready::from(
-      also_poll.is_some_and(|fd| !fd.revents().is_empty()),
+      also_poll.is_some_and(|fd| fd.observed != Conditions::EMPTY),
     ))
   }
 
@@ -258,13 +252,6 @@ impl Devices {
     })
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit057_no_unbounded_wait",
-    expect(
-      explicit057_no_unbounded_wait,
-      reason = "the hotplug reader opens every Node with O_NONBLOCK, so a readiness race cannot block read"
-    )
-  )]
   fn read(
     &mut self,
     readable: &HashSet<u32>,
@@ -401,8 +388,8 @@ mod tests {
     let flags = PipeFlags::CLOEXEC | PipeFlags::NONBLOCK;
     let (notified, _notifying) = pipe_with(flags)?;
     let (read_end, write_end) = pipe_with(flags)?;
-    let base = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::private("console-input-ready"),
+    let base = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::private("console-input-ready"),
     )
     .map_err(io::Error::other)?;
     let directory = InputDirectory::at(&base)?;

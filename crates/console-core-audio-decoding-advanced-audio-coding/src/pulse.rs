@@ -13,22 +13,8 @@ use crate::lane::{Grid, Lane, Sure};
 use crate::spectrum::Scale;
 use crate::subbands::{Scales, Spectrum};
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the wrapped value is a signed quantized spectral coefficient before inverse quantization"
-  )
-)]
 struct Quantized(f32);
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the wrapped value is a dequantized line of the audio spectrum"
-  )
-)]
 struct SpectralLine(f32);
 
 fn iquant(Quantized(value): Quantized) -> Sure<f32> {

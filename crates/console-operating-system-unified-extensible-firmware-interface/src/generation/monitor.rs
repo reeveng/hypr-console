@@ -115,13 +115,6 @@ pub(super) struct Viewer {
   seat_epoch: u32,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit115_no_lossy_accounting",
-  expect(
-    explicit115_no_lossy_accounting,
-    reason = "The shared display protocol compares 32-bit change markers for equality across each copy. Both directions signal a change, including rollover."
-  )
-)]
 fn next_marker(word: u32) -> Result<u32, Never> {
   Ok(word.wrapping_add(1))
 }

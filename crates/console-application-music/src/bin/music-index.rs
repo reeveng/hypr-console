@@ -1,8 +1,8 @@
 //! Catalogue refresh and background audio analysis, run by the Music Library task driver.
 
-use console_core_atomic_writes::LocalFiles;
-use console_core_places::LocalPlaces;
 use console_core_state_machine::portable;
+use console_device_locations::LocalPlaces;
+use console_operating_system_atomic_writes::LocalFiles;
 use std::cmp::Ordering;
 use std::collections::VecDeque;
 use std::io;
@@ -12,7 +12,6 @@ use std::process::ExitCode;
 use console_application_music::cleanup::Reconciliation;
 use console_application_music::looking::{FileRevision, Song, TagState};
 use console_application_music::{album_art, albums, library, looking, review, scan, suggestions};
-use console_concurrency::Cores;
 use console_core_iteration::Step;
 use console_core_never::Never;
 use console_core_state_machine::{
@@ -24,7 +23,8 @@ use console_music_playback::{
 };
 use console_operating_system::processor_budget::{SystemProcessorBudget, cores};
 use console_operating_system::wall_clock::SystemWallClock;
-use console_waiting::clock::LiveClock;
+use console_operating_system_workers::Cores;
+use console_operating_system_waiting::clock::LiveClock;
 
 struct IndexServices {
   storage: (LocalPlaces, LocalFiles),
@@ -223,7 +223,7 @@ fn measured_audio(song: &Song, cache: &Path, mode: Mode) -> Result<Option<review
 fn wrote<'a>(at: &Path, songs: impl IntoIterator<Item = &'a Song>) -> std::io::Result<()> {
   let Ok(written) = looking::serialize_records(songs);
 
-  LocalFiles::run(console_core_atomic_writes::whole_with_folders(
+  LocalFiles::run(console_operating_system_atomic_writes::whole_with_folders(
     at,
     written.as_bytes(),
   ))
@@ -248,7 +248,7 @@ fn publish(
       let Ok(()) = LocalFiles::run(suggestions::local(cache, &pending.songs, &pending.audio));
       let Ok(albums) = albums::groups(&pending.songs);
 
-      let Ok(()) = console_core_atomic_writes::Effect::run(
+      let Ok(()) = console_operating_system_atomic_writes::Effect::run(
         album_art::local(&albums),
         &mut (LocalPlaces, LocalFiles, album_art::LocalCoverThumbnails),
       );
@@ -263,7 +263,7 @@ fn publish(
 fn index(mode: Mode) -> impl portable::Effect<(), io::Error, IndexServices> {
   move |services: &mut IndexServices| {
     let Ok(configured) = portable::Effect::run(
-      console_core_places::Base::Cache.user(),
+      console_device_locations::Base::Cache.user(),
       &mut services.storage.0,
     );
     let root =
@@ -274,8 +274,10 @@ fn index(mode: Mode) -> impl portable::Effect<(), io::Error, IndexServices> {
       .ok_or_else(|| std::io::Error::other("Music Library cache has no parent"))?;
     let _gate = portable::Effect::run(looking::lock_catalogue(cache), &mut services.storage.1)?;
     let Ok(known) = portable::Effect::run(looking::load(&at), &mut services.storage.1);
-    let Ok(music) =
-      console_core_atomic_writes::Effect::run(library::folder(), &mut services.storage);
+    let Ok(music) = console_operating_system_atomic_writes::Effect::run(
+      library::folder(),
+      &mut services.storage,
+    );
     let Ok(songs) =
       portable::Effect::run(looking::songs(&music, &known), &mut services.storage.1);
     let Ok(cleanup) = Reconciliation::observe(&known, &songs);
@@ -353,10 +355,12 @@ impl IndexRun<'_> {
   }
 
   fn read(&self, batch: &[Song], mode: Mode) -> io::Result<Request> {
-    let read = console_concurrency::map(self.cores, batch, |song| {
-      measured(song.clone(), self.cache, mode)
-    })
-    .map_err(std::io::Error::other)?;
+    let read = self
+      .cores
+      .run(console_operating_system_workers::map(batch, |song| {
+        measured(song.clone(), self.cache, mode)
+      }))
+      .map_err(std::io::Error::other)?;
     Ok(Request::Measured(
       read.into_iter().map(|Ok(item)| item).collect(),
     ))
@@ -457,7 +461,7 @@ fn suggest(wanted: &str) -> io::Result<ExitCode> {
   let query = decode_argument(wanted)?;
   let Ok(waiting) = LiveClock::started();
 
-  console_core_atomic_writes::Effect::run(
+  console_operating_system_atomic_writes::Effect::run(
     suggestions::search(&query),
     &mut suggestions::SearchServices {
       places: LocalPlaces,
@@ -472,7 +476,7 @@ fn suggest(wanted: &str) -> io::Result<ExitCode> {
 
 fn cover(wanted: &str, services: &mut IndexServices) -> io::Result<ExitCode> {
   let album: album_art::Lookup = decode_argument(wanted)?;
-  let Ok(current) = console_core_atomic_writes::Effect::run(
+  let Ok(current) = console_operating_system_atomic_writes::Effect::run(
     album_art::cached(&album.album),
     &mut services.storage,
   );
@@ -486,7 +490,7 @@ fn cover(wanted: &str, services: &mut IndexServices) -> io::Result<ExitCode> {
 }
 
 fn fetch_artwork(album: &album_art::Lookup) -> io::Result<ExitCode> {
-  let cover = console_core_atomic_writes::Effect::run(
+  let cover = console_operating_system_atomic_writes::Effect::run(
     album_art::fetch(album),
     &mut album_art::LookupServices {
       places: LocalPlaces,

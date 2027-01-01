@@ -3,11 +3,11 @@
 #![cfg(target_os = "linux")]
 #![forbid(unsafe_code)]
 
-use console_core_atomic_writes::{LocalFiles, Reader};
+use console_operating_system_atomic_writes::{LocalFiles, Reader};
 use console_core_iteration::RejectSome;
 use console_core_never::Never;
-use console_core_places::{Base, LocalPlaces, Locations};
-use console_defaults::Profile;
+use console_device_locations::{Base, LocalPlaces, Locations};
+use console_device_preferences::Profile;
 use console_input_alphabets::{LAYOUT, US, wearing};
 use console_operating_system_keyboard::Effect;
 pub use console_operating_system_keyboard::{layout, lookup};
@@ -46,7 +46,7 @@ impl<Places: Locations, Files: Reader> KeyboardLayout for Keyboard<Places, Files
   type Layout = Layout;
 
   fn selected(&mut self) -> Result<Option<Layout>, Never> {
-    let Ok(home) = console_core_places::home().run(&mut self.places);
+    let Ok(home) = console_device_locations::home().run(&mut self.places);
     let saved = match home {
       Some(directory) => {
         let Ok(name) = wearing::physical_layout(&directory).run(&mut self.files);
@@ -102,7 +102,7 @@ fn resolve(
 #[cfg(test)]
 mod tests {
   use super::*;
-  use console_core_atomic_writes::Stored;
+  use console_operating_system_atomic_writes::Stored;
   use std::ffi::OsString;
   use std::io;
   use std::path::Path;

@@ -155,7 +155,7 @@ mod tests {
         .ok_or("missing hardware subscription")?;
       assert_eq!(
         interest("refresh-hardware"),
-        Ok(console_events_client::again::Worth::Querying)
+        Ok(console_device_events_client::again::Worth::Querying)
       );
     }
 

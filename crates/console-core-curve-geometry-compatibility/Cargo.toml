@@ -22,6 +22,9 @@ categories = ["graphics"]
 license.workspace = true
 repository = "https://github.com/linebender/kurbo"
 
+[package.metadata.console]
+freestanding = "alloc"
+
 [package.metadata.docs.rs]
 all-features = true
 default-target = "x86_64-unknown-linux-gnu"
@@ -108,7 +111,6 @@ harness = false
 console-core-curve-geometry.workspace = true
 console-core-finite-numbers.workspace = true
 console-core-computer-concepts.workspace = true
-console-core-application-programming-interface-compatibility.workspace = true
 console-core-fixed-capacity-vectors.workspace = true
 console-core-geometry.workspace = true
 console-core-iteration.workspace = true
@@ -121,7 +123,7 @@ polycool = { package = "console-core-polynomial-roots", path = "../../forks/cons
 serde = { version = "1.0.228", features = ["alloc", "derive"], optional = true, default-features = false }
 
 [dev-dependencies]
-console-waiting.workspace = true
+console-operating-system-waiting.workspace = true
 criterion.workspace = true
 
 [lints]

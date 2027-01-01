@@ -5,10 +5,11 @@ use crate::Linux;
 use console_core_arithmetic::WithinLimits;
 use console_core_arithmetic::WithinLimitsAdd;
 use console_core_effect::portable::Effect;
-use console_core_external_programs::Program;
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::Program;
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index};
-use console_core_processes::pipe::{LocalPipes, TimedPipe, TimedReadPipe};
+use console_operating_system_processes::pipe::{LocalPipes, TimedPipe, TimedReadPipe};
 use console_core_time::Duration;
 use console_operating_system_process_supervision_local::{BoundToParent, alongside};
 use std::io;
@@ -16,7 +17,7 @@ use std::os::fd::OwnedFd;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-pub use console_real_time_communication::screen::{ChooseScreen, Decode, HEIGHT, WIDTH};
+pub use console_network_real_time_communication::screen::{ChooseScreen, Decode, HEIGHT, WIDTH};
 
 const PIXELS: u32 = {
   let Ok(partial) = WithinLimits(WIDTH).multiply(HEIGHT);
@@ -74,13 +75,6 @@ impl Reader {
     }
 
     let Ok(size) = index(total);
-    #[cfg_attr(
-      dylint_lib = "explicit088_no_arriving_length",
-      expect(
-        explicit088_no_arriving_length,
-        reason = "The range match above rejects every frame outside 1..=MAX_FRAME before conversion to a slice index."
-      )
-    )]
     self.bytes.resize(size, 0);
 
     for _read in 0..384 {

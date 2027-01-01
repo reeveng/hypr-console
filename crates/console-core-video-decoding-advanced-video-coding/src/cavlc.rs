@@ -119,20 +119,6 @@ fn build_ordered<const N: usize>(codes: [&str; N]) -> core::result::Result<VlcTa
 }
 
 fn tables() -> core::result::Result<&'static Tables, Never> {
-  #[cfg_attr(
-    dylint_lib = "explicit044_no_ambient_value",
-    expect(
-      explicit044_no_ambient_value,
-      reason = "CAVLC lookup tables are derived entirely from fixed specification data and returned by immutable reference"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit068_no_global_mutable_state",
-    expect(
-      explicit068_no_global_mutable_state,
-      reason = "initialization builds the immutable decode tables once from specification constants, and subsequent decoders only borrow them"
-    )
-  )]
   static T: OnceLock<Tables> = OnceLock::new();
 
   Ok(T.get_or_init(|| {

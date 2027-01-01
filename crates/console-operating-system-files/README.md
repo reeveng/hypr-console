@@ -40,11 +40,25 @@ a confirmed configuration grant directly. A lost write acknowledgement
 requires recovery before further reads. This route runs without the standard
 library or a hosted filesystem.
 
+## Atomic publication and descriptor metadata
+
+The [hosted read and write contracts](../console-operating-system-atomic-write-contracts/src/lib.rs)
+define the effects, publication policies and failures. Each writer supplies
+its own scoped file type. The [Unix provider](../console-operating-system-unix-atomic-writes/src/lib.rs)
+pins the parent directory and resolves each staging and publication step
+relative to that directory.
+
+File consumers use `DescriptorMetadata` for the file kind, inode and size.
+The browser checks the size of the descriptor it received. Linux device
+drivers separately request a device kind and major and minor numbers.
+Only Linux and Unix implementation packages may depend on Rustix.
+They translate native metadata and errors before returning to callers.
+
 ## Why a separate local crate?
 
 The [Linux calendar](../console-operating-system-linux-calendar/src/lib.rs)
 checks the metadata of `/etc/localtime` to notice time zone changes. It uses
-[file helpers](../console-operating-system-atomic-writes/src/filesystem.rs)
+[file helpers](../console-operating-system-unix-atomic-writes/src/filesystem.rs)
 that need a way to ask the host for metadata. If the helpers imported
 `console-operating-system`, Cargo would have to build the calendar to
 build the helpers that the calendar itself needs.

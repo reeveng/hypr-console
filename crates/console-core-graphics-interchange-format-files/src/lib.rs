@@ -131,13 +131,6 @@ fn painted(screen: &Screen<'_>, frame: &Frame<'_>, indices: &[u8]) -> Result<Vec
   let Ok(order) = rows(frame);
   let palette = frame.table.as_chunks::<3>().0;
   let colors = painted_colors(frame, indices, palette)?;
-  #[cfg_attr(
-    dylint_lib = "explicit088_no_arriving_length",
-    expect(
-      explicit088_no_arriving_length,
-      reason = "decoded checks the screen dimensions with affordable before painting; the RGBA buffer cannot exceed MOST_BYTES"
-    )
-  )]
   let mut rgba = vec![0u8; area];
 
   for (row, down) in indices.chunks(wide.max(1)).zip(order) {

@@ -6,37 +6,36 @@ use std::process::Command;
 use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
 
 #[cfg(feature = "kms")]
-use crate::desktop::output::OutputSettings;
-use console_core_atomic_writes::filesystem::FileSystem;
-use console_core_atomic_writes::{Effect, LocalFiles, Reader, filesystem};
-use console_core_effect::{Clock, Exit, Fiber, LiveClock};
-use console_core_external_programs::command_for;
+use console_compositor_wayland_desktop::desktop::output::OutputSettings;
+use console_core_effect_hosted::{Clock, Exit, Fiber, LiveClock};
 use console_core_geometry::Point;
 use console_core_never::Never;
 use console_core_number_conversion::index;
 use console_core_time::{Duration, MonotonicClock};
+use console_device_external_programs::command_for;
 use console_input_keymaps::Group;
 use console_operating_system::descriptor_wait::{LocalPolling, Polling};
 use console_operating_system::file_changes::{Directories, LocalWatches};
 use console_operating_system::input::{self, LocalInput};
 use console_operating_system::keyboard::{self, Keyboard};
-use console_operating_system::program_runtime::commands::reap_in_background;
+use console_operating_system::program_runtime::commands::spawn_in_background;
 use console_operating_system::shared_memory::LocalMemory;
 use console_operating_system::timer::{LinuxMonotonic, LocalTimers, Timers};
 use console_operating_system::unix_datagram::{Datagrams, LocalDatagrams};
 use console_operating_system::unix_stream::{Listeners, LocalSocket};
 use console_operating_system::wayland::server::protocol::wl_seat;
 use console_operating_system::wayland::surface::SurfaceError;
+use console_operating_system_atomic_writes::filesystem::FileSystem;
+use console_operating_system_atomic_writes::{Effect, LocalFiles, Reader, filesystem};
 use console_operating_system_file_watching::DirectoryWatches;
-use console_program_lifetime::let_go;
 use console_program_lifetime::threads::LocalThreads;
 
-use crate::configuration::{MAX_PENDING_SCRIPTS, Script};
-use crate::native::Native;
+use console_compositor_configuration::{MAX_PENDING_SCRIPTS, Script};
+use console_compositor_wayland_desktop::presentation::Nested;
+use console_compositor_wayland_native::Native;
 #[cfg(feature = "kms")]
-use crate::native_kms::NativeKms;
-use crate::presentation::Nested;
-use crate::seat::Seat;
+use console_compositor_wayland_native::NativeKms;
+use console_compositor_wayland_seat::Seat;
 
 pub trait Services {
   type Listeners: Listeners;
@@ -67,7 +66,7 @@ pub trait Services {
     &mut self,
     script: &Script,
     display: &Path,
-    xwayland: Option<&crate::xwayland::Server>,
+    xwayland: Option<&console_compositor_xwayland::Server>,
   ) -> io::Result<()>;
 
   fn finish_scripts(&mut self) -> Result<(), Never>;
@@ -78,7 +77,7 @@ pub trait Services {
 
   fn graphics_buffer_importer(
     &mut self,
-  ) -> Result<Option<Box<dyn crate::graphics_buffers::Importer>>, Never> {
+  ) -> Result<Option<Box<dyn console_compositor_wayland_buffers::graphics::Importer>>, Never> {
     Ok(None)
   }
 
@@ -113,22 +112,13 @@ struct ScriptWorker {
 }
 
 impl ScriptWorker {
-  #[cfg_attr(
-    dylint_lib = "explicit055_no_unbounded_loop",
-    expect(
-      explicit055_no_unbounded_loop,
-      reason = "the compositor owns both senders and drops them before joining this worker, which drains its bounded queue"
-    )
-  )]
   fn start() -> io::Result<Self> {
     let Ok(capacity) = index(MAX_PENDING_SCRIPTS);
     let (submit, pending) = sync_channel::<Command>(capacity);
     let work = Fiber::start(submit.clone(), move || {
       for mut command in pending {
-        match let_go().run(&mut command) {
-          Ok(child) => {
-            let Ok(()) = reap_in_background(child);
-          }
+        match spawn_in_background().run(&mut command) {
+          Ok(_) => {}
           Err(fault) => console_core_logging::warn!(
             "compositor: could not launch {:?}: {fault}",
             command.get_program()
@@ -213,7 +203,7 @@ impl Services for LocalHost {
     &mut self,
     script: &Script,
     display: &Path,
-    xwayland: Option<&crate::xwayland::Server>,
+    xwayland: Option<&console_compositor_xwayland::Server>,
   ) -> io::Result<()> {
     let worker = match &mut self.scripts {
       Some(worker) => worker,

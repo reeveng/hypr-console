@@ -13,15 +13,15 @@ path = "src/lib.rs"
 console-core-iteration.workspace = true
 console-core-arithmetic.workspace = true
 console-program-lifetime.workspace = true
-console-core-atomic-writes.workspace = true
+console-operating-system-atomic-writes.workspace = true
 console-core-effect.workspace = true
-console-core-external-programs.workspace = true
+console-device-external-programs.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true
-console-core-places.workspace = true
+console-device-locations.workspace = true
 console-core-words.workspace = true
-console-location.workspace = true
+console-device-geolocation.workspace = true
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
@@ -29,4 +29,4 @@ serde_json = "1"
 workspace = true
 
 [dev-dependencies]
-console-core-temporary-directories.workspace = true
+console-operating-system-temporary-directories.workspace = true

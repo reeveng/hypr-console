@@ -2,7 +2,7 @@
 //!
 //! A job that is not in here is a job where this desktop put it, so a machine
 //! no one has touched has an empty file and the whole of its answer in
-//! `console_input_controller::means`. It is not in the manifest and never
+//! `console_input_actions::actions::Table`. It is not in the manifest and never
 //! travels in this repository: it is the one file that is true of one person's
 //! machine and wrong for every other.
 //!
@@ -22,10 +22,10 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use serde::Deserialize;
+use console_core_schema_documents::{Error, Toml};
 
 use console_core_never::Never;
-use console_core_schema::{At, Codec, Equivalence, Identity, List, Map, Schema, Text};
+use console_core_schema::{At, Codec, Equivalence, Identity, List, Map, Schema};
 
 use crate::Unbound;
 use crate::bound::{Binding, Played, Shortcut};
@@ -33,7 +33,7 @@ use crate::bound::{Binding, Played, Shortcut};
 pub const NAMED: &str = "buttons.toml";
 
 pub fn path_in(home: &Path) -> Result<PathBuf, Never> {
-  let Ok(ours) = console_core_places::Base::Configuration.application_under(home);
+  let Ok(ours) = console_device_locations::Base::Configuration.application_under(home);
 
   Ok(ours.join(NAMED))
 }
@@ -56,35 +56,12 @@ pub struct Tasks {
   pub moved: BTreeMap<String, Vec<Binding>>,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Written {
-  #[serde(default)]
-  jobs: BTreeMap<String, OneOrMany>,
-}
-
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum OneOrMany {
-  One(String),
-  Any(Vec<String>),
-}
-
-impl Written {
-  fn entries(self) -> Result<BTreeMap<String, Vec<String>>, Never> {
-    Ok(
-      self
-        .jobs
-        .into_iter()
-        .map(|(job, entry)| {
-          let chords = match entry {
-            OneOrMany::One(chord) => vec![chord],
-            OneOrMany::Any(chords) => chords,
-          };
-          (job, chords)
-        })
-        .collect(),
-    )
+impl From<Error<Unbound>> for Unbound {
+  fn from(error: Error<Unbound>) -> Self {
+    match error {
+      Error::Document(fault) => Self::Untabled(fault),
+      Error::Schema(fault) => fault,
+    }
   }
 }
 
@@ -97,9 +74,11 @@ impl From<At<String, At<u64, Unbound>>> for Unbound {
 #[doc = "The jobs table accepts a single chord or a list per job. Missing jobs inherit defaults."]
 pub struct Shortcuts;
 
-impl Schema for Shortcuts {
+pub struct TaskAssignments;
+
+impl Schema for TaskAssignments {
   type Value = Tasks;
-  type Encoded = str;
+  type Encoded = BTreeMap<String, Vec<String>>;
   type Description = Map<List<Shortcut>>;
   type Error = Unbound;
   type Requirements = ();
@@ -138,21 +117,49 @@ impl Schema for Shortcuts {
     Ok(Equivalence::Equal)
   }
 
-  fn read(&self, said: &str, context: &mut ()) -> Result<Tasks, Unbound> {
-    let written: Written = toml::from_str(said).map_err(Unbound::Untabled)?;
-    let Ok(entries) = written.entries();
+  fn read(&self, entries: &Self::Encoded, context: &mut ()) -> Result<Tasks, Unbound> {
     let Ok(bindings) = self.describe();
-    let moved = bindings.read(&entries, context).map_err(Unbound::from)?;
+    let moved = bindings.read(entries, context).map_err(Unbound::from)?;
     Ok(Tasks { moved })
   }
 
-  fn write(&self, tasks: &Tasks, context: &mut ()) -> Result<String, Unbound> {
+  fn write(&self, tasks: &Tasks, context: &mut ()) -> Result<Self::Encoded, Unbound> {
     let Ok(bindings) = self.describe();
-    let entries = bindings
-      .write(&tasks.moved, context)
-      .map_err(Unbound::from)?;
-    let Ok(text) = document(entries);
-    Ok(text)
+    bindings.write(&tasks.moved, context).map_err(Unbound::from)
+  }
+}
+
+pub const JOBS: Toml<TaskAssignments> = Toml {
+  table: "jobs",
+  schema: TaskAssignments,
+};
+
+impl Schema for Shortcuts {
+  type Value = Tasks;
+  type Encoded = str;
+  type Description = Map<List<Shortcut>>;
+  type Error = Unbound;
+  type Requirements = ();
+
+  fn describe(&self) -> Result<Self::Description, Never> {
+    JOBS.describe()
+  }
+
+  fn check(&self, tasks: &Tasks) -> Result<(), Unbound> {
+    TaskAssignments.check(tasks)
+  }
+
+  fn equivalence_of_valid(&self, left: &Tasks, right: &Tasks) -> Result<Equivalence, Never> {
+    TaskAssignments.equivalence_of_valid(left, right)
+  }
+
+  fn read(&self, text: &str, context: &mut ()) -> Result<Tasks, Unbound> {
+    JOBS.read(text, context).map_err(Unbound::from)
+  }
+
+  fn write(&self, tasks: &Tasks, context: &mut ()) -> Result<String, Unbound> {
+    let table = JOBS.write(tasks, context)?;
+    Ok(format!("{INTRODUCTION}{table}"))
   }
 }
 
@@ -215,9 +222,7 @@ impl Tasks {
   }
 }
 
-fn document(entries: BTreeMap<String, Vec<String>>) -> Result<String, Never> {
-  let mut said = String::from(
-    "# What each thing this desktop does is bound to, on this machine.\n\
+const INTRODUCTION: &str = "# What each thing this desktop does is bound to, on this machine.\n\
              #\n\
              # The left is the job. The right is the input, what is held, and the one\n\
              # thing pressed: `pad: l2 + dpad-up` is the d-pad pressed up with the left\n\
@@ -228,69 +233,7 @@ fn document(entries: BTreeMap<String, Vec<String>>) -> Result<String, Never> {
              # Only what someone moved is here. Everything absent is where this desktop\n\
              # puts it, which is what `console-buttons` lists and what the setup screen\n\
              # shows. Written by the setup screen; the controller daemon reads it.\n\
-             \n[jobs]\n",
-  );
-
-  for (job, each) in entries {
-    let Ok(named) = toml_key(&job);
-
-    match each.as_slice() {
-      [one] => said.push_str(&format!("{named} = \"{one}\"\n")),
-      _ => said.push_str(&format!(
-        "{named} = [{}]\n",
-        each
-          .iter()
-          .map(|one| format!("\"{one}\""))
-          .collect::<Vec<_>>()
-          .join(", ")
-      )),
-    }
-  }
-
-  Ok(said)
-}
-
-fn quote_char(character: char, quoted: &mut String) -> Result<(), Never> {
-  match character {
-    '"' => quoted.push_str("\\\""),
-    '\\' => quoted.push_str("\\\\"),
-    '\u{0000}'..='\u{001f}' | '\u{007f}' => {
-      quoted.push_str(&format!("\\u{:04X}", u32::from(character)));
-    }
-    letter => quoted.push(letter),
-  }
-
-  Ok(())
-}
-
-struct NeedsQuotes;
-
-const BARE_KEY: Text<NeedsQuotes> = Text(|key| match key.len() {
-  0 => Err(NeedsQuotes),
-  1.. => key.bytes().try_for_each(|byte| match byte {
-    b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' => Ok(()),
-    _ => Err(NeedsQuotes),
-  }),
-});
-
-fn toml_key(key: &str) -> Result<String, Never> {
-  match BARE_KEY.validate_str(key) {
-    Ok(unquoted) => Ok(unquoted.to_owned()),
-    Err(NeedsQuotes) => quoted_key(key),
-  }
-}
-
-fn quoted_key(key: &str) -> Result<String, Never> {
-  let mut quoted = String::from("\"");
-
-  for character in key.chars() {
-    let Ok(()) = quote_char(character, &mut quoted);
-  }
-
-  quoted.push('"');
-
-  Ok(quoted)
-}
+             \n";
 
 fn matching_binding<'a>(
   bound: &'a [Binding],
@@ -417,13 +360,6 @@ mod tests {
     assert_eq!(saved.bound("un.bound"), Ok(Some([unbound].as_slice())));
     assert_eq!(jobs, saved);
     Ok(())
-  }
-
-  #[test]
-  fn bare_job_keys_keep_only_the_allowed_ascii_spelling() {
-    assert_eq!(toml_key("key-0_F"), Ok(String::from("key-0_F")));
-    assert_eq!(toml_key(""), Ok(String::from("\"\"")));
-    assert_eq!(toml_key("foo.bar"), Ok(String::from("\"foo.bar\"")));
   }
 
   #[test]

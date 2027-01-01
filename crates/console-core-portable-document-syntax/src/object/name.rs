@@ -161,22 +161,13 @@ impl Skippable for Name<'_> {
 
 impl<'a> Readable<'a> for Name<'a> {
   fn read(r: &mut Reader<'a>, _: &ReaderContext<'a>) -> Option<Self> {
-    let Ok(start) = ::console_core_number_conversion::fixed_index(match r.offset() {
-      ::core::result::Result::Ok(start) => start,
-    });
+    let Ok(start) = r.offset();
     ({
       let Ok(explicit_value) = skip_name_like(r, NameSyntax::SlashPrefixed);
       explicit_value
     })?;
-    let Ok(end) = r.fixed_offset();
-    let Ok(end_position) = console_core_number_conversion::index(end);
-
-    let Ok(range) = r.range(
-      (match ::console_core_number_conversion::index(start) {
-        ::core::result::Result::Ok(native_position) => native_position,
-      })
-      .wrapping_add(1)..end_position,
-    );
+    let Ok(end) = r.offset();
+    let Ok(range) = r.range(start.wrapping_add(1)..end);
     let data = range?;
 
     let Ok(name) = Self::new(data);

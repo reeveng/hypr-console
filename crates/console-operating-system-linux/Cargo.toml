@@ -20,13 +20,13 @@ path = "src/bin/console-background-job-outcome.rs"
 [features]
 real-time-communication = ["dep:console-operating-system-linux-real-time-communication"]
 login = ["dep:console-operating-system-linux-login"]
-wayland = ["dep:console-wayland"]
-wayland-color-transform = ["wayland", "console-wayland/color-transform"]
-wayland-lock-notify = ["wayland", "console-wayland/lock-notify"]
-wayland-thumbnails = ["wayland", "console-wayland/thumbnails"]
-wayland-surface = ["wayland", "console-wayland/surface"]
-wayland-virtual-keyboard = ["wayland", "console-wayland/virtual-keyboard"]
-wayland-server = ["wayland", "console-wayland/server"]
+wayland = ["dep:console-operating-system-linux-wayland"]
+wayland-color-transform = ["wayland", "console-operating-system-linux-wayland/color-transform"]
+wayland-lock-notify = ["wayland", "console-operating-system-linux-wayland/lock-notify"]
+wayland-thumbnails = ["wayland", "console-operating-system-linux-wayland/thumbnails"]
+wayland-surface = ["wayland", "console-operating-system-linux-wayland/surface"]
+wayland-virtual-keyboard = ["wayland", "console-operating-system-linux-wayland/virtual-keyboard"]
+wayland-server = ["wayland", "console-operating-system-linux-wayland/server"]
 camera = ["dep:console-operating-system-linux-camera"]
 direct-display = ["dep:console-operating-system-linux-display", "console-operating-system-linux-display/direct-display"]
 kms = ["dep:console-operating-system-linux-display", "console-operating-system-linux-display/kms", "raw-input"]
@@ -35,17 +35,21 @@ raw-input = ["dep:console-operating-system-linux-input"]
 keyboard = ["dep:console-operating-system-linux-keyboard"]
 
 [dependencies]
+console-operating-system-linux-processor-boost.workspace = true
 console-operating-system-linux-real-time-communication = { path = "../console-operating-system-linux-real-time-communication", optional = true }
 console-operating-system-linux-login = { workspace = true, optional = true }
-console-wayland = { path = "../console-wayland", optional = true }
+console-operating-system-linux-wayland = { path = "../console-operating-system-linux-wayland", optional = true }
 console-core-arithmetic.workspace = true
 console-core-checksums.workspace = true
+console-core-percent-decoding.workspace = true
+console-core-schema.workspace = true
+console-network-hypertext-transfer-client = { path = "../console-network-hypertext-transfer-client" }
 console-core-iteration.workspace = true
 console-operating-system-wall-clock.workspace = true
 console-operating-system-linux-camera = { workspace = true, optional = true }
 console-core-arguments.workspace = true
 console-core-words.workspace = true
-console-resource-usage.workspace = true
+console-core-resource-usage.workspace = true
 console-operating-system-linux-resource-usage.workspace = true
 console-operating-system-linux-battery.workspace = true
 console-operating-system-linux-calendar.workspace = true
@@ -59,15 +63,14 @@ console-operating-system-linux-keyboard = { path = "../console-operating-system-
 console-operating-system-linux-interprocess-communication.workspace = true
 console-operating-system-wall-clock-local.workspace = true
 console-operating-system-linux-wall-clock.workspace = true
-console-core-atomic-writes.workspace = true
-console-core-effect = { workspace = true, features = ["host"] }
-console-core-external-programs.workspace = true
+console-operating-system-atomic-writes.workspace = true
+console-core-effect-hosted.workspace = true
+console-device-external-programs.workspace = true
 console-core-synchronization.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true
-console-core-places.workspace = true
-console-core-processes.workspace = true
+console-device-locations.workspace = true
 console-operating-system-configuration.workspace = true
 console-operating-system-linux-background-job.workspace = true
 console-operating-system-linux-compute.workspace = true
@@ -86,16 +89,16 @@ console-core-state-machine.workspace = true
 console-core-time.workspace = true
 console-program-contract.workspace = true
 console-program-lifetime.workspace = true
-console-program-runtime = { workspace = true, features = ["background-jobs"] }
-console-response-times.workspace = true
-console-waiting.workspace = true
+console-program-runtime.workspace = true
+console-program-response-times.workspace = true
+console-operating-system-waiting.workspace = true
 console-core-randomness = { workspace = true, features = ["host"] }
 console-core-file-names.workspace = true
 console-operating-system-unix.workspace = true
 
-[dev-dependencies]
+[target.'cfg(target_os = "linux")'.dev-dependencies]
 rustix.workspace = true
-console-core-temporary-directories.workspace = true
+console-operating-system-temporary-directories.workspace = true
 
 [lints]
 workspace = true

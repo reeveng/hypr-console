@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_computer_concepts::{BitCount, BitPosition, ByteCount, BytePosition};
 use console_core_never::Never;
-use console_core_number_conversion::{fixed_index, index};
+use console_core_number_conversion::index;
 use core::fmt::Debug;
 
 #[derive(Debug, Clone)]
@@ -26,13 +26,9 @@ impl<'a> BitReader<'a> {
   #[inline]
   pub fn new_with(
     data: &'a [u8],
-    cur_pos: ::console_core_application_programming_interface_compatibility::NativeSize,
+    cur_pos: u64,
   ) -> core::result::Result<Self, console_core_never::Never> {
-    let Ok(position) = fixed_index(cur_pos);
-    Ok(Self {
-      data,
-      cur_pos: position,
-    })
+    Ok(Self { data, cur_pos })
   }
 
   #[inline]
@@ -106,17 +102,9 @@ impl<'a> BitReader<'a> {
   }
 
   fn read_bit_offset(&self) -> Result<(u64, u8), Never> {
-    let Ok(position) = ::console_core_number_conversion::fixed_index(match self.byte_pos() {
-      ::core::result::Result::Ok(position) => position,
-    });
-    let Ok(bit_position) = ::console_core_number_conversion::fixed_index(match self.bit_pos() {
-      ::core::result::Result::Ok(bit_position) => bit_position,
-    });
-    let Ok(bit_offset) = console_core_number_conversion::wrapped::<_, u8>(
-      match ::console_core_number_conversion::index(bit_position) {
-        ::core::result::Result::Ok(native_position) => native_position,
-      },
-    );
+    let Ok(position) = self.byte_pos();
+    let Ok(bit_position) = self.bit_pos();
+    let Ok(bit_offset) = console_core_number_conversion::wrapped::<_, u8>(bit_position);
     Ok((position, bit_offset))
   }
 
@@ -130,87 +118,48 @@ impl<'a> BitReader<'a> {
   }
 
   pub fn at_end(&self) -> core::result::Result<crate::End, console_core_never::Never> {
-    let Ok(byte_pos) = ::console_core_number_conversion::fixed_index(match self.byte_pos() {
-      ::core::result::Result::Ok(byte_pos) => byte_pos,
-    });
-
-    Ok(
-      match ::core::cmp::PartialOrd::partial_cmp(
-        &(match ::console_core_number_conversion::index(byte_pos) {
-          ::core::result::Result::Ok(native_position) => native_position,
-        }),
-        &(self.data.len()),
-      ) {
-        Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
-          crate::End::Reached
-        }
-        Some(::core::cmp::Ordering::Less) | None => crate::End::Pending,
-      },
-    )
+    let Ok(position) = self.byte_pos();
+    let Ok(length) = console_core_number_conversion::fixed_index(self.data.len());
+    Ok(match position.cmp(&length) {
+      core::cmp::Ordering::Less => crate::End::Pending,
+      core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => crate::End::Reached,
+    })
   }
 
   #[inline]
-  pub fn byte_pos(
-    &self,
-  ) -> core::result::Result<
-    ::console_core_application_programming_interface_compatibility::NativeSize,
-    console_core_never::Never,
-  > {
+  pub fn byte_pos(&self) -> core::result::Result<u64, console_core_never::Never> {
     let Ok(BytePosition(byte)) = BitPosition(self.cur_pos).byte_position_rounded_down();
 
-    index(byte)
+    Ok(byte)
   }
 
   #[inline]
-  pub fn bit_pos(
-    &self,
-  ) -> core::result::Result<
-    ::console_core_application_programming_interface_compatibility::NativeSize,
-    console_core_never::Never,
-  > {
+  pub fn bit_pos(&self) -> core::result::Result<u64, console_core_never::Never> {
     let Ok(offset) = BitPosition(self.cur_pos).bit_offset_in_byte();
 
-    index(offset)
+    Ok(offset)
   }
 
   #[inline]
-  pub fn cur_pos(
-    &self,
-  ) -> core::result::Result<
-    ::console_core_application_programming_interface_compatibility::NativeSize,
-    console_core_never::Never,
-  > {
-    index(self.cur_pos)
+  pub fn cur_pos(&self) -> core::result::Result<u64, console_core_never::Never> {
+    Ok(self.cur_pos)
   }
 
   #[inline]
   pub fn tail(&self) -> Result<&'a [u8], Never> {
-    let Ok(position) = ::console_core_number_conversion::fixed_index(match self.byte_pos() {
-      ::core::result::Result::Ok(position) => position,
-    });
-
-    Ok(
-      match self.data.get(
-        match ::console_core_number_conversion::index(position) {
-          ::core::result::Result::Ok(native_position) => native_position,
-        }..,
-      ) {
-        Some(bytes) => bytes,
-        None => &[],
-      },
-    )
+    let Ok(position) = self.byte_pos();
+    let Ok(start) = index(position);
+    Ok(match self.data.get(start..) {
+      Some(bytes) => bytes,
+      None => &[],
+    })
   }
 
   #[inline]
   pub fn cur_byte(&self) -> core::result::Result<Option<u8>, console_core_never::Never> {
-    Ok(
-      self
-        .data
-        .get(match self.byte_pos() {
-          ::core::result::Result::Ok(checked_value_2) => checked_value_2,
-        })
-        .copied(),
-    )
+    let Ok(position) = self.byte_pos();
+    let Ok(byte) = index(position);
+    Ok(self.data.get(byte).copied())
   }
 }
 
@@ -278,13 +227,8 @@ impl<'a> BitWriter<'a> {
   }
 
   #[inline]
-  pub fn cur_pos(
-    &self,
-  ) -> core::result::Result<
-    ::console_core_application_programming_interface_compatibility::NativeSize,
-    console_core_never::Never,
-  > {
-    index(self.cur_pos)
+  pub fn cur_pos(&self) -> core::result::Result<u64, console_core_never::Never> {
+    Ok(self.cur_pos)
   }
 
   pub(crate) fn bit_position(&self) -> Result<BitPosition, Never> {
@@ -339,32 +283,25 @@ impl<'a> BitWriter<'a> {
   pub fn fill_bytes(
     &mut self,
     byte: u8,
-    count: ::console_core_application_programming_interface_compatibility::NativeSize,
+    count: u64,
   ) -> core::result::Result<Option<()>, console_core_never::Never> {
     match self.cur_pos.wrapping_rem(8) {
       0 => {}
       _unaligned => return Ok(None),
     }
 
-    let Ok(start) = index(self.cur_pos.wrapping_div(8));
-    let ::core::result::Result::Ok(end) =
-      ::console_core_number_conversion::fixed_index(match start.checked_add(count) {
-        Some(end) => end,
-        None => return Ok(None),
-      });
-
-    match self.data.get_mut(
-      start..{
-        let Ok(native_position) = ::console_core_number_conversion::index(end);
-        native_position
-      },
-    ) {
+    let start = self.cur_pos.wrapping_div(8);
+    let end = match start.checked_add(count) {
+      Some(end) => end,
+      None => return Ok(None),
+    };
+    let Ok(range) = console_core_number_conversion::indices(start..end);
+    match self.data.get_mut(range) {
       Some(data) => data.fill(byte),
       None => return Ok(None),
     }
 
-    let Ok(written) = fixed_index(count);
-    self.cur_pos = self.cur_pos.wrapping_add(written.wrapping_mul(8));
+    self.cur_pos = self.cur_pos.wrapping_add(count.wrapping_mul(8));
 
     Ok(Some(()))
   }
@@ -398,7 +335,7 @@ impl<'a> BitChunks<'a> {
   pub fn new(
     data: &'a [u8],
     bit_size: u8,
-    chunk_len: ::console_core_application_programming_interface_compatibility::NativeSize,
+    chunk_len: u64,
   ) -> core::result::Result<Option<Self>, console_core_never::Never> {
     match (bit_size, chunk_len) {
       (1..=16, 1..) => {}
@@ -406,12 +343,11 @@ impl<'a> BitChunks<'a> {
     }
 
     let Ok(reader) = BitReader::new(data);
-    let Ok(samples) = fixed_index(chunk_len);
 
     Ok(Some(Self {
       reader,
       bit_size,
-      chunk_len: samples,
+      chunk_len,
     }))
   }
 }
@@ -445,32 +381,17 @@ impl BitChunk {
     Ok(self.bits.iter().copied())
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit088_no_arriving_length",
-    expect(
-      explicit088_no_arriving_length,
-      reason = "This public constructor creates exactly the sample count requested by the caller and PDF row counts are bounded before it is called"
-    )
-  )]
-  pub fn new(
-    val: u8,
-    count: ::console_core_application_programming_interface_compatibility::NativeSize,
-  ) -> core::result::Result<Self, console_core_never::Never> {
+  pub fn new(val: u8, count: u64) -> core::result::Result<Self, console_core_never::Never> {
+    let Ok(length) = index(count);
     Ok(Self {
-      bits: vec![
-        {
-          let Ok(numeric_value) = console_core_number_conversion::wrapped::<_, u16>(val);
-          numeric_value
-        };
-        count
-      ],
+      bits: vec![u16::from(val); length],
     })
   }
 
   pub fn from_reader(
     bit_reader: &mut BitReader<'_>,
     bit_size: u8,
-    chunk_len: ::console_core_application_programming_interface_compatibility::NativeSize,
+    chunk_len: u64,
   ) -> core::result::Result<Option<Self>, console_core_never::Never> {
     match (bit_size, chunk_len) {
       (1..=16, 1..) => {}

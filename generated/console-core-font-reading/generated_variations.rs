@@ -1393,8 +1393,8 @@ impl<'a> ItemVariationData<'a> {
         let Ok(region_index_count) = self.region_index_count();
         let Ok(previous) = self.region_indexes_byte_range();
         let start = previous.end;
-        let end = start.within_limits_add((ItemVariationData::delta_sets_len(item_count, word_delta_count, region_index_count))
-                .within_limits_multiply(u8::RAW_BYTE_LEN));
+        let Ok(length) = ItemVariationData::delta_sets_len(item_count, word_delta_count, region_index_count);
+        let end = start.within_limits_add(length.within_limits_multiply(u8::RAW_BYTE_LEN));
         Ok(start..end)
     }
 }

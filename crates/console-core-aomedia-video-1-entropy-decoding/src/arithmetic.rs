@@ -7,33 +7,12 @@ use core::{
 
 #[inline]
 #[must_use]
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "the signed exponent including the zero sentinel is used directly in codec shift expressions"
-  )
-)]
 pub fn ulog2(value: c_uint) -> c_int {
   31_i32.wrapping_sub(value.leading_zeros().cast_signed())
 }
 
 #[inline]
 #[must_use]
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "the entropy readers use the recentered value directly in the decoded range arithmetic"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit024_no_swappable_params",
-  expect(
-    explicit024_no_swappable_params,
-    reason = "the entropy readers follow dav1d's inverse recenter order of reference followed by value"
-  )
-)]
 pub fn inv_recenter(reference: c_uint, value: c_uint) -> c_uint {
   match (value.cmp(&reference.wrapping_shl(1)), value & 1) {
     (Ordering::Greater, _) => value,

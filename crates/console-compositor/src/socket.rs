@@ -16,14 +16,14 @@
 //! is through that command's environment rather than this one's.
 //!
 //! Where the event socket is lives here too. It is the same directory and the
-//! same instance, and it was being worked out in `console-onscreen` beside the
+//! same instance, and it was being worked out in `console-device-visibility` beside the
 //! one question this crate had never asked for itself.
 //!
 //! A compositor that has stopped answering is waited on for [`PATIENCE`] and no
 //! longer. The controller asks from inside its loop, and a loop blocked behind
 //! a hung compositor is a pad that stops reading sticks as well.
 
-use console_core_places::{LocalPlaces, Locations};
+use console_device_locations::{LocalPlaces, Locations};
 use console_core_time::Duration;
 use console_operating_system::unix_stream::LocalSocket;
 use std::io::Write;
@@ -227,7 +227,7 @@ fn hyprland_socket<CompositorConnection: Connection>(
   which: Socket,
 ) -> Result<PathBuf, Unplaced> {
   let locations = connection.locations();
-  let Ok(configured_runtime) = console_core_places::runtime().run(locations);
+  let Ok(configured_runtime) = console_device_locations::runtime().run(locations);
   let Ok(instance) = crate::instance().run(locations);
   let runtime = configured_runtime.ok_or(Unplaced::Sessionless)?;
   let signature = instance.ok_or(Unplaced::Compositorless)?;

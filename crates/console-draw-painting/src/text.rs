@@ -31,7 +31,7 @@ use console_core_never::Never;
 use console_core_number_conversion::{fitted, index, narrow_f32, toward_zero_u32};
 use console_core_shapes::{Font, Text, Weight};
 use console_core_single_instruction_multiple_data::Simd;
-use console_core_text_layout::console_core_font_database::{Database, Query};
+use console_core_text_layout::console_operating_system_font_database::{Database, Query};
 use console_core_text_layout::{
   Attrs, Buffer, CacheKey, Family, FontSystem, GlyphCache, GlyphContent, GlyphStretch, Hinting,
   LayoutGlyph, LayoutRun, Metrics, PhysicalGlyph, ScaleFactor, Shaping, Wrap,
@@ -175,13 +175,6 @@ impl TextSystem {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit047_no_captured_permission",
-  allow(
-    explicit047_no_captured_permission,
-    reason = "the canvas is lent to the synchronous draw while the owning thread lends its text cache"
-  )
-)]
 pub(super) fn paint(canvas: &mut Canvas<'_>, words: &Text, ink: Color) -> Result<(), Cannot> {
   let at = Point {
     x: f64::from(words.at.x),
@@ -257,13 +250,6 @@ impl FontCatalogue {
   }
 
   #[doc = "Pass the current thread's discovered faces and prepared fonts to another drawing thread."]
-  #[cfg_attr(
-    dylint_lib = "explicit056_no_hidden_panic_api",
-    expect(
-      explicit056_no_hidden_panic_api,
-      reason = "drawing threads hand off their fonts between text operations, outside the current thread's cache borrow"
-    )
-  )]
   #[must_use = "this effect does nothing until it is run"]
   pub fn for_another_draw_thread<Dependency: FontEnvironment>()
   -> impl Effect<Self, Never, Dependency> {
@@ -466,13 +452,6 @@ fn with_system<Context, Value>(
   inspect: impl FnOnce(Context, &mut TextSystem) -> Result<Value, Never>,
 ) -> Result<Value, Never> {
   Ok(TEXT.with(|held| {
-    #[cfg_attr(
-      dylint_lib = "explicit056_no_hidden_panic_api",
-      expect(
-        explicit056_no_hidden_panic_api,
-        reason = "the infallible layout API shapes synchronously against its own thread's font database and has no cache reentry in its call path"
-      )
-    )]
     let mut held_2 = held.borrow_mut();
     let system = held_2.get_or_insert_with(|| {
       let Ok(system) = TextSystem::new();
@@ -751,13 +730,6 @@ impl Layout {
     )
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit047_no_captured_permission",
-    allow(
-      explicit047_no_captured_permission,
-      reason = "thread_local::with only supplies its storage to the callback; the canvas stays exclusively borrowed for the synchronous drawing call"
-    )
-  )]
   pub fn draw(&self, canvas: &mut Canvas<'_>, at: Point<f64>, ink: Color) -> Result<(), Cannot> {
     TEXT.with(|held| {
       let mut held_2 = held
@@ -1928,13 +1900,6 @@ mod tests {
     Ok(())
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "the baseline is in logical pixels and uses the precision of the font layout"
-    )
-  )]
   struct LogicalBaseline(f32);
 
   struct MaskSample<'a> {

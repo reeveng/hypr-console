@@ -1,0 +1,68 @@
+[package]
+name = "console-device-events-service"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[package.metadata.console]
+host-services = ["Configuration", "FileSystem"]
+test-host-services = ["Network", "Scheduler"]
+
+[lib]
+name = "console_device_events_service"
+path = "src/lib.rs"
+
+[[bin]]
+name = "console-events"
+path = "src/bin/console-events.rs"
+
+[dependencies]
+console-core-schema.workspace = true
+console-device-preferences.workspace = true
+console-input-bindings.workspace = true
+console-core-failures.workspace = true
+console-device-events-client.workspace = true
+console-device-events-transport.workspace = true
+console-core-arithmetic.workspace = true
+console-operating-system-file-watching.workspace = true
+console-device-events-wire.workspace = true
+console-core-tracing = { workspace = true, features = ["logging"] }
+console-core-effect-hosted.workspace = true
+console-compositor.workspace = true
+console-operating-system-workers.workspace = true
+console-core-arguments.workspace = true
+console-operating-system-atomic-writes.workspace = true
+console-core-bounded-reads.workspace = true
+console-core-state-machine.workspace = true
+console-core-time.workspace = true
+console-core-synchronization.workspace = true
+console-operating-system.workspace = true
+console-bluetooth-client.workspace = true
+console-bus-freedesktop.workspace = true
+console-operating-system-linux-logind-client.workspace = true
+console-program-contract.workspace = true
+console-core-never.workspace = true
+console-device-locations.workspace = true
+console-core-iteration.workspace = true
+console-core-logging = { workspace = true, features = ["std"] }
+console-device-visibility.workspace = true
+console-core-text-encodings.workspace = true
+console-device-external-programs.workspace = true
+console-program-lifetime.workspace = true
+console-core-number-conversion.workspace = true
+console-operating-system-waiting.workspace = true
+console-operating-system-descriptors.workspace = true
+serde_json = "1"
+
+[dev-dependencies]
+console-device-internal-programs.workspace = true
+console-operating-system-temporary-directories.workspace = true
+criterion.workspace = true
+
+[[bench]]
+name = "ipc"
+harness = false
+
+[lints]
+workspace = true

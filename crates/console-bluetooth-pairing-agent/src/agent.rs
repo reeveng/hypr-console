@@ -38,13 +38,6 @@ use console_core_never::Never;
 
 use crate::errors::Reason;
 
-#[cfg_attr(
-  dylint_lib = "explicit104_no_secret_in_source",
-  expect(
-    explicit104_no_secret_in_source,
-    reason = "0000 is the public factory default printed in legacy headset manuals; this fallback holds no device or user credential"
-  )
-)]
 pub const HEADPHONES_PIN: &str = "0000";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

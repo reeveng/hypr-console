@@ -2,7 +2,7 @@
 //! pending queue. A partial read moves to the back with its original deadline.
 //! Each read hands its peer to the driver until the synchronous reply arrives.
 
-use console_waiting::clock::Instant;
+use console_operating_system_waiting::clock::Instant;
 use core::cmp::Ordering;
 use std::collections::VecDeque;
 
@@ -220,7 +220,7 @@ impl<T> Inbox<T> {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use console_waiting::clock::SystemMonotonicClock;
+  use console_operating_system_waiting::clock::SystemMonotonicClock;
 
   #[test]
   fn interrupted_accepts_spend_the_turn_without_filling_the_queue() {

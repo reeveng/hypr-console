@@ -6,11 +6,13 @@ rust-version.workspace = true
 license.workspace = true
 
 [package.metadata.console]
+freestanding = "core"
 host-services = ["FileSystem"]
 
 [features]
 default = ["std"]
-std = ["dep:console-operating-system-files-local"]
+alloc = []
+std = ["alloc", "dep:console-operating-system-files-local"]
 
 [dependencies]
 console-core-arithmetic.workspace = true
@@ -19,9 +21,8 @@ console-core-number-conversion.workspace = true
 console-operating-system-files-local = { workspace = true, optional = true }
 
 [dev-dependencies]
-console-core-application-programming-interface-compatibility.workspace = true
-console-core-atomic-writes.workspace = true
-console-core-temporary-directories.workspace = true
+console-operating-system-atomic-writes.workspace = true
+console-operating-system-temporary-directories.workspace = true
 
 [lints]
 workspace = true

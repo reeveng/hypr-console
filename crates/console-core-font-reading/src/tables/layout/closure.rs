@@ -182,7 +182,10 @@ impl ScriptList<'_> {
       Membership::Inclusive => {
         let Ok(value_12) = scripts.iter();
 
-        for idx in value_12.flat_map(|tag| self.index_for_tag(tag)) {
+        for idx in value_12.flat_map(|tag| {
+          let Ok(parsed) = self.index_for_tag(tag);
+          parsed
+        }) {
           let Ok(value_20) = console_core_number_conversion::index({
             let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(idx);
             migrated_value
@@ -265,7 +268,10 @@ impl Script<'_> {
       Membership::Inclusive => {
         let Ok(value_17) = languages.iter();
 
-        for idx in value_17.flat_map(|tag| self.lang_sys_index_for_tag(tag)) {
+        for idx in value_17.flat_map(|tag| {
+          let Ok(parsed) = self.lang_sys_index_for_tag(tag);
+          parsed
+        }) {
           let Ok(value_35) = console_core_number_conversion::index({
             let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(idx);
             migrated_value
@@ -746,13 +752,6 @@ pub(crate) trait LookupClosure {
 }
 
 pub trait Intersect {
-  #[cfg_attr(
-    dylint_lib = "explicit007_no_bool_return",
-    expect(
-      explicit007_no_bool_return,
-      reason = "the published `Intersect::intersects` trait method retains the Boolean result used by existing predicate callers and implementations"
-    )
-  )]
   fn intersects(&self, glyph_set: &IntSet<GlyphId>) -> Result<bool, ReadError>;
 }
 
@@ -869,8 +868,10 @@ impl Intersect for ClassDefFormat2<'_> {
             migrated_value
           })
         }) {
+          let Ok(parsed_get) = self.get(g);
+
           match ::core::cmp::Ord::cmp(
-            &::core::convert::identity(self.get(g)),
+            &::core::convert::identity(parsed_get),
             &::core::convert::identity(0),
           ) {
             ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
@@ -909,7 +910,9 @@ where
   Ext: ExtensionLookup<'a, T> + 'a,
 {
   fn closure_lookups(&self, c: &mut LookupClosureCtx, arg: u16) -> Result<(), ReadError> {
-    for t in self.iter().flat_map(|table| match table {
+    let Ok(parsed_iter) = self.iter();
+
+    for t in parsed_iter.flat_map(|table| match table {
       Err(ReadError::NullOffset) => None,
       Ok(value) => Some(Ok(value)),
       Err(unreadable_layout_record) => Some(Err(unreadable_layout_record)),
@@ -1523,8 +1526,9 @@ impl Intersect for ContextFormat1<'_> {
       }
     };
 
-    for rule_set in coverage
-      .iter()
+    let Ok(parsed_iter_2) = coverage.iter();
+
+    for rule_set in parsed_iter_2
       .zip({
         let Ok(explicit_value) = self.rule_sets();
         explicit_value
@@ -1572,8 +1576,8 @@ impl LookupClosure for ContextFormat1<'_> {
     };
     let Ok(glyph_set) = c.glyphs();
 
-    let intersected_idxes: IntSet<u16> = coverage
-      .iter()
+    let Ok(parsed_iter_3) = coverage.iter();
+    let intersected_idxes: IntSet<u16> = parsed_iter_3
       .enumerate()
       .flat_map(
         |(idx, glyph)| match glyph_set.contains(GlyphId::from(glyph)) {
@@ -1631,7 +1635,7 @@ impl Intersect for ContextFormat2<'_> {
         return Ok(false);
       }
     };
-    let retained_coverage_glyphs = coverage.intersect_set(glyph_set);
+    let Ok(retained_coverage_glyphs) = coverage.intersect_set(glyph_set);
     let Ok(value_50) = retained_coverage_glyphs.is_empty();
 
     match value_50 {
@@ -1648,8 +1652,8 @@ impl Intersect for ContextFormat2<'_> {
         return Ok(false);
       }
     };
-    let coverage_glyph_classes = input_class_def.intersect_classes(&retained_coverage_glyphs);
-    let input_glyph_classes = input_class_def.intersect_classes(glyph_set);
+    let Ok(coverage_glyph_classes) = input_class_def.intersect_classes(&retained_coverage_glyphs);
+    let Ok(input_glyph_classes) = input_class_def.intersect_classes(glyph_set);
 
     let backtrack_classes = match self {
       Self::Plain(_) => {
@@ -1670,7 +1674,8 @@ impl Intersect for ContextFormat2<'_> {
           console_core_font_types::Nullness::NonNull => {
             let backtrack_class_def = table.backtrack_class_def()?;
 
-            backtrack_class_def.intersect_classes(glyph_set)
+            let Ok(parsed_intersect_classes) = backtrack_class_def.intersect_classes(glyph_set);
+            parsed_intersect_classes
           }
         }
       }
@@ -1694,7 +1699,8 @@ impl Intersect for ContextFormat2<'_> {
           console_core_font_types::Nullness::NonNull => {
             let lookahead_class_def = table.lookahead_class_def()?;
 
-            lookahead_class_def.intersect_classes(glyph_set)
+            let Ok(parsed_intersect_classes_2) = lookahead_class_def.intersect_classes(glyph_set);
+            parsed_intersect_classes_2
           }
         }
       }
@@ -1747,7 +1753,7 @@ impl LookupClosure for ContextFormat2<'_> {
       }
     };
     let Ok(glyph_set) = c.glyphs();
-    let retained_coverage_glyphs = coverage.intersect_set(glyph_set);
+    let Ok(retained_coverage_glyphs) = coverage.intersect_set(glyph_set);
     let Ok(value_54) = retained_coverage_glyphs.is_empty();
 
     match value_54 {
@@ -1764,8 +1770,8 @@ impl LookupClosure for ContextFormat2<'_> {
         return Ok(());
       }
     };
-    let coverage_glyph_classes = input_class_def.intersect_classes(&retained_coverage_glyphs);
-    let input_glyph_classes = input_class_def.intersect_classes(glyph_set);
+    let Ok(coverage_glyph_classes) = input_class_def.intersect_classes(&retained_coverage_glyphs);
+    let Ok(input_glyph_classes) = input_class_def.intersect_classes(glyph_set);
 
     let backtrack_classes = match self {
       Self::Plain(_) => {
@@ -1786,7 +1792,8 @@ impl LookupClosure for ContextFormat2<'_> {
           console_core_font_types::Nullness::NonNull => {
             let backtrack_class_def = table.backtrack_class_def()?;
 
-            backtrack_class_def.intersect_classes(glyph_set)
+            let Ok(parsed_intersect_classes_3) = backtrack_class_def.intersect_classes(glyph_set);
+            parsed_intersect_classes_3
           }
         }
       }
@@ -1810,7 +1817,8 @@ impl LookupClosure for ContextFormat2<'_> {
           console_core_font_types::Nullness::NonNull => {
             let lookahead_class_def = table.lookahead_class_def()?;
 
-            lookahead_class_def.intersect_classes(glyph_set)
+            let Ok(parsed_intersect_classes_4) = lookahead_class_def.intersect_classes(glyph_set);
+            parsed_intersect_classes_4
           }
         }
       }

@@ -9,15 +9,16 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
 
-use console_core_atomic_writes::LocalFiles;
-use console_core_atomic_writes::{Unwritten, whole_with_permissions};
-use console_core_external_programs::Program;
+use console_operating_system_atomic_writes::LocalFiles;
+use console_operating_system_atomic_writes::{Unwritten, whole_with_permissions};
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::Program;
 use console_core_never::Never;
-use console_core_places::{LocalPlaces, sudo_invoker};
+use console_device_locations::{LocalPlaces, sudo_invoker};
 use console_operating_system::Effect;
 use console_operating_system::files::{RequiredAccess, require_real_access};
 use console_operating_system::program_lifetime::alongside;
-use console_waiting::{Schedule, clock::LiveClock, until_some_handed_result};
+use console_operating_system_waiting::{Schedule, clock::LiveClock, until_some_handed_result};
 
 const MODULE: &str = "/etc/modules-load.d/uinput.conf";
 const RULE: &str = "/etc/udev/rules.d/99-uinput.rules";
@@ -226,7 +227,7 @@ fn system_command(program: Program, arguments: &[&str]) -> Result<(), InstallErr
     .map_err(|fault| InstallError::Start(program, fault))?;
   let Ok(mut clock) = LiveClock::started();
   let Ok(schedule) = Schedule::asking_every(COMMAND_TIME, Duration::from_millis(25));
-  let finished = console_waiting::Effect::run(
+  let finished = console_operating_system_waiting::Effect::run(
     until_some_handed_result(schedule, &mut child, |process| {
       console_program_lifetime::LocalChildren::run(process.try_wait())
     }),
@@ -247,7 +248,7 @@ fn system_command_with_finished(
       .success()
       .then_some(())
       .ok_or(InstallError::Command(program, status)),
-    None => match console_waiting::clock::LiveClock::run(child.kill_and_wait(REAP_TIME)) {
+    None => match console_operating_system_waiting::clock::LiveClock::run(child.kill_and_wait(REAP_TIME)) {
       Ok(_stopped) => Err(InstallError::TimedOut(program)),
       Err(fault) => Err(InstallError::StopTimedOut(program, fault)),
     },

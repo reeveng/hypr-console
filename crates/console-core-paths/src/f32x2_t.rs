@@ -6,31 +6,10 @@
 pub struct f32x2(pub [f32; 2]);
 
 impl f32x2 {
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "The lane constructor accepts raw values and cannot infer their units"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "The public lane constructor specifies lane zero then lane one"
-    )
-  )]
   pub fn new(a: f32, b: f32) -> core::result::Result<f32x2, console_core_never::Never> {
     Ok(f32x2([a, b]))
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "The operation copies one raw value into both lanes"
-    )
-  )]
   pub fn splat(x: f32) -> core::result::Result<f32x2, console_core_never::Never> {
     Ok(f32x2([x, x]))
   }

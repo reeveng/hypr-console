@@ -18,10 +18,11 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
 
-pub use console_core_external_programs::LocalPrograms;
-use console_core_external_programs::{Effect, Program, Programs};
+use console_device_external_programs::ExternalCommand as _;
+pub use console_device_external_programs::LocalPrograms;
+use console_device_external_programs::{Effect, Program, Programs};
 
-use crate::{InvalidRelativePath, RelativePath};
+use console_operating_system_relative_paths::{InvalidRelativePath, RelativePath};
 
 #[derive(Debug)]
 pub enum Untracked {

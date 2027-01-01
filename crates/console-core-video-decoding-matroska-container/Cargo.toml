@@ -7,6 +7,9 @@ license = "AGPL-3.0-or-later"
 rust-version = "1.95"
 repository = "https://github.com/storytold/filmcraft"
 
+[package.metadata.console]
+freestanding = "alloc"
+
 [lib]
 name = "console_core_video_decoding_matroska_container"
 path = "src/lib.rs"
@@ -22,7 +25,7 @@ console-core-failures.workspace = true
 console-core-matroska-blocks.workspace = true
 console-core-checksums.workspace = true
 console-core-iteration.workspace = true
-console-core-byte-sources = { path = "../console-core-byte-sources", default-features = false }
+console-core-byte-sources = { path = "../console-core-byte-sources", default-features = false, features = ["alloc"] }
 
 [lints]
 workspace = true

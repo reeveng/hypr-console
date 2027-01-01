@@ -3,7 +3,7 @@
 #![forbid(unsafe_code)]
 
 use console_core_arithmetic::WithinLimitsMultiply;
-use console_core_atomic_writes::{LocalFiles, filesystem};
+use console_operating_system_atomic_writes::{LocalFiles, filesystem};
 use console_core_geometry::Size;
 use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
@@ -327,13 +327,6 @@ fn receive(frame: &mut Vec<u8>) -> io::Result<Option<Source>> {
   read_frame(stream, frame)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit057_no_unbounded_wait",
-  expect(
-    explicit057_no_unbounded_wait,
-    reason = "The same TimedReader enforces one ten-second deadline for the tag, damage header and frame payload"
-  )
-)]
 fn read_bytes(stream: &mut TimedReader, bytes: &mut [u8]) -> io::Result<()> {
   stream.read_exact(bytes)
 }

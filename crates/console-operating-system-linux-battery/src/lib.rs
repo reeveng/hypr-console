@@ -6,8 +6,8 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use console_battery::charging_state;
-use console_core_atomic_writes::{
+use console_core_battery::charging_state;
+use console_operating_system_atomic_writes::{
   Effect, LocalFiles,
   filesystem::{self, FileSystem},
 };
@@ -30,7 +30,7 @@ impl LocalBattery {
   pub fn run<Value, Failure>(
     effect: impl Effect<Value, Failure, Self>,
   ) -> Result<Value, Failure> {
-    effect.provide_service(Self).run(&mut ())
+    effect.provide(Self).run(&mut ())
   }
 }
 

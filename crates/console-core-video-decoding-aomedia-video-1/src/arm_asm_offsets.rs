@@ -26,13 +26,6 @@
 
 use crate::include::dav1d::headers::Dav1dFilmGrainData;
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "one field list pairs the historical dav1d assembly layout with the Rust ABI"
-  )
-)]
 macro_rules! check_offsets {
   ($ty:ty; $($name:ident = $expected:literal => $field:ident),+ $(,)?) => {
     $(const _: () = assert!(

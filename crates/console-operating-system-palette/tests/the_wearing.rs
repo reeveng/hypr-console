@@ -3,12 +3,12 @@
 use std::error::Error;
 use std::path::{Path, PathBuf};
 
-use console_core_atomic_writes::LocalFiles;
-use console_core_atomic_writes::filesystem::{
+use console_operating_system_atomic_writes::LocalFiles;
+use console_operating_system_atomic_writes::filesystem::{
   copy, create_folders, read_text, remove_folder_tree,
 };
-use console_core_places::Base;
-use console_core_temporary_directories::{LocalTemporaryDirectories, fresh};
+use console_device_locations::Base;
+use console_operating_system_temporary_directories::{LocalTemporaryDirectories, fresh};
 use console_operating_system_palette::wear;
 
 fn root() -> Result<PathBuf, std::io::Error> {
@@ -116,7 +116,7 @@ fn write_theme(home: &Path) -> Result<(), Box<dyn Error>> {
   let Ok(ours) = Base::Configuration.application_under(home);
   let at = ours.join("color-theme");
 
-  LocalFiles::run(console_core_atomic_writes::whole(&at, b"Forest\n"))?;
+  LocalFiles::run(console_operating_system_atomic_writes::whole(&at, b"Forest\n"))?;
 
   Ok(())
 }
@@ -245,7 +245,7 @@ fn changing_an_existing_theme_updates_all_imports_together() -> Result<(), Box<d
 fn switch_to_ocean(home: &Path, system: &Path) -> Result<(), Box<dyn Error>> {
   let Ok(ours) = Base::Configuration.application_under(home);
   let at = ours.join("color-theme");
-  LocalFiles::run(console_core_atomic_writes::whole(
+  LocalFiles::run(console_operating_system_atomic_writes::whole(
     &at,
     b"Ocean\nnight=102030\n",
   ))?;
@@ -267,7 +267,7 @@ fn an_unwritable_gtk_destination_does_not_block_alacritty() -> Result<(), Box<dy
   let (stage, home, system) = staged("broken-import")?;
   let Ok(ours) = Base::Configuration.application_under(&home);
   let css = ours.join("palette.css");
-  LocalFiles::run(console_core_atomic_writes::gone(&css))?;
+  LocalFiles::run(console_operating_system_atomic_writes::gone(&css))?;
   LocalFiles::run(create_folders(&css))?;
   let result = wear::onto(&home, &system);
   assert!(matches!(result, Err(wear::WearError::Writing(_))));

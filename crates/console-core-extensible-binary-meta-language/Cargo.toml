@@ -6,6 +6,9 @@ rust-version.workspace = true
 license.workspace = true
 description = "Extensible Binary Meta Language element encodings independent of document schema."
 
+[package.metadata.console]
+freestanding = "alloc"
+
 [lints]
 workspace = true
 

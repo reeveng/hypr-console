@@ -38,13 +38,6 @@ struct Difference {
   most: u8,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "this wraps the average absolute difference in 8-bit RGB channel steps, so a mean smaller than one step is representable"
-  )
-)]
 struct MeanError(f64);
 
 #[cfg(test)]

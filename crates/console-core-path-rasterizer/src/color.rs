@@ -5,9 +5,6 @@ use console_core_computer_concepts::Equality;
 use console_core_paths::{NormalizedF32, Scalar};
 use console_core_paths::{StrictNormalized, StrictNum};
 
-#[cfg(all(not(feature = "std"), feature = "no-std-float"))]
-use console_core_paths::NoStdFloat;
-
 pub type AlphaU8 = u8;
 
 pub const ALPHA_U8_TRANSPARENT: AlphaU8 = 0x00;
@@ -23,13 +20,6 @@ pub const ALPHA_OPAQUE: NormalizedF32 = NormalizedF32::ONE;
 pub struct ColorU8([u8; 4]);
 
 impl ColorU8 {
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "the established public constructor accepts its channels in red, green, blue, alpha order"
-    )
-  )]
   pub const fn from_rgba(
     r: u8,
     g: u8,
@@ -126,13 +116,6 @@ pub struct PremultipliedColorU8([u8; 4]);
 impl PremultipliedColorU8 {
   pub const TRANSPARENT: Self = Self([0; 4]);
 
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "the established public constructor accepts its channels in red, green, blue, alpha order"
-    )
-  )]
   pub fn from_rgba(
     r: u8,
     g: u8,
@@ -288,20 +271,6 @@ impl Color {
     a: NV_ONE,
   };
 
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "the established public compatibility constructor accepts its channels in RGBA order"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "the public channel fractions are clamped to the normalized range within this constructor"
-    )
-  )]
   pub const fn from_rgba_unchecked(
     r: f32,
     g: f32,
@@ -323,20 +292,6 @@ impl Color {
     })
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "the established public constructor accepts its channels in red, green, blue, alpha order"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "each public channel is a dimensionless fraction that the constructor validates as NormalizedF32"
-    )
-  )]
   pub fn from_rgba(
     r: f32,
     g: f32,
@@ -363,13 +318,6 @@ impl Color {
     }))
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "the public byte constructor accepts the standard red, green, blue, alpha layout in order"
-    )
-  )]
   pub fn from_rgba8(
     r: u8,
     g: u8,
@@ -400,65 +348,30 @@ impl Color {
     Ok(self.a.get())
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "the existing setter accepts the red channel as a normalized fraction and checks it before assignment"
-    )
-  )]
   pub fn set_red(&mut self, c: f32) -> core::result::Result<(), console_core_never::Never> {
     self.r = NormalizedF32::new_clamped(c);
 
     Ok(())
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "the existing setter accepts the green channel as a normalized fraction and checks it before assignment"
-    )
-  )]
   pub fn set_green(&mut self, c: f32) -> core::result::Result<(), console_core_never::Never> {
     self.g = NormalizedF32::new_clamped(c);
 
     Ok(())
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "the existing setter accepts the blue channel as a normalized fraction and checks it before assignment"
-    )
-  )]
   pub fn set_blue(&mut self, c: f32) -> core::result::Result<(), console_core_never::Never> {
     self.b = NormalizedF32::new_clamped(c);
 
     Ok(())
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "the existing setter accepts the alpha channel as a normalized fraction and checks it before assignment"
-    )
-  )]
   pub fn set_alpha(&mut self, c: f32) -> core::result::Result<(), console_core_never::Never> {
     self.a = NormalizedF32::new_clamped(c);
 
     Ok(())
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "this public opacity multiplier is a dimensionless ratio applied to the current alpha"
-    )
-  )]
   pub fn apply_opacity(
     &mut self,
     opacity: f32,

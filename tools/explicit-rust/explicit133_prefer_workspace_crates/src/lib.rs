@@ -67,7 +67,7 @@ fn replacement(library: &str) -> Option<(&'static str, &'static str)> {
       "console_core_raster_image_decoding",
       "{measured, decoded, encoded}",
     ),
-    "fontdb" => ("console_core_font_database", "Database"),
+    "fontdb" => ("console_operating_system_font_database", "Database"),
     "read_fonts" | "ttf_parser" => ("console_core_font_reading", "FontRef"),
     "font_types" => ("console_core_font_types", "{GlyphId, Fixed}"),
     "rustybuzz" => ("console_core_text_shaping", "shape"),
@@ -86,15 +86,15 @@ fn replacement(library: &str) -> Option<(&'static str, &'static str)> {
     }
     "shell_words" => ("console_core_shells", "{quote_word, join}"),
     "ini" | "configparser" => ("console_core_initialization_files", "{fields, assignments}"),
-    "tempdir" | "tempfile" => ("console_core_temporary_directories", "{fresh, private}"),
-    "walkdir" => ("console_core_directory_listing", "recursive"),
+    "tempdir" | "tempfile" => ("console_operating_system_temporary_directories", "{fresh, private}"),
+    "walkdir" => ("console_operating_system_directory_listing", "recursive"),
     "dirs" | "dirs_next" | "directories" | "directories_next" => {
-      ("console_core_places", "{Base, Folder, home}")
+      ("console_device_locations", "{Base, Folder, home}")
     }
     "macaddr" => ("console_core_media_access_control_addresses", "Address"),
     "percent_encoding" | "urlencoding" => ("console_core_percent_decoding", "decoded"),
     "data_url" => ("console_core_uniform_resource_locators", "DataUrl::process"),
-    "rayon" => ("console_concurrency", "{map, for_each, FifoPool}"),
+    "rayon" => ("console_operating_system_workers", "{map, for_each, FifoPool}"),
     _ => return None,
   })
 }

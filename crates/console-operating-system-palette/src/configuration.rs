@@ -4,7 +4,7 @@ use std::fmt;
 use std::marker::PhantomData;
 use std::ops::Deref;
 
-use console_core_atomic_writes::MAX_TEXT_BYTES;
+use console_operating_system_atomic_writes::MAX_TEXT_BYTES;
 use console_core_color::Hue;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
@@ -101,24 +101,10 @@ impl<'de, T: Deserialize<'de>> Visitor<'de> for PaletteItemsVisitor<T> {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "this type names the dimensionless WCAG contrast ratio"
-  )
-)]
 #[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Deserialize)]
 #[serde(transparent, deny_unknown_fields)]
 pub struct Ratio(pub f64);
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "this type records signed APCA lightness contrast in contrast points"
-  )
-)]
 #[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Deserialize)]
 #[serde(transparent, deny_unknown_fields)]
 pub struct LightnessContrast(pub f64);
@@ -142,13 +128,6 @@ pub struct Metadata {
   _neutral_hue: Option<f64>,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "chroma and lightness are the dimensionless coordinates passed to Oklch"
-  )
-)]
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Color {
@@ -183,13 +162,6 @@ pub struct Least {
   pub carries_lightness_contrast: Option<LightnessContrast>,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "bright_lift is a dimensionless change to Oklch lightness"
-  )
-)]
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Terminal {

@@ -48,7 +48,7 @@ mod snapshot;
 mod units;
 mod up_to_date;
 
-use console_manifest_engine::{generations, machines, manifest, modes, unapplied};
+use console_manifest_records::{generations, machines, manifest, modes, unapplied};
 use console_operating_system::processor_budget::{SystemProcessorBudget, cores};
 use std::collections::BTreeSet;
 use std::ffi::OsString;
@@ -59,27 +59,28 @@ use std::process::ExitCode;
 use crate::install::User;
 use building::Names;
 use buttons::{CapabilitiesReport, RouterFile};
-use console_concurrency::{Effect, HostWorkers, Worker, Workers};
 use console_core_arguments::{
   Command, Flag, Operands, Presence, Reason, Subcommand, Takes, ValidationError, read_with, usage,
 };
-use console_core_atomic_writes::{LocalFiles, Stored, filesystem};
-use console_core_external_programs::{LocalPrograms, Program};
-use console_core_internal_programs::{InternalProgram, WALLPAPER_CONFIGURED};
 use console_core_iteration::Step;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_core_state_machine::SingleEffectMachine;
 use console_core_words::Words;
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::{LocalPrograms, Program};
+use console_device_internal_programs::{InternalProgram, WALLPAPER_CONFIGURED};
 use console_manifest_migrations::done::Outstanding;
 use console_manifest_migrations::sweeping::Timing;
 use console_operating_system::battery::LocalBattery;
 use console_operating_system::program_lifetime::{BoundToParent, alongside};
 use console_operating_system::program_runtime::{Cores, for_each};
+use console_operating_system_atomic_writes::{LocalFiles, Stored, filesystem};
 use console_operating_system_battery::charge;
 use console_operating_system_dependency_check::Invocation;
+use console_operating_system_workers::{Effect, HostWorkers, Worker, Workers};
 use console_package_manager::system::{self, PacmanOutput};
-use console_terminal_progress::Progress;
+use console_program_terminal_progress::Progress;
 use laying::{Deploy, Put};
 use machine::Ran;
 use manager::{Activity, Change, Enablement, LocalUnits, UnitManager};
@@ -605,8 +606,8 @@ fn ordinary_root() -> Result<OrdinaryRoot, Never> {
 
 fn read(root: &Path) -> Result<Manifest, Unapplied> {
   let at = root.join(manifest::MARK);
-  let held = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_text(&at),
+  let held = console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_text(&at),
   )
   .map_err(|fault| Unapplied::Read(at.clone(), fault))?;
   let read = Manifest::read(&held)?;
@@ -617,8 +618,9 @@ fn read(root: &Path) -> Result<Manifest, Unapplied> {
 
 fn quirks(root: &Path) -> Result<String, Unapplied> {
   let at = root.join(machines::AT);
-  let Ok(held) =
-    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::read(&at));
+  let Ok(held) = console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::read(&at),
+  );
 
   match held {
     Stored::Text(said) => machines::here(&said, Path::new(machines::FIRMWARE)),
@@ -740,7 +742,8 @@ fn check(root: &Path, manifest: &Manifest) -> Result<ExitCode, Never> {
     })),
     LocalConfirmation::run(confirmation::to("built", || {
       let Ok(drift) = under("built", built, |name| {
-        let Ok(state) = console_core_atomic_writes::LocalFiles::run(build::state(root, name));
+        let Ok(state) =
+          console_operating_system_atomic_writes::LocalFiles::run(build::state(root, name));
         let Ok(settled) = state.up_to_date();
         let Ok(said) = state.name();
         let Ok(live) = build::live(name);
@@ -1140,7 +1143,7 @@ impl Drop for Updating {
   }
 }
 
-fn the_battery() -> Result<console_battery::Charge, Never> {
+fn the_battery() -> Result<console_core_battery::Charge, Never> {
   LocalBattery::run(charge())
 }
 
@@ -1153,7 +1156,7 @@ fn the_room(at: &Path) -> Result<room::Left, Never> {
 fn where_it_went() -> Result<Vec<room::Place>, Never> {
   let Ok(whoever) = machine::whoever();
   let Ok(home) = machine::home_path(User(whoever));
-  let Ok(share) = console_core_places::Base::Share.under(&home);
+  let Ok(share) = console_device_locations::Base::Share.under(&home);
 
   let roots = vec![home.display().to_string(), share.display().to_string()];
   let asked: Vec<&str> = roots.iter().map(String::as_str).collect();
@@ -1162,12 +1165,12 @@ fn where_it_went() -> Result<Vec<room::Place>, Never> {
   room::places_in(&said.out, &roots)
 }
 
-fn the_levels() -> Result<console_battery::Levels, Never> {
+fn the_levels() -> Result<console_core_battery::Levels, Never> {
   let Ok(whoever) = machine::whoever();
   let Ok(home) = machine::home_path(User(whoever));
-  let Ok(at) = console_defaults::under(&home);
+  let Ok(at) = console_device_preferences::under(&home);
 
-  console_defaults::LocalDefaults::run(console_battery_alert_settings::levels_at(&at))
+  console_device_preferences::LocalDefaults::run(console_device_battery_alert_settings::levels_at(&at))
 }
 
 fn leftover_paths(claimed: &[String], user: &str) -> Result<Vec<String>, Never> {
@@ -1180,8 +1183,8 @@ fn leftover_paths(claimed: &[String], user: &str) -> Result<Vec<String>, Never> 
     let Ok(kept_2) = laying::backup_path(at);
 
     'copies: for beside in [staged, kept_2].into_iter().flatten() {
-      match console_core_atomic_writes::LocalFiles::run(
-        console_core_atomic_writes::filesystem::link_metadata(beside),
+      match console_operating_system_atomic_writes::LocalFiles::run(
+        console_operating_system_atomic_writes::filesystem::link_metadata(beside),
       ) {
         Ok(_leftover) => {
           leftovers.push(live.clone());
@@ -1210,20 +1213,20 @@ fn health_check(root: &Path, manifest: &Manifest) -> Result<health::Standing, Un
     Some(named)
   });
 
-  let Ok(plan) = console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::read(
-    Path::new(machine::PLAN),
-  ));
+  let Ok(plan) = console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::read(Path::new(machine::PLAN)),
+  );
 
   match plan {
-    console_core_atomic_writes::Stored::Absent => {}
-    console_core_atomic_writes::Stored::Text(said) => {
+    console_operating_system_atomic_writes::Stored::Absent => {}
+    console_operating_system_atomic_writes::Stored::Text(said) => {
       standing.midway = said
         .lines()
         .flat_map(|line| line.split_once(' '))
         .map(|(_, at)| at.to_string())
         .collect();
     }
-    console_core_atomic_writes::Stored::Failed(fault) => {
+    console_operating_system_atomic_writes::Stored::Failed(fault) => {
       standing.midway = vec![format!("{} ({fault})", machine::PLAN)];
     }
   }
@@ -1257,7 +1260,8 @@ fn health_check(root: &Path, manifest: &Manifest) -> Result<health::Standing, Un
   }
 
   for name in built {
-    let Ok(state) = console_core_atomic_writes::LocalFiles::run(build::state(root, name));
+    let Ok(state) =
+      console_operating_system_atomic_writes::LocalFiles::run(build::state(root, name));
     let Ok(settled) = state.up_to_date();
 
     match settled {
@@ -1407,7 +1411,7 @@ fn health(root: &Path, manifest: &Manifest) -> Result<ExitCode, Never> {
 fn report_health(standing: health::Standing) -> Result<ExitCode, Never> {
   let kind = "health";
 
-  let Ok(card) = console_core_places::LocalPlaces::run(
+  let Ok(card) = console_device_locations::LocalPlaces::run(
     console_notifications_client::saying::StatePath::new(kind),
   );
 
@@ -1419,10 +1423,10 @@ fn report_health(standing: health::Standing) -> Result<ExitCode, Never> {
       let Ok(()) = console_notifications_client::LocalNotifications::run(
         console_notifications_client::saying::withdraw(&card),
       );
-      let Ok(counting) = console_core_places::LocalPlaces::run(
+      let Ok(counting) = console_device_locations::LocalPlaces::run(
         console_notifications_client::saying::StatePath::counting(kind),
       );
-      let Ok(()) = console_core_atomic_writes::LocalFiles::run(counting.forget());
+      let Ok(()) = console_operating_system_atomic_writes::LocalFiles::run(counting.forget());
 
       println!(
         "{GREEN}health{OFF} this machine is what the manifest says, and every piece of it is up"
@@ -1444,10 +1448,10 @@ fn report_health(standing: health::Standing) -> Result<ExitCode, Never> {
   let Ok(()) = console_notifications_client::LocalNotifications::run(
     console_notifications_client::saying::journal(&said_2),
   );
-  let Ok(counting) = console_core_places::LocalPlaces::run(
+  let Ok(counting) = console_device_locations::LocalPlaces::run(
     console_notifications_client::saying::StatePath::counting(kind),
   );
-  let Ok(again) = console_core_atomic_writes::LocalFiles::run(counting.again());
+  let Ok(again) = console_operating_system_atomic_writes::LocalFiles::run(counting.again());
   let Ok(once) = console_notifications_client::saying::once(
     console_notifications_client::saying::Content {
       summary: &summary,
@@ -1552,16 +1556,19 @@ fn apply(asked: Apply<'_>) -> Result<(), Unapplied> {
     build::Programs::Compile => {}
     build::Programs::Prebuilt => {
       let Ok(names) = manifest.builds();
-      console_core_atomic_writes::LocalFiles::run(build::verify_prebuilt(manifest_root, names))?;
+      console_operating_system_atomic_writes::LocalFiles::run(build::verify_prebuilt(
+        manifest_root,
+        names,
+      ))?;
     }
   }
 
-  let Ok(inhibited) = console_awake::LocalInhibitor::run(console_awake::inhibit(
-    console_awake::InhibitReason::FromStopping,
+  let Ok(inhibited) = console_operating_system_sleep_inhibition::LocalInhibitor::run(console_operating_system_sleep_inhibition::inhibit(
+    console_operating_system_sleep_inhibition::InhibitReason::FromStopping,
   ));
   let _staying = match inhibited {
-    console_awake::InhibitResult::Acquired(held) => Some(held),
-    console_awake::InhibitResult::Failed(said) => {
+    console_operating_system_sleep_inhibition::InhibitResult::Acquired(held) => Some(held),
+    console_operating_system_sleep_inhibition::InhibitResult::Failed(said) => {
       println!("{YELLOW}{said}{OFF}");
       None
     }
@@ -1662,14 +1669,14 @@ fn install_generation(asked: Apply<'_>, going: &mut going::Going) -> Result<(), 
 }
 
 fn switch_checkout(root: &Path, candidate: &Path, managed: &Path) -> Result<(), Unapplied> {
-  match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::link_metadata(root),
+  match console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::link_metadata(root),
   ) {
     Ok(_) => {}
     Err(fault) => match (root == managed, fault.kind()) {
       (true, std::io::ErrorKind::NotFound) => {
-        return console_core_atomic_writes::LocalFiles::run(
-          console_core_atomic_writes::rename_without_overwriting(candidate, root),
+        return console_operating_system_atomic_writes::LocalFiles::run(
+          console_operating_system_atomic_writes::rename_without_overwriting(candidate, root),
         )
         .map_err(Unapplied::CheckoutSwitch);
       }
@@ -1776,7 +1783,7 @@ fn recorded(event: boots::Event) -> Result<(), Unapplied> {
   on_the_ordinary_root()?;
   let at = Path::new(generations::KEPT);
   let kept = generations::read(at)?;
-  let config = Path::new(console_boot_entries::CONFIG);
+  let config = Path::new(console_operating_system_limine_boot_entries::CONFIG);
 
   boots::record(
     &boots::Recording { event, kept },
@@ -1803,14 +1810,15 @@ fn select_boot(config: &Path, selection: boots::Selection) -> Result<(), Unappli
   match selection {
     boots::Selection::Clear => one_shot(None),
     boots::Selection::Snapshot(generations::SnapshotNumber(number)) => {
-      let Ok(held) =
-        console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::read(config));
+      let Ok(held) = console_operating_system_atomic_writes::LocalFiles::run(
+        console_operating_system_atomic_writes::read(config),
+      );
       let said = match held {
         Stored::Text(said) => said,
         Stored::Absent => return Err(Unapplied::NoBootEntry(number)),
         Stored::Failed(fault) => return Err(Unapplied::Unsaid(config.to_path_buf(), fault)),
       };
-      let Ok(entries) = console_boot_entries::entries(&said);
+      let Ok(entries) = console_operating_system_limine_boot_entries::entries(&said);
       select_boot_for_snapshot(number, &entries)
     }
   }
@@ -1818,9 +1826,9 @@ fn select_boot(config: &Path, selection: boots::Selection) -> Result<(), Unappli
 
 fn select_boot_for_snapshot(
   number: u32,
-  entries: &[console_boot_entries::Entry],
+  entries: &[console_operating_system_limine_boot_entries::Entry],
 ) -> Result<(), Unapplied> {
-  let Ok(found) = console_boot_entries::snapshot(entries, number);
+  let Ok(found) = console_operating_system_limine_boot_entries::snapshot(entries, number);
   let entry = match found {
     Some(entry) => entry,
     None => return Err(Unapplied::NoBootEntry(number)),
@@ -1835,9 +1843,9 @@ fn select_boot_for_snapshot(
 }
 
 fn one_shot(identifier: Option<&str>) -> Result<(), Unapplied> {
-  let Ok(command) = console_boot_entries::one_shot(identifier);
+  let Ok(command) = console_operating_system_limine_boot_entries::one_shot(identifier);
   let Ok(program) = command.program.name();
-  let Ok(mut starting) = console_core_external_programs::command_for(program);
+  let Ok(mut starting) = console_device_external_programs::command_for(program);
   let Ok(answered) =
     machine::LocalCommands::run(machine::capture(starting.args(&command.arguments)));
 
@@ -1849,7 +1857,7 @@ fn one_shot(identifier: Option<&str>) -> Result<(), Unapplied> {
 
 fn timed(
   going: going::Going,
-  applying: console_waiting::clock::Instant,
+  applying: console_operating_system_waiting::clock::Instant,
   whoever: &str,
 ) -> Result<(), Never> {
   let Ok(stages) = going.finish();
@@ -1993,7 +2001,7 @@ fn packages_held(
           } => {
             let Ok(far) = installing::overall_fraction(Progress { done, many: many_2 });
             let Ok(counted) =
-              console_terminal_progress::format_count(Progress { done, many: many_2 });
+              console_program_terminal_progress::format_count(Progress { done, many: many_2 });
             let Ok(()) = progress
               .moving
               .far(going::StageFraction(far), &format!("{counted} {name}"));
@@ -2278,8 +2286,8 @@ fn marked(root: &Path) -> Result<String, Never> {
   let Ok(said) = commit(root);
 
   Ok(match said.len() {
-    0 => console_boot_entries::APPLY.to_string(),
-    1.. => format!("{} {said}", console_boot_entries::APPLY),
+    0 => console_operating_system_limine_boot_entries::APPLY.to_string(),
+    1.. => format!("{} {said}", console_operating_system_limine_boot_entries::APPLY),
   })
 }
 
@@ -2351,11 +2359,11 @@ fn pressed_the_wallpapers(root: &Path) -> Result<(), Never> {
   println!("{YELLOW}checking{OFF} the configured wallpaper");
 
   let Ok(user_home) = home();
-  let configuration = console_core_places::Base::Configuration;
+  let configuration = console_device_locations::Base::Configuration;
   let Ok(variable) = configuration.called();
   let Ok(folder) = configuration.under(Path::new(&user_home));
   let Ok(renderer) = InternalProgram::WallpaperRender.path();
-  let Ok(mut command) = console_core_external_programs::command_for(renderer);
+  let Ok(mut command) = console_device_external_programs::command_for(renderer);
   let Ok(_) = machine::LocalCommands::run(machine::see(
     command
       .arg(WALLPAPER_CONFIGURED.spelling)
@@ -2437,8 +2445,8 @@ fn restarted_by(source: &Path, unit: &str, written: &BTreeSet<&str>) -> Result<R
 }
 
 fn restart_for_program(written: &BTreeSet<&str>, from: &Path) -> Result<Restart, Never> {
-  let held = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::read_text(from),
+  let held = match console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::read_text(from),
   ) {
     Ok(said) => said,
     Err(_unreadable) => return Ok(Restart::Wanted),
@@ -2468,7 +2476,7 @@ fn fallen(
       Activity::Active | Activity::Other => None,
     })
   };
-  let checked = match for_each(cores, units, check) {
+  let checked = match cores.run(for_each(units, check)) {
     Ok(checked) => checked,
     Err(fault) => {
       eprintln!("console: checking services sequentially after a worker failed: {fault}");
@@ -2562,7 +2570,8 @@ fn changed_artifacts(
       .iter()
       .copied()
       .flat_map(|name| {
-        let Ok(state) = console_core_atomic_writes::LocalFiles::run(build::state(root, name));
+        let Ok(state) =
+          console_operating_system_atomic_writes::LocalFiles::run(build::state(root, name));
         let Ok(settled) = state.up_to_date();
 
         match settled {
@@ -2696,7 +2705,7 @@ fn cargo_with(
     None => return Err(Unapplied::NoProgram),
   };
 
-  let Ok(mut starting) = console_core_external_programs::command_for(program);
+  let Ok(mut starting) = console_device_external_programs::command_for(program);
   starting
     .args(rest)
     .current_dir(root)
@@ -2720,7 +2729,7 @@ fn cargo_with(
   match erring {
     Some(said) => {
       let (say, heard) = std::sync::mpsc::sync_channel(64);
-      let output = console_core_processes::pipe::TimedReader::new(
+      let output = console_operating_system_processes::pipe::TimedReader::new(
         std::os::fd::OwnedFd::from(said),
         console_core_time::Duration::from_secs(1_800),
       )
@@ -2748,7 +2757,7 @@ fn cargo_with(
     None => {}
   }
 
-  console_waiting::clock::LiveClock::run(child.wait()).map_err(Unapplied::CargoUnwaited)
+  console_operating_system_waiting::clock::LiveClock::run(child.wait()).map_err(Unapplied::CargoUnwaited)
 }
 
 fn cargo_with_disconnected(
@@ -2918,8 +2927,8 @@ fn save_path(
   let Ok(on) = install::on_machine(&declared, User(whoever));
   let into = install::source_of(source, &declared)?;
 
-  let held = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::read_bytes(Path::new(&on)),
+  let held = match console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::read_bytes(Path::new(&on)),
   ) {
     Ok(held) => held,
     Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
@@ -2943,9 +2952,9 @@ fn save_content(
 ) -> Result<Option<PathBuf>, Unapplied> {
   let Ok(content) = install::content_as_declared(held, User(whoever));
 
-  console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole_with_folders(
-    &into, &content,
-  ))
+  console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::whole_with_folders(&into, &content),
+  )
   .map_err(|fault| Unapplied::Saving(path.to_owned(), fault))?;
   println!("{YELLOW}saved{OFF} {path}");
   Ok(Some(into))
@@ -3049,24 +3058,23 @@ mod tests {
   #[test]
   fn a_first_release_adds_its_checkout_alongside_existing_configuration()
   -> Result<(), Box<dyn std::error::Error>> {
-    let area = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::private("console-first-checkout"),
+    let area = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::private("console-first-checkout"),
     )?;
     let configuration = area.join("console");
     let live = configuration.join(".release");
     let candidate = area.join("candidate");
     let settings = configuration.join("settings.conf");
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::create_directory(&configuration),
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::create_directory(&configuration),
     )?;
-    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
-      &settings,
-      b"existing settings",
-    ))?;
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::whole(&settings, b"existing settings"),
+    )?;
     let retired = prepare_retired(&live, &candidate, &settings)?;
     assert!(matches!(retired, Err(fault) if fault.kind() == std::io::ErrorKind::NotFound));
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::remove_folder_tree(area),
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::remove_folder_tree(area),
     )?;
     Ok(())
   }
@@ -3077,26 +3085,28 @@ mod tests {
     candidate: &Path,
     settings: &Path,
   ) -> Result<Result<std::fs::Metadata, std::io::Error>, Box<dyn std::error::Error>> {
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::create_directory(candidate),
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::create_directory(candidate),
     )?;
-    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
-      &candidate.join("desktop.conf"),
-      b"release manifest",
-    ))?;
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::whole(
+        &candidate.join("desktop.conf"),
+        b"release manifest",
+      ),
+    )?;
 
     switch_checkout(live, candidate, live)?;
 
-    let preserved = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(settings),
+    let preserved = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read_text(settings),
     )?;
-    let installed = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(live.join("desktop.conf")),
+    let installed = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read_text(live.join("desktop.conf")),
     )?;
     assert_eq!(preserved, "existing settings");
     assert_eq!(installed, "release manifest");
-    Ok(console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::link_metadata(candidate),
+    Ok(console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::link_metadata(candidate),
     ))
   }
 

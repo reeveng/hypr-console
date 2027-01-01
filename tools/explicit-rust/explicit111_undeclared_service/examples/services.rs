@@ -79,8 +79,8 @@ mod deterministic {
 
   pub mod nested {
     pub fn read() {
-      let _ = console_core_atomic_writes::LocalFiles::run(
-        |_: &mut console_core_atomic_writes::LocalFiles| Ok::<(), ()>(()),
+      let _ = console_operating_system_atomic_writes::LocalFiles::run(
+        |_: &mut console_operating_system_atomic_writes::LocalFiles| Ok::<(), ()>(()),
       );
     }
   }
@@ -154,8 +154,8 @@ impl console_core_state_machine::SingleEffectMachine for Decision {
     _: (),
     _: (),
   ) -> Result<console_core_state_machine::SingleTransition<(), Work>, Never> {
-    let _ = console_core_atomic_writes::LocalFiles::run(
-      |_: &mut console_core_atomic_writes::LocalFiles| Ok::<(), ()>(()),
+    let _ = console_operating_system_atomic_writes::LocalFiles::run(
+      |_: &mut console_operating_system_atomic_writes::LocalFiles| Ok::<(), ()>(()),
     );
     Ok(console_core_state_machine::SingleTransition { state: (), effect: None })
   }
@@ -241,19 +241,21 @@ impl Fixed {
   }
 }
 
-enum Generated {
+enum Misdeclared {
   Save,
 }
 
-console_core_state_machine::effect_services! {
-  Generated {
-    Self::Save => [Clock],
+impl EffectDependencies for Misdeclared {
+  fn services(&self) -> Result<&'static [Service], Never> {
+    Ok(match self {
+      Self::Save => &[Service::Clock],
+    })
   }
 }
 
-fn generated_dispatch(effect: Generated) {
+fn misdeclared_dispatch(effect: Misdeclared) {
   match effect {
-    Generated::Save => save(),
+    Misdeclared::Save => save(),
   }
 }
 

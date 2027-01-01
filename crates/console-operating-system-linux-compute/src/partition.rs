@@ -4,17 +4,17 @@
 //! their own word and the arena outside the output range. Padded GPU items
 //! must return without writing.
 
-use console_core_iteration::reject::*;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
+use console_core_iteration::reject::*;
 use std::cmp::Ordering;
 use std::io;
 use std::num::NonZeroU32;
 use std::ops::Range;
 use std::sync::Mutex;
 
-use console_concurrency::Cores;
 use console_core_never::Never;
 use console_core_number_conversion::index;
+use console_operating_system_workers::Cores;
 
 use console_operating_system_compute::{Invocation, Kernel, PartitionAccess, PartitionWords};
 
@@ -174,13 +174,17 @@ impl Layout {
       .zip(words)
       .map(|(tile, slots)| (tile.within_limits_multiply(TILE_WORDS), Mutex::new(slots)))
       .collect();
-    let outcomes = console_concurrency::map(cores, &tiles, |(first, slots)| {
-      let mut tile = slots
-        .try_lock()
-        .map_err(|fault| io::Error::other(format!("could not claim compute tile: {fault}")))?;
-      run(*first, &mut tile)
-    })
-    .map_err(io::Error::other)?;
+    let outcomes = cores
+      .run(console_operating_system_workers::map(
+        &tiles,
+        |(first, slots)| {
+          let mut tile = slots.try_lock().map_err(|fault| {
+            io::Error::other(format!("could not claim compute tile: {fault}"))
+          })?;
+          run(*first, &mut tile)
+        },
+      ))
+      .map_err(io::Error::other)?;
     outcomes.into_iter().collect()
   }
 }

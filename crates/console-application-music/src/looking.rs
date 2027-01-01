@@ -23,8 +23,8 @@ use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use console_core_atomic_writes::filesystem::FileSystem;
-use console_core_atomic_writes::{
+use console_operating_system_atomic_writes::filesystem::FileSystem;
+use console_operating_system_atomic_writes::{
   Effect, MAX_TEXT_BYTES, Reader, Stored, Writer, filesystem, open_lock_file,
 };
 use console_core_iteration::Step;
@@ -308,7 +308,7 @@ pub fn load<Dependency: Reader>(at: &Path) -> impl Effect<Vec<Song>, Never, Depe
 }
 
 fn read_catalogue(at: &Path, files: &mut impl Reader) -> Result<Vec<Song>, Never> {
-  let Ok(held) = console_core_atomic_writes::read(at).run(files);
+  let Ok(held) = console_operating_system_atomic_writes::read(at).run(files);
 
   match held {
     Stored::Text(text) => parse(&text),
@@ -337,7 +337,7 @@ pub fn serialize_records<'a>(songs: impl IntoIterator<Item = &'a Song>) -> Resul
       let (path_key, path) = match song.path.to_str() {
         Some(text) => ("path", text.to_owned()),
         None => {
-          let Ok(url) = console_core_file_uniform_resource_locators::url(&song.path);
+          let Ok(url) = console_operating_system_file_uniform_resource_locators::url(&song.path);
 
           ("path_url", url)
         }
@@ -531,7 +531,7 @@ impl IndexedSong {
 
 fn parse_on_record(recorded: &SongRecord) -> Result<Option<PathBuf>, Never> {
   Ok(match recorded.path.0.as_str() {
-    "" => console_core_file_uniform_resource_locators::path(&recorded.path_url.0)?,
+    "" => console_operating_system_file_uniform_resource_locators::path(&recorded.path_url.0)?,
     text => Some(PathBuf::from(text)),
   })
 }
@@ -767,7 +767,7 @@ mod tests {
     let Ok(songs) = collect_songs(
       Path::new("/music"),
       &known_2,
-      &mut console_core_atomic_writes::LocalFiles,
+      &mut console_operating_system_atomic_writes::LocalFiles,
       |at, _files| tree(at),
     );
     let (first, second) = match songs.as_slice() {
@@ -949,7 +949,7 @@ mod tests {
     let Ok(songs) = collect_songs(
       Path::new("/music"),
       &[],
-      &mut console_core_atomic_writes::LocalFiles,
+      &mut console_operating_system_atomic_writes::LocalFiles,
       |at, _files| tree(at),
     );
     let (loose, filed) = match songs.as_slice() {

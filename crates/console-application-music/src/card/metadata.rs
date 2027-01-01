@@ -143,7 +143,7 @@ fn section(title: &str) -> Result<Row, Never> {
 }
 
 fn track<'a>(files: &'a [Song], file: &FoundTrack) -> Result<Option<&'a Song>, Never> {
-  let Ok(path) = console_core_file_uniform_resource_locators::path(&file.path);
+  let Ok(path) = console_operating_system_file_uniform_resource_locators::path(&file.path);
 
   Ok(path.and_then(|target| {
     files

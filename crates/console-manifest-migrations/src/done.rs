@@ -38,7 +38,7 @@
 
 use crate::Undone;
 use crate::sweeping::{Migration, Moment};
-use console_core_atomic_writes::LocalFiles;
+use console_operating_system_atomic_writes::LocalFiles;
 use console_core_iteration::reject::*;
 use console_core_never::Never;
 use std::collections::BTreeSet;
@@ -86,8 +86,8 @@ pub fn moment(marker: &str) -> Result<Option<Moment>, Never> {
 }
 
 pub fn already(at: &Path) -> Result<Applied, Undone> {
-  let entries = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_directory(at),
+  let entries = match console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_directory(at),
   ) {
     Ok(entries) => entries,
     Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
@@ -113,25 +113,18 @@ pub fn already(at: &Path) -> Result<Applied, Undone> {
 }
 
 pub fn marker(at: &Path, moment: Moment) -> Result<PathBuf, Never> {
-  #[cfg_attr(
-    dylint_lib = "explicit086_no_climbing_join",
-    expect(
-      explicit086_no_climbing_join,
-      reason = "Moment displays only the decimal digits of its u64 timestamp"
-    )
-  )]
   let path = at.join(moment.to_string());
 
   Ok(path)
 }
 
 pub fn remember(at: &Path, moment: Moment) -> Result<(), Undone> {
-  LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(at))
+  LocalFiles::run(console_operating_system_atomic_writes::filesystem::create_folders(at))
     .map_err(|fault| Undone::Holding(at.to_path_buf(), fault))?;
 
   let Ok(marker) = marker(at, moment);
 
-  LocalFiles::run(console_core_atomic_writes::whole(&marker, b"")).map_err(Undone::Marking)
+  LocalFiles::run(console_operating_system_atomic_writes::whole(&marker, b"")).map_err(Undone::Marking)
 }
 
 pub fn attic(when: &str) -> Result<PathBuf, Never> {
@@ -246,14 +239,14 @@ mod tests {
   #[test]
   fn a_marker_directory_that_is_there_and_empty_is_a_machine_that_has_applied()
   -> Result<(), Box<dyn std::error::Error>> {
-    let at = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("done"),
+    let at = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("done"),
     )?;
     let applied = already(&at)?;
 
     assert_eq!(applied, Applied::Before(BTreeSet::new()));
 
-    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+    LocalFiles::run(console_operating_system_atomic_writes::filesystem::remove_folder_tree(
       &at,
     ))?;
 

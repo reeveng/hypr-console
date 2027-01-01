@@ -10,10 +10,12 @@ console-application-settings-controls = { path = "../console-application-setting
 console-operating-system-palette.workspace = true
 console-compositor.workspace = true
 console-core-color.workspace = true
-console-core-external-programs.workspace = true
-console-core-internal-programs.workspace = true
+console-core-effect.workspace = true
+console-device-external-programs.workspace = true
+console-device-internal-programs.workspace = true
 console-core-logging.workspace = true
 console-core-never.workspace = true
+console-core-schema.workspace = true
 console-notifications-client.workspace = true
 console-panel-user-interface.workspace = true
 console-program-contract.workspace = true

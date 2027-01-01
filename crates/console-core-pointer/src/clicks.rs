@@ -4,7 +4,9 @@
 
 use console_core_time::DurationArithmetic;
 
-use console_core_state_machine::{Never, SingleEffectMachine, SingleTransition, effect_services};
+use console_core_state_machine::{
+  EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
+};
 use console_core_time::Duration;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,8 +51,10 @@ enum Request {
 
 struct Held((i32, i32));
 
-effect_services! {
-  Held { Self(_) => [] }
+impl EffectDependencies for Held {
+  fn services(&self) -> Result<&'static [Service], Never> {
+    Ok(&[])
+  }
 }
 
 type Turn = SingleTransition<Phase, Held>;

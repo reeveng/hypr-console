@@ -3,14 +3,31 @@ use console_core_never::Never;
 use console_panel_user_interface::tasks::Task;
 use std::collections::BTreeMap;
 
-pub trait Themes: 'static {
-  fn theme() -> Result<ThemeSettings, Never>;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Borders {
+  Applied,
+  Unavailable,
+  Deferred,
+}
 
-  fn save(settings: &ThemeSettings) -> std::io::Result<()>;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FollowUp {
+  PackWeb,
+  RestartServices,
+}
 
-  fn apply_borders(note: &str) -> Result<(), Never>;
+pub trait Themes: Default + 'static {
+  fn theme(&mut self) -> Result<ThemeSettings, Never>;
 
-  fn reload() -> Result<Task, Never>;
+  fn save(&mut self, settings: &ThemeSettings) -> std::io::Result<()>;
 
-  fn colors(current: &ThemeSettings) -> Result<BTreeMap<String, String>, Never>;
+  fn unsaved(&mut self, fault: &std::io::Error) -> Result<(), Never>;
+
+  fn wear(&mut self) -> Result<(), console_operating_system_palette::wear::WearError>;
+
+  fn borders(&mut self) -> Result<Borders, Never>;
+
+  fn task(&mut self, work: FollowUp) -> Result<Task, Never>;
+
+  fn colors(&mut self, current: &ThemeSettings) -> Result<BTreeMap<String, String>, Never>;
 }

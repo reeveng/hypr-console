@@ -571,13 +571,6 @@ mod tests {
     assert_eq!(walked, recursed);
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit049_no_recursion",
-    allow(
-      explicit049_no_recursion,
-      reason = "the specification's own recursive merge, kept in the test as the reference the walk is compared against"
-    )
-  )]
   fn recursion(
     tree: &[i8],
     node: u64,

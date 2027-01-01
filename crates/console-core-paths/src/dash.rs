@@ -18,23 +18,9 @@ use crate::path_geometry;
 use crate::scalar::Scalar;
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the wrapped float is measured along a path in the path’s coordinate units"
-  )
-)]
 struct Distance(f32);
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the unitless resolution scale is the ratio of device pixels to path units"
-  )
-)]
 struct ResolutionScale(f32);
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -52,13 +38,6 @@ pub struct StrokeDash {
 }
 
 impl StrokeDash {
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "the existing caller interface supplies dash lengths and the initial offset in path units"
-    )
-  )]
   pub fn new(dash_array: Vec<f32>, dash_offset: f32) -> Result<Option<Self>, Never> {
     let validated = || {
       let finite_offset = FiniteF32::new(dash_offset)?;
@@ -247,13 +226,6 @@ fn find_first_interval(dash_array: &[f32], start: Distance) -> Result<Option<Int
 }
 
 impl Path {
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "the public dash adapter accepts the ratio of device pixels to path units as an f32"
-    )
-  )]
   pub fn dash(&self, dash: &StrokeDash, resolution_scale: f32) -> Result<Option<Path>, Never> {
     dash_impl(self, dash, ResolutionScale(resolution_scale))
   }
@@ -527,13 +499,6 @@ impl Segment {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the wrapped float is the unitless Bézier parameter"
-  )
-)]
 struct CurveRatio(f32);
 
 #[derive(Default, Debug)]

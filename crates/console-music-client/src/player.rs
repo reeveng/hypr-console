@@ -27,21 +27,21 @@
 //! legacy signals and subscription gaps recover through the MPRIS properties.
 
 use crate::answers;
-use console_bus::cli;
-use console_bus::connection::{Bus, ConnectionError, LocalBus};
-use console_bus::messages::{self, Kind, Message, Whom};
-use console_bus::properties;
+use console_bus_freedesktop::cli;
+use console_bus_freedesktop::connection::{Bus, ConnectionError, LocalBus};
+use console_bus_freedesktop::messages::{self, Kind, Message, Whom};
+use console_bus_freedesktop::properties;
 use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::{Float, fixed_index, toward_zero_i64};
 use console_core_operation_slots::{InsertError, OperationSlot, SlotEntry};
 use console_core_synchronization::nonpoison::Mutex;
 use console_core_words::Words;
-use console_events_client::again::Worth;
-pub use console_events_client::bus::Sound;
-use console_events_client::bus::{self, PlayerUpdate};
+use console_device_events_client::again::Worth;
+pub use console_device_events_client::bus::Sound;
+use console_device_events_client::bus::{self, PlayerUpdate};
 use console_program_contract::Command;
-use console_waiting::{Outcome, Ready, Schedule, until_handed};
+use console_operating_system_waiting::{Outcome, Ready, Schedule, until_handed};
 use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 
@@ -155,7 +155,7 @@ impl LocalPlayer {
   pub fn run<Value, Failure>(
     effect: impl Effect<Value, Failure, Self>,
   ) -> Result<Value, Failure> {
-    effect.provide_service(Self).run(&mut ())
+    effect.provide(Self).run(&mut ())
   }
 }
 
@@ -171,7 +171,7 @@ impl Playback for LocalPlayer {
     patience: Schedule,
     ask: impl Fn(&mut Self) -> Result<Ready, Never>,
   ) -> Result<Outcome, Never> {
-    console_waiting::clock::LiveClock::run(until_handed(patience, self, ask))
+    console_operating_system_waiting::clock::LiveClock::run(until_handed(patience, self, ask))
   }
 }
 
@@ -212,13 +212,6 @@ type Snapshot = OperationSlot<(), Option<bus::Playback>>;
 
 /// One subscription callback and its row reader share one bounded slot.
 /// A newer signal or a gap supersedes a query that is still in flight.
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "one page owns the slot across its event callback and its separately scheduled row worker"
-  )
-)]
 #[derive(Clone)]
 pub struct Subscription {
   state: std::sync::Arc<Mutex<Snapshot>>,
@@ -341,15 +334,15 @@ fn read_property(said: &str) -> Result<Option<Value>, Never> {
 }
 
 pub fn local(url: &str) -> Result<Option<PathBuf>, Never> {
-  let Ok(read) = console_core_file_uniform_resource_locators::path(url);
+  let Ok(read) = console_operating_system_file_uniform_resource_locators::path(url);
   let path = match read {
     Some(path) => path,
     None => return Ok(None),
   };
 
   Ok(
-    match console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::metadata(&path),
+    match console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::metadata(&path),
     ) {
       Ok(_metadata) => Some(path),
       Err(_unavailable) => None,
@@ -568,11 +561,11 @@ pub fn open<Player: Playback>(song: &std::path::Path) -> impl Effect<(), Never, 
 pub fn on_bus(path: &Path) -> Result<String, Never> {
   let plain = path
     .to_str()
-    .reject(|text| text.starts_with(console_core_file_uniform_resource_locators::SCHEME));
+    .reject(|text| text.starts_with(console_operating_system_file_uniform_resource_locators::SCHEME));
 
   match plain {
     Some(text) => Ok(text.to_owned()),
-    None => console_core_file_uniform_resource_locators::url(path),
+    None => console_operating_system_file_uniform_resource_locators::url(path),
   }
 }
 
@@ -582,7 +575,7 @@ pub fn onward_for(song: &Path) -> Result<Vec<String>, Never> {
   match song.to_str() {
     Some(text) => words.push(text.to_owned()),
     None => {
-      let url = console_core_file_uniform_resource_locators::url(song)?;
+      let url = console_operating_system_file_uniform_resource_locators::url(song)?;
 
       words.extend(["--song-uri".to_string(), url]);
     }
@@ -667,13 +660,6 @@ fn how_long(metadata: &Value) -> Result<i64, Never> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the inner value is a ratio of the requested position to the track duration"
-  )
-)]
 pub struct TrackFraction(pub f64);
 
 #[must_use = "this effect does nothing until it is run"]
@@ -740,8 +726,8 @@ fn track(metadata: &Value) -> Result<String, Never> {
 }
 
 pub fn opening_words(path: &Path, under: &Path) -> Result<Vec<String>, Never> {
-  let song = console_core_file_uniform_resource_locators::url(path)?;
-  let library = console_core_file_uniform_resource_locators::url(under)?;
+  let song = console_operating_system_file_uniform_resource_locators::url(path)?;
+  let library = console_operating_system_file_uniform_resource_locators::url(under)?;
 
   Ok(vec![
     "--open-uri".to_owned(),
@@ -946,12 +932,12 @@ mod tests {
 
     assert_eq!(open, "--open-uri");
     assert_eq!(
-      console_core_file_uniform_resource_locators::path(song_uri),
+      console_operating_system_file_uniform_resource_locators::path(song_uri),
       Ok(Some(song.to_owned()))
     );
     assert_eq!(folder, "--folder-uri");
     assert_eq!(
-      console_core_file_uniform_resource_locators::path(folder_uri),
+      console_operating_system_file_uniform_resource_locators::path(folder_uri),
       Ok(Some(library.to_owned()))
     );
 

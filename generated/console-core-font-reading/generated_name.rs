@@ -175,7 +175,7 @@ impl<'a> SomeTable<'a> for Name<'a> {
             3u64 => Some(Field { name: "name_record", value: FieldType::from(traversal::FieldType::array_of_records(
                     stringify!(NameRecord),
                     { let Ok(explicit_value) = self.name_record(); explicit_value },
-                    self.string_data(),
+                    { let Ok(data) = self.string_data(); data },
                 )) }),
             4u64 => {
                 let Ok(version) = self.version();
@@ -196,7 +196,7 @@ impl<'a> SomeTable<'a> for Name<'a> {
                     Compatibility::Compatible => lang_tag_record.map(|lang_tag_record_2| Field { name: "lang_tag_record", value: FieldType::from(traversal::FieldType::array_of_records(
                         stringify!(LangTagRecord),
                         lang_tag_record_2,
-                        self.string_data(),
+                        { let Ok(data) = self.string_data(); data },
                     )) }),
                     Compatibility::Incompatible => None,
                 }

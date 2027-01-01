@@ -97,8 +97,8 @@ impl Apply for MarkBasePosFormat1<'_> {
     })
     .get(mark_glyph)
     {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
+      Ok(Some(explicit_value)) => explicit_value,
+      Ok(None) => return Ok(None),
     };
 
     let base_coverage = match self.base_coverage() {
@@ -148,7 +148,8 @@ impl Apply for MarkBasePosFormat1<'_> {
             Acceptance::Rejected
           )) {
             crate::explicit_answers::Requirements::Met => {
-              crate::explicit_answers::Requirements::from(base_coverage.get(gid).is_none())
+              let Ok(parsed_get) = base_coverage.get(gid);
+              crate::explicit_answers::Requirements::from(parsed_get.is_none())
             }
             crate::explicit_answers::Requirements::Unmet => {
               crate::explicit_answers::Requirements::Unmet
@@ -271,8 +272,8 @@ impl Apply for MarkMarkPosFormat1<'_> {
     })
     .get(mark1_glyph)
     {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
+      Ok(Some(explicit_value)) => explicit_value,
+      Ok(None) => return Ok(None),
     };
     let lookup_props = ctx.lookup_props;
 
@@ -383,8 +384,8 @@ impl Apply for MarkLigPosFormat1<'_> {
         })
         .get(mark_glyph)
         {
-          Some(explicit_value) => explicit_value,
-          None => return Ok(None),
+          Ok(Some(explicit_value)) => explicit_value,
+          Ok(None) => return Ok(None),
         },
       );
       migrated_value
@@ -471,8 +472,8 @@ fn attach_to_base(
   })
   .get(base_glyph)
   {
-    Some(base_index) => base_index,
-    None => {
+    Ok(Some(base_index)) => base_index,
+    Ok(None) => {
       let Ok(idx_u64) = console_core_number_conversion::wrapped::<_, u64>(idx);
       let Ok(()) = ctx
         .buffer
@@ -541,8 +542,8 @@ fn attach_to_mark(
   })
   .get(mark2_glyph)
   {
-    Some(explicit_value) => explicit_value,
-    None => return Ok(None),
+    Ok(Some(explicit_value)) => explicit_value,
+    Ok(None) => return Ok(None),
   };
 
   let mark1_array = match table.mark1_array() {
@@ -603,8 +604,8 @@ fn attach_to_ligature(
   })
   .get(lig_glyph)
   {
-    Some(lig_index) => lig_index,
-    None => {
+    Ok(Some(lig_index)) => lig_index,
+    Ok(None) => {
       let Ok(()) = ctx
         .buffer
         .unsafe_to_concat_from_outbuffer(Some(idx), Some(ctx.buffer.idx.wrapping_add(1)));

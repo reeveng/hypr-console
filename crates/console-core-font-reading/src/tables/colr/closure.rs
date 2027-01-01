@@ -22,33 +22,21 @@ use super::{
 };
 
 impl Colr<'_> {
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the public COLRv0 palette closure updates the caller's set in place"
-    )
-  )]
   pub fn v0_closure_palette_indices(
     &self,
     glyph_set: &IntSet<GlyphId>,
     palette_indices: &mut IntSet<u16>,
-  ) {
+  ) -> Result<(), console_core_never::Never> {
     let Ok(()) = self.collect_layer_values(glyph_set, palette_indices, Layer::palette_index);
+
+    Ok(())
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the public COLRv0 glyph closure updates the caller's set in place"
-    )
-  )]
   pub fn v0_closure_glyphs(
     &self,
     glyph_set: &IntSet<GlyphId>,
     glyphset_colrv0: &mut IntSet<GlyphId>,
-  ) {
+  ) -> Result<(), console_core_never::Never> {
     let Ok(()) = glyphset_colrv0.union(glyph_set);
 
     let Ok(()) = self.collect_layer_values(glyph_set, glyphset_colrv0, |layer| {
@@ -56,6 +44,8 @@ impl Colr<'_> {
 
       Ok(GlyphId::from(glyph))
     });
+
+    Ok(())
   }
 
   fn collect_layer_values<T: Domain>(
@@ -96,24 +86,17 @@ impl Colr<'_> {
     )
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the public COLRv1 closure fills the caller's glyph, layer, palette, and variation sets in place"
-    )
-  )]
   pub fn v1_closure(
     &self,
     glyph_set: &mut IntSet<GlyphId>,
     layer_indices: &mut IntSet<u32>,
     palette_indices: &mut IntSet<u16>,
     variation_indices: &mut IntSet<u32>,
-  ) {
+  ) -> Result<(), console_core_never::Never> {
     let Ok(version) = self.version();
 
     match version {
-      0 => return,
+      0 => return Ok(()),
       _with_paints => {}
     }
 
@@ -121,6 +104,8 @@ impl Colr<'_> {
       Colrv1ClosureContext::new(layer_indices, palette_indices, variation_indices, self);
     let Ok(()) = context.collect_glyphs(glyph_set);
     let Ok(()) = context.collect_clips(glyph_set);
+
+    Ok(())
   }
 }
 
@@ -817,11 +802,11 @@ mod tests {
     let Ok(base) = GlyphId::new(168);
     let Ok(_previous_presence) = input.insert(base);
     let Ok(mut output) = IntSet::empty();
-    colr.v0_closure_glyphs(&input, &mut output);
+    let Ok(()) = colr.v0_closure_glyphs(&input, &mut output);
     let Ok(()) = verify_glyphs(&output, &[5, 168, 170, 171, 172, 173, 174, 175, 176]);
 
     let Ok(mut palette) = IntSet::empty();
-    colr.v0_closure_palette_indices(&output, &mut palette);
+    let Ok(()) = colr.v0_closure_palette_indices(&output, &mut palette);
     let Ok(()) = verify_members(&palette, &[0, 1, 2, 3, 4, 5, 6, 10]);
     Ok(())
   }
@@ -839,7 +824,7 @@ mod tests {
 
     let Ok(mut glyph_set_colred) = IntSet::empty();
 
-    colr.v0_closure_glyphs(&input_glyph_set, &mut glyph_set_colred);
+    let Ok(()) = colr.v0_closure_glyphs(&input_glyph_set, &mut glyph_set_colred);
     let Ok(value_56) = glyph_set_colred.len();
 
     assert_eq!(value_56, 1);
@@ -866,7 +851,7 @@ mod tests {
     let Ok(mut layers) = IntSet::empty();
     let Ok(mut palette) = IntSet::empty();
     let Ok(mut variations) = IntSet::empty();
-    colr.v1_closure(&mut glyphs, &mut layers, &mut palette, &mut variations);
+    let Ok(()) = colr.v1_closure(&mut glyphs, &mut layers, &mut palette, &mut variations);
     let Ok(()) = verify_glyphs(&glyphs, &[6, 7, 220, 3, 2, 120]);
     let Ok(()) = verify_members(&palette, &[0, 4, 10, 11, 12]);
     let Ok(()) = verify_members(&layers, &[0, 1]);
@@ -915,7 +900,7 @@ mod tests {
     let Ok(mut palette_indices) = IntSet::empty();
     let Ok(mut variation_indices) = IntSet::empty();
 
-    colr.v1_closure(
+    let Ok(()) = colr.v1_closure(
       &mut glyph_set,
       &mut layer_indices,
       &mut palette_indices,

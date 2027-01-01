@@ -306,13 +306,6 @@ fn affordable(sizes: (Size<u32>, Size<u32>)) -> Result<(), WebpError> {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit088_no_arriving_length",
-  expect(
-    explicit088_no_arriving_length,
-    reason = "the requested entry count multiplied by its element size is checked against MOST_BYTES before reserve"
-  )
-)]
 fn reserve_to<T>(storage: &mut Vec<T>, count: u64) -> Result<(), WebpError> {
   let Ok(bytes_per_item) = fitted::<_, u64>(core::mem::size_of::<T>());
 

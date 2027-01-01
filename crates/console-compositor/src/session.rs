@@ -9,14 +9,15 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use console_core_atomic_writes::{LocalFiles, filesystem};
-use console_core_external_programs::Program;
+use console_operating_system_atomic_writes::{LocalFiles, filesystem};
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::Program;
 use console_core_never::Never;
 use console_operating_system::files::transactions::{
   open_directory_at_no_follow, open_directory_no_follow, open_nonblocking_read_at,
 };
 
-use console_core_external_programs::Programs;
+use console_device_external_programs::Programs;
 
 use crate::socket::{self, Socket};
 use crate::{DispatchResult, Effect, LocalCompositor};
@@ -92,13 +93,6 @@ pub fn verify_configuration(config: &Path) -> Result<Command, Never> {
   Ok(command)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit082_no_built_shell_line",
-  expect(
-    explicit082_no_built_shell_line,
-    reason = "Hyprland's -c option takes a configuration file path"
-  )
-)]
 pub fn launch_arguments(config: &str) -> Result<Vec<String>, Never> {
   Program::Hyprland.arguments(&["-c", config])
 }
@@ -203,12 +197,12 @@ impl Session {
   }
 }
 
-fn session_root(runtime: &Path) -> io::Result<std::os::fd::OwnedFd> {
+fn session_root(runtime: &Path) -> io::Result<std::fs::File> {
   open_directory_no_follow(runtime)
     .and_then(|runtime_fd| open_directory_at_no_follow(&runtime_fd, Path::new(socket::DIRECTORY)))
     .map_err(|fault| {
       io::Error::new(
-        io::Error::from(fault).kind(),
+        fault.kind(),
         format!(
           "looking for a Hyprland session in {}: {fault}",
           runtime.display()
@@ -252,7 +246,7 @@ fn modification_time(
 
 fn candidate_entry(
   candidates: &mut Vec<(Option<std::time::SystemTime>, String)>,
-  entry: console_core_atomic_writes::filesystem::DirectoryEntry,
+  entry: console_operating_system_atomic_writes::filesystem::DirectoryEntry,
 ) -> Result<(), Never> {
   let signature = match entry.file_name().into_string() {
     Ok(signature) => signature,
@@ -273,7 +267,7 @@ fn candidate_entry(
 
 fn found_session(
   runtime: &Path,
-  root: &std::os::fd::OwnedFd,
+  root: &std::fs::File,
   candidates: Vec<(Option<std::time::SystemTime>, String)>,
 ) -> io::Result<Session> {
   for (_, signature) in candidates.into_iter().rev() {
@@ -296,7 +290,7 @@ fn found_session(
 
 fn tried_session(
   runtime: &Path,
-  root: &std::os::fd::OwnedFd,
+  root: &std::fs::File,
   signature: &str,
 ) -> Result<Option<Session>, Never> {
   let Ok(directory) = named_directory(runtime, signature);
@@ -313,7 +307,7 @@ fn tried_session(
 
 fn opened_tried(
   runtime: &Path,
-  root: &std::os::fd::OwnedFd,
+  root: &std::fs::File,
   signature: &str,
   directory: &Path,
 ) -> Result<Option<Session>, Never> {
@@ -333,7 +327,7 @@ fn displayed_tried(
   runtime: &Path,
   signature: &str,
   directory: &Path,
-  instance: &std::os::fd::OwnedFd,
+  instance: &std::fs::File,
 ) -> Result<Option<Session>, Never> {
   let Ok(display) = named_display(instance, signature);
 
@@ -351,9 +345,9 @@ fn named_directory(runtime: &Path, signature: &str) -> Result<Option<PathBuf>, N
 }
 
 fn opened_instance(
-  root: &std::os::fd::OwnedFd,
+  root: &std::fs::File,
   signature: &str,
-) -> Result<Option<std::os::fd::OwnedFd>, Never> {
+) -> Result<Option<std::fs::File>, Never> {
   Ok(
     match open_directory_at_no_follow(root, Path::new(signature)) {
       Ok(instance) => Some(instance),
@@ -363,7 +357,7 @@ fn opened_instance(
 }
 
 fn named_display(
-  instance: &std::os::fd::OwnedFd,
+  instance: &std::fs::File,
   signature: &str,
 ) -> Result<Option<String>, Never> {
   Ok(match display_at(instance) {
@@ -383,13 +377,6 @@ fn displayed_session(
   directory: &Path,
   display: String,
 ) -> Result<Option<Session>, Never> {
-  #[cfg_attr(
-    dylint_lib = "explicit086_no_climbing_join",
-    expect(
-      explicit086_no_climbing_join,
-      reason = "display_at only returns wayland- followed by ASCII digits"
-    )
-  )]
   let display_path = runtime.join(&display);
   let display_metadata = match LocalFiles::run(filesystem::link_metadata(&display_path)) {
     Ok(metadata) => metadata,
@@ -463,10 +450,10 @@ fn local_display(directory: &Path) -> io::Result<Option<String>> {
   display_at(&directory_fd)
 }
 
-fn display_at(directory: impl std::os::fd::AsFd) -> io::Result<Option<String>> {
+fn display_at(directory: &std::fs::File) -> io::Result<Option<String>> {
   let file = open_nonblocking_read_at(directory, Path::new(LOCK_FILE))?;
-  let metadata = console_core_atomic_writes::run_shared(
-    console_core_atomic_writes::filesystem::file_metadata(),
+  let metadata = console_operating_system_atomic_writes::run_shared(
+    console_operating_system_atomic_writes::filesystem::file_metadata(),
     &file,
   )?;
 
@@ -570,8 +557,8 @@ mod tests {
       "a socket left on disk after the compositor dies cannot be selected",
     );
 
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::remove_folder_tree(runtime),
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::remove_folder_tree(runtime),
     )?;
     Ok(())
   }
@@ -585,8 +572,8 @@ mod tests {
     ),
     Box<dyn std::error::Error>,
   > {
-    let directory = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::private("hyprland-discovery"),
+    let directory = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::private("hyprland-discovery"),
     )?;
     let runtime = directory.as_path();
     written_discovery_instance(runtime)?;
@@ -597,16 +584,16 @@ mod tests {
 
   fn written_discovery_instance(runtime: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let instance = runtime.join(socket::DIRECTORY).join("mine");
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::create_folders(&instance),
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::create_folders(&instance),
     )?;
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::create_folders(
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::create_folders(
         runtime.join(socket::DIRECTORY).join("incomplete"),
       ),
     )?;
     let record = instance.join(LOCK_FILE);
-    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+    console_operating_system_atomic_writes::LocalFiles::run(console_operating_system_atomic_writes::whole(
       &record,
       b"42\nwayland-8\n",
     ))?;

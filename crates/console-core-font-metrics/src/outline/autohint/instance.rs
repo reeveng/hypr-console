@@ -31,25 +31,11 @@ const SHAPER_MODE: ShaperMode = ShaperMode::Nominal;
 #[doc = " These are invariant per font so can be precomputed and reused for multiple"]
 #[doc = " instances when requesting automatic hinting with [`Engine::Auto`](super::super::hint::Engine::Auto)."]
 #[derive(Clone, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "Cloned hinting instances share one immutable per-font glyph style map"
-  )
-)]
 pub struct GlyphStyles(Arc<GlyphStyleMap>);
 
 impl GlyphStyles {
   #[doc = " Precomputes the full set of glyph styles for the given outlines."]
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "Build the immutable map once for all hinting sizes using this font"
-    )
-  )]
   pub fn new(outlines: &OutlineGlyphCollection) -> Result<Self, console_core_never::Never> {
     let Ok(explicit_value) = outlines.font();
 

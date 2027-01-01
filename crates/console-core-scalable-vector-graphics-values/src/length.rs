@@ -15,20 +15,6 @@ pub enum LengthUnit {
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit065_checked_constructors",
-  expect(
-    explicit065_checked_constructors,
-    reason = "parsing validates the unit spelling while typed Length stores the numeric value and a LengthUnit"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the public number is measured in the adjacent LengthUnit"
-  )
-)]
 pub struct Length {
   pub number: f64,
   pub unit: LengthUnit,
@@ -36,13 +22,6 @@ pub struct Length {
 
 impl Length {
   #[inline]
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "the public number is measured in the adjacent LengthUnit"
-    )
-  )]
   pub fn new(
     number: f64,
     unit: LengthUnit,
@@ -51,13 +30,6 @@ impl Length {
   }
 
   #[inline]
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "this constructor creates an SVG length in implicit user-space units"
-    )
-  )]
   pub fn new_number(number: f64) -> core::result::Result<Self, console_core_never::Never> {
     Ok(Self {
       number,

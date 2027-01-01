@@ -215,13 +215,6 @@ pub struct CdfModeInterContext {
 }
 
 #[derive(Clone)]
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "referencing frames retain the completed CDF while the decoder schedules more frames concurrently"
-  )
-)]
 #[doc = "Lock rank 6."]
 pub enum CdfThreadContext {
   QCat(c_uint),
@@ -5405,13 +5398,6 @@ static default_cdf: CdfDefaultContext = CdfDefaultContext {
   }),
 };
 
-#[cfg_attr(
-  dylint_lib = "explicit014_no_index_slice",
-  expect(
-    explicit014_no_index_slice,
-    reason = "the codec table shape and symbol count reserve this counter slot in every selected CDF row"
-  )
-)]
 fn reset_cdf_count(
   cdf: &mut [u16],
   symbols: u32,
@@ -5421,13 +5407,6 @@ fn reset_cdf_count(
   Ok(())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "the CDF families share one counter reset and differ only in the dimensions of their fixed-shape tables"
-  )
-)]
 macro_rules! reset_cdf_counts {
   ($table:expr; $symbols:expr) => {{
     let Ok(count) = console_core_number_conversion::fitted::<_, u32>($symbols);

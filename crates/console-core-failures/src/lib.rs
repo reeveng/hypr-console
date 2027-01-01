@@ -30,13 +30,6 @@ pub struct Classification {
 #[doc = "An optional `fn name;` after the enum produces a private formatter of that"]
 #[doc = "name for crates that write their own Display implementation."]
 #[macro_export]
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "a single row keeps each failure's payload and message together without a second list of variants and field positions in every Display implementation"
-  )
-)]
 macro_rules! failure {
   (
     $(#[$attribute:meta])*

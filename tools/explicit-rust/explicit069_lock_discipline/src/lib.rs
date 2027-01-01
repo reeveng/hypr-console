@@ -23,7 +23,7 @@
 //! The half this rule cannot read -- a lock held across a blocking call, a
 //! second lock taken under a first with no order declared -- is a runtime
 //! shape rather than a syntactic one, and it belongs to review and to
-//! `console-actor`: the actor's own thread is how this tree avoids holding
+//! `console_core_concurrency_actors`: the actor's own thread is how this tree avoids holding
 //! locks at all, and a lock with a wait inside it is nearly always an actor
 //! that wanted writing.
 //!

@@ -14,22 +14,22 @@ path = "src/main.rs"
 
 [dependencies]
 console-clipboard-client.workspace = true
-console-core-internal-programs.workspace = true
+console-device-internal-programs.workspace = true
 console-core-randomness = { workspace = true, features = ["host"] }
 console-core-iteration.workspace = true
 console-core-arithmetic.workspace = true
-console-core-processes.workspace = true
-console-content-types.workspace = true
+console-operating-system-processes.workspace = true
+console-core-content-types.workspace = true
 console-core-bytes = { workspace = true, features = ["alloc"] }
-console-core-atomic-writes.workspace = true
+console-operating-system-atomic-writes.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true
-console-core-places.workspace = true
+console-device-locations.workspace = true
 console-core-state-machine.workspace = true
 console-core-time.workspace = true
 console-operating-system = { workspace = true, features = ["wayland"] }
-console-waiting.workspace = true
+console-operating-system-waiting.workspace = true
 console-operating-system-descriptors.workspace = true
 serde_json = "1"
 

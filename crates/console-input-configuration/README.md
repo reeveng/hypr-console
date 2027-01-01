@@ -12,7 +12,7 @@ Each surface chooses what a shared action means. For example, the desktop focuse
 a window and the lock screen selects another sign-in method.
 
 ```rust
-use console_core_atomic_writes::Effect;
+use console_operating_system_atomic_writes::Effect;
 use console_input_configuration::bindings::{self, FOCUS_LEFT, FOCUS_RIGHT, Tasks};
 
 #[derive(Clone, Copy)]
@@ -59,7 +59,7 @@ let Ok(initial) = layout::configured().run(&mut Keyboard::default());
 ```
 
 The Linux provider reads the saved physical layout, then `keyboard-layout`
-from [Console defaults](../console-defaults/README.md), then
+from [Console defaults](../console-device-preferences/README.md), then
 `XKB_DEFAULT_LAYOUT`, then US. `XKB_DEFAULT_VARIANT` follows the system layout. Subsequent keymap
 changes come from the live seat.
 

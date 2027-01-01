@@ -66,7 +66,7 @@
 use std::process::ExitCode;
 
 use console_core_arguments::{Command, Operands, Reason, ValidationError, read};
-use console_core_internal_programs::{CONFIRM_DOES, CONFIRM_UNASKED};
+use console_device_internal_programs::{CONFIRM_DOES, CONFIRM_UNASKED};
 use console_core_never::Never;
 use console_panel_user_interface::marks;
 use console_panel_user_interface::page::{ActionOutcome, Aside, Handler, Page, Row, Rows};
@@ -99,13 +99,6 @@ fn question(words: &[String]) -> Result<String, ValidationError> {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit026_env_read_once",
-  allow(
-    explicit026_env_read_once,
-    reason = "CONSOLE_CONFIRM_DOES is this card's own word for the row that goes ahead, and this is the card"
-  )
-)]
 fn word() -> Result<Option<String>, Never> {
   let said = match std::env::var(CONFIRM_DOES) {
     Ok(said) => said,

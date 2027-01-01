@@ -16,10 +16,10 @@ use console_core_computer_concepts::Equality;
 use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::whole_u32;
-use console_overview::{Card, Frame, Tile, overview, places};
+use console_application_overview::{Card, Frame, Tile, overview, places};
 use console_test_stages::checking::{Body, Check, CheckResult, Why, cannot, happened};
 use console_test_stages::device::{Device, OPENING, PATIENCE};
-use console_waiting::Ready;
+use console_operating_system_waiting::Ready;
 
 pub const UNDER: Check = Check {
   name: "500-a-window-dropped-low-goes-underneath",
@@ -69,7 +69,7 @@ fn window_of<'a>(open: &'a [Window], address: &str) -> Result<Option<&'a Window>
 }
 
 fn shown(stage: &mut Device) -> Result<Option<Size<u32>>, Why> {
-  let Ok(edge) = stage.layer(console_onscreen::OVERVIEW_EDGE);
+  let Ok(edge) = stage.layer(console_device_visibility::OVERVIEW_EDGE);
 
   let (left, top, wide, tall) = match edge {
     Some(edge_2) => edge_2,
@@ -85,13 +85,13 @@ fn shown(stage: &mut Device) -> Result<Option<Size<u32>>, Why> {
 
   let Ok(_) = stage.until::<Never>(
     |seen| {
-      let Ok(up) = seen.layer(console_onscreen::OVERVIEW);
+      let Ok(up) = seen.layer(console_device_visibility::OVERVIEW);
 
       Ok(up.as_ref().map_or(Ready::NotYet, |_| Ready::Yes))
     },
     PATIENCE,
   );
-  let Ok(up) = stage.layer(console_onscreen::OVERVIEW);
+  let Ok(up) = stage.layer(console_device_visibility::OVERVIEW);
 
   Ok(up.map(|(_, _, wide_2, tall_2)| Size {
     width: wide_2,

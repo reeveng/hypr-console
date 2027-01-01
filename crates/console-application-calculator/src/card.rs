@@ -35,13 +35,6 @@ const DOOR: &str = "calculator";
 const TITLE: &str = "Calculator";
 
 #[derive(Clone)]
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "the retained keypad actions and row reader share one accumulator scoped to the open panel"
-  )
-)]
 struct Keypad(Arc<PanelState>);
 
 struct PanelState {
@@ -50,13 +43,6 @@ struct PanelState {
 }
 
 impl Keypad {
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "each retained key handler and the row reader carry the same per-panel accumulator"
-    )
-  )]
   fn new(
     previous: Option<Sum>,
     writer: Option<PanelCheckpoint<crate::sum::recovery::Calculation>>,
@@ -69,13 +55,6 @@ impl Keypad {
     })))
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit057_no_unbounded_wait",
-    expect(
-      explicit057_no_unbounded_wait,
-      reason = "the lock covers a short arithmetic transition or a snapshot clone, with no external calls or waits"
-    )
-  )]
   fn held(&self) -> Result<MutexGuard<'_, Sum>, Never> {
     Ok(unpoison(self.0.sum.lock()))
   }

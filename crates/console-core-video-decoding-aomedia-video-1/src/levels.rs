@@ -20,13 +20,6 @@ use zerocopy::IntoBytes;
 use zerocopy::KnownLayout;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, FromRepr)]
-#[cfg_attr(
-  dylint_lib = "explicit070_spaced_discriminants",
-  expect(
-    explicit070_spaced_discriminants,
-    reason = "these are metadata type numbers carried in AV1 OBUs"
-  )
-)]
 pub enum ObuMetaType {
   HdrCll = 1,
   HdrMdcv = 2,
@@ -36,13 +29,6 @@ pub enum ObuMetaType {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, EnumCount, FromRepr, Default, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit070_spaced_discriminants",
-  expect(
-    explicit070_spaced_discriminants,
-    reason = "the AV1 transform size order indexes the scan, transform and probability tables"
-  )
-)]
 pub enum TxfmSize {
   #[default]
   S4x4 = 0,
@@ -73,13 +59,6 @@ impl TxfmSize {
     last.wrapping_add(1)
   };
 
-  #[cfg_attr(
-    dylint_lib = "explicit011_no_as_cast",
-    expect(
-      explicit011_no_as_cast,
-      reason = "all transform size discriminants fit in a byte and this is their exact ordinal in the codec tables"
-    )
-  )]
   pub(crate) const fn ordinal(self) -> Result<u8, console_core_never::Never> {
     Ok(self as u8)
   }
@@ -154,13 +133,6 @@ impl TxfmSize {
 
 #[repr(u8)]
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq, EnumCount)]
-#[cfg_attr(
-  dylint_lib = "explicit070_spaced_discriminants",
-  expect(
-    explicit070_spaced_discriminants,
-    reason = "the subdivision levels index the block partition and dimension tables in descending size order"
-  )
-)]
 pub enum BlockLevel {
   #[default]
   Bl128x128 = 0,
@@ -259,13 +231,6 @@ pub const VERT_PRED: IntraPredMode = 1;
 pub const DC_PRED: IntraPredMode = 0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, FromRepr, EnumCount, Default)]
-#[cfg_attr(
-  dylint_lib = "explicit070_spaced_discriminants",
-  expect(
-    explicit070_spaced_discriminants,
-    reason = "the entropy decoder maps the coded AV1 inter-intra symbol directly to this mode"
-  )
-)]
 pub enum InterIntraPredMode {
   #[default]
   Dc = 0,
@@ -286,13 +251,6 @@ impl InterIntraPredMode {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, FromRepr, EnumCount)]
-#[cfg_attr(
-  dylint_lib = "explicit070_spaced_discriminants",
-  expect(
-    explicit070_spaced_discriminants,
-    reason = "the coded AV1 partition symbol selects this case and indexes the partition probability tables"
-  )
-)]
 pub enum BlockPartition {
   #[default]
   None = 0,
@@ -328,13 +286,6 @@ impl BlockPartition {
 
 #[repr(u8)]
 #[derive(Clone, Copy, PartialEq, Eq, FromRepr, EnumCount, FromZeros)]
-#[cfg_attr(
-  dylint_lib = "explicit070_spaced_discriminants",
-  expect(
-    explicit070_spaced_discriminants,
-    reason = "the coded block size numbering indexes the AV1 dimension, wedge and context tables"
-  )
-)]
 pub enum BlockSize {
   Bs128x128 = 0,
   Bs128x64 = 1,
@@ -361,26 +312,12 @@ pub enum BlockSize {
 }
 
 impl BlockSize {
-  #[cfg_attr(
-    dylint_lib = "explicit011_no_as_cast",
-    expect(
-      explicit011_no_as_cast,
-      reason = "the block size is a repr(u8) enum with the exact ordinals required by the codec tables"
-    )
-  )]
   pub(crate) const fn ordinal(self) -> Result<u8, console_core_never::Never> {
     Ok(self as u8)
   }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, EnumCount, Default, FromRepr)]
-#[cfg_attr(
-  dylint_lib = "explicit070_spaced_discriminants",
-  expect(
-    explicit070_spaced_discriminants,
-    reason = "the filter pair numbering is shared by the AV1 interpolation mapping and dense DSP dispatch tables"
-  )
-)]
 pub enum Filter2d {
   #[default]
   Regular8Tap = 0,
@@ -548,13 +485,6 @@ impl Neg for Mv {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, FromRepr, Default)]
-#[cfg_attr(
-  dylint_lib = "explicit070_spaced_discriminants",
-  expect(
-    explicit070_spaced_discriminants,
-    reason = "the coded AV1 motion mode numbers select translation, overlapped motion compensation and warp"
-  )
-)]
 pub enum MotionMode {
   #[default]
   Translation = 0,

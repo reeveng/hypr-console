@@ -7,7 +7,7 @@ license.workspace = true
 description = "Select the host processor budget provider for the Cargo target."
 
 [target.'cfg(any(unix, windows))'.dependencies]
-console-concurrency.workspace = true
+console-operating-system-workers.workspace = true
 console-core-never.workspace = true
 console-operating-system-processor-budget.workspace = true
 

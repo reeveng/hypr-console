@@ -6,10 +6,8 @@ use console_core_bounded_reads::{Effect, text};
 use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index};
-use console_operating_system_files_local::transactions::{
-  descriptor_metadata, open_read_write_at_no_follow,
-};
-use rustix::fs::{CWD, FileType};
+use console_operating_system_files_local::transactions::DeviceKind;
+use console_operating_system_files_local::transactions::{device, open_read_write_no_follow};
 use rustix::termios::{
   LocalModes, OptionalActions, QueueSelector, Termios, tcflush, tcgetattr, tcgetpgrp, tcsetattr,
 };
@@ -43,7 +41,7 @@ pub struct Framebuffer {
 
 impl Framebuffer {
   pub fn open(path: &Path) -> io::Result<Self> {
-    let file = open_read_write_at_no_follow(CWD, path)?;
+    let file = open_read_write_no_follow(path)?;
     let mode = Self::open_descriptor_metadata(&file)?;
     let bytes = u64::from(mode.pitch).within_limits_multiply(u64::from(mode.size.height));
     let mut previous = framebuffer_buffer(bytes)?;
@@ -59,13 +57,10 @@ impl Framebuffer {
   }
 
   fn open_descriptor_metadata(file: &File) -> io::Result<OutputMode> {
-    let stat = descriptor_metadata(file)?;
+    let stat = device(file)?;
 
-    match (
-      FileType::from_raw_mode(stat.st_mode),
-      rustix::fs::major(stat.st_rdev),
-    ) {
-      (FileType::CharacterDevice, FRAMEBUFFER_MAJOR) => {}
+    match (stat.kind, stat.major) {
+      (DeviceKind::Character, FRAMEBUFFER_MAJOR) => {}
       _ => {
         return Err(io::Error::new(
           io::ErrorKind::InvalidInput,
@@ -74,7 +69,7 @@ impl Framebuffer {
       }
     }
 
-    let number = rustix::fs::minor(stat.st_rdev);
+    let number = stat.minor;
     let metadata = format!("/sys/class/graphics/fb{number}");
     Self::mode_from(Path::new(&metadata))
   }
@@ -229,8 +224,8 @@ impl Terminal {
     let tty = std::io::stdin().as_fd().try_clone_to_owned()?;
     let tty_number = Self::claim_tty_number(&tty)?;
 
-    let active = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::open_read_only(Path::new(ACTIVE_TTY)),
+    let active = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::open_read_only(Path::new(ACTIVE_TTY)),
     )?;
     let previous = tcgetattr(&tty)?;
     let terminal = Self {
@@ -243,16 +238,16 @@ impl Terminal {
   }
 
   fn claim_tty_number(tty: &OwnedFd) -> io::Result<u32> {
-    let stat = descriptor_metadata(tty)?;
-    let tty_number = rustix::fs::minor(stat.st_rdev);
-    let device_type = FileType::from_raw_mode(stat.st_mode);
-    let major = rustix::fs::major(stat.st_rdev);
+    let stat = device(tty)?;
+    let tty_number = stat.minor;
+    let device_type = stat.kind;
+    let major = stat.major;
     let wrong_terminal = || {
       io::Error::other("native compositor requires a foreground Linux virtual terminal on stdin")
     };
 
     match (device_type, major, tty_number) {
-      (FileType::CharacterDevice, 4, 1..=63) => {}
+      (DeviceKind::Character, 4, 1..=63) => {}
       _ => return Err(wrong_terminal()),
     }
 
@@ -355,8 +350,8 @@ fn property(directory: &Path, field: FramebufferField) -> io::Result<String> {
     FramebufferField::VirtualSize => directory.join("virtual_size"),
     FramebufferField::Mode => directory.join("mode"),
   };
-  let mut file = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::open_read_only(path.as_path()),
+  let mut file = console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::open_read_only(path.as_path()),
   )?;
 
   text(256).run(&mut file).map_err(io::Error::other)

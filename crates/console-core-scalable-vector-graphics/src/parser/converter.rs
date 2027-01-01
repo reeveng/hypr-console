@@ -7,9 +7,9 @@ use std::sync::Arc;
 #[cfg(feature = "text")]
 use crate::{FontVariation, GlyphId};
 #[cfg(feature = "text")]
-use console_core_font_database::Database;
+use console_operating_system_font_database::Database;
 #[cfg(feature = "text")]
-use console_core_font_database::ID;
+use console_operating_system_font_database::ID;
 use console_core_paths::PathBuilder;
 use console_core_scalable_vector_graphics_values::{
   Length, LengthUnit, PaintOrderKind, TransformOrigin,
@@ -65,16 +65,9 @@ pub struct State<'a> {
   pub(crate) opt: &'a Options<'a>,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "The converter shares immutable resource definitions between references and maintains a copy-on-write font catalogue"
-  )
-)]
 pub struct Cache<'a> {
   #[cfg(feature = "text")]
-  pub console_core_font_database: Arc<Database>,
+  pub console_operating_system_font_database: Arc<Database>,
 
   #[cfg(feature = "text")]
   cache_outline: HashMap<(ID, GlyphId, Vec<FontVariation>), Option<console_core_paths::Path>>,
@@ -104,19 +97,12 @@ pub struct Cache<'a> {
 }
 
 impl Cache<'_> {
-  #[cfg_attr(
-    all(feature = "text", dylint_lib = "explicit081_no_shared_ownership"),
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "The parser initially borrows ownership of the caller's immutable font database snapshot"
-    )
-  )]
   pub(crate) fn new(
-    #[cfg(feature = "text")] console_core_font_database: Arc<Database>,
+    #[cfg(feature = "text")] console_operating_system_font_database: Arc<Database>,
   ) -> core::result::Result<Self, console_core_never::Never> {
     Ok(Self {
       #[cfg(feature = "text")]
-      console_core_font_database,
+      console_operating_system_font_database,
 
       #[cfg(feature = "text")]
       cache_outline: HashMap::new(),
@@ -198,13 +184,6 @@ impl Cache<'_> {
   }
 
   #[cfg(feature = "text")]
-  #[cfg_attr(
-    dylint_lib = "explicit049_no_recursion",
-    expect(
-      explicit049_no_recursion,
-      reason = "SVG glyphs are parsed under the shared nested document depth limit"
-    )
-  )]
   pub(crate) fn fontdb_svg(
     &mut self,
     font: ID,
@@ -214,7 +193,7 @@ impl Cache<'_> {
       self
         .cache_svg
         .entry((font, glyph))
-        .or_insert_with(|| self.console_core_font_database.svg(font, glyph))
+        .or_insert_with(|| self.console_operating_system_font_database.svg(font, glyph))
         .clone(),
     )
   }
@@ -229,7 +208,7 @@ impl Cache<'_> {
       self
         .cache_raster
         .entry((font, glyph))
-        .or_insert_with(|| self.console_core_font_database.raster(font, glyph))
+        .or_insert_with(|| self.console_operating_system_font_database.raster(font, glyph))
         .clone(),
     )
   }
@@ -249,7 +228,7 @@ impl Cache<'_> {
         .entry(key)
         .or_insert_with(|| {
           self
-            .console_core_font_database
+            .console_operating_system_font_database
             .outline(font, glyph, variations)
         })
         .clone(),
@@ -257,13 +236,6 @@ impl Cache<'_> {
   }
 
   #[cfg(feature = "text")]
-  #[cfg_attr(
-    dylint_lib = "explicit049_no_recursion",
-    expect(
-      explicit049_no_recursion,
-      reason = "Color glyph documents enter the same document depth guard when a generated SVG is parsed"
-    )
-  )]
   pub(crate) fn fontdb_colr(
     &mut self,
     font: ID,
@@ -278,7 +250,7 @@ impl Cache<'_> {
         .entry(key)
         .or_insert_with(|| {
           self
-            .console_core_font_database
+            .console_operating_system_font_database
             .colr(font, glyph, variations)
         })
         .clone(),
@@ -294,7 +266,7 @@ impl Cache<'_> {
       *self
         .cache_optical_size_axis
         .entry(font)
-        .or_insert_with(|| self.console_core_font_database.optical_size_axis(font)),
+        .or_insert_with(|| self.console_operating_system_font_database.optical_size_axis(font)),
     )
   }
 }
@@ -542,13 +514,6 @@ impl SvgColorExt for console_core_scalable_vector_graphics_values::Color {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Recursive element conversion enters the shared conversion depth limit before resolving shapes and resources"
-  )
-)]
 pub(crate) fn convert_doc(svg_doc: &svgtree::Document, opt: &Options) -> Result<Tree, Error> {
   let svg = svg_doc.root_element()?;
   let prepared = prepare_document(svg, opt)?;
@@ -616,13 +581,6 @@ fn document_view_box(svg: SvgNode, size: Size) -> Result<ViewBox, Error> {
   })
 }
 
-#[cfg_attr(
-  all(feature = "text", dylint_lib = "explicit081_no_shared_ownership"),
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "The parser cache and returned tree use the same immutable font catalogue as the options until a font resolver extends its local catalogue"
-  )
-)]
 fn empty_document_tree(size: Size, opt: &Options) -> Result<Tree, console_core_never::Never> {
   let Ok(root) = Group::empty();
   let _ = opt;
@@ -637,7 +595,7 @@ fn empty_document_tree(size: Size, opt: &Options) -> Result<Tree, console_core_n
     masks: Vec::new(),
     filters: Vec::new(),
     #[cfg(feature = "text")]
-    console_core_font_database: Arc::clone(&opt.console_core_font_database),
+    console_operating_system_font_database: Arc::clone(&opt.console_operating_system_font_database),
   })
 }
 
@@ -646,20 +604,6 @@ struct DocumentFill {
   size: Size,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "The cache retains the immutable options catalogue until a resolver extends its own copy"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Nested documents enter DocumentDepth and each root child enters the conversion guard in convert_element"
-  )
-)]
 fn fill_visible_document(
   tree: &mut Tree,
   svg_doc: &svgtree::Document,
@@ -677,7 +621,7 @@ fn fill_visible_document(
   };
   let Ok(mut cache) = Cache::new(
     #[cfg(feature = "text")]
-    Arc::clone(&opt.console_core_font_database),
+    Arc::clone(&opt.console_operating_system_font_database),
   );
   let Ok(()) = reserve_document_ids(svg_doc, &mut cache);
   let Ok(document_root) = svg_doc.root();
@@ -779,13 +723,6 @@ struct DocumentRoot<'a, 'input> {
   background: Option<console_core_scalable_vector_graphics_values::Color>,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Nested documents enter DocumentDepth and each root child enters the conversion guard in convert_element"
-  )
-)]
 fn convert_document_root(
   root_draw: DocumentRoot<'_, '_>,
   state: &State,
@@ -804,13 +741,6 @@ fn convert_document_root(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Nested documents enter DocumentDepth and each root child enters the conversion guard in convert_element"
-  )
-)]
 fn wrapped_document_root(
   root_draw: DocumentRoot<'_, '_>,
   state: &State,
@@ -874,19 +804,12 @@ fn finish_document(tree: &mut Tree, mut cache: Cache) -> Result<(), Error> {
 
   #[cfg(feature = "text")]
   {
-    tree.console_core_font_database = cache.console_core_font_database;
+    tree.console_operating_system_font_database = cache.console_operating_system_font_database;
   }
 
   Ok(())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "The published path can share its immutable outline with clones of the parsed tree"
-  )
-)]
 fn background_path(
   background_color: console_core_scalable_vector_graphics_values::Color,
   area: FloatRectangle,
@@ -1107,13 +1030,6 @@ fn calculate_svg_bbox(tree: &mut Tree) -> core::result::Result<(), console_core_
 }
 
 #[inline(never)]
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Each recursive child enters the tree depth guard in convert_element"
-  )
-)]
 pub(crate) fn convert_children(
   parent_node: SvgNode,
   state: &State,
@@ -1134,13 +1050,6 @@ pub(crate) fn convert_children(
 }
 
 #[inline(never)]
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Cache::descend caps this walk before dispatching any nested shapes or resources"
-  )
-)]
 pub(crate) fn convert_element(
   node: SvgNode,
   state: &State,
@@ -1155,13 +1064,6 @@ pub(crate) fn convert_element(
   convert_descended_element(node, state, cache, parent)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "This dispatch holds the ConversionDepth guard from convert_element and each descendant must acquire its own"
-  )
-)]
 fn convert_descended_element(
   node: SvgNode,
   state: &State,
@@ -1176,13 +1078,6 @@ fn convert_descended_element(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "This dispatch holds the ConversionDepth guard from convert_element and each descendant must acquire its own"
-  )
-)]
 fn convert_tagged_element(
   tag_name: EId,
   node: SvgNode,
@@ -1201,13 +1096,6 @@ fn convert_tagged_element(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "This dispatch holds the ConversionDepth guard from convert_element and each descendant must acquire its own"
-  )
-)]
 fn convert_visible_element(
   tag_name: EId,
   node: SvgNode,
@@ -1225,13 +1113,6 @@ fn convert_visible_element(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Cache::descend caps this walk before dispatching any nested shapes or resources"
-  )
-)]
 fn convert_use_or_switch(
   tag_name: EId,
   node: SvgNode,
@@ -1245,13 +1126,6 @@ fn convert_use_or_switch(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Cache::descend caps this walk before dispatching any nested shapes or resources"
-  )
-)]
 fn convert_switch_or_svg(
   tag_name: EId,
   node: SvgNode,
@@ -1269,13 +1143,6 @@ fn convert_switch_or_svg(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Cache::descend caps this walk before dispatching any nested shapes or resources"
-  )
-)]
 fn convert_nested_svg(
   tag_name: EId,
   node: SvgNode,
@@ -1291,13 +1158,6 @@ fn convert_nested_svg(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Cache::descend caps this walk before dispatching any nested shapes or resources"
-  )
-)]
 fn convert_grouped_element(
   tag_name: EId,
   node: SvgNode,
@@ -1330,20 +1190,6 @@ fn convert_grouped_element(
 }
 
 #[inline(never)]
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "The element dispatcher holds the conversion guard while resolving child nodes and resources"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit016_no_wildcard_arm",
-  expect(
-    explicit016_no_wildcard_arm,
-    reason = "The drawing dispatch deliberately skips every tag outside the rendered element subset"
-  )
-)]
 fn convert_element_impl(
   tag_name: EId,
   node: SvgNode,
@@ -1366,13 +1212,6 @@ fn convert_element_impl(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "This dispatch holds the ConversionDepth guard from convert_element and each descendant must acquire its own"
-  )
-)]
 fn convert_shape_element(
   node: SvgNode,
   state: &State,
@@ -1387,20 +1226,6 @@ fn convert_shape_element(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit016_no_wildcard_arm",
-  expect(
-    explicit016_no_wildcard_arm,
-    reason = "The drawing dispatch deliberately skips every tag outside the rendered element subset"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "This dispatch holds the ConversionDepth guard from convert_element and each descendant must acquire its own"
-  )
-)]
 fn convert_container_element(
   tag_name: EId,
   node: SvgNode,
@@ -1420,13 +1245,6 @@ fn convert_container_element(
   }
 }
 
-#[cfg_attr(
-  all(feature = "text", dylint_lib = "explicit049_no_recursion"),
-  expect(
-    explicit049_no_recursion,
-    reason = "Embedded glyph documents enter DocumentDepth before their text is converted"
-  )
-)]
 fn convert_text_element(
   node: SvgNode,
   state: &State,
@@ -1444,13 +1262,6 @@ fn convert_text_element(
 }
 
 #[inline(never)]
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Each clip subtree consumes the shared conversion depth on entry"
-  )
-)]
 pub(crate) fn convert_clip_path_elements(
   clip_node: SvgNode,
   state: &State,
@@ -1472,13 +1283,6 @@ pub(crate) fn convert_clip_path_elements(
   Ok(())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Each clip subtree consumes the shared conversion depth on entry"
-  )
-)]
 fn convert_clip_child(
   node: SvgNode,
   state: &State,
@@ -1498,13 +1302,6 @@ fn convert_clip_child(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Every nested clip subtree enters Cache::descend in convert_clip_path_elements"
-  )
-)]
 fn visible_clip_child(
   tag_name: EId,
   node: SvgNode,
@@ -1520,13 +1317,6 @@ fn visible_clip_child(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Each clip subtree consumes the shared conversion depth on entry"
-  )
-)]
 fn clip_use_or_group(
   tag_name: EId,
   node: SvgNode,
@@ -1540,13 +1330,6 @@ fn clip_use_or_group(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Each clip subtree consumes the shared conversion depth on entry"
-  )
-)]
 fn clip_group(
   tag_name: EId,
   node: SvgNode,
@@ -1580,20 +1363,6 @@ fn clip_group(
 }
 
 #[inline(never)]
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "This dispatch runs under the clip depth guard, and conversion of a new resource consumes another level"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit016_no_wildcard_arm",
-  expect(
-    explicit016_no_wildcard_arm,
-    reason = "Every element outside the SVG clip content subset follows the same diagnostic path"
-  )
-)]
 fn convert_clip_path_elements_impl(
   tag_name: EId,
   node: SvgNode,
@@ -1664,13 +1433,6 @@ pub(crate) struct GroupCall<'a, 'input> {
   pub(crate) collect_children: &'a dyn Fn(&mut Cache<'_>, &mut Group),
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Mask and clip references enter Cache::descend and filter image targets reenter through guarded element conversion"
-  )
-)]
 pub(crate) fn convert_group(
   call: GroupCall<'_, '_>,
   state: &State,
@@ -1859,13 +1621,6 @@ enum GroupResources {
   InvalidReference,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Clip, mask and filter conversions share the enclosing element depth limit"
-  )
-)]
 fn group_resources(
   node: SvgNode,
   state: &State,
@@ -1881,13 +1636,6 @@ fn group_resources(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Clip, mask and filter conversions share the enclosing element depth limit"
-  )
-)]
 fn apply_group_clip(
   node: SvgNode,
   state: &State,
@@ -1903,13 +1651,6 @@ fn apply_group_clip(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Clip, mask and filter conversions share the enclosing element depth limit"
-  )
-)]
 fn store_group_clip(
   link: SvgNode,
   state: &State,
@@ -1927,13 +1668,6 @@ fn store_group_clip(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Mask and clip references enter Cache::descend and filter image targets reenter through guarded element conversion"
-  )
-)]
 fn painted_group_resources(
   node: SvgNode,
   state: &State,
@@ -1947,13 +1681,6 @@ fn painted_group_resources(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Clip, mask and filter conversions share the enclosing element depth limit"
-  )
-)]
 fn masked_group_resources(
   node: SvgNode,
   state: &State,
@@ -1976,13 +1703,6 @@ fn masked_group_resources(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Clip, mask and filter conversions share the enclosing element depth limit"
-  )
-)]
 fn store_group_mask(
   link: SvgNode,
   state: &State,
@@ -2000,13 +1720,6 @@ fn store_group_mask(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Clip, mask and filter conversions share the enclosing element depth limit"
-  )
-)]
 fn filtered_group_resources(
   node: SvgNode,
   state: &State,
@@ -2037,13 +1750,6 @@ struct FilterApply<'a, 'input> {
   bounds: Option<NonZeroRect>,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "An feImage target must pass the conversion depth check in convert_element"
-  )
-)]
 fn named_group_filter(
   apply: FilterApply<'_, '_>,
   state: &State,
@@ -2058,13 +1764,6 @@ fn named_group_filter(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Clip, mask and filter conversions share the enclosing element depth limit"
-  )
-)]
 fn store_group_filter(
   node: SvgNode,
   state: &State,
@@ -2086,20 +1785,6 @@ fn store_group_filter(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "The element guard remains held while path conversion resolves paints and markers"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "Markers and layered fill and stroke nodes reuse the same immutable outline"
-  )
-)]
 fn convert_path(
   node: SvgNode,
   path: console_core_paths::Path,
@@ -2136,13 +1821,6 @@ fn convert_path(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "Markers and layered fill and stroke nodes reuse the same immutable outline"
-  )
-)]
 type SharedOutline = Arc<console_core_paths::Path>;
 
 fn paints_order(
@@ -2167,13 +1845,6 @@ struct PathPaints {
   paint_order: PaintOrder,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "A linked pattern reenters path conversion through children guarded by convert_element"
-  )
-)]
 fn resolved_path_paints(
   node: SvgNode,
   outline: &SharedOutline,
@@ -2329,13 +2000,6 @@ struct MarkerDraw<'a, 'input> {
   transform: Transform,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Marker children enter convert_element under the shared conversion depth limit"
-  )
-)]
 fn path_markers(
   draw: MarkerDraw<'_, '_>,
   state: &State,
@@ -2349,13 +2013,6 @@ fn path_markers(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "The element guard remains held while path conversion resolves paints and markers"
-  )
-)]
 fn drawn_markers(
   draw: MarkerDraw<'_, '_>,
   state: &State,

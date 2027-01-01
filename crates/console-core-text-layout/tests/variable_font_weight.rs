@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use console_core_text_layout::{
-  Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Weight, console_core_font_database,
+  Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Weight, console_operating_system_font_database,
 };
 
 #[test]
@@ -13,8 +13,8 @@ fn variable_font_all_weights_match() -> Result<(), Box<dyn std::error::Error>> {
     console_core_text_layout::LocalFontEnvironment::run(FontSystem::new());
   let Ok(db_mut) = font_system.db_mut();
   let Ok(()) = db_mut.load_font_data(
-    match console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read(fonts_path.join("InterVariable.ttf")),
+    match console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read(fonts_path.join("InterVariable.ttf")),
     ) {
       Ok(value) => value,
       Err(error) => return Err(Box::new(error)),
@@ -52,7 +52,7 @@ fn weight_glyph_fonts(
   buffer: &mut Buffer,
   font_system: &mut FontSystem,
   w: u16,
-) -> Result<Vec<console_core_font_database::ID>, Box<dyn std::error::Error>> {
+) -> Result<Vec<console_operating_system_font_database::ID>, Box<dyn std::error::Error>> {
   let Ok(mut buffer_2) = buffer.borrow_with(font_system);
   let Ok(attrs_family) = match Attrs::new() {
     Ok(value) => value,
@@ -72,7 +72,7 @@ fn weight_glyph_fonts(
 }
 
 fn first_family(
-  face: &console_core_font_database::FaceInfo,
+  face: &console_operating_system_font_database::FaceInfo,
 ) -> Result<&str, Box<dyn std::error::Error>> {
   match (face.families).first() {
     Some(value) => Ok(&value.0),

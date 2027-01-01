@@ -3,7 +3,7 @@
 
 use alloc::vec::Vec;
 
-pub use console_battery::charge_limit::Limit;
+pub use console_core_battery::charge_limit::Limit;
 use console_core_never::Never;
 
 use crate::Effect;

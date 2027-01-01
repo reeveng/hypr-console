@@ -1,0 +1,22 @@
+[package]
+name = "console-device-screen"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+console-core-arithmetic.workspace = true
+console-compositor.workspace = true
+console-operating-system-atomic-writes.workspace = true
+console-core-geometry.workspace = true
+console-core-never.workspace = true
+console-device-locations.workspace = true
+console-core-screen-orientation.workspace = true
+console-core-number-conversion.workspace = true
+
+[dev-dependencies]
+console-operating-system-temporary-directories.workspace = true
+
+[lints]
+workspace = true

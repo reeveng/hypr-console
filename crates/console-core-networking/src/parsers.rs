@@ -134,13 +134,6 @@ mod test {
   use super::*;
   use crate::wire::{InternetProtocolVersion4Address, InternetProtocolVersion6Address};
 
-  #[cfg_attr(
-    dylint_lib = "explicit080_macro_budget",
-    allow(
-      explicit080_macro_budget,
-      reason = "Each table exercises both the family parser and its InternetSubnet variant including the display round trip."
-    )
-  )]
   macro_rules! check_cidr_test_array {
     ($tests:expr, $from_str:path, $variant:path) => {
       for &(s, cidr) in &$tests {

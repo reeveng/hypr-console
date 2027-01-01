@@ -21,7 +21,7 @@ error: `std::env::current_dir` reaches past this call: this is wherever the prog
 LL |     std::env::current_dir().ok()
    |     ^^^^^^^^^^^^^^^^^^^^^^^
    |
-   = help: the environment is read in the crate that owns what a name means, which is EXPLICIT026, and writing one from somewhere else arranges that crate's answer behind its back. A path is joined to a root someone named -- `console_core_places` for a person's files, `console_repository` for this tree -- rather than resolved against wherever the program was started. Where a child really has to be handed a different environment, hand it to the child: `Command::env` changes that process and not this one
+   = help: the environment is read in the crate that owns what a name means, which is EXPLICIT026, and writing one from somewhere else arranges that crate's answer behind its back. A path is joined to a root someone named -- `console_device_locations` for a person's files, `console_repository` for this tree -- rather than resolved against wherever the program was started. Where a child really has to be handed a different environment, hand it to the child: `Command::env` changes that process and not this one
 
 error: `std::env::set_current_dir` reaches past this call: every relative path in the process means something else after this line
   --> $DIR/main.rs:29:13
@@ -29,7 +29,7 @@ error: `std::env::set_current_dir` reaches past this call: every relative path i
 LL |     let _ = std::env::set_current_dir(at);
    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    |
-   = help: the environment is read in the crate that owns what a name means, which is EXPLICIT026, and writing one from somewhere else arranges that crate's answer behind its back. A path is joined to a root someone named -- `console_core_places` for a person's files, `console_repository` for this tree -- rather than resolved against wherever the program was started. Where a child really has to be handed a different environment, hand it to the child: `Command::env` changes that process and not this one
+   = help: the environment is read in the crate that owns what a name means, which is EXPLICIT026, and writing one from somewhere else arranges that crate's answer behind its back. A path is joined to a root someone named -- `console_device_locations` for a person's files, `console_repository` for this tree -- rather than resolved against wherever the program was started. Where a child really has to be handed a different environment, hand it to the child: `Command::env` changes that process and not this one
 
 error: `std::env::temp_dir` is the machine's directory, shared with every process on it
   --> $DIR/main.rs:36:5
@@ -37,7 +37,7 @@ error: `std::env::temp_dir` is the machine's directory, shared with every proces
 LL |     std::env::temp_dir().join("scratch")
    |     ^^^^^^^^^^^^^^^^^^^^
    |
-   = help: ask `console_core_temporary_directories::fresh` for a directory of this process's own. It empties whatever an earlier run with the same id left and says so when it cannot, where a name joined here by hand hands the caller somebody else's files. Where the directory is meant to be shared -- a lock two runs queue on -- allow this rule here and let the reason say who it is shared with
+   = help: ask `console_operating_system_temporary_directories::fresh` for a directory of this process's own. It empties whatever an earlier run with the same id left and says so when it cannot, where a name joined here by hand hands the caller somebody else's files. Where the directory is meant to be shared -- a lock two runs queue on -- allow this rule here and let the reason say who it is shared with
 
 error: aborting due to 5 previous errors
 

@@ -36,7 +36,7 @@
 //! last told or pinned to. A picture of the rain says it is raining before a
 //! word is read.
 //!
-//! The place is the timezone's city, which is where `console_location::timezone`
+//! The place is the timezone's city, which is where `console_device_geolocation::timezone`
 //! says the machine is. See that module for how it estimates the location.
 //! The last tab lists every zone's city. Choosing another city clears the
 //! cached forecast for the previous location.
@@ -46,16 +46,16 @@ use console_core_time::Duration;
 use core::cmp::Ordering;
 use std::path::PathBuf;
 
-use console_core_atomic_writes::LocalFiles;
-use console_defaults::{LocalDefaults, Store};
+use console_operating_system_atomic_writes::LocalFiles;
+use console_device_preferences::{LocalDefaults, Store};
 use console_operating_system::wall_clock::SystemWallClock;
 use console_operating_system_wall_clock::{WallClock, wall_time};
 
 use console_core_arguments::{Command, Operands};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
-use console_core_places::{LocalPlaces, Locations};
-use console_location::timezone::{self, LocalTimezone, LocationChoices, Zone};
+use console_device_locations::{LocalPlaces, Locations};
+use console_device_geolocation::timezone::{self, LocalTimezone, LocationChoices, Zone};
 use console_panel_user_interface::card::{Card, Door};
 use console_panel_user_interface::icons::Icon;
 use console_panel_user_interface::page::{

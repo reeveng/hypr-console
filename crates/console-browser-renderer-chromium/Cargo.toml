@@ -15,20 +15,20 @@ path = "src/main.rs"
 [dependencies]
 console-core-arithmetic.workspace = true
 console-program-contract.workspace = true
-console-waiting.workspace = true
-console-core-processes.workspace = true
+console-operating-system-waiting.workspace = true
+console-operating-system-processes.workspace = true
 console-operating-system-wall-clock.workspace = true
 console-browser-downloads = { path = "../console-browser-downloads" }
 console-browser-renderer = { path = "../console-browser-renderer" }
-console-core-atomic-writes.workspace = true
-console-core-external-programs.workspace = true
-console-core-file-uniform-resource-locators.workspace = true
+console-operating-system-atomic-writes.workspace = true
+console-device-external-programs.workspace = true
+console-operating-system-file-uniform-resource-locators.workspace = true
 console-core-geometry.workspace = true
 console-core-iteration.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true
-console-core-places.workspace = true
+console-device-locations.workspace = true
 console-core-portable-network-graphics-files.workspace = true
 console-core-state-machine.workspace = true
 console-core-time.workspace = true

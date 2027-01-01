@@ -2,9 +2,10 @@
 //! a no-replace rename. A conflicting destination always leaves the source alone.
 
 use crate::paths::ChildName;
-use console_core_atomic_writes::{LocalFiles, filesystem, rename_without_overwriting};
-use console_core_external_programs::Program;
-use console_core_temporary_directories::{LocalTemporaryDirectories, private_under};
+use console_operating_system_atomic_writes::{LocalFiles, filesystem, rename_without_overwriting};
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::Program;
+use console_operating_system_temporary_directories::{LocalTemporaryDirectories, private_under};
 use console_operating_system::program_runtime::background_job::queue::Entry;
 use console_program_contract::background_job::{FileOperation, Work};
 use std::io;
@@ -169,7 +170,7 @@ fn copied(status: std::process::ExitStatus) -> io::Result<()> {
 
 fn publish_staged(staged: &Path, destination: &Path) -> io::Result<()> {
   LocalFiles::run(rename_without_overwriting(staged, destination))?;
-  LocalFiles::run(console_core_atomic_writes::sync_parent_directory(
+  LocalFiles::run(console_operating_system_atomic_writes::sync_parent_directory(
     destination,
   ))
   .map_err(io::Error::other)
@@ -191,7 +192,7 @@ fn trash_if_moved(entry: &Entry, source: &Path, operation: &FileOperation) -> io
   match operation {
     FileOperation::Move { .. } => {
       entry.verify()?;
-      console_operating_system::gio::Gio::run(console_applications::service::trash(source))
+      console_operating_system::gio::Gio::run(console_device_applications::service::trash(source))
     }
     FileOperation::Copy { .. } => Ok(()),
     FileOperation::Extract { .. }

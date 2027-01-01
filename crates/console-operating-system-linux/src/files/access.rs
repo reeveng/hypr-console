@@ -1,8 +1,8 @@
 //! Open the object selected by the owner without following a link in any
 //! component. The returned descriptor stays bound to that object.
 
-use console_core_atomic_writes::{LocalFiles, filesystem};
-use console_core_effect::portable::Effect;
+use console_operating_system_atomic_writes::{LocalFiles, filesystem};
+use console_core_effect_hosted::portable::Effect;
 use console_core_file_names::privacy::Visibility;
 use console_operating_system_linux_files::selection::{Purpose, direct};
 use std::fs::File;
@@ -42,13 +42,6 @@ pub fn selected(path: &Path) -> impl Effect<File, io::Error, ()> {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit040_no_torn_write",
-  expect(
-    explicit040_no_torn_write,
-    reason = "the destination is a unique private staging file, published only after the copy completes"
-  )
-)]
 fn new_selection(destination: &Path) -> io::Result<File> {
   use std::os::unix::fs::OpenOptionsExt;
   let mut options = File::options();
@@ -56,13 +49,6 @@ fn new_selection(destination: &Path) -> io::Result<File> {
   LocalFiles::run(filesystem::open(destination, &options))
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit088_no_arriving_length",
-  expect(
-    explicit088_no_arriving_length,
-    reason = "the bound is measured on the pinned regular file, and streaming uses a fixed buffer"
-  )
-)]
 #[must_use = "copy only a checked descriptor into a new private destination"]
 pub fn copy_selection<'a>(
   path: &'a Path,
@@ -84,7 +70,7 @@ pub fn copy_selection<'a>(
 #[cfg(test)]
 mod tests {
   use super::*;
-  use console_core_temporary_directories::{LocalTemporaryDirectories, private};
+  use console_operating_system_temporary_directories::{LocalTemporaryDirectories, private};
   use filesystem::TemporaryPath;
 
   pub(super) fn fixture() -> io::Result<TemporaryPath> {
@@ -95,7 +81,7 @@ mod tests {
   }
 
   pub(super) fn write(path: &Path, content: &[u8]) -> io::Result<()> {
-    LocalFiles::run(console_core_atomic_writes::whole(path, content)).map_err(io::Error::other)
+    LocalFiles::run(console_operating_system_atomic_writes::whole(path, content)).map_err(io::Error::other)
   }
 
   fn private_files(root: &Path) -> io::Result<()> {

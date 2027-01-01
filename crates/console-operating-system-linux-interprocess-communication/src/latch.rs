@@ -5,9 +5,11 @@
 //! writer wakes an interruptible wait with a stop request.
 
 use console_core_time::Duration;
-use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use console_operating_system_descriptors::notification_pipe;
+use console_operating_system_descriptors::{
+  Conditions, IoCondition, Readiness, WatchSource, classify_io, wait_sources,
+};
 use rustix::io::{Errno, read, write};
-use rustix::pipe::{PipeFlags, pipe_with};
 use std::fs::File;
 use std::io;
 use std::os::fd::{BorrowedFd, OwnedFd};
@@ -42,16 +44,19 @@ impl LocalWakeups {
   pub fn run<Value, Failure>(
     effect: impl Effect<Value, Failure, Self>,
   ) -> Result<Value, Failure> {
-    effect.provide_service(Self).run(&mut ())
+    effect.provide(Self).run(&mut ())
   }
 }
 
 impl Wakeups for LocalWakeups {
   fn pipe(&mut self) -> io::Result<Latch> {
-    let (waiting, writer) = pipe_with(PipeFlags::CLOEXEC | PipeFlags::NONBLOCK)?;
-    let saying = File::from(writer);
+    let (waiting, writer) = notification_pipe()?;
+    let saying = File::from(OwnedFd::from(writer));
 
-    Ok(Latch { waiting, saying })
+    Ok(Latch {
+      waiting: OwnedFd::from(waiting),
+      saying,
+    })
   }
 
   fn drain(&mut self, waiting: &OwnedFd) -> Result<(), Never> {
@@ -174,23 +179,22 @@ fn wait_local(
   input: Option<BorrowedFd<'_>>,
   timeout: Option<Duration>,
 ) -> io::Result<Ready> {
-  let poll_timeout = timeout
-    .map(Timespec::try_from)
-    .transpose()
-    .map_err(io::Error::other)?;
-  let stop = PollFd::from_borrowed_fd(stopped, PollFlags::IN);
+  let stop = WatchSource::from((stopped, Conditions::READABLE));
   let mut watched = [stop.clone()];
   let mut watched_with_input;
   let descriptors = match input {
     None => watched.as_mut_slice(),
     Some(input_signal) => {
-      watched_with_input = [stop, PollFd::from_borrowed_fd(input_signal, PollFlags::IN)];
+      watched_with_input = [
+        stop,
+        WatchSource::from((input_signal, Conditions::READABLE)),
+      ];
       watched_with_input.as_mut_slice()
     }
   };
 
   iterate(descriptors, |polled| {
-    Ok(match poll(polled, poll_timeout.as_ref()) {
+    Ok(match classify_io(wait_sources(polled, timeout.as_ref())) {
       Ok(0) => Step::Halt(Ok(Ready::Elapsed)),
       Ok(_) => {
         let stop_signal = match polled {
@@ -202,13 +206,13 @@ fn wait_local(
           }
         };
 
-        match stop_signal.revents().bits() {
-          0 => Step::Halt(Ok(Ready::Readable)),
-          _ => Step::Halt(Ok(Ready::Stopped)),
+        match Readiness::from(stop_signal.observed) {
+          Readiness::Idle => Step::Halt(Ok(Ready::Readable)),
+          Readiness::Ready(_) => Step::Halt(Ok(Ready::Stopped)),
         }
       }
-      Err(Errno::INTR) => Step::Again(polled),
-      Err(fault) => Step::Halt(Err(io::Error::from(fault))),
+      Err((IoCondition::Interrupted, _)) => Step::Again(polled),
+      Err((_, fault)) => Step::Halt(Err(fault)),
     })
   })
   .map_err(|Endless| io::Error::from(io::ErrorKind::Interrupted))?

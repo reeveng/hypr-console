@@ -233,13 +233,6 @@ impl Code {
     built(lengths, count)
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit116_no_unscoped_completion",
-    expect(
-      explicit116_no_unscoped_completion,
-      reason = "complete describes a prefix code with no unused bit strings, built synchronously from symbol lengths"
-    )
-  )]
   pub fn complete(lengths: &[u8]) -> Result<Code, CodeError> {
     let count = counted(lengths)?;
     let used = count.iter().skip(1).fold(0u32, |used, counted| {

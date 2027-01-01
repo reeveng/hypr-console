@@ -3,7 +3,7 @@
 //! The login creates the shared runtime directory so panels can start before
 //! another service opens a session socket.
 
-use console_core_atomic_writes::filesystem::TemporaryPath;
+use console_operating_system_atomic_writes::filesystem::TemporaryPath;
 use std::cmp::Ordering;
 use std::ffi::OsString;
 use std::fs::{File, TryLockError};
@@ -13,12 +13,14 @@ use std::path::{Component, Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 
 use console_compositor::{native, session};
-use console_core_atomic_writes::{LocalFiles, filesystem, run_shared};
-use console_core_external_programs::{Program, command_for};
-use console_core_internal_programs::{InternalProgram, LocalInternalPrograms};
+use console_operating_system_atomic_writes::{LocalFiles, filesystem, run_shared};
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::{Program, command_for};
+use console_device_internal_programs::InternalCommand as _;
+use console_device_internal_programs::{InternalProgram, LocalInternalPrograms};
 use console_core_never::Never;
-use console_core_places::{LocalPlaces, Locations};
-use console_core_temporary_directories::{LocalTemporaryDirectories, private_under};
+use console_device_locations::{LocalPlaces, Locations};
+use console_operating_system_temporary_directories::{LocalTemporaryDirectories, private_under};
 use console_core_time::Duration;
 use console_operating_system::Effect;
 use console_operating_system::latch::{self, LocalWakeups, Ready};
@@ -28,7 +30,7 @@ use console_operating_system::program_lifetime::{
 use console_program_lifetime::LocalChildren;
 use console_program_lifetime::{Cause, Exit, acquire_release};
 use console_session::switching_compositor;
-use console_waiting::clock::LiveClock;
+use console_operating_system_waiting::clock::LiveClock;
 
 use native::startup::{Outcome, StartupFault, StartupServices, ready};
 
@@ -292,7 +294,7 @@ fn idle_of(invocation: &Invocation<'_>) -> Result<IdleStartup, Never> {
 }
 
 fn compositor_root() -> Result<PathBuf, Failure> {
-  let Ok(runtime_directory) = LocalPlaces::run(console_core_places::runtime());
+  let Ok(runtime_directory) = LocalPlaces::run(console_device_locations::runtime());
   let root =
     runtime_directory.ok_or("XDG_RUNTIME_DIR must be an absolute path for the compositor login");
 
@@ -353,7 +355,7 @@ fn launch_compositor(
   mut runtime: Runtime,
   idle: IdleStartup,
 ) -> Result<(), Failure> {
-  let stops = console_signals::stop_pipe()?;
+  let stops = console_operating_system_signals::stop_pipe()?;
   let Ok(command) = prepared_command(invocation, &mut runtime);
   let Ok(compositor) = acquire_release(
     |(launch, _): &mut (Command, Runtime)| alongside().run(launch).map_err(Failure::from),
@@ -737,13 +739,13 @@ mod tests {
 
     let record = runtime.display.with_extension("xdisplay");
 
-    LocalFiles::run(console_core_atomic_writes::whole(&record, b"other-host:1"))?;
+    LocalFiles::run(console_operating_system_atomic_writes::whole(&record, b"other-host:1"))?;
 
     let rejected = reject_remote(runtime);
 
     let () = rejected?;
 
-    LocalFiles::run(console_core_atomic_writes::whole(&record, b":42"))?;
+    LocalFiles::run(console_operating_system_atomic_writes::whole(&record, b":42"))?;
     runtime.discover_xwayland()?;
 
     let Ok(()) = runtime.place(command);
@@ -767,7 +769,7 @@ mod tests {
 
   #[test]
   fn login_exports_only_its_own_local_x_display() -> Result<(), Failure> {
-    use console_core_temporary_directories::private;
+    use console_operating_system_temporary_directories::private;
 
     let directory = LocalTemporaryDirectories::run(private("x11-login"))?;
     let mut runtime = Runtime::create(&directory)?;

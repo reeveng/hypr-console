@@ -18,16 +18,10 @@ impl<T: Into<FontBlob>> From<T> for FontSource {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "the published conversion accepts a callback already shared with the font provider"
-  )
-)]
 impl From<Arc<dyn Fn(Tag) -> Option<FontBlob> + Send + Sync>> for FontSource {
   fn from(value: Arc<dyn Fn(Tag) -> Option<FontBlob> + Send + Sync>) -> Self {
-    Self::TableFunction(FontTableFunction::new(value))
+    let Ok(parsed_new) = FontTableFunction::new(value);
+    Self::TableFunction(parsed_new)
   }
 }
 

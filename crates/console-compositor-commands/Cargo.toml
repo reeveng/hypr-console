@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [package.metadata.console]
+freestanding = "alloc"
 portable = true
 
 [dependencies]
@@ -15,7 +16,7 @@ console-core-computer-concepts.workspace = true
 console-core-never.workspace = true
 console-core-words.workspace = true
 console-core-number-conversion.workspace = true
-console-monitor = { workspace = true, features = ["serde"] }
+console-core-display-modes.workspace = true
 serde = { version = "1", default-features = false, features = ["alloc", "derive"] }
 
 [dev-dependencies]

@@ -281,13 +281,6 @@ fn filled<S: Sample>(samples: u32) -> Result<Vec<S>> {
 
   let mut buf = Vec::new();
 
-  #[cfg_attr(
-    dylint_lib = "explicit088_no_arriving_length",
-    expect(
-      explicit088_no_arriving_length,
-      reason = "Layout::array checks the sample count against the allocator's addressable byte limit before reserving"
-    )
-  )]
   let reserved = buf.try_reserve_exact(wanted);
 
   match reserved {
@@ -484,13 +477,6 @@ impl<S: Sample> AudioBuffer<S> {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "one definition forwards a call to the buffer of whichever sample type a reference holds, which is ten arms that would otherwise be written out for every method"
-  )
-)]
 macro_rules! impl_audio_buffer_ref_func {
   ($var:expr, $buf:ident,$expr:expr) => {
     match $var {
@@ -566,13 +552,6 @@ pub trait AsAudioBufferRef {
   ) -> std::result::Result<AudioBufferRef<'_>, console_core_never::Never>;
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "one definition lends a buffer of each of ten sample types as the matching reference variant"
-  )
-)]
 macro_rules! impl_as_audio_buffer_ref {
   ($fmt:ty, $ref:path) => {
     impl AsAudioBufferRef for AudioBuffer<$fmt> {
@@ -594,13 +573,6 @@ impl_as_audio_buffer_ref!(i32, AudioBufferRef::S32);
 impl_as_audio_buffer_ref!(f32, AudioBufferRef::F32);
 impl_as_audio_buffer_ref!(f64, AudioBufferRef::F64);
 
-#[cfg_attr(
-  dylint_lib = "explicit024_no_swappable_params",
-  allow(
-    explicit024_no_swappable_params,
-    reason = "two channels and a start and an end are the arguments every decoder already passes in this order"
-  )
-)]
 pub trait Signal<S: Sample> {
   fn frames(&self) -> std::result::Result<u32, console_core_never::Never>;
 

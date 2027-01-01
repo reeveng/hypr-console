@@ -73,20 +73,6 @@ impl LogDestination {
 }
 
 #[cfg(all(feature = "std", target_has_atomic = "ptr"))]
-#[cfg_attr(
-  dylint_lib = "explicit044_no_ambient_value",
-  expect(
-    explicit044_no_ambient_value,
-    reason = "libraries emit diagnostics to the one destination the process host installs at startup"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit068_no_global_mutable_state",
-  expect(
-    explicit068_no_global_mutable_state,
-    reason = "the host installs one diagnostic destination for all the libraries in its process"
-  )
-)]
 static INSTALLED: std::sync::OnceLock<&'static LogDestination> = std::sync::OnceLock::new();
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -113,7 +99,7 @@ impl LocalLogging {
   pub fn run<Value, Failure>(
     effect: impl Effect<Value, Failure, Self>,
   ) -> Result<Value, Failure> {
-    effect.provide_service(Self).run(&mut ())
+    effect.provide(Self).run(&mut ())
   }
 }
 
@@ -194,13 +180,6 @@ pub fn emit<'destination>(
 
 #[macro_export]
 #[doc(hidden)]
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "one expansion captures the caller's module and evaluates formatting arguments only after the destination accepts the severity"
-  )
-)]
 macro_rules! report {
   ($severity:ident, $($message:tt)+) => {{
     let severity = $crate::Severity::$severity;
@@ -219,61 +198,26 @@ macro_rules! report {
 }
 
 #[macro_export]
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "supplies Trace severity while preserving the caller's module and deferred formatting"
-  )
-)]
 macro_rules! trace {
   ($($message:tt)+) => { $crate::report!(Trace, $($message)+) };
 }
 
 #[macro_export]
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "supplies Debug severity while preserving the caller's module and deferred formatting"
-  )
-)]
 macro_rules! debug {
   ($($message:tt)+) => { $crate::report!(Debug, $($message)+) };
 }
 
 #[macro_export]
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "supplies Info severity while preserving the caller's module and deferred formatting"
-  )
-)]
 macro_rules! info {
   ($($message:tt)+) => { $crate::report!(Info, $($message)+) };
 }
 
 #[macro_export]
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "supplies Warning severity while preserving the caller's module and deferred formatting"
-  )
-)]
 macro_rules! warn {
   ($($message:tt)+) => { $crate::report!(Warning, $($message)+) };
 }
 
 #[macro_export]
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "supplies Error severity while preserving the caller's module and deferred formatting"
-  )
-)]
 macro_rules! error {
   ($($message:tt)+) => { $crate::report!(Error, $($message)+) };
 }

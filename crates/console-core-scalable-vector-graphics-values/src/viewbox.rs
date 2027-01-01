@@ -27,20 +27,6 @@ impl core::error::Error for ViewBoxError {
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit065_checked_constructors",
-  expect(
-    explicit065_checked_constructors,
-    reason = "the public rectangle representation is shared with SVG callers, while FromStr enforces the document viewBox size rule"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the public x, y, width and height are expressed in SVG user-space units"
-  )
-)]
 pub struct ViewBox {
   pub x: f64,
   pub y: f64,
@@ -49,20 +35,6 @@ pub struct ViewBox {
 }
 
 impl ViewBox {
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "the public x, y, width and height are expressed in SVG user-space units"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "the established public constructor follows the argument order of the SVG grammar"
-    )
-  )]
   pub fn new(
     x: f64,
     y: f64,

@@ -6,6 +6,9 @@ rust-version.workspace = true
 license.workspace = true
 description = "Candidate lookup in precomputed perfect-hash tables."
 
+[package.metadata.console]
+freestanding = "core"
+
 [features]
 std = []
 

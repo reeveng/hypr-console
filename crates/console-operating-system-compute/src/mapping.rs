@@ -9,13 +9,6 @@ use std::io;
 
 use crate::{Invocation, Kernel, KernelSource, WordAt};
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "uses the same map body for the Rust item function and the GLSL source and keeps one implementation of each kernel"
-  )
-)]
 #[macro_export]
 macro_rules! compute_map {
   ($(#[$attribute:meta])* $visibility:vis static $name:ident = [$x:literal, $y:literal, $z:literal] |$item:ident| $body:block) => {

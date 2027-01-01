@@ -30,7 +30,7 @@ fn compiled_keymaps_return_the_shared_symbol_type_under_modifiers()
 -> Result<(), Box<dyn std::error::Error>> {
   let context = Context::default();
   let mut diagnostics = Vec::<Diagnostic>::new();
-  let keymap = console_core_atomic_writes::LocalFiles::run(context.keymap_from_bytes(
+  let keymap = console_operating_system_atomic_writes::LocalFiles::run(context.keymap_from_bytes(
     &mut diagnostics,
     None,
     KEYMAP,
@@ -81,7 +81,7 @@ xkb_keymap {
 "#;
   let context = Context::default();
   let mut diagnostics = Vec::<Diagnostic>::new();
-  let keymap = console_core_atomic_writes::LocalFiles::run(context.keymap_from_bytes(
+  let keymap = console_operating_system_atomic_writes::LocalFiles::run(context.keymap_from_bytes(
     &mut diagnostics,
     None,
     source,

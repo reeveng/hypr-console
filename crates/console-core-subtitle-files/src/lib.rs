@@ -55,13 +55,6 @@ pub struct Cue {
   pub lines: Vec<String>,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "this is the scalar representation of the Seconds type used for cue times and playback positions"
-  )
-)]
 #[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
 pub struct Seconds(pub f64);
 

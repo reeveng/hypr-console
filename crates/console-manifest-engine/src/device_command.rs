@@ -5,25 +5,26 @@
 //! the terminal. InputPlumber replies before releasing a chord, so the chord
 //! command gives it time to release before a caller can repeat the chord.
 
-use console_core_places::LocalPlaces;
+use console_device_locations::LocalPlaces;
 use console_core_time::Duration;
 use std::collections::{BTreeSet, VecDeque};
 use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, ExitCode};
 
-use console_bus::connection::Bus;
-use console_bus::connection::{Connector, Effect, LocalBus};
-use console_bus::messages::{Kind, Message, Value};
+use console_bus_freedesktop::connection::Bus;
+use console_bus_freedesktop::connection::{Connector, Effect, LocalBus};
+use console_bus_freedesktop::messages::{Kind, Message, Value};
 use console_compositor::session::Session;
-use console_core_atomic_writes::{LocalFiles, filesystem};
-use console_core_external_programs::{LocalPrograms, Program, Programs};
-use console_core_internal_programs::{CONFIRM_DOES, InternalProgram};
+use console_operating_system_atomic_writes::{LocalFiles, filesystem};
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::{LocalPrograms, Program, Programs};
+use console_device_internal_programs::{CONFIRM_DOES, InternalProgram};
 use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
 use console_input_gamepad::front;
-use console_repository::RelativePath;
-use console_waiting::clock::{Clock, LiveClock};
+use console_operating_system_relative_paths::RelativePath;
+use console_operating_system_waiting::clock::{Clock, LiveClock};
 
 use crate::machine::LocalCommands;
 use crate::migration_files::{self, HomeMove, Move, MovePaths};
@@ -43,24 +44,24 @@ pub fn dispatch(words: &[String]) -> Result<Option<ExitCode>, Never> {
 
   let result = match (verb.as_str(), arguments) {
     ("device-session", [owner, program, arguments_2 @ ..]) => {
-      let Ok(mut child) = console_core_external_programs::command_for(program);
+      let Ok(mut child) = console_device_external_programs::command_for(program);
       child.args(arguments_2);
       let Ok(status) = in_session(owner, child);
       return Ok(Some(status));
     }
     ("device-confirm", [label, question]) => {
       let Ok(program) = InternalProgram::Confirm.path();
-      let Ok(mut card) = console_core_external_programs::command_for(program);
+      let Ok(mut card) = console_device_external_programs::command_for(program);
       card.env(CONFIRM_DOES, label).arg(question);
       let Ok(status) = in_session("-", card);
       return Ok(Some(status));
     }
     ("device-session", _) => Err(io::Error::from(InvalidRequest::Session)),
-    (console_awake::heartbeat::COMMAND, []) => {
-      console_awake::heartbeat::LocalHeartbeat::run(console_awake::heartbeat::run(
+    (console_deployment_heartbeat::heartbeat::COMMAND, []) => {
+      console_deployment_heartbeat::heartbeat::LocalHeartbeat::run(console_deployment_heartbeat::heartbeat::run(
         io::stdin().lock(),
         io::stdout().lock(),
-        console_awake::heartbeat::EVERY,
+        console_deployment_heartbeat::heartbeat::EVERY,
       ))
     }
     ("device-inspect", arguments_3) => inspect(arguments_3),
@@ -141,7 +142,7 @@ fn in_session(owner: &str, mut command: Command) -> Result<ExitCode, Never> {
     let uid = match owner {
       "-" => {
         let Ok(user) =
-          console_core_places::Locations::user_id(&mut console_core_places::LocalPlaces);
+          console_device_locations::Locations::user_id(&mut console_device_locations::LocalPlaces);
         user
       }
       name => {
@@ -160,8 +161,8 @@ fn in_session(owner: &str, mut command: Command) -> Result<ExitCode, Never> {
     ))?;
     let Ok(()) = session.apply(program);
 
-    let Err(fault) = console_core_external_programs::Effect::run(
-      console_core_external_programs::replace_process(),
+    let Err(fault) = console_device_external_programs::Effect::run(
+      console_device_external_programs::replace_process(),
       program,
     );
     Ok::<_, io::Error>(fault)
@@ -238,10 +239,10 @@ fn device_progress(arguments: &[String]) -> io::Result<()> {
     ("write", [amount, label]) => write(amount, label),
     ("then", [amount, label, program, words @ ..]) => {
       write(amount, label)?;
-      let Ok(mut command) = console_core_external_programs::command_for(program);
+      let Ok(mut command) = console_device_external_programs::command_for(program);
       command.args(words);
-      let Err(fault) = console_core_external_programs::Effect::run(
-        console_core_external_programs::replace_process(),
+      let Err(fault) = console_device_external_programs::Effect::run(
+        console_device_external_programs::replace_process(),
         &mut command,
       );
       Err(fault)
@@ -252,17 +253,17 @@ fn device_progress(arguments: &[String]) -> io::Result<()> {
 
 fn runtime_file(operation: &str, at: &Path) -> io::Result<()> {
   let name = single_name(at)?;
-  let Ok(runtime_directory) = LocalPlaces::run(console_core_places::runtime());
+  let Ok(runtime_directory) = LocalPlaces::run(console_device_locations::runtime());
   let runtime = runtime_directory.ok_or(InvalidRequest::MissingRuntime)?;
   let path = runtime.join(name);
 
   let result = match operation {
-    "read" => console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(path),
+    "read" => console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read_text(path),
     )
     .map(|contents| print!("{contents}")),
-    "remove" => console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::remove_file(path),
+    "remove" => console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::remove_file(path),
     ),
     _ => return Err(io::Error::from(InvalidRequest::RuntimeOperation)),
   };
@@ -316,14 +317,14 @@ fn read_with(command: &mut Command, programs: &mut impl Programs) -> io::Result<
 fn boot_menu() -> io::Result<()> {
   const VARIABLE: &str =
     "/sys/firmware/efi/efivars/LoaderConfigTimeoutOneShot-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f";
-  let mounts = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_text(crate::snapshot::MOUNTS),
+  let mounts = console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_text(crate::snapshot::MOUNTS),
   )?;
   let Ok(observed) = crate::snapshot::root_in(mounts.as_bytes());
   let root_bytes = observed.ok_or_else(|| io::Error::other("root mount is missing"))?;
   let root = std::str::from_utf8(root_bytes).map_err(io::Error::other)?;
-  let left = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read(VARIABLE),
+  let left = match console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read(VARIABLE),
   ) {
     Ok(bytes) => {
       let contents = bytes
@@ -488,8 +489,8 @@ fn source_names(paths: &[Value]) -> Result<Vec<String>, Never> {
 }
 
 fn list_claims(claimed: BTreeSet<String>) -> io::Result<()> {
-  let devices = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_text(front::DEVICES),
+  let devices = console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_text(front::DEVICES),
   )?;
 
   let Ok(nodes) = controller_nodes(&devices);
@@ -654,8 +655,8 @@ impl ThemeWalk {
   }
 
   fn visit_inherited(&mut self, at: PathBuf) -> Result<(), Never> {
-    let index = match console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(at.join("index.theme")),
+    let index = match console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read_text(at.join("index.theme")),
     ) {
       Ok(index) => index,
       Err(_unavailable_index) => return Ok(()),
@@ -700,8 +701,8 @@ impl IconWalk {
       None => {}
     }
 
-    let entries = match console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_directory(real),
+    let entries = match console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read_directory(real),
     ) {
       Ok(entries) => entries,
       Err(_directory_unreadable) => return Ok(()),

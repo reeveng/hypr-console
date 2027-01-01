@@ -19,16 +19,15 @@ use crate::slice::{
 use crate::slicedec::{PicState, RowFlush, SliceDecoder};
 use crate::transform::LevelScale;
 use crate::{ColorInfo, DecodeQuality, Picture};
-use console_core_application_programming_interface_compatibility::NativeSize;
 #[cfg(all(feature = "threads", not(target_arch = "wasm32")))]
 use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use console_core_computer_concepts::Equality;
+use console_core_concurrency::{Serial, Workers};
 use console_core_geometry::Size;
 use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index};
-use console_core_parallel_execution::{Serial, Workers};
 use console_core_synchronization::nonpoison::{try_guard, unpoison};
 use console_core_video_decoding_bitstream::{
   BitReader, annexb_nals, length_prefixed_nals, unescape_rbsp,
@@ -37,58 +36,23 @@ use std::cmp::Ordering;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "The decoder cache and independently queued jobs keep immutable header generations alive"
-  )
-)]
 struct HeaderSnapshot<T>(Arc<T>);
 
 impl<T> HeaderSnapshot<T> {
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "A parsed header revision becomes the immutable snapshot queued with each dependent slice"
-    )
-  )]
   fn new(value: T) -> core::result::Result<Self, Never> {
     Ok(Self(Arc::new(value)))
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "Scale matrices stay shared by slices with identical parameter revisions"
-    )
-  )]
   fn from_box(value: Box<T>) -> core::result::Result<Self, Never> {
     Ok(Self(Arc::from(value)))
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "Pointer identity distinguishes redefinitions of the same parameter identifier"
-    )
-  )]
   fn revision(&self, other: &Self) -> core::result::Result<HeaderRevision, Never> {
     Ok(HeaderRevision::from(Arc::ptr_eq(&self.0, &other.0)))
   }
 }
 
 impl<T> Clone for HeaderSnapshot<T> {
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "Each queued slice explicitly retains the immutable parameter-set revision"
-    )
-  )]
   fn clone(&self) -> Self {
     Self(Arc::clone(&self.0))
   }
@@ -117,13 +81,6 @@ impl From<bool> for HeaderRevision {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "Queued frame workers retain the shared stats, error slot, and reusable picture storage through job completion"
-  )
-)]
 #[derive(Clone, Default)]
 struct WorkerState(Arc<Shared>);
 
@@ -136,13 +93,6 @@ impl core::ops::Deref for WorkerState {
 }
 
 impl Shared {
-  #[cfg_attr(
-    dylint_lib = "explicit057_no_unbounded_wait",
-    expect(
-      explicit057_no_unbounded_wait,
-      reason = "The statistics lock covers a snapshot or counter merge and is never held during frame or row waits"
-    )
-  )]
   fn with_stats<T>(
     &self,
     update: impl FnOnce(&mut DecodeStats) -> T,
@@ -151,13 +101,6 @@ impl Shared {
     Ok(update(&mut stats))
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit057_no_unbounded_wait",
-    expect(
-      explicit057_no_unbounded_wait,
-      reason = "The worker error lock only guards the first pending error and is released before caller or decoder work"
-    )
-  )]
   fn error_slot(&self) -> core::result::Result<std::sync::MutexGuard<'_, Option<Error>>, Never> {
     Ok(unpoison(self.error.lock()))
   }
@@ -270,7 +213,7 @@ pub struct Decoder {
   out_queue: VecDeque<Output>,
   shared: WorkerState,
   #[cfg(all(feature = "threads", not(target_arch = "wasm32")))]
-  pool: Option<console_concurrency::FifoPool>,
+  pool: Option<console_operating_system_workers::FifoPool>,
   in_flight: VecDeque<FrameRef>,
   max_in_flight: u64,
   threads: u64,
@@ -465,7 +408,8 @@ impl Decoder {
   pub fn with_workers(workers: &impl Workers) -> core::result::Result<Self, Never> {
     let Ok(()) = crate::cavlc::init_tables();
     #[cfg(all(feature = "threads", not(target_arch = "wasm32")))]
-    let Ok((pool, width)) = console_concurrency::FifoPool::with_workers("h264", workers);
+    let Ok((pool, width)) =
+      console_operating_system_workers::FifoPool::with_workers("h264", workers);
     #[cfg(not(all(feature = "threads", not(target_arch = "wasm32"))))]
     let width = {
       let _unused = workers;
@@ -511,13 +455,8 @@ impl Decoder {
     Ok(())
   }
 
-  pub fn threads(
-    &self,
-  ) -> core::result::Result<
-    ::console_core_application_programming_interface_compatibility::NativeSize,
-    console_core_never::Never,
-  > {
-    index(self.threads)
+  pub fn threads(&self) -> core::result::Result<u64, console_core_never::Never> {
+    Ok(self.threads)
   }
 
   pub fn set_quality(
@@ -529,13 +468,6 @@ impl Decoder {
     Ok(())
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "Preserve the public decoder quality query signature for downstream callers"
-    )
-  )]
   #[must_use]
   pub fn quality(&self) -> DecodeQuality {
     self.draft
@@ -597,11 +529,8 @@ impl Decoder {
     Ok(bytes)
   }
 
-  pub fn nal_length_size(&self) -> core::result::Result<Option<NativeSize>, Never> {
-    Ok(self.nal_length_size.map(|length| {
-      let Ok(size) = index(length);
-      size
-    }))
+  pub fn nal_length_size(&self) -> core::result::Result<Option<u8>, Never> {
+    Ok(self.nal_length_size)
   }
 
   pub fn decode(&mut self, data: &[u8], pts: i64) -> Result<Vec<Picture>> {
@@ -1372,7 +1301,7 @@ fn decode_slice(s: &SliceJob, pic: &mut PicState) -> Result<()> {
     EntropyCoding::Cabac => sd.decode_cabac(&s.rbsp),
     EntropyCoding::Cavlc => {
       let Ok(mut r) = BitReader::new(&s.rbsp);
-      let Ok(header_bits) = console_core_number_conversion::wrapped::<_, u64>(s.sh.header_bits);
+      let header_bits = s.sh.header_bits;
       let Ok(()) = r.seek_bits(header_bits);
       sd.decode_cavlc(&mut r)
     }
@@ -1417,8 +1346,8 @@ fn make_picture(o: &Output) -> core::result::Result<Picture, console_core_never:
   ]);
   let chroma_width = width.div_ceil(2);
   let chroma_height = height.div_ceil(2);
-  let Ok(y_stride) = console_core_number_conversion::index(width);
-  let Ok(uv_stride) = console_core_number_conversion::index(chroma_width);
+  let y_stride = u64::from(width);
+  let uv_stride = u64::from(chroma_width);
 
   Ok(Picture {
     width,

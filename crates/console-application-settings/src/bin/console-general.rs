@@ -16,12 +16,14 @@ use console_application_settings_controls::Reading;
 use console_application_settings_general::General;
 use console_application_settings_general::defaults::{self, Kind};
 use console_core_arguments::{Operand, Operands, Reason, Subcommand, ValidationError};
-use console_core_internal_programs::LocalInternalPrograms;
+use console_device_internal_programs::InternalCommand as _;
+use console_device_external_programs::ExternalCommand as _;
+use console_device_internal_programs::LocalInternalPrograms;
 use console_core_never::Never;
 use console_core_schema::Codec;
 use console_core_words::Words;
-use console_default_applications::clock::Clock;
-use console_default_applications::engines;
+use console_device_default_applications::clock::Clock;
+use console_device_default_applications::engines;
 use console_program_contract::Executable;
 
 const COMMAND: console_core_arguments::Command = console_core_arguments::Command {

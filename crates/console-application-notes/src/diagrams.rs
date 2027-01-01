@@ -215,7 +215,7 @@ fn rasterized(svg: &str, within: Size<u32>) -> Result<Pixels, DiagramError> {
   let mut options = console_core_scalable_vector_graphics::Options::default();
 
   let Ok(()) =
-    console_core_scalable_vector_graphics::console_core_font_database::LocalFontSources::run(
+    console_core_scalable_vector_graphics::console_operating_system_font_database::LocalFontSources::run(
       options.fontdb_mut().load_system_fonts(),
     );
   rendered(svg, within, options)

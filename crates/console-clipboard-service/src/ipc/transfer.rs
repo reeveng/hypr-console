@@ -1,5 +1,5 @@
 use console_core_arithmetic::WithinLimitsAdd;
-use console_waiting::clock::Instant;
+use console_operating_system_waiting::clock::Instant;
 use std::cmp::Ordering;
 use std::io::{self, IoSlice};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -330,11 +330,7 @@ fn write(stream: &UnixStream, bytes: &[u8], offset: u64) -> io::Result<Option<Up
 
   match run_shared(unix_stream::write_vectored_available(&batch), stream) {
     Ok(0) => Err(io::Error::from(io::ErrorKind::WriteZero)),
-    Ok(sent) => {
-      let Ok(amount) = fixed_index(sent);
-
-      Ok(Some(Update::Written(amount)))
-    }
+    Ok(sent) => Ok(Some(Update::Written(sent))),
     Err(fault) => pending(fault),
   }
 }
@@ -357,8 +353,9 @@ mod tests {
 
   #[test]
   fn the_answer_effect_waits_for_eof_and_partial_writes_keep_the_reply() {
-    let Ok(now) =
-      console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
+    let Ok(now) = console_operating_system_waiting::clock::SystemMonotonicClock::run(
+      console_core_time::monotonic_time(),
+    );
     let Ok(opened) = Transfer::initialize(&(now, now), None);
     let Ok(fragment) = Transfer::handle(
       opened.state,
@@ -394,8 +391,9 @@ mod tests {
 
   #[test]
   fn a_peer_cannot_append_past_the_shared_request_budget() {
-    let Ok(now) =
-      console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
+    let Ok(now) = console_operating_system_waiting::clock::SystemMonotonicClock::run(
+      console_core_time::monotonic_time(),
+    );
     let Ok(opened) = Transfer::initialize(&(now, now), None);
     let Ok(refused) = Transfer::handle(
       opened.state,

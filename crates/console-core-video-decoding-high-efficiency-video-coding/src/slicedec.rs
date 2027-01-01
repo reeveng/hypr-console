@@ -1152,10 +1152,8 @@ impl<'a> SliceDecoder<'a> {
   pub fn decode(pic: &'a mut PicState, job: &'a SliceJob) -> Result<()> {
     let sh = &job.sh;
     let (sps, pps) = (&*job.sps, &*job.pps);
-    ensure(
-      sh.data_offset < job.rbsp.len(),
-      || "empty slice segment data",
-    )?;
+    let Ok(available) = console_core_number_conversion::fixed_index(job.rbsp.len());
+    ensure(sh.data_offset < available, || "empty slice segment data")?;
     let Ok(context_init) = Self::cabac_initialization(sh, pps);
     let slice_qp = context_init.qp;
     let Ok(segment) = sh.segment_kind();
@@ -1225,7 +1223,7 @@ impl<'a> SliceDecoder<'a> {
         .all(|reference| reference.poc <= pic.poc),
     );
     let log2_min_cu_qp_delta = u32::wrapping_sub(sps.log2_ctb, pps.diff_cu_qp_delta_depth);
-    let Ok(offset) = console_core_number_conversion::fixed_index(sh.data_offset);
+    let offset = sh.data_offset;
     let c = Cabac::new(&job.rbsp, BytePosition(offset), context_init)?;
     let mut d = SliceDecoder {
       pic,

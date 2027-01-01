@@ -10,20 +10,6 @@ use console_core_never::Never;
 use kurbo::common::FloatFuncs;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit065_checked_constructors",
-  expect(
-    explicit065_checked_constructors,
-    reason = "the public coefficient layout represents an arbitrary affine matrix and FromStr rejects malformed transform syntax"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the public affine matrix has unitless linear coefficients and user-space translations in e and f"
-  )
-)]
 pub struct Transform {
   pub a: f64,
   pub b: f64,
@@ -35,20 +21,6 @@ pub struct Transform {
 
 impl Transform {
   #[inline]
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "the public affine matrix has unitless linear coefficients and user-space translations in e and f"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "the established public constructor follows the argument order of the SVG grammar"
-    )
-  )]
   pub fn new(
     a: f64,
     b: f64,

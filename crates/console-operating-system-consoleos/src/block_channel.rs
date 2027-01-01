@@ -1,5 +1,5 @@
 //! One supervised filesystem-to-driver route. Each call delivers a fixed
-//! header and at most one copied sector in the same serialized kernel turn.
+//! header and at most one copied sector. The reservation spans driver turns.
 //! The caller lends no memory to the driver. Its DMA and retirement policy
 //! remain with the device owner. Only a successful flush confirms durability.
 //!
@@ -17,7 +17,7 @@ use crate::publication::Damaged;
 use console_core_effect::channel_schema::{Equivalence, Identity, Schema};
 use console_core_never::Never;
 use console_core_state_machine::portable::Effect;
-use console_kernel_handles::{ChannelHandle, Kernel, ProcessId};
+use console_kernel::handles::{ChannelHandle, Kernel, ProcessId};
 use console_program_contract::services::storage::{
   Block, BlockDevice, BlockReading, BlockSynchronization, BlockWriting, flush, read_blocks,
   write_blocks,
@@ -89,6 +89,23 @@ impl Channel {
       kernel,
       caller,
       provider,
+    })
+  }
+
+  #[doc = "Reserve one call and release the kernel borrow while the driver runs."]
+  pub fn begin<E>(
+    &mut self,
+    kernel: &mut Kernel,
+    caller: ProcessId,
+    operation: Operation,
+    bytes: &[u8],
+  ) -> Result<Pending<'_>, Error<E>> {
+    let request = self.prepare(operation, bytes)?;
+    let ticket = self.send(kernel, caller, &request)?;
+    Ok(Pending {
+      channel: self,
+      request,
+      ticket,
     })
   }
 
@@ -225,16 +242,39 @@ impl<P: Provider> Client<'_, P> {
     operation: Operation,
     bytes: &[u8],
   ) -> Result<Completion, Error<P::Fault>> {
-    let request = self.channel.prepare(operation, bytes)?;
-    let ticket = self.channel.send(self.kernel, self.caller, &request)?;
-    let returned = self
-      .provider
-      .exchange(&request)
-      .and_then(|reply| request.validate(&reply).map_err(Error::Protocol));
+    let pending = self
+      .channel
+      .begin(self.kernel, self.caller, operation, bytes)?;
+    let Ok(request) = pending.request();
+    let returned = self.provider.exchange(request);
+    pending.finish(self.kernel, returned)
+  }
+}
+
+#[must_use = "finish the driver call or revoke the channel before reuse"]
+pub struct Pending<'a> {
+  channel: &'a mut Channel,
+  request: Request,
+  ticket: Ticket,
+}
+
+impl Pending<'_> {
+  pub fn request(&self) -> Result<&Request, Never> {
+    Ok(&self.request)
+  }
+
+  pub fn finish<E>(
+    self,
+    kernel: &mut Kernel,
+    result: Result<Reply, Error<E>>,
+  ) -> Result<Completion, Error<E>> {
+    let returned =
+      result.and_then(|reply| self.request.validate(&reply).map_err(Error::Protocol));
+    let ticket = self.ticket;
 
     match returned {
       Ok(completion) => {
-        self.channel.complete(self.kernel, ticket, &completion)?;
+        self.channel.complete(kernel, ticket, &completion)?;
 
         match completion {
           Completion::Failed(failure) => Err(Error::Driver(failure)),

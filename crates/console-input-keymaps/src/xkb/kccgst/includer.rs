@@ -87,7 +87,7 @@ struct Includer<'a, 'b, 'c> {
   map: &'a mut CodeMap,
   cache: &'a mut AstCache,
   loader: &'a mut CodeLoader,
-  files: &'a mut dyn console_core_atomic_writes::filesystem::FileSystem,
+  files: &'a mut dyn console_operating_system_atomic_writes::filesystem::FileSystem,
   meaning_cache: &'a mut MeaningCache,
   remaining_runtime: &'a mut u64,
   active_includes: HashMap<IncludeKey, ()>,

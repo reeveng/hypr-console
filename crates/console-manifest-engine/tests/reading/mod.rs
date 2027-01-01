@@ -41,14 +41,14 @@
 )]
 
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
-use console_core_atomic_writes::{LocalFiles, Stored, filesystem};
+use console_operating_system_atomic_writes::{LocalFiles, Stored, filesystem};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use console_core_iteration::Step;
 use console_core_never::Never;
-pub use console_manifest_engine::manifest::Section;
-use console_manifest_engine::manifest::{BuildName, LiveFile};
+pub use console_manifest_records::manifest::Section;
+use console_manifest_records::manifest::{BuildName, LiveFile};
 use console_repository::sources::{LocalSources, Spelled, Word, spells, under};
 
 pub type Failure = Box<dyn std::error::Error>;
@@ -56,8 +56,8 @@ pub type Failure = Box<dyn std::error::Error>;
 pub fn root() -> Result<PathBuf, Never> {
   let from = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
 
-  match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::canonicalize(&from),
+  match console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::canonicalize(&from),
   ) {
     Ok(found) => Ok(found),
     Err(_not_reached_from_here) => Ok(from),
@@ -74,8 +74,8 @@ pub fn beneath(root: &Path, relative: &str) -> Result<PathBuf, Failure> {
 pub fn read(at: &str) -> Result<String, Failure> {
   let Ok(root) = root();
   let path = beneath(&root, at)?;
-  let held = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_text(path),
+  let held = console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_text(path),
   )
   .map_err(|fault| format!("{at}: {fault}"))?;
 
@@ -183,7 +183,7 @@ pub fn cargo_manifests() -> Result<Vec<(PathBuf, Cargo)>, Failure> {
   for at in paths {
     let path = at.join("Cargo.toml");
 
-    match LocalFiles::run(console_core_atomic_writes::read(&path)) {
+    match LocalFiles::run(console_operating_system_atomic_writes::read(&path)) {
       Ok(Stored::Text(held)) => {
         let cargo =
           Cargo::read(&at, &held).map_err(|fault| format!("{}: {fault}", path.display()))?;
@@ -198,7 +198,7 @@ pub fn cargo_manifests() -> Result<Vec<(PathBuf, Cargo)>, Failure> {
 }
 
 pub fn section(held: &str, section: Section) -> Result<Vec<String>, Failure> {
-  use console_manifest_engine::manifest::Manifest;
+  use console_manifest_records::manifest::Manifest;
 
   let read = Manifest::read(held)?;
   let Ok(entries) = read.of(section);

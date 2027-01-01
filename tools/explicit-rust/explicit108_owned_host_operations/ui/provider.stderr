@@ -4,7 +4,7 @@ error: `rustix::fs::open` reaches the host filesystem outside its owning boundar
 LL |             let _ = rustix::fs::open("fixture", OFlags::RDONLY, Mode::empty());
    |                     ^^^^^^^^^^^^^^^^
    |
-   = help: use `console_core_filesystem_contract::open_nonblocking_read` with a platform provider for nonblocking reads, or `console_core_atomic_writes::filesystem` for ordinary file operations
+   = help: use `console_core_filesystem_contract::open_nonblocking_read` with a platform provider for nonblocking reads, or `console_operating_system_atomic_writes::filesystem` for ordinary file operations
    = note: `#[deny(explicit108_owned_host_operations)]` on by default
 
 error: `rustix::fs::open` reaches the host filesystem outside its owning boundary
@@ -13,7 +13,7 @@ error: `rustix::fs::open` reaches the host filesystem outside its owning boundar
 LL |     let _ = rustix::fs::open("fixture", OFlags::RDONLY, Mode::empty());
    |             ^^^^^^^^^^^^^^^^
    |
-   = help: use `console_core_filesystem_contract::open_nonblocking_read` with a platform provider for nonblocking reads, or `console_core_atomic_writes::filesystem` for ordinary file operations
+   = help: use `console_core_filesystem_contract::open_nonblocking_read` with a platform provider for nonblocking reads, or `console_operating_system_atomic_writes::filesystem` for ordinary file operations
 
 error: aborting due to 2 previous errors
 

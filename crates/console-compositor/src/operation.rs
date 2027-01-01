@@ -277,13 +277,13 @@ pub fn launch<CompositorConnection: socket::Connection>(
 
     match endpoint {
       Some(socket) => {
-        let Ok(words) = console_applications::words::split(command);
+        let Ok(words) = console_device_applications::words::split(command);
         let (executable, arguments) = match words.as_deref().and_then(<[String]>::split_first) {
           Some(parts) => parts,
           None => return Ok(DispatchResult::Failure("invalid saved command".to_owned())),
         };
         let Ok(mut program) =
-          console_core_external_programs::command_for(std::path::Path::new(executable));
+          console_device_external_programs::command_for(std::path::Path::new(executable));
         program.args(arguments);
 
         return crate::native::start_with_rules(program, &socket, rules);

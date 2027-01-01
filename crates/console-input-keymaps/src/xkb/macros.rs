@@ -1,10 +1,3 @@
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  allow(
-    explicit080_macro_budget,
-    reason = "a keyed mask is a word of bits whose every bit has a keymap's name, and the constants, the reading from a name, the writing back and the operators are written once from one table of bits and names rather than once per mask, where every copy of the table would drift from the others"
-  )
-)]
 macro_rules! keyed_bitfield {
     (
         $name:ident:

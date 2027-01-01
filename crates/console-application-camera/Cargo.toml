@@ -5,6 +5,9 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[package.metadata.console]
+freestanding = "alloc"
+
 [[bin]]
 name = "console-application-camera"
 path = "src/bin/console-camera.rs"
@@ -15,7 +18,7 @@ default = ["camera"]
 camera = [
   "dep:console-core-color",
   "dep:console-core-fonts",
-  "dep:console-core-internal-programs",
+  "dep:console-device-internal-programs",
   "dep:console-core-iteration",
   "dep:console-core-logging",
   "dep:console-core-never",
@@ -24,7 +27,7 @@ camera = [
   "dep:console-core-time",
   "dep:console-core-words",
   "dep:console-operating-system",
-  "dep:console-pictures",
+  "dep:console-media-pictures",
   "dep:console-panel-user-interface",
 ]
 
@@ -33,7 +36,7 @@ console-core-arithmetic.workspace = true
 console-core-color = { workspace = true, optional = true }
 console-core-fonts = { workspace = true, optional = true }
 console-core-geometry.workspace = true
-console-core-internal-programs = { workspace = true, optional = true }
+console-device-internal-programs = { workspace = true, optional = true }
 console-core-iteration = { workspace = true, optional = true }
 console-core-logging = { workspace = true, features = ["std"], optional = true }
 console-core-never = { workspace = true, optional = true }
@@ -44,7 +47,7 @@ console-core-time = { workspace = true, optional = true }
 console-core-words = { workspace = true, optional = true }
 console-operating-system = { workspace = true, features = ["camera"], optional = true }
 console-panel-user-interface = { workspace = true, optional = true }
-console-pictures = { workspace = true, optional = true }
+console-media-pictures = { workspace = true, optional = true }
 
 [lints]
 workspace = true

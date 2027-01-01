@@ -235,13 +235,6 @@ impl From<bool> for Completeness {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "frame bands may be freed by any ordered post job, while the decoder and tile jobs still need the same optional buffer reuse pools"
-  )
-)]
 pub(crate) type SharedPools = Arc<Pools>;
 
 pub struct Frame {

@@ -159,7 +159,7 @@ impl Store {
   fn clear_publication(&self) -> io::Result<()> {
     let path = self.0.join(PENDING);
     LocalFiles::run(gone(&path)).map_err(io::Error::other)?;
-    LocalFiles::run(console_core_atomic_writes::sync_parent_directory(&path))
+    LocalFiles::run(console_operating_system_atomic_writes::sync_parent_directory(&path))
       .map_err(io::Error::other)
   }
 
@@ -292,8 +292,8 @@ impl<'a> Publication<'a> {
 mod tests {
   use super::super::{BuiltInJob, Entry, Outcome, ServiceExit, Status, Work};
   use super::*;
-  use console_core_atomic_writes::filesystem::TemporaryPath;
-  use console_core_temporary_directories::{LocalTemporaryDirectories, private};
+  use console_operating_system_atomic_writes::filesystem::TemporaryPath;
+  use console_operating_system_temporary_directories::{LocalTemporaryDirectories, private};
 
   type Failure = Box<dyn std::error::Error>;
   const NAME: &str = "music-library-analysis";

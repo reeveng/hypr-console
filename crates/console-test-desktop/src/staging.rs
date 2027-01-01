@@ -14,19 +14,19 @@
 //! first four bytes, and asking for them used to read the whole file into memory
 //! first -- every binary in the stage, one at a time, to look at four bytes.
 
-use console_core_atomic_writes::{LocalFiles, Stored};
+use console_operating_system_atomic_writes::{LocalFiles, Stored};
 use console_core_computer_concepts::Equality;
-use console_core_directory_listing::Descend;
-use console_core_external_programs::LocalPrograms;
+use console_operating_system_directory_listing::Descend;
+use console_device_external_programs::LocalPrograms;
 use console_core_geometry::Size;
-use console_core_internal_programs::{InternalPrograms, LocalInternalPrograms};
+use console_device_internal_programs::{InternalPrograms, LocalInternalPrograms};
 use console_core_never::Never;
 use console_core_number_conversion::toward_zero_u32;
-use console_core_places::{Base, LocalPlaces};
-use console_manifest_engine::manifest::{Manifest, Section};
-use console_manifest_engine::modes;
+use console_device_locations::{Base, LocalPlaces};
+use console_manifest_records::manifest::{Manifest, Section};
+use console_manifest_records::modes;
 use console_manifest_migrations::USER;
-use console_repository::RelativePath;
+use console_operating_system_relative_paths::RelativePath;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
@@ -36,7 +36,7 @@ use crate::{Unnested, nested, root, screen, session, stage};
 pub const ROOM: f64 = 0.9;
 
 pub fn walk(root: &Path) -> Result<Vec<PathBuf>, Never> {
-  console_core_directory_listing::LocalDirectories::run(console_core_directory_listing::files(
+  console_operating_system_directory_listing::LocalDirectories::run(console_operating_system_directory_listing::files(
     root,
   ))
 }
@@ -50,16 +50,9 @@ pub enum Shared {
   Bytes,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit040_no_torn_write",
-  allow(
-    explicit040_no_torn_write,
-    reason = "sharing extents is an ioctl between two descriptors and there is no rename over a name to do it with. What makes that safe is the stage rather than the write: a session directory is built whole and swept whole, and one that stopped halfway is named after a process that is gone, which is what `session::abandoned` removes before the next run stages anything"
-  )
-)]
 fn clone_file(from: &Path, to: &Path) -> std::io::Result<Shared> {
   let (source, metadata) = crate::open_regular(from)?;
-  let mut target = LocalFiles::run(console_core_atomic_writes::filesystem::open_staged_copy(to))?;
+  let mut target = LocalFiles::run(console_operating_system_atomic_writes::filesystem::open_staged_copy(to))?;
 
   match console_operating_system::files::transactions::clone_extents(&target, &source) {
     Ok(()) => Ok(Shared::Extents),
@@ -90,8 +83,8 @@ fn write_snapshot(
 ) -> std::io::Result<Shared> {
   let mut snapshot = std::io::Read::take(source, length.min(MAX_COPY_BYTES));
   let copied = std::io::copy(&mut snapshot, target)?;
-  let after = console_core_atomic_writes::run_shared(
-    console_core_atomic_writes::filesystem::file_metadata(),
+  let after = console_operating_system_atomic_writes::run_shared(
+    console_operating_system_atomic_writes::filesystem::file_metadata(),
     source,
   )?;
 
@@ -108,8 +101,8 @@ fn kept_copy(
 
   match (copied.cmp(&length), after.len().cmp(&length)) {
     (std::cmp::Ordering::Equal, std::cmp::Ordering::Equal) => {
-      let () = console_core_atomic_writes::run_shared(
-        console_core_atomic_writes::filesystem::set_file_permissions(metadata.permissions()),
+      let () = console_operating_system_atomic_writes::run_shared(
+        console_operating_system_atomic_writes::filesystem::set_file_permissions(metadata.permissions()),
         target,
       )?;
 
@@ -123,14 +116,14 @@ fn kept_copy(
 }
 
 fn head_of(at: &Path) -> std::io::Result<Vec<u8>> {
-  LocalFiles::run(console_core_atomic_writes::read_prefix(at, HEAD))
+  LocalFiles::run(console_operating_system_atomic_writes::read_prefix(at, HEAD))
 }
 
 fn copy_tree(root: &Path, into: &Path) -> std::io::Result<()> {
-  LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(into))?;
+  LocalFiles::run(console_operating_system_atomic_writes::filesystem::create_folders(into))?;
 
-  let Ok(mut listing) = console_core_directory_listing::LocalDirectories::run(
-    console_core_directory_listing::recursive(root, |_| Descend::Into),
+  let Ok(mut listing) = console_operating_system_directory_listing::LocalDirectories::run(
+    console_operating_system_directory_listing::recursive(root, |_| Descend::Into),
   );
 
   listing.try_for_each(|entry| {
@@ -144,8 +137,8 @@ fn copy_tree(root: &Path, into: &Path) -> std::io::Result<()> {
 }
 
 fn copied(source: &Path, target: &Path) -> std::io::Result<()> {
-  let metadata = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::link_metadata(source),
+  let metadata = console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::link_metadata(source),
   )?;
 
   place(source, target, metadata.file_type())
@@ -154,7 +147,7 @@ fn copied(source: &Path, target: &Path) -> std::io::Result<()> {
 fn place(source: &Path, target: &Path, kind: std::fs::FileType) -> std::io::Result<()> {
   match (kind.is_symlink(), kind.is_dir(), kind.is_file()) {
     (true, _, _) => link_over(source, target),
-    (false, true, _) => LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+    (false, true, _) => LocalFiles::run(console_operating_system_atomic_writes::filesystem::create_folders(
       target,
     )),
     (false, false, true) => cloned_file(source, target),
@@ -169,17 +162,17 @@ fn place(source: &Path, target: &Path, kind: std::fs::FileType) -> std::io::Resu
 }
 
 fn link_over(source: &Path, target: &Path) -> std::io::Result<()> {
-  let at = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_link(source),
+  let at = console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_link(source),
   )?;
-  let removed = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::remove_file(target),
+  let removed = console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::remove_file(target),
   )
   .or_else(absent);
   let () = removed?;
 
-  console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::symbolic_link(at, target),
+  console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::symbolic_link(at, target),
   )
 }
 
@@ -202,14 +195,14 @@ fn copy_theme(home: &Path) -> Result<(), Unnested> {
     Some(directory) => directory.join("color-theme"),
     None => return Ok(()),
   };
-  let Ok(stored) = LocalFiles::run(console_core_atomic_writes::read(&from));
+  let Ok(stored) = LocalFiles::run(console_operating_system_atomic_writes::read(&from));
 
   match stored {
     Stored::Text(written) => {
       let Ok(ours) = Base::Configuration.application_under(home);
       let into = ours.join("color-theme");
 
-      LocalFiles::run(console_core_atomic_writes::whole_with_folders(
+      LocalFiles::run(console_operating_system_atomic_writes::whole_with_folders(
         &into,
         written.as_bytes(),
       ))
@@ -243,8 +236,8 @@ fn built_beside() -> Result<Option<PathBuf>, Never> {
 fn candidates_in(beside: PathBuf) -> Result<Vec<(String, PathBuf)>, Never> {
   let Ok(root) = root();
   let at = root.join(console_repository::MARK);
-  let held = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_text(&at),
+  let held = match console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_text(&at),
   ) {
     Ok(held) => held,
     Err(cause) => {
@@ -307,7 +300,7 @@ fn rewrite_paths(said: &str, here: Here<'_>) -> Result<String, Never> {
   )
 }
 
-pub fn room_here(go: &console_screen::Screen) -> Result<Size<u32>, Never> {
+pub fn room_here(go: &console_device_screen::Screen) -> Result<Size<u32>, Never> {
   match console_compositor::LocalCompositor::run(console_compositor::ask(
     console_compositor::Monitors,
   )) {
@@ -321,7 +314,7 @@ pub fn room_here(go: &console_screen::Screen) -> Result<Size<u32>, Never> {
 }
 
 fn largest_room(
-  go: &console_screen::Screen,
+  go: &console_device_screen::Screen,
   monitors: &[console_compositor::Monitor],
 ) -> Result<Size<u32>, Never> {
   let logical = |monitor: &console_compositor::Monitor| {
@@ -391,7 +384,7 @@ fn rewrite_staged(here: &Path, prefix: Here<'_>) -> Result<(), Unnested> {
 }
 
 fn rewrite_one(path: &Path, prefix: Here<'_>) -> Result<(), Unnested> {
-  let was = match LocalFiles::run(console_core_atomic_writes::read_text(path)) {
+  let was = match LocalFiles::run(console_operating_system_atomic_writes::read_text(path)) {
     Ok(text) => text,
     Err(_not_text) => return Ok(()),
   };
@@ -404,14 +397,14 @@ fn rewrite_one(path: &Path, prefix: Here<'_>) -> Result<(), Unnested> {
 }
 
 fn store_rewritten(path: &Path, now: &str) -> Result<(), Unnested> {
-  LocalFiles::run(console_core_atomic_writes::whole(path, now.as_bytes()))
+  LocalFiles::run(console_operating_system_atomic_writes::whole(path, now.as_bytes()))
     .map_err(|cause| Unnested::Unwritten("a staged file", cause))
 }
 
 fn copy_programs(here: &Path) -> Result<(), Unnested> {
   let Ok(programs) = build_candidates();
   let bin = here.join("usr/local/bin");
-  let () = LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(&bin))
+  let () = LocalFiles::run(console_operating_system_atomic_writes::filesystem::create_folders(&bin))
     .map_err(|cause| Unnested::Staging("the stage's bin directory", cause))?;
 
   copy_each(&bin, programs)
@@ -456,8 +449,8 @@ fn set_staged_modes(here: &Path) -> Result<(), Unnested> {
 }
 
 fn mode_of(here: &Path, path: PathBuf) -> Result<(), Unnested> {
-  let metadata = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::link_metadata(&path),
+  let metadata = console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::link_metadata(&path),
   )
   .map_err(|cause| Unnested::Read(path.clone(), cause))?;
 
@@ -486,8 +479,8 @@ fn apply_mode(path: &Path, mode: u32) -> Result<(), Unnested> {
     LocalFileDescriptors::run(open_nonblocking_read(path, LinkResolution::RefuseFinalLink))
       .map_err(|cause| Unnested::Read(path.to_path_buf(), cause))?;
 
-  console_core_atomic_writes::run_shared(
-    console_core_atomic_writes::filesystem::set_file_permissions(
+  console_operating_system_atomic_writes::run_shared(
+    console_operating_system_atomic_writes::filesystem::set_file_permissions(
       std::fs::Permissions::from_mode(mode),
     ),
     &file,
@@ -520,7 +513,7 @@ fn prepare_stage() -> Result<PathBuf, Unnested> {
   let Ok(()) = session::swept();
   let () = session::remove_tree(&here)
     .map_err(|error| Unnested::Staging("clearing the stage", error))?;
-  let () = LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+  let () = LocalFiles::run(console_operating_system_atomic_writes::filesystem::create_folders(
     &here,
   ))
   .map_err(|error| Unnested::Staging("the stage", error))?;
@@ -566,8 +559,8 @@ fn stage_services(here: &Path, said_here: &str, services: Services) -> Result<()
 fn stage_keyboard(here: &Path, said_here: &str) -> Result<(), Unnested> {
   let Ok(root) = root();
   let unit = root.join(nested::UNIT);
-  let held = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_text(&unit),
+  let held = console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_text(&unit),
   )
   .map_err(|error| Unnested::Staging("the keyboard's unit", error))?;
   let Ok(started_by) = nested::started_by(&held);
@@ -580,7 +573,7 @@ fn write_keyboard(here: &Path, said_here: Here<'_>, keyboard: &str) -> Result<()
   let Ok(rewritten) = rewrite_paths(keyboard, said_here);
   let start = here.join("usr/local/bin").join(nested::START);
 
-  LocalFiles::run(console_core_atomic_writes::whole(
+  LocalFiles::run(console_operating_system_atomic_writes::whole(
     &start.with_file_name(nested::KEYBOARD),
     rewritten.as_bytes(),
   ))
@@ -594,15 +587,15 @@ fn link_start(here: &Path) -> Result<(), Unnested> {
     .current_executable()
     .map_err(|error| Unnested::Staging("finding console-desktop", error))?;
 
-  console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::symbolic_link(executable, &start),
+  console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::symbolic_link(executable, &start),
   )
   .map_err(|error| Unnested::Staging("linking the staged session-start", error))
 }
 
 fn remove_installed(start: &Path) -> Result<(), Unnested> {
-  match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::remove_file(start),
+  match console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::remove_file(start),
   ) {
     Ok(()) => Ok(()),
     Err(error) => missing_start(error),
@@ -626,7 +619,7 @@ fn write_nested(
   wallpaper: Wallpaper,
 ) -> Result<PathBuf, Unnested> {
   let go = screen()?;
-  let Ok(ours) = console_core_places::Base::Configuration.application_under(&here.join("home"));
+  let Ok(ours) = console_device_locations::Base::Configuration.application_under(&here.join("home"));
   let Ok(at_scale) = window_scale(told, headless, &go);
   let Ok(said) = screen_line(headless, &go, at_scale);
 
@@ -636,7 +629,7 @@ fn write_nested(
 fn window_scale(
   told: Verbosity,
   headless: Screen,
-  go: &console_screen::Screen,
+  go: &console_device_screen::Screen,
 ) -> Result<nested::Scale, Never> {
   match headless {
     Screen::Headless => Ok(nested::Scale(go.scale)),
@@ -644,7 +637,7 @@ fn window_scale(
   }
 }
 
-fn window_cut(told: Verbosity, go: &console_screen::Screen) -> Result<nested::Scale, Never> {
+fn window_cut(told: Verbosity, go: &console_device_screen::Screen) -> Result<nested::Scale, Never> {
   let Ok(room) = room_here(go);
   let Ok(cut) = go.cut_to(room);
   let Ok(()) = warn_scale(told, go, nested::Scale(cut));
@@ -654,7 +647,7 @@ fn window_cut(told: Verbosity, go: &console_screen::Screen) -> Result<nested::Sc
 
 fn warn_scale(
   told: Verbosity,
-  go: &console_screen::Screen,
+  go: &console_device_screen::Screen,
   nested::Scale(cut): nested::Scale,
 ) -> Result<(), Never> {
   match (told, (cut - go.scale).abs().partial_cmp(&f64::EPSILON)) {
@@ -680,7 +673,7 @@ fn warn_scale(
 
 fn screen_line(
   headless: Screen,
-  go: &console_screen::Screen,
+  go: &console_device_screen::Screen,
   at_scale: nested::Scale,
 ) -> Result<String, Never> {
   match headless {
@@ -705,7 +698,7 @@ fn store_nested(
     },
     wallpaper,
   );
-  let () = LocalFiles::run(console_core_atomic_writes::whole(
+  let () = LocalFiles::run(console_operating_system_atomic_writes::whole(
     &configuration,
     nested.as_bytes(),
   ))
@@ -723,7 +716,7 @@ pub fn environment() -> Result<Vec<(String, String)>, Unnested> {
   let here = stage()?;
 
   let display = |path: PathBuf| path.display().to_string();
-  let Ok(said) = LocalPrograms::run(console_core_external_programs::path());
+  let Ok(said) = LocalPrograms::run(console_device_external_programs::path());
 
   let path = match said {
     Some(path) => path,
@@ -772,8 +765,8 @@ mod tests {
   fn the_stage_starts_the_keyboard_the_unit_starts_and_from_inside_the_stage()
   -> Result<(), Failure> {
     let root = root()?;
-    let held = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(root.join(nested::UNIT)),
+    let held = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read_text(root.join(nested::UNIT)),
     )?;
     let unit = nested::started_by(&held)?;
     let started = unit.ok_or("the keyboard's unit starts nothing")?;
@@ -815,8 +808,8 @@ mod tests {
   #[test]
   fn the_programs_the_device_builds_are_staged_too() -> Result<(), Failure> {
     let root = root()?;
-    let held = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(root.join("desktop.conf")),
+    let held = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read_text(root.join("desktop.conf")),
     )?;
     let manifest = Manifest::read(&held)?;
     let Ok(built) = manifest.of(Section::Build);
@@ -827,13 +820,6 @@ mod tests {
   }
 
   #[test]
-  #[cfg_attr(
-    dylint_lib = "explicit040_no_torn_write",
-    allow(
-      explicit040_no_torn_write,
-      reason = "a write in place is what is being asked about: a rename would give the staged copy a new file and prove nothing about the clone"
-    )
-  )]
   fn a_staged_file_cannot_reach_the_one_it_came_from() -> Result<(), Failure> {
     let (here, from, to, shared) = staged_clone()?;
     let () = changed_only_the_stage(&from, &to)?;
@@ -843,18 +829,18 @@ mod tests {
   }
 
   fn staged_clone() -> Result<(PathBuf, PathBuf, PathBuf, Shared), Failure> {
-    let here = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("cloning"),
+    let here = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("cloning"),
     )?;
     let from = here.join("built");
     let to = here.join("staged");
-    let () = LocalFiles::run(console_core_atomic_writes::whole(
+    let () = LocalFiles::run(console_operating_system_atomic_writes::whole(
       &from,
       b"the program as it was built",
     ))?;
     let shared = clone_file(&from, &to)?;
-    let staged = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read(&to),
+    let staged = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read(&to),
     )?;
 
     assert_eq!(
@@ -867,10 +853,10 @@ mod tests {
   }
 
   fn changed_only_the_stage(from: &Path, to: &Path) -> Result<(), Failure> {
-    let mut copy = LocalFiles::run(console_core_atomic_writes::filesystem::open_staged_copy(to))?;
+    let mut copy = LocalFiles::run(console_operating_system_atomic_writes::filesystem::open_staged_copy(to))?;
     let () = std::io::Write::write_all(&mut copy, b"and what the stage did to it")?;
-    let built = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read(from),
+    let built = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read(from),
     )?;
 
     assert_eq!(
@@ -903,13 +889,13 @@ mod tests {
   }
 
   fn linked_clone() -> Result<(PathBuf, Vec<u8>, std::io::Result<Shared>), Failure> {
-    let here = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("clone-symlink"),
+    let here = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("clone-symlink"),
     )?;
     let (source, outside, destination) = plant_link(&here)?;
     let attempted = clone_file(&source, &destination);
-    let retained = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read(&outside),
+    let retained = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read(&outside),
     )?;
 
     Ok((here, retained, attempted))
@@ -919,9 +905,9 @@ mod tests {
     let source = here.join("source");
     let outside = here.join("outside");
     let destination = here.join("destination");
-    let () = LocalFiles::run(console_core_atomic_writes::whole(&source, b"new contents"))?;
-    let () = LocalFiles::run(console_core_atomic_writes::whole(&outside, b"keep this"))?;
-    let () = LocalFiles::run(console_core_atomic_writes::filesystem::symbolic_link(
+    let () = LocalFiles::run(console_operating_system_atomic_writes::whole(&source, b"new contents"))?;
+    let () = LocalFiles::run(console_operating_system_atomic_writes::whole(&outside, b"keep this"))?;
+    let () = LocalFiles::run(console_operating_system_atomic_writes::filesystem::symbolic_link(
       &outside,
       &destination,
     ))?;
@@ -949,8 +935,8 @@ mod tests {
 
   #[test]
   fn a_mode_is_decided_by_four_bytes_and_reads_four_bytes() -> Result<(), Failure> {
-    let here = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("head"),
+    let here = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("head"),
     )?;
     let () = long_head(&here)?;
     let () = short_head(&here)?;
@@ -961,7 +947,7 @@ mod tests {
 
   fn long_head(here: &Path) -> Result<(), Failure> {
     let at = here.join("script");
-    let () = LocalFiles::run(console_core_atomic_writes::whole(
+    let () = LocalFiles::run(console_operating_system_atomic_writes::whole(
       &at,
       b"#!/bin/sh\nand a great deal more after it\n",
     ))?;
@@ -974,7 +960,7 @@ mod tests {
 
   fn short_head(here: &Path) -> Result<(), Failure> {
     let short = here.join("short");
-    let () = LocalFiles::run(console_core_atomic_writes::whole(&short, b"ab"))?;
+    let () = LocalFiles::run(console_operating_system_atomic_writes::whole(&short, b"ab"))?;
     let head = head_of(&short)?;
 
     assert_eq!(head, b"ab".to_vec());

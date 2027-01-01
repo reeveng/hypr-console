@@ -132,13 +132,6 @@ pub enum Drops {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "Key::width is a dimensionless ratio to the width of one ordinary key before layout"
-  )
-)]
 pub struct Key {
   pub label: &'static str,
   pub shift: &'static str,

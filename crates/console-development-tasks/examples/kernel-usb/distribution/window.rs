@@ -7,14 +7,15 @@
 use super::*;
 use console_core_arithmetic::WithinLimitsMultiply;
 use console_core_computer_concepts::Equality;
-use console_core_external_programs::{Program, command_for};
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::{Program, command_for};
 use console_core_number_conversion::{fixed_index, index, indices};
-use console_core_places::{Base, LocalPlaces};
+use console_device_locations::{Base, LocalPlaces};
 use console_core_time::ElapsedTime;
-use console_defaults::input::{self, Field, ViewerDelay};
+use console_device_preferences::input::{self, Field, ViewerDelay};
 use console_operating_system::Effect;
 use console_program_contract::services::desktop::viewer_input::{self, ContactState, KeyShift};
-use console_waiting::clock::{Clock, LiveClock};
+use console_operating_system_waiting::clock::{Clock, LiveClock};
 use std::cmp::Ordering;
 use std::ops::Range;
 use std::os::fd::{AsFd, BorrowedFd};
@@ -940,13 +941,6 @@ impl Display<'_> {
           .ok_or("invalid incoming span")?;
         let target = self.last.get_mut(span).ok_or("invalid previous span")?;
 
-        #[cfg_attr(
-          dylint_lib = "explicit056_no_hidden_panic_api",
-          expect(
-            explicit056_no_hidden_panic_api,
-            reason = "both slices were obtained with the same checked byte range"
-          )
-        )]
         target.copy_from_slice(patch);
       }
     }
@@ -1198,7 +1192,7 @@ mod tests {
   }
 
   fn dummy_monitor() -> Result<Monitor> {
-    use console_core_processes::pipe::{LocalPipes, TimedPipe, TimedReadPipe};
+    use console_operating_system_processes::pipe::{LocalPipes, TimedPipe, TimedReadPipe};
     use console_operating_system_descriptors::memory::anonymous;
 
     let commands = anonymous("commands")?;

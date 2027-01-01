@@ -17,7 +17,6 @@ pub use crate::object::string::String;
 use crate::reader::Reader;
 use crate::reader::{Readable, ReaderContext, ReaderExt, Skippable};
 use console_core_never::Never;
-use console_core_number_conversion::index;
 use core::fmt::Debug;
 
 mod bool;
@@ -259,9 +258,8 @@ fn read_dictionary_or_stream<'a>(
   match marker {
     Advance::Complete => Ok(Stream::read(reader, context).map(Object::Stream)),
     Advance::Incomplete => {
-      let Ok(position) = probe.fixed_offset();
-      let Ok(offset) = index(position);
-      let Ok(()) = reader.jump(offset);
+      let Ok(position) = probe.offset();
+      let Ok(()) = reader.jump(position);
       Ok(Some(Object::Dict(dictionary)))
     }
   }
@@ -288,13 +286,6 @@ pub struct ObjectIdentifier {
 }
 
 impl ObjectIdentifier {
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "The public constructor follows the PDF object number and generation number order"
-    )
-  )]
   pub fn new(
     obj_number: i32,
     gen_number: i32,
@@ -356,13 +347,6 @@ pub fn dict_or_stream<'a, 'b>(
 }
 
 mod macros {
-  #[cfg_attr(
-    dylint_lib = "explicit080_macro_budget",
-    expect(
-      explicit080_macro_budget,
-      reason = "Each invocation supplies the Object variant and implements its owned and borrowed conversion plus the parser marker together"
-    )
-  )]
   macro_rules! object {
         ($t:ident $(<$l:lifetime>),*, $s:ident) => {
             impl<'a> TryFrom<Object<'a>> for $t$(<$l>),* {

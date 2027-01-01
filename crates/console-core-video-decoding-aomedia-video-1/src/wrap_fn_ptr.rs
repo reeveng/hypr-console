@@ -1,10 +1,3 @@
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "the DSP entry points use the same zero-sized default dispatch marker with distinct module and type identities"
-  )
-)]
 macro_rules! wrap_fn_ptr {
     ($vis:vis $name:ident) => {
         $vis mod $name {

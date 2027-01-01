@@ -467,7 +467,7 @@ fn million_source_stacked() -> Result<(), Failure> {
 fn benchmark(fixture: Fixture) -> Result<(), Failure> {
   use console_core_effect::budget::WorkerBudget;
   use console_core_time::ElapsedTime;
-  use console_waiting::clock::SystemMonotonicClock;
+  use console_operating_system_waiting::clock::SystemMonotonicClock;
 
   let Ok(clock) = WorkerBudget::new(
     |_: &()| SystemMonotonicClock::observe(),
@@ -561,8 +561,8 @@ impl Motion {
 #[ignore = "one million indexed albums through CPU painting, without display synchronization"]
 fn million_interaction_paint() -> Result<(), Failure> {
   use console_draw_painting::{Frame, onto};
-  use console_response_times::InteractionBudget;
-  use console_waiting::clock::SystemMonotonicClock;
+  use console_program_response_times::InteractionBudget;
+  use console_operating_system_waiting::clock::SystemMonotonicClock;
 
   let panel = album_panel()?;
   let wearing = sample_palette()?;

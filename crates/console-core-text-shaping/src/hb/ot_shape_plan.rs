@@ -14,13 +14,6 @@ use super::ot_shaper::*;
 use super::{Direction, Feature, Language, Script, Shaper, hb_mask_t};
 
 #[doc = " A reusable plan for shaping a text buffer."]
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  expect(
-    explicit048_no_unreal_state,
-    reason = "Script, language and shaper data are optional independently of feature masks, glyph classes, mark processing and substitution support"
-  )
-)]
 pub struct ShapePlan {
   pub(crate) direction: Direction,
   pub(crate) script: Option<Script>,

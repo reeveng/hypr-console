@@ -316,23 +316,9 @@ fn between_rows_with_upper(
   })
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the wrapped value is a vertical position in path coordinate units"
-  )
-)]
 #[derive(Clone, Copy)]
 pub(crate) struct Row(pub(crate) f32);
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the wrapped value is a horizontal position in path coordinate units"
-  )
-)]
 #[derive(Clone, Copy)]
 pub(crate) struct Column(pub(crate) f32);
 

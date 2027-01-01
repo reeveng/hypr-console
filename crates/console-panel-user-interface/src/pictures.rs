@@ -66,12 +66,12 @@
 use console_core_arguments::{Flag, Takes};
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_geometry::Size;
-use console_core_internal_programs::InternalProgram;
+use console_device_internal_programs::InternalProgram;
 use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
-use console_core_places::Base;
-use console_core_places::LocalPlaces;
+use console_device_locations::Base;
+use console_device_locations::LocalPlaces;
 use console_operating_system::program_runtime::commands::{Linux, Timing};
 use console_program_contract::{Command, Executable};
 use console_program_runtime::Effect;
@@ -324,29 +324,8 @@ struct Stored {
 }
 
 fn held_store() -> Result<Option<MutexGuard<'static, Option<Stored>>>, Never> {
-  #[cfg_attr(
-    dylint_lib = "explicit044_no_ambient_value",
-    allow(
-      explicit044_no_ambient_value,
-      reason = "one file, read for as long as the process draws, and the process that draws is now the one holding every panel: what it read at the first opening has to be given up when the maker writes a newer store, so the holder is a lock beside the stamp it was read at and nothing above it knows the file was read twice"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit068_no_global_mutable_state",
-    expect(
-      explicit068_no_global_mutable_state,
-      reason = "this lock owns the process picture store and lends entries to callers; the byte snapshot is replaced only after validation"
-    )
-  )]
   static HELD: Mutex<Option<Stored>> = Mutex::new(None);
 
-  #[cfg_attr(
-    dylint_lib = "explicit057_no_unbounded_wait",
-    expect(
-      explicit057_no_unbounded_wait,
-      reason = "the store guard covers a map lookup or a memory copy; opening and reading the on-disk store occur outside the guard"
-    )
-  )]
   let held = HELD.lock();
 
   Ok(match held {
@@ -361,8 +340,8 @@ struct Snapshot {
 }
 
 fn modified(path: &Path) -> std::io::Result<SystemTime> {
-  let metadata = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::metadata(path),
+  let metadata = console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::metadata(path),
   )?;
   metadata.modified()
 }
@@ -382,8 +361,8 @@ impl Snapshot {
   }
 
   fn read_file(&self) -> std::io::Result<(Vec<u8>, SystemTime)> {
-    let bytes = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read(&self.path),
+    let bytes = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read(&self.path),
     )?;
     let written = modified(&self.path)?;
     Ok((bytes, written))
@@ -542,30 +521,9 @@ pub fn missing_at(wanted: &[String], side: Side) -> Result<Vec<String>, Never> {
 }
 
 pub fn make_at(wanted: &[String], side: Side) -> Result<(), Never> {
-  #[cfg_attr(
-    dylint_lib = "explicit044_no_ambient_value",
-    allow(
-      explicit044_no_ambient_value,
-      reason = "what this process has already asked the maker for, so a second row wanting the same picture does not start a second maker; the rows are built in several places with nothing between them, which is the argument `opening`'s head makes about the same panel"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit068_no_global_mutable_state",
-    expect(
-      explicit068_no_global_mutable_state,
-      reason = "the set deduplicates picture loads already in flight across all surfaces in the process"
-    )
-  )]
   static ASKED: std::sync::Mutex<Option<std::collections::BTreeSet<String>>> =
     std::sync::Mutex::new(None);
 
-  #[cfg_attr(
-    dylint_lib = "explicit057_no_unbounded_wait",
-    expect(
-      explicit057_no_unbounded_wait,
-      reason = "this request set is held only while remembering which icons were submitted; the maker is launched after unlocking"
-    )
-  )]
   let locking = ASKED.lock();
   let mut requested = match locking {
     Ok(entries) => entries,

@@ -27,7 +27,7 @@
 //! whether `console-program-contract` was anywhere in the crate graph, which is
 //! true of nearly everything here and put the apply engine at the top of the
 //! list -- a program whose printing is its whole job, drawing pacman's line
-//! through `console-terminal-progress`, with a `Said::Doing` of its own.
+//! through `console-program-terminal-progress`, with a `Said::Doing` of its own.
 //! The rule checks what the crate names. The pass keeps state for the whole
 //! crate and reports each finding at its source node.
 //!

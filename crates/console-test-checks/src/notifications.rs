@@ -50,7 +50,7 @@
 
 use console_core_arithmetic::WithinLimitsDivide;
 use console_core_computer_concepts::Equality;
-use console_core_external_programs::Program;
+use console_device_external_programs::Program;
 use console_core_geometry::Point;
 use console_core_never::Never;
 use console_notifications_client::placement;

@@ -14,11 +14,12 @@ use std::os::unix::fs::FileTypeExt;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use console_waiting::clock::Instant;
+use console_operating_system_waiting::clock::Instant;
 
-use console_actor::{Actor, Scope, boot};
-use console_concurrency::{HostWorkers, Workers};
-use console_core_external_programs::Program;
+use console_core_concurrency_actors::{Actor, Scope, SendError, Supervision};
+use console_operating_system_workers::{HostWorkers, Workers};
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::Program;
 use console_core_geometry::Size;
 use console_core_iteration::{Step, iterate};
 use console_core_pixel_buffers::StridedPixels;
@@ -28,7 +29,7 @@ use console_core_state_machine::{
 use console_core_time::monotonic_time;
 use console_operating_system_process_supervision_local::{BoundToParent, LocalSupervision};
 use console_program_lifetime::supervision;
-use console_waiting::clock::SystemMonotonicClock;
+use console_operating_system_waiting::clock::SystemMonotonicClock;
 use rustix::ioctl::{Getter, ioctl, opcode};
 
 const VIDEO_CAPTURE: u32 = 0x0000_0001;
@@ -106,8 +107,8 @@ fn sources() -> io::Result<Vec<Source>> {
   let mut found = Vec::new();
   let mut unavailable = None;
 
-  let devices = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_directory("/dev"),
+  let devices = console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_directory("/dev"),
   )?;
 
   for entry in devices {
@@ -241,6 +242,16 @@ impl EffectDependencies for Receipt {
 
 type Inbox = Queued<Received>;
 
+#[doc = "A failed handoff ends the capture reader. A fresh inbox alone cannot"]
+#[doc = "resume that reader or restore its pending frame."]
+fn start_inbox() -> io::Result<console_core_concurrency_actors::Booted<Inbox>> {
+  let policy = Supervision::<Inbox> {
+    max_restarts: 0,
+    ..Supervision::default()
+  };
+  HostWorkers::run(policy.boot(())).map_err(io::Error::other)
+}
+
 #[doc = "Owner = The capture stream owns the latest frame and its terminal error."]
 #[doc = "Lifetime = 1 capture stream until the receiver is dropped"]
 #[doc = "Cost = 1 retained frame and one pending fault"]
@@ -336,7 +347,7 @@ impl Stream {
 
   fn start(capture: &mut std::process::Command) -> io::Result<Self> {
     let (process, pipe) = capture_frames(capture)?;
-    let inbox = HostWorkers::run(boot::<Inbox, _>(())).map_err(io::Error::other)?;
+    let inbox = start_inbox()?;
     let sender = inbox.actor.clone();
     let started = HostWorkers::run(move |workers: &mut HostWorkers| {
       workers.start(String::from("camera-frames"), move || {
@@ -439,8 +450,11 @@ fn read_frames(pipe: impl io::BufRead, inbox: &Actor<Inbox>) -> Result<(), Never
 
     Ok(match (submitted, continues) {
       (Ok(_receipt), true) => Step::Again(input),
-      (Ok(_), false) | (Err(console_actor::SendError::Closed), _) => Step::Halt(()),
-      (Err(fault @ console_actor::SendError::MachineDefect(_)), _) => {
+      (Ok(_), false) | (Err(SendError::Closed), _) => Step::Halt(()),
+      (
+        Err(fault @ (SendError::Stopped(_) | SendError::TimedOut | SendError::MachineDefect(_))),
+        _,
+      ) => {
         console_core_logging::warn!("camera frame inbox: {fault}");
         Step::Halt(())
       }
@@ -495,7 +509,7 @@ mod tests {
       console_core_portable_pixmap_files::portable_pixmap(size, &[5, 6, 7, 8, 9, 10]);
     let Ok(second) =
       console_core_portable_pixmap_files::portable_pixmap(size, &[11, 12, 13, 14, 15, 16]);
-    let inbox = HostWorkers::run(boot::<Inbox, _>(())).map_err(io::Error::other)?;
+    let inbox = start_inbox()?;
     let input = [first, second].concat();
     let Ok(()) = read_frames(input.as_slice(), &inbox.actor);
     let newest = inbox.actor.send(CameraRequest::Take);

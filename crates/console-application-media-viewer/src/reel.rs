@@ -18,7 +18,7 @@
 //! `console_application_files::looking::under` is handed its reading, so a reel can be
 //! asked about without a folder to ask of.
 
-use console_content_types::MimeType;
+use console_device_content_types::MimeType;
 use console_core_arithmetic::WithinLimitsAdd;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};

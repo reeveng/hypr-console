@@ -14,9 +14,9 @@ use core::fmt;
 use core::mem;
 use core::ops::Range;
 
-use console_core_font_database::{Pitch, Style};
 use console_core_text_boundaries::{ClusterKind, UnicodeSegmentation};
 use console_core_writing_scripts::{Script, UnicodeScript};
+use console_operating_system_font_database::{Pitch, Style};
 use std::collections::hash_map::Entry;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -56,7 +56,7 @@ const NUM_SHAPE_PLANS: u32 = 6;
 #[derive(Default)]
 pub struct ShapeBuffer {
   shape_plan_cache: VecDeque<(
-    console_core_font_database::ID,
+    console_operating_system_font_database::ID,
     console_core_text_shaping::ShapePlan,
   )>,
 
@@ -190,8 +190,6 @@ fn shape_fallback(
   });
 
   let Ok(attrs) = attrs_list.get_span(options.start_run);
-  let Ok(feature_start) = console_core_number_conversion::index(0);
-  let Ok(feature_end) = console_core_number_conversion::index(u32::MAX);
   let features: Vec<_> = attrs
     .font_features
     .features
@@ -202,7 +200,7 @@ fn shape_fallback(
 
       {
         let Ok(explicit_value) =
-          console_core_text_shaping::Feature::new(tag, feature.value, feature_start..feature_end);
+          console_core_text_shaping::Feature::new(tag, feature.value, 0..u64::from(u32::MAX));
         explicit_value
       }
     })
@@ -245,7 +243,7 @@ fn shape_fallback_direction(
 
 fn shape_plan<'a>(
   cache: &'a mut VecDeque<(
-    console_core_font_database::ID,
+    console_operating_system_font_database::ID,
     console_core_text_shaping::ShapePlan,
   )>,
   font: &Font,
@@ -297,10 +295,10 @@ fn shape_plan<'a>(
 
 fn shape_plan_existing<'a>(
   cache: &'a mut VecDeque<(
-    console_core_font_database::ID,
+    console_operating_system_font_database::ID,
     console_core_text_shaping::ShapePlan,
   )>,
-  id: console_core_font_database::ID,
+  id: console_operating_system_font_database::ID,
   plan_key_with_language: &console_core_text_shaping::ShapePlanKey<'_>,
 ) -> Result<Option<u32>, console_core_never::Never> {
   Ok(
@@ -982,13 +980,6 @@ fn override_fake_italic(
 
 #[derive(Clone, Debug)]
 #[cfg_attr(test, derive(PartialEq))]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the shaping advances, offsets, ascent and descent are fractions of an em"
-  )
-)]
 pub struct ShapeGlyph {
   pub start: u32,
   pub end: u32,
@@ -999,8 +990,8 @@ pub struct ShapeGlyph {
   pub ascent: f32,
   pub descent: f32,
   pub font_monospace_em_width: Option<f32>,
-  pub font_id: console_core_font_database::ID,
-  pub font_weight: console_core_font_database::Weight,
+  pub font_id: console_operating_system_font_database::ID,
+  pub font_weight: console_operating_system_font_database::Weight,
   pub glyph_id: u16,
   pub color_opt: Option<Color>,
   pub metadata: u32,
@@ -1809,13 +1800,6 @@ impl ShapeSpan {
 }
 
 #[derive(Clone, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  allow(
-    explicit048_no_unreal_state,
-    reason = "Paragraph direction is independent of optional metrics overrides and the cached ellipsis span; either direction supports every cache and metrics combination."
-  )
-)]
 pub struct ShapeLine {
   pub direction: crate::TextDirection,
   pub spans: Vec<ShapeSpan>,
@@ -4381,13 +4365,6 @@ struct LineLayout {
 }
 
 #[derive(Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the public buffer layout request takes its font size in fractional layout pixels"
-  )
-)]
 pub struct BufferLayout {
   pub font_size: f32,
   pub width_opt: Option<f32>,

@@ -43,6 +43,7 @@
 //! and a number past either end is the end it is past.
 
 #![cfg_attr(all(not(feature = "std"), not(test)), no_std)]
+#![forbid(unsafe_code)]
 
 extern crate alloc;
 

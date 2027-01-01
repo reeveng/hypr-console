@@ -114,8 +114,8 @@ impl Apply for SequenceContextFormat1<'_> {
         })
         .get(glyph)
         {
-          Some(explicit_value) => explicit_value,
-          None => return Ok(None),
+          Ok(Some(explicit_value)) => explicit_value,
+          Ok(None) => return Ok(None),
         },
       );
       migrated_value
@@ -340,7 +340,10 @@ impl Apply for SequenceContextFormat2<'_> {
         Ok(value) => Some(value),
         Err(_invalid_class_definition) => None,
       }
-      .map_or(0, |class_def| class_def.cost()),
+      .map_or(0, |class_def| {
+        let Ok(parsed) = class_def.cost();
+        parsed
+      }),
     )
   }
 
@@ -439,8 +442,8 @@ impl Apply for SequenceContextFormat3<'_> {
     })
     .get(glyph)
     {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
+      Ok(Some(explicit_value)) => explicit_value,
+      Ok(None) => return Ok(None),
     });
     let input = |info: &mut GlyphInfo, index: u32| {
       input_coverages
@@ -451,7 +454,10 @@ impl Apply for SequenceContextFormat3<'_> {
           })
           .wrapping_add(1),
         )
-        .is_ok_and(|cov| cov.get(info.glyph_id).is_some())
+        .is_ok_and(|cov| {
+          let Ok(parsed_get) = cov.get(info.glyph_id);
+          parsed_get.is_some()
+        })
     };
     let mut match_end = 0;
 
@@ -587,8 +593,8 @@ impl Apply for ChainedSequenceContextFormat1<'_> {
         })
         .get(glyph)
         {
-          Some(explicit_value) => explicit_value,
-          None => return Ok(None),
+          Ok(Some(explicit_value)) => explicit_value,
+          Ok(None) => return Ok(None),
         },
       );
       migrated_value
@@ -707,11 +713,11 @@ fn match_class<'a>(
 ) -> Result<impl Fn(&mut GlyphInfo, u32) -> bool + 'a, Never> {
   Ok(|&mut info: &mut GlyphInfo, value: u32| {
     class_def.as_ref().is_some_and(|class_def_2| {
-      u32::from(class_def_2.get({
+      let Ok(parsed_get_2) = class_def_2.get({
         let Ok(explicit_value) = info.as_glyph();
         explicit_value
-      }))
-        == value
+      });
+      u32::from(parsed_get_2) == value
     })
   })
 }
@@ -1032,12 +1038,18 @@ impl Apply for ChainedSequenceContextFormat2<'_> {
         Ok(value) => Some(value),
         Err(_invalid_class_definition) => None,
       }
-      .map_or(0, |class_def| class_def.cost()),
+      .map_or(0, |class_def| {
+        let Ok(parsed) = class_def.cost();
+        parsed
+      }),
       match self.lookahead_class_def() {
         Ok(value) => Some(value),
         Err(_invalid_class_definition) => None,
       }
-      .map_or(0, |class_def| class_def.cost()),
+      .map_or(0, |class_def| {
+        let Ok(parsed) = class_def.cost();
+        parsed
+      }),
     ))
   }
 
@@ -1141,7 +1153,12 @@ impl WouldApply for ChainedSequenceContextFormat3<'_> {
       items
         .skip(1)
         .zip(ctx.glyphs.iter().skip(1))
-        .all(|(coverage, &glyph)| coverage.is_ok_and(|table| table.get(glyph).is_some())),
+        .all(|(coverage, &glyph)| {
+          coverage.is_ok_and(|table| {
+            let Ok(parsed_get_3) = table.get(glyph);
+            parsed_get_3.is_some()
+          })
+        }),
     )
   }
 }
@@ -1167,7 +1184,9 @@ impl Apply for ChainedSequenceContextFormat3<'_> {
       Err(_unreadable_font_data) => return Ok(None),
     };
 
-    match crate::explicit_answers::Presence::from(first.get(glyph).is_some()) {
+    let Ok(parsed_get_4) = first.get(glyph);
+
+    match crate::explicit_answers::Presence::from(parsed_get_4.is_some()) {
       crate::explicit_answers::Presence::Present => {}
       crate::explicit_answers::Presence::Absent => return Ok(None),
     }
@@ -1176,16 +1195,20 @@ impl Apply for ChainedSequenceContextFormat3<'_> {
 
     let ahead = |info: &mut GlyphInfo, index: u32| {
       let Ok(index_u64_2) = console_core_number_conversion::wrapped::<_, u64>(index);
-      lookahead_coverages
-        .get(index_u64_2)
-        .is_ok_and(|cov| cov.get(info.glyph_id).is_some())
+      lookahead_coverages.get(index_u64_2).is_ok_and(|cov| {
+        let Ok(parsed_get_5) = cov.get(info.glyph_id);
+        parsed_get_5.is_some()
+      })
     };
 
     let input = |info: &mut GlyphInfo, index: u32| {
       let Ok(index_u64_3) = console_core_number_conversion::wrapped::<_, u64>(index);
       input_coverages
         .get(index_u64_3.wrapping_add(1))
-        .is_ok_and(|cov| cov.get(info.glyph_id).is_some())
+        .is_ok_and(|cov| {
+          let Ok(parsed_get_6) = cov.get(info.glyph_id);
+          parsed_get_6.is_some()
+        })
     };
 
     let mut end_index = ctx.buffer.idx;
@@ -2199,9 +2222,10 @@ fn apply_backtrack_coverage(
   let Ok(backtrack_coverages) = table.backtrack_coverages();
   let back = |info: &mut GlyphInfo, index: u32| {
     let Ok(index_u64) = console_core_number_conversion::wrapped::<_, u64>(index);
-    backtrack_coverages
-      .get(index_u64)
-      .is_ok_and(|cov| cov.get(info.glyph_id).is_some())
+    backtrack_coverages.get(index_u64).is_ok_and(|cov| {
+      let Ok(parsed_get_7) = cov.get(info.glyph_id);
+      parsed_get_7.is_some()
+    })
   };
   let mut start_index = ctx.buffer.out_len;
 

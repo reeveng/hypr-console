@@ -16,7 +16,7 @@
 //! ranked: `raw` is the driver's own control and is what a compositor and
 //! `brightnessctl` reach for, `platform` and `firmware` are the ACPI ones that
 //! are there when nothing better is, and a backlight that will not say which it
-//! is comes last. `console_battery` already reads the
+//! is comes last. `console_core_battery` already reads the
 //! batteries this way, for the same reason.
 //!
 //! The three numbers are proportions of the panel's own maximum rather than
@@ -39,11 +39,15 @@ use std::ffi::OsString;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use console_core_atomic_writes::filesystem::{self, FileSystem};
-pub use console_core_atomic_writes::{Effect, LocalFiles};
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
-use console_core_places::Locations;
+use console_core_schema::Integer;
+use console_device_locations::Locations;
+use console_device_preferences::brightness::{MAXIMUM, MINIMUM, STEP};
+use console_device_preferences::{Preference, Profile};
+use console_operating_system_atomic_writes::Reader;
+use console_operating_system_atomic_writes::filesystem::{self, FileSystem};
+pub use console_operating_system_atomic_writes::{Effect, LocalFiles};
 
 pub const UNDER: &str = "/sys/class/backlight";
 
@@ -54,6 +58,69 @@ pub const BRIGHTEST: i64 = 977;
 pub const DARKEST: i64 = 49;
 
 pub const ONE_STEP: i64 = 92;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Limits {
+  minimum: i32,
+  maximum: i32,
+  step: i32,
+}
+
+impl Limits {
+  pub fn resolve(profile: &Profile) -> Result<Self, Never> {
+    let Ok(minimum) = MINIMUM.resolve(profile);
+    let Ok(maximum) = MAXIMUM.resolve(profile);
+    let Ok(step) = STEP.resolve(profile);
+    Ok(Self {
+      minimum,
+      maximum,
+      step,
+    })
+  }
+
+  #[must_use = "read the settings from the user's configuration folder"]
+  pub fn load<Files: Reader>(folder: &Path) -> impl Effect<Self, Never, Files> {
+    move |files: &mut Files| {
+      let Ok(profile) = Profile::available(folder).run(files);
+      Self::resolve(&profile)
+    }
+  }
+}
+
+impl Default for Limits {
+  fn default() -> Self {
+    Self {
+      minimum: MINIMUM.fallback,
+      maximum: MAXIMUM.fallback,
+      step: STEP.fallback,
+    }
+  }
+}
+
+#[derive(Clone, Copy)]
+pub enum Control {
+  Minimum,
+  Maximum,
+  Step,
+}
+
+impl Control {
+  pub fn preference(self) -> Result<Preference<Integer>, Never> {
+    Ok(match self {
+      Self::Minimum => MINIMUM,
+      Self::Maximum => MAXIMUM,
+      Self::Step => STEP,
+    })
+  }
+
+  pub fn value(self, limits: Limits) -> Result<i32, Never> {
+    Ok(match self {
+      Self::Minimum => limits.minimum,
+      Self::Maximum => limits.maximum,
+      Self::Step => limits.step,
+    })
+  }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub enum Kind {
@@ -81,6 +148,7 @@ pub struct Top(pub i64);
 pub struct Panel {
   pub at: PathBuf,
   pub top: i64,
+  limits: Limits,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -116,7 +184,13 @@ impl Panel {
     Ok(Panel {
       at,
       top: top_2.max(1),
+      limits: Limits::default(),
     })
+  }
+
+  pub fn configured(mut self, limits: Limits) -> Result<Self, Never> {
+    self.limits = limits;
+    Ok(self)
   }
 
   pub fn part(&self, thousandths: i64) -> Result<i64, Never> {
@@ -129,15 +203,17 @@ impl Panel {
   }
 
   pub fn ceiling(&self) -> Result<i64, Never> {
-    self.part(BRIGHTEST)
+    let Ok(maximum) = self.part(i64::from(self.limits.maximum));
+    Ok(maximum.max(1))
   }
 
   pub fn floor(&self) -> Result<i64, Never> {
-    self.part(DARKEST)
+    let Ok(minimum) = self.part(i64::from(self.limits.minimum));
+    Ok(minimum.max(1))
   }
 
   pub fn step(&self) -> Result<i64, Never> {
-    self.part(ONE_STEP)
+    self.part(i64::from(self.limits.step))
   }
 
   pub fn dimmed(&self) -> Result<i64, Never> {
@@ -175,7 +251,10 @@ impl Panel {
     let Ok(ceiling) = self.ceiling();
     let Ok(step) = self.stride();
     let span = ceiling.within_limits_subtract(floor);
-    let count = match span.checked_div(step) {
+    let count = match span
+      .within_limits_add(step.within_limits_subtract(1))
+      .checked_div(step)
+    {
       Some(0) | None => 1,
       Some(count) => count,
     };
@@ -193,9 +272,12 @@ impl Panel {
     let Ok(step) = self.stride();
     let Ok(many) = self.steps();
     let risen = now.clamp(floor, ceiling).within_limits_subtract(floor);
-    let at = match risen.checked_div(step) {
-      Some(at) => at,
-      None => 0,
+    let at = match ceiling.within_limits_subtract(now) {
+      ..=0 => return Ok(many.get()),
+      1.. => match risen.checked_div(step) {
+        Some(at) => at,
+        None => 0,
+      },
     };
     let Ok(wide) = console_core_number_conversion::fitted::<i64, u32>(at);
 
@@ -234,7 +316,7 @@ impl Panel {
     let span = ceiling.within_limits_subtract(floor).max(1);
     let Ok(offset) = points.scale_nearest(span.unsigned_abs());
     let Ok(level) = fitted::<u64, i64>(offset);
-    Ok(floor.within_limits_add(level))
+    Ok(floor.within_limits_add(level).min(ceiling))
   }
 
   pub fn undimming(&self, now: i64, was: Was) -> Result<Option<i64>, Never> {
@@ -262,8 +344,10 @@ impl Panel {
   ) -> impl Effect<Moved, Never, Dependency> {
     move |control: &mut Dependency| {
       let Ok(at) = self.brightness();
+      let Ok(floor) = self.floor();
+      let Ok(ceiling) = self.ceiling();
 
-      match control.write_level(&at, to) {
+      match control.write_level(&at, to.clamp(floor, ceiling)) {
         Ok(()) => Ok(Moved::Yes),
         Err(_the_panel_would_not_take_it) => Ok(Moved::No),
       }
@@ -292,8 +376,8 @@ fn read_panel(at: &Path, files: &mut impl FileSystem) -> Result<Option<Panel>, N
   let Ok(top) = whole(&said);
 
   let top_3 = match top {
-    Some(top_2) => top_2,
-    None => return Ok(None),
+    Some(top_2 @ 2..) => top_2,
+    Some(..=1) | None => return Ok(None),
   };
 
   let Ok(panel) = Panel::of(at.to_path_buf(), Top(top_3));
@@ -355,7 +439,7 @@ pub fn brightness_label(points: Percent) -> Result<String, Never> {
 #[must_use = "this effect does nothing until it is run"]
 pub fn remembered<Dependency: Locations>() -> impl Effect<Option<PathBuf>, Never, Dependency> {
   |places: &mut Dependency| {
-    let Ok(runtime) = console_core_places::application_runtime().run(places);
+    let Ok(runtime) = console_device_locations::application_runtime().run(places);
     Ok(runtime.map(|directory| directory.join("dim")))
   }
 }
@@ -373,6 +457,44 @@ mod tests {
 
   fn this_device() -> Result<Panel, Never> {
     panel(65535)
+  }
+
+  #[test]
+  fn dimming_a_low_resolution_panel_never_switches_it_off() {
+    let Ok(backlight) = panel(10);
+    assert_eq!(backlight.dimmed(), Ok(1));
+    assert_eq!(backlight.from_points(Percent::ZERO), Ok(1));
+    assert_eq!(backlight.step_from(1, Way::Down), Ok(1));
+  }
+
+  #[test]
+  fn configured_bounds_apply_to_the_slider_rocker_and_percent_commands() {
+    let Ok(profile) =
+      Profile::from_text("brightness-minimum=100\nbrightness-maximum=845\nbrightness-step=50\n");
+    let Ok(limits) = Limits::resolve(&profile);
+    let Ok(backlight) = panel(1000);
+    let Ok(configured) = backlight.configured(limits);
+    assert_eq!(configured.dimmed(), Ok(100));
+    assert_eq!(configured.from_points(Percent::ZERO), Ok(100));
+    assert_eq!(configured.from_points(Percent::FULL), Ok(845));
+    assert_eq!(configured.step_from(200, Way::Down), Ok(150));
+    assert_eq!(configured.shifted(200, 2), Ok(300));
+    assert_eq!(configured.shifted(800, 1), Ok(845));
+    let Ok(many) = configured.steps();
+    assert_eq!(many.get(), 15);
+    assert_eq!(configured.standing(845), Ok(many.get()));
+  }
+
+  #[test]
+  fn unsafe_assignments_cannot_override_the_physical_limits() {
+    let Ok(profile) =
+      Profile::from_text("brightness-minimum=0\nbrightness-maximum=1000\nbrightness-step=-1\n");
+    let Ok(limits) = Limits::resolve(&profile);
+    let Ok(backlight) = panel(1000);
+    let Ok(configured) = backlight.configured(limits);
+    assert_eq!(configured.floor(), Ok(DARKEST));
+    assert_eq!(configured.ceiling(), Ok(BRIGHTEST));
+    assert_eq!(configured.step(), Ok(ONE_STEP));
   }
 
   #[test]

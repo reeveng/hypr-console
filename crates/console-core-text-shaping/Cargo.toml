@@ -35,6 +35,9 @@ categories = ["text-processing"]
 license = "AGPL-3.0-or-later"
 repository = "https://github.com/harfbuzz/harfrust"
 
+[package.metadata.console]
+freestanding = "alloc"
+
 [features]
 default = ["std"]
 experimental_font_api = []
@@ -52,9 +55,6 @@ workspace = true
 [dependencies.console-core-bytes]
 workspace = true
 features = ["alloc"]
-
-[dependencies.console-core-application-programming-interface-compatibility]
-workspace = true
 
 [dependencies.console-core-computer-concepts]
 workspace = true

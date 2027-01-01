@@ -1,7 +1,7 @@
 use std::io::ErrorKind;
 use std::sync::Arc;
 
-use console_core_atomic_writes::{Effect, LocalFiles, filesystem};
+use console_operating_system_atomic_writes::{Effect, LocalFiles, filesystem};
 use console_core_never::Never;
 
 use console_core_scalable_vector_graphics_values::{Align, AspectFit, AspectRatio, Length};
@@ -13,13 +13,6 @@ use crate::{
   Tree, Visibility,
 };
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "The public resolver supplies encoded immutable data that can be reused in image nodes"
-  )
-)]
 pub type ImageHrefDataResolverFn<'a> =
   Box<dyn Fn(&str, Arc<Vec<u8>>, &Options) -> Option<ImageKind> + Send + Sync + 'a>;
 
@@ -33,13 +26,6 @@ pub struct ImageHrefResolver<'a> {
 }
 
 impl Default for ImageHrefResolver<'_> {
-  #[cfg_attr(
-    dylint_lib = "explicit049_no_recursion",
-    expect(
-      explicit049_no_recursion,
-      reason = "Constructing a resolver registers callbacks. Every embedded SVG enters the document depth limit when a callback is invoked"
-    )
-  )]
   fn default() -> Self {
     let Ok(resolve_data) = ImageHrefResolver::default_data_resolver();
     let Ok(resolve_string) = ImageHrefResolver::default_string_resolver();
@@ -52,20 +38,6 @@ impl Default for ImageHrefResolver<'_> {
 }
 
 impl ImageHrefResolver<'_> {
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "The public data resolver preserves immutable image buffers for reuse by referenced image nodes"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit049_no_recursion",
-    expect(
-      explicit049_no_recursion,
-      reason = "The data callback enters the document guard before parsing embedded SVG data"
-    )
-  )]
   pub fn default_data_resolver() -> Result<ImageHrefDataResolverFn<'static>, Never> {
     Ok(Box::new(
       |mime: &str, data: Arc<Vec<u8>>, options: &Options| {
@@ -85,13 +57,6 @@ impl ImageHrefResolver<'_> {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "Encoded raster bytes are immutable and can be reused by several image nodes"
-  )
-)]
 #[must_use = "this effect does nothing until it is run"]
 fn read_local_image<Dependency: filesystem::FileSystem>(
   href: &str,
@@ -145,20 +110,6 @@ fn local_image_bytes<Dependency: filesystem::FileSystem>(
   Ok(Some(LocalImageFile { path, data }))
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "A nested SVG image must enter DocumentDepth before resolving its own images"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "The resolver transfers the immutable encoded image handle directly to the image node"
-  )
-)]
 fn resolve_default_data(
   mime: &str,
   data: Arc<Vec<u8>>,
@@ -201,20 +152,6 @@ fn other_mime_format(mime: &str, data: &[u8]) -> Result<Option<ImageFormat>, Nev
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "Raster image variants retain shared immutable encoded bytes so repeated references need no byte copy"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Nested SVG conversion enters the bounded document depth before further image resolution"
-  )
-)]
 fn decode_image(
   format: ImageFormat,
   data: Arc<Vec<u8>>,
@@ -518,13 +455,6 @@ fn aligned_view_box(
   fitted_2.to_non_zero_rect(aligned_x, aligned_y)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "The tree uses immutable geometry and clip path records that can be referenced by multiple nodes"
-  )
-)]
 fn clip_sliced_image(
   mut image: Group,
   bounds: NonZeroRect,
@@ -553,13 +483,6 @@ fn clip_sliced_image(
   Ok(Some(clipped))
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "The public data resolver takes immutable reference-counted image bytes"
-  )
-)]
 pub(crate) fn get_href_data(
   href: &str,
   state: &converter::State,
@@ -631,13 +554,6 @@ fn raster_format(
   })
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "The nested document is checked by the same-thread depth guard before further callbacks"
-  )
-)]
 pub(crate) fn load_sub_svg(data: &[u8], opt: &Options) -> Result<Option<ImageKind>, Never> {
   Ok(match Tree::from_data_nested(data, opt) {
     Ok(tree) => Some(ImageKind::SVG(tree)),

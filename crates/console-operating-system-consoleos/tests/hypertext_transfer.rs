@@ -1,7 +1,7 @@
 #![cfg(feature = "hypertext-transfer")]
 
 use console_core_never::Never;
-use console_hypertext_transfer_client::{Method, Request, Response, Transport};
+use console_network_hypertext_transfer_client::{Method, Request, Response, Transport};
 use console_operating_system_consoleos::hypertext_transfer::{Failure, Origin};
 
 struct Endpoint(u32);

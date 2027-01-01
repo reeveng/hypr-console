@@ -9,7 +9,7 @@ use console_core_never::Never;
 use console_panel_user_interface::page::{
   ActionOutcome, Aside, Handler, Level, Row, Showing, Subject,
 };
-use console_sound_effects::SoundEffects;
+use console_media_sound_effects::SoundEffects;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub struct SoundControls {

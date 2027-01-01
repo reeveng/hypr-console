@@ -7,7 +7,6 @@ use std::cell::Cell;
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use console_core_application_programming_interface_compatibility::{NativeOffset, NativeSize};
 use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_pixel_buffers::{RowLayout, RowLayoutError};
@@ -17,20 +16,6 @@ When true, compact_read/compact_write_back and
 `with_pixel_guard_*` use per-row guards to avoid stride-padding overlap.
 When false, they use a single wide guard, which is only sound with no
 concurrent tile workers."###]
-#[cfg_attr(
-  dylint_lib = "explicit044_no_ambient_value",
-  expect(
-    explicit044_no_ambient_value,
-    reason = "public standalone picture components without decoder settings retain the legacy monotonic policy; decoder-owned pictures use their own policy"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit068_no_global_mutable_state",
-  expect(
-    explicit068_no_global_mutable_state,
-    reason = "public standalone picture components without decoder settings retain the legacy monotonic policy; decoder-owned pictures use their own policy"
-  )
-)]
 static TILE_THREADING: AtomicBool = AtomicBool::new(false);
 
 #[doc = r###"
@@ -54,20 +39,6 @@ runs. After: 0 of 24. See `benchmarks/p2_kernels_2026-08-07.meta`.
 Decoder-owned pictures now carry their own policy, installed before
 publication and retained across copies. This conservative fallback remains
 for raw/legacy components whose scheduling context is unknown."###]
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "the exported legacy threading latch has a unit return and remains compatible with its existing callback callers"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit008_no_bool_param",
-  expect(
-    explicit008_no_bool_param,
-    reason = "the exported legacy latch accepts the existing native boolean flag"
-  )
-)]
 pub fn set_tile_threading(active: bool) {
   match PictureGuardMode::from(active) {
     PictureGuardMode::SeparateRows => {
@@ -78,60 +49,18 @@ pub fn set_tile_threading(active: bool) {
 }
 
 #[must_use]
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "this exported compatibility query returns the historical threading flag directly"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit007_no_bool_return",
-  expect(
-    explicit007_no_bool_return,
-    reason = "existing compatibility callers consume this native predicate as a boolean"
-  )
-)]
 pub fn tile_threading_active() -> bool {
   TILE_THREADING.load(Ordering::Relaxed)
 }
 
 #[inline(always)]
 #[must_use]
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "this exported compatibility query returns the established ARM hull flag directly"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit007_no_bool_return",
-  expect(
-    explicit007_no_bool_return,
-    reason = "existing compatibility callers consume this native predicate as a boolean"
-  )
-)]
 pub fn rect_hull_arm() -> bool {
   false
 }
 
 #[inline(always)]
 #[must_use]
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "this exported compatibility query returns the established CDEF reservation flag directly"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit007_no_bool_return",
-  expect(
-    explicit007_no_bool_return,
-    reason = "existing compatibility callers consume this native predicate as a boolean"
-  )
-)]
 pub fn cdef_double_reads() -> bool {
   false
 }
@@ -156,10 +85,7 @@ measured by this module's own counters over the committed crash vectors plus
 `dav1d-test-data` `8-bit/data` + `10-bit/data` at t=1 and t=8. Each entry is
 the observed maximum; there is no slack, so the gate fails on the first byte
 of any widening."###]
-pub const PIC_EXTENT_CEILINGS: &[(
-  &str,
-  ::console_core_application_programming_interface_compatibility::NativeSize,
-)] = &[
+pub const PIC_EXTENT_CEILINGS: &[(&str, u64)] = &[
   ("src/loopfilter.rs", 32),
   ("src/safe_simd/cdef_arm.rs", 32),
   ("src/lr_apply.rs", 32),
@@ -168,8 +94,7 @@ pub const PIC_EXTENT_CEILINGS: &[(
 #[doc = r###"entry. Set from the same measurement; catches gross widenings (a strided
 hull at 4K is 50-60 KB) without pretending to bound the frame-scaling sites
 tightly."###]
-pub const TILE_THREADED_PIC_EXTENT_MAX_BYTES:
-  ::console_core_application_programming_interface_compatibility::NativeSize = 64;
+pub const TILE_THREADED_PIC_EXTENT_MAX_BYTES: u64 = 64;
 
 #[doc = r###"
 `None` means the file is held to one picture row instead, which
@@ -177,16 +102,7 @@ pub const TILE_THREADED_PIC_EXTENT_MAX_BYTES:
 uses this to apply exactly the bound the decoder applies."###]
 #[inline]
 #[must_use]
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "this exported const compatibility query returns the optional native reservation limit"
-  )
-)]
-pub fn pic_extent_ceiling_const(
-  file: &str,
-) -> Option<::console_core_application_programming_interface_compatibility::NativeSize> {
+pub fn pic_extent_ceiling_const(file: &str) -> Option<u64> {
   PIC_EXTENT_CEILINGS
     .iter()
     .find_map(|(path, limit)| file.ends_with(*path).then_some(*limit))
@@ -200,17 +116,7 @@ cannot contain an inter-row gap — the thing #469's rectangle and #475's hull
 reserved and that AV1's column-partitioned tiles make unsafe."###]
 #[inline]
 #[must_use]
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "this exported diagnostic API returns the native byte limit to the existing picture probes"
-  )
-)]
-pub fn pic_extent_ceiling(
-  file: &str,
-  row_bytes: ::console_core_application_programming_interface_compatibility::NativeSize,
-) -> ::console_core_application_programming_interface_compatibility::NativeSize {
+pub fn pic_extent_ceiling(file: &str, row_bytes: u64) -> u64 {
   match pic_extent_ceiling_const(file) {
     Some(ceiling) => ceiling,
     None => row_bytes.max(TILE_THREADED_PIC_EXTENT_MAX_BYTES),
@@ -328,29 +234,11 @@ gaps long after the x86-64 half stopped, which is the bug this whole change
 exists to fix."###]
 #[inline]
 #[must_use]
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "the native picture visitor returns its callback's existing result type"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit024_no_swappable_params",
-  expect(
-    explicit024_no_swappable_params,
-    reason = "this compatibility entry point retains the existing positional width and height arguments"
-  )
-)]
 pub fn with_pixel_guard_mut<BD: BitDepth, R>(
   pic: &crate::src::with_offset::WithOffset<&Rav1dPictureDataComponent>,
-  w: ::console_core_application_programming_interface_compatibility::NativeSize,
-  h: ::console_core_application_programming_interface_compatibility::NativeSize,
-  f: impl FnOnce(
-    &mut [u8],
-    ::console_core_application_programming_interface_compatibility::NativeSize,
-    ::console_core_application_programming_interface_compatibility::NativeOffset,
-  ) -> R,
+  w: usize,
+  h: usize,
+  f: impl FnOnce(&mut [u8], usize, isize) -> R,
 ) -> R {
   let mut block = pic.block_mut::<BD>(w, h);
   let Ok(pixel_bytes) =
@@ -375,29 +263,11 @@ are unsafe under tile threading even in the immutable case (they cover
 `(h-1)*stride + w` bytes and overlap with adjacent tiles' mutable ranges)."###]
 #[inline]
 #[must_use]
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "the native picture visitor returns its callback's existing result type"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit024_no_swappable_params",
-  expect(
-    explicit024_no_swappable_params,
-    reason = "this compatibility entry point retains the existing positional width and height arguments"
-  )
-)]
 pub fn with_pixel_guard_immut<BD: BitDepth, R>(
   pic: &crate::src::with_offset::WithOffset<&Rav1dPictureDataComponent>,
-  w: ::console_core_application_programming_interface_compatibility::NativeSize,
-  h: ::console_core_application_programming_interface_compatibility::NativeSize,
-  f: impl FnOnce(
-    &[u8],
-    ::console_core_application_programming_interface_compatibility::NativeSize,
-    ::console_core_application_programming_interface_compatibility::NativeOffset,
-  ) -> R,
+  w: usize,
+  h: usize,
+  f: impl FnOnce(&[u8], usize, isize) -> R,
 ) -> R {
   use crate::src::strided::Strided;
   let ::core::result::Result::Ok(pixel_size) =
@@ -407,13 +277,6 @@ pub fn with_pixel_guard_immut<BD: BitDepth, R>(
 
   match mode {
     PictureGuardMode::SeparateRows => {
-      #[cfg_attr(
-        dylint_lib = "explicit051_no_machine_width",
-        expect(
-          explicit051_no_machine_width,
-          reason = "the compatibility compact view returns its native stride beside the owned bytes"
-        )
-      )]
       let (buf, pitch) = pic.compact_read_per_row::<BD>(w, h);
       let Ok(byte_stride) = console_core_number_conversion::fixed_offset(pitch.cast_signed());
       let Ok(stride) = console_core_number_conversion::wrapped_offset(byte_stride);
@@ -422,13 +285,6 @@ pub fn with_pixel_guard_immut<BD: BitDepth, R>(
       result
     }
     PictureGuardMode::WholeHull => {
-      #[cfg_attr(
-        dylint_lib = "explicit051_no_machine_width",
-        expect(
-          explicit051_no_machine_width,
-          reason = "the compatibility hull returns the native origin of row zero alongside the guard"
-        )
-      )]
       let (guard, base) = pic.narrow_guard::<BD>(w, h);
       let Ok(first) = console_core_number_conversion::fixed_index(base);
       let bytes = guard.as_bytes();
@@ -490,7 +346,7 @@ use zerocopy::Immutable;
 use zerocopy::IntoBytes;
 use zerocopy::KnownLayout;
 
-pub const DAV1D_PICTURE_ALIGNMENT: NativeSize = 64;
+pub const DAV1D_PICTURE_ALIGNMENT: usize = 64;
 
 #[doc = r###"
 Uses `SendSyncNonNull` from `rav1d-disjoint-mut` so that `Send + Sync` are
@@ -551,13 +407,6 @@ pub struct Dav1dPictureParameters {
 
 #[derive(Clone, Default)]
 #[repr(C)]
-#[cfg_attr(
-  all(feature = "c-ffi", dylint_lib = "explicit065_checked_constructors"),
-  expect(
-    explicit065_checked_constructors,
-    reason = "the wire conversion validates the C layout tag and bit-depth width, and Rust picture parameters already store those types"
-  )
-)]
 pub(crate) struct Rav1dPictureParameters {
   pub w: c_int,
   pub h: c_int,
@@ -603,61 +452,53 @@ pub struct Dav1dPicture {
   pub seq_hdr: Option<NonNull<Dav1dSequenceHeader>>,
   pub frame_hdr: Option<NonNull<Dav1dFrameHeader>>,
   pub data: [Option<NonNull<c_void>>; 3],
-  pub stride: [NativeOffset; 2],
+  pub stride: [isize; 2],
   pub p: Dav1dPictureParameters,
   pub m: Dav1dDataProps,
   pub content_light: Option<NonNull<Rav1dContentLightLevel>>,
   pub mastering_display: Option<NonNull<Rav1dMasteringDisplay>>,
   pub itut_t35: Option<NonNull<Dav1dITUTT35>>,
-  pub n_itut_t35: ::console_core_application_programming_interface_compatibility::NativeSize,
-  pub reserved: [NativeSize; 4],
+  pub n_itut_t35: usize,
+  pub reserved: [usize; 4],
   pub frame_hdr_ref: Option<RawArc<DRav1d<Rav1dFrameHeader, Dav1dFrameHeader>>>,
   pub seq_hdr_ref: Option<RawArc<DRav1d<Rav1dSequenceHeader, Dav1dSequenceHeader>>>,
   pub content_light_ref: Option<RawArc<Rav1dContentLightLevel>>,
   pub mastering_display_ref: Option<RawArc<Rav1dMasteringDisplay>>,
   pub itut_t35_ref: Option<RawArc<DRav1d<Box<[Rav1dITUTT35]>, Box<[Dav1dITUTT35]>>>>,
-  pub reserved_ref: [NativeSize; 4],
+  pub reserved_ref: [usize; 4],
   pub r#ref: Option<RawArc<Rav1dPictureData>>,
   pub allocator_data: Option<Dav1dOpaquePointer>,
 }
 
 #[cfg(feature = "c-ffi")]
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "these sizes and offsets describe the target's C pointer fields and native allocation alignment"
-  )
-)]
 mod picture_abi {
   use super::{Dav1dDataProps, Dav1dPicAllocator, Dav1dPicture, Dav1dPictureParameters};
-  use console_core_application_programming_interface_compatibility::NativeSize;
   use core::mem::{align_of, offset_of, size_of};
 
-  const POINTER: NativeSize = size_of::<*const ()>();
-  const DATA: NativeSize = POINTER.wrapping_mul(2);
-  const STRIDES: NativeSize = POINTER.wrapping_mul(5);
-  const PARAMETERS: NativeSize = POINTER.wrapping_mul(7);
-  const ALIGNMENT: NativeSize = align_of::<Dav1dDataProps>();
-  const PROPERTIES: NativeSize = PARAMETERS.wrapping_add(16).next_multiple_of(ALIGNMENT);
-  const CONTENT: NativeSize = PROPERTIES.wrapping_add(size_of::<Dav1dDataProps>());
-  const DISPLAY: NativeSize = CONTENT.wrapping_add(POINTER);
-  const ITUT: NativeSize = DISPLAY.wrapping_add(POINTER);
-  const ITUT_COUNT: NativeSize = ITUT.wrapping_add(POINTER);
-  const RESERVED: NativeSize = ITUT_COUNT.strict_add(POINTER);
-  const FRAME_REF: NativeSize = RESERVED.wrapping_add(POINTER.wrapping_mul(4));
-  const SEQUENCE_REF: NativeSize = FRAME_REF.wrapping_add(POINTER);
-  const CONTENT_REF: NativeSize = SEQUENCE_REF.wrapping_add(POINTER);
-  const DISPLAY_REF: NativeSize = CONTENT_REF.wrapping_add(POINTER);
-  const ITUT_REF: NativeSize = DISPLAY_REF.wrapping_add(POINTER);
-  const RESERVED_REF: NativeSize = ITUT_REF.strict_add(POINTER);
-  const PICTURE_REF: NativeSize = RESERVED_REF.wrapping_add(POINTER.wrapping_mul(4));
-  const ALLOCATOR_COOKIE: NativeSize = PICTURE_REF.wrapping_add(POINTER);
-  const PICTURE_BYTES: NativeSize = ALLOCATOR_COOKIE
+  const POINTER: usize = size_of::<*const ()>();
+  const DATA: usize = POINTER.wrapping_mul(2);
+  const STRIDES: usize = POINTER.wrapping_mul(5);
+  const PARAMETERS: usize = POINTER.wrapping_mul(7);
+  const ALIGNMENT: usize = align_of::<Dav1dDataProps>();
+  const PROPERTIES: usize = PARAMETERS.wrapping_add(16).next_multiple_of(ALIGNMENT);
+  const CONTENT: usize = PROPERTIES.wrapping_add(size_of::<Dav1dDataProps>());
+  const DISPLAY: usize = CONTENT.wrapping_add(POINTER);
+  const ITUT: usize = DISPLAY.wrapping_add(POINTER);
+  const ITUT_COUNT: usize = ITUT.wrapping_add(POINTER);
+  const RESERVED: usize = ITUT_COUNT.strict_add(POINTER);
+  const FRAME_REF: usize = RESERVED.wrapping_add(POINTER.wrapping_mul(4));
+  const SEQUENCE_REF: usize = FRAME_REF.wrapping_add(POINTER);
+  const CONTENT_REF: usize = SEQUENCE_REF.wrapping_add(POINTER);
+  const DISPLAY_REF: usize = CONTENT_REF.wrapping_add(POINTER);
+  const ITUT_REF: usize = DISPLAY_REF.wrapping_add(POINTER);
+  const RESERVED_REF: usize = ITUT_REF.strict_add(POINTER);
+  const PICTURE_REF: usize = RESERVED_REF.wrapping_add(POINTER.wrapping_mul(4));
+  const ALLOCATOR_COOKIE: usize = PICTURE_REF.wrapping_add(POINTER);
+  const PICTURE_BYTES: usize = ALLOCATOR_COOKIE
     .wrapping_add(POINTER)
     .next_multiple_of(ALIGNMENT);
-  const RELEASE: NativeSize = POINTER.wrapping_mul(2);
-  const ALLOCATOR_BYTES: NativeSize = POINTER.wrapping_mul(3);
+  const RELEASE: usize = POINTER.wrapping_mul(2);
+  const ALLOCATOR_BYTES: usize = POINTER.wrapping_mul(3);
 
   const _: () = {
     assert!(ALIGNMENT >= align_of::<*const ()>());
@@ -821,17 +662,7 @@ A plain `Vec<BD::Pixel>` satisfies (1) only by luck. Every production
 caller satisfies it as a TYPE property: the scratch buffers in
 `src/internal.rs` are `#[repr(C, align(64))]`, pinned by the
 `scratch_alignment` assertions there."###]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the exported slice-to-picture adapter returns the existing picture component type directly"
-    )
-  )]
-  pub fn wrap_buf<BD: BitDepth>(
-    buf: &mut [BD::Pixel],
-    stride: ::console_core_application_programming_interface_compatibility::NativeSize,
-  ) -> Self {
+  pub fn wrap_buf<BD: BitDepth>(buf: &mut [BD::Pixel], stride: usize) -> Self {
     let bytes = IntoBytes::as_mut_bytes(buf);
     let pointer = NonNull::from(&mut *bytes).cast::<u8>();
     assert!(pointer.cast::<AlignedPixelChunk>().is_aligned());
@@ -889,7 +720,7 @@ unsafe impl ExternalAsMutPtr for Rav1dPictureDataComponentInner {
   }
 
   #[inline]
-  fn len(&self) -> ::console_core_application_programming_interface_compatibility::NativeSize {
+  fn len(&self) -> usize {
     let Ok(length) = console_core_number_conversion::index(self.len);
     length
   }
@@ -1017,13 +848,6 @@ impl Rav1dPictureDataComponent {
 
   #[inline(always)]
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the native disjoint-buffer adapter lends the existing external guard container directly"
-    )
-  )]
   pub(crate) fn dm(&self) -> &DisjointMut<Rav1dPictureDataComponentInner> {
     &self.data
   }
@@ -1099,17 +923,7 @@ undetected; test harnesses should allocate through
 `crate::src::safe_simd::aligned_plane`.
 
 [`copy_pixels_to`]: Self::copy_pixels_to"###]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the exported slice-to-picture adapter returns the existing picture component type directly"
-    )
-  )]
-  pub fn wrap_buf<BD: BitDepth>(
-    buf: &mut [BD::Pixel],
-    stride: ::console_core_application_programming_interface_compatibility::NativeSize,
-  ) -> Self {
+  pub fn wrap_buf<BD: BitDepth>(buf: &mut [BD::Pixel], stride: usize) -> Self {
     #[cfg(feature = "c-ffi")]
     let Ok(mut this) =
       Self::from_parts(Rav1dPictureDataComponentInner::wrap_buf::<BD>(buf, stride));
@@ -1134,13 +948,6 @@ undetected; test harnesses should allocate through
 Used after MC/ipred writes into a copy-backed scratch component
 to retrieve the results for subsequent operations (e.g., blend)."###]
   #[cfg(not(feature = "c-ffi"))]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the exported transfer adapter uses the established native pixel slice and unit return"
-    )
-  )]
   pub fn copy_pixels_to<BD: BitDepth>(&self, dst: &mut [BD::Pixel]) {
     let guard = self.slice::<BD, _>(..);
     let Ok(output) =
@@ -1178,77 +985,36 @@ impl Strided for Rav1dPictureDataComponent {
 
 impl Rav1dPictureDataComponent {
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the exported picture buffer length accessor returns the native slice length"
-    )
-  )]
-  pub fn byte_len(
-    &self,
-  ) -> ::console_core_application_programming_interface_compatibility::NativeSize {
-    self.dm().len()
+  pub fn byte_len(&self) -> u64 {
+    let Ok(length) = console_core_number_conversion::fixed_index(self.dm().len());
+    length
   }
 
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the exported pointer identity predicate returns the conventional boolean for picture references"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit007_no_bool_return",
-    expect(
-      explicit007_no_bool_return,
-      reason = "existing compatibility callers consume this native predicate as a boolean"
-    )
-  )]
   pub fn ref_eq(&self, other: &Self) -> bool {
     self.dm().as_mut_ptr() == other.dm().as_mut_ptr()
   }
 
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the exported picture buffer length accessor returns the native pixel count"
-    )
-  )]
-  pub fn pixel_len<BD: BitDepth>(
-    &self,
-  ) -> ::console_core_application_programming_interface_compatibility::NativeSize {
-    let Ok(length) = console_core_number_conversion::fixed_index(self.dm().len());
+  pub fn pixel_len<BD: BitDepth>(&self) -> u64 {
+    let length = self.byte_len();
     let Ok(pixel_bytes) =
       console_core_number_conversion::fixed_index(mem::size_of::<BD::Pixel>());
     let count = length
       .checked_div(pixel_bytes)
       .ok_or(RowLayoutError::Stride);
     let Ok(pixels) = require_picture_layout(count);
-    let Ok(samples) = console_core_number_conversion::index(pixels);
-    samples
+    pixels
   }
 
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the exported guard offset accessor returns the native slice index"
-    )
-  )]
-  pub fn pixel_offset<BD: BitDepth>(
-    &self,
-  ) -> ::console_core_application_programming_interface_compatibility::NativeSize {
-    let Ok(stride) = console_core_number_conversion::fixed_offset(self.stride());
+  pub fn pixel_offset<BD: BitDepth>(&self) -> usize {
+    let Ok(stride) = self.fixed_stride();
 
     match stride {
       0.. => 0,
       i64::MIN..=-1 => {
-        let Ok(length) = console_core_number_conversion::fixed_index(self.byte_len());
+        let length = self.byte_len();
         let first = length.wrapping_sub(stride.unsigned_abs());
         let Ok(offset) = console_core_number_conversion::wrapped_index(first);
         BD::pxstride(offset)
@@ -1257,13 +1023,6 @@ impl Rav1dPictureDataComponent {
   }
 
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the exported picture view constructor preserves the original borrowed view type"
-    )
-  )]
   pub fn with_offset<BD: BitDepth>(&self) -> Rav1dPictureDataComponentOffset<'_> {
     Rav1dPictureDataComponentOffset {
       data: self,
@@ -1277,12 +1036,12 @@ Only used by asm (mc emu_edge) and c-ffi (Dav1dPicture conversion)."###]
   #[must_use]
   fn as_strided_byte_mut_ptr(&self) -> Result<*mut u8, Never> {
     let ptr = self.dm().as_mut_ptr();
-    let Ok(stride) = console_core_number_conversion::fixed_offset(self.stride());
+    let Ok(stride) = self.fixed_stride();
 
     Ok(match stride {
       i64::MIN..=-1 => {
         let Ok(pitch) = console_core_number_conversion::wrapped_offset(stride);
-        ptr.wrapping_add(self.byte_len()).wrapping_offset(pitch)
+        ptr.wrapping_add(self.dm().len()).wrapping_offset(pitch)
       }
       0.. => ptr,
     })
@@ -1290,13 +1049,6 @@ Only used by asm (mc emu_edge) and c-ffi (Dav1dPicture conversion)."###]
 
   #[cfg(feature = "c-ffi")]
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "this C picture adapter returns the established borrowed plane pointer"
-    )
-  )]
   pub fn as_strided_mut_ptr<BD: BitDepth>(&self) -> *mut BD::Pixel {
     // SAFETY: Transmutation is safe because we verify this with `zerocopy` in `Self::slice`.
     let Ok(pointer) = self.as_strided_byte_mut_ptr();
@@ -1315,13 +1067,6 @@ Only used by asm (mc emu_edge) and c-ffi (Dav1dPicture conversion)."###]
     })
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "this exported copy adapter preserves the established picture transfer signature"
-    )
-  )]
   pub fn copy_from(&self, src: &Self) {
     let dst = &mut *self.dm().index_mut(..);
     let src_2 = &*src.dm().index(..);
@@ -1331,16 +1076,9 @@ Only used by asm (mc emu_edge) and c-ffi (Dav1dPicture conversion)."###]
   #[inline]
   #[cfg_attr(debug_assertions, track_caller)]
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "this picture access adapter returns the existing native disjoint guard"
-    )
-  )]
   pub fn index<'a, BD: BitDepth>(
     &'a self,
-    index: ::console_core_application_programming_interface_compatibility::NativeSize,
+    index: usize,
   ) -> DisjointImmutGuard<'a, Rav1dPictureDataComponentInner, BD::Pixel> {
     self.dm().element_as(index)
   }
@@ -1348,16 +1086,9 @@ Only used by asm (mc emu_edge) and c-ffi (Dav1dPicture conversion)."###]
   #[inline]
   #[cfg_attr(debug_assertions, track_caller)]
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "this picture access adapter returns the existing native disjoint guard"
-    )
-  )]
   pub fn index_mut<'a, BD: BitDepth>(
     &'a self,
-    index: ::console_core_application_programming_interface_compatibility::NativeSize,
+    index: usize,
   ) -> DisjointMutGuard<'a, Rav1dPictureDataComponentInner, BD::Pixel> {
     self.dm().mut_element_as(index)
   }
@@ -1407,28 +1138,14 @@ Compiled under `debug_assertions`. The release build does not inspect
 the reservation or read the thread policy at this call site."###]
   #[inline]
   #[track_caller]
-  #[cfg_attr(
-    dylint_lib = "explicit004_no_panic",
-    expect(
-      explicit004_no_panic,
-      reason = "an internal guard exceeding the measured debug instrumentation budget is a decoder invariant violation"
-    )
-  )]
   fn note_pic_extent<BD: BitDepth>(&self, index: &impl SliceBounds) -> Result<(), Never> {
     match DiagnosticBudget::from(cfg!(debug_assertions)) {
       DiagnosticBudget::Skip => return Ok(()),
       DiagnosticBudget::Check => {}
     }
 
-    let Ok(total) = console_core_number_conversion::fixed_index(self.pixel_len::<BD>());
+    let total = self.pixel_len::<BD>();
     let Ok(slice_length) = console_core_number_conversion::index(total);
-    #[cfg_attr(
-      dylint_lib = "explicit051_no_machine_width",
-      expect(
-        explicit051_no_machine_width,
-        reason = "SliceBounds describes its source slice using native Rust range endpoints"
-      )
-    )]
     let range = index.clone().to_range(slice_length);
     let Ok(start) = console_core_number_conversion::fixed_index(range.start);
     let Ok(end) = console_core_number_conversion::fixed_index(range.end);
@@ -1450,9 +1167,7 @@ the reservation or read the thread policy at this call site."###]
     let row_bytes = pixel_stride.unsigned_abs().wrapping_mul(pixel_size);
     let bytes = end.within_limits_subtract(start).wrapping_mul(pixel_size);
     let loc = core::panic::Location::caller();
-    let Ok(row_byte_count) = console_core_number_conversion::index(row_bytes);
-    let Ok(ceiling) =
-      console_core_number_conversion::fixed_index(pic_extent_ceiling(loc.file(), row_byte_count));
+    let ceiling = pic_extent_ceiling(loc.file(), row_bytes);
 
     match bytes.cmp(&ceiling) {
       core::cmp::Ordering::Greater => {
@@ -1490,13 +1205,6 @@ the reservation or read the thread policy at this call site."###]
   #[inline]
   #[cfg_attr(debug_assertions, track_caller)]
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "this picture access adapter returns the existing native disjoint slice guard"
-    )
-  )]
   pub fn slice<'a, BD, I>(
     &'a self,
     index: I,
@@ -1513,13 +1221,6 @@ the reservation or read the thread policy at this call site."###]
   #[inline]
   #[cfg_attr(debug_assertions, track_caller)]
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "this picture access adapter returns the existing native disjoint slice guard"
-    )
-  )]
   pub fn slice_mut<'a, BD, I>(
     &'a self,
     index: I,
@@ -1691,13 +1392,6 @@ impl GuardedRows {
 }
 
 #[track_caller]
-#[cfg_attr(
-  dylint_lib = "explicit004_no_panic",
-  expect(
-    explicit004_no_panic,
-    reason = "the existing synchronous picture view contract rejects invalid geometry before returning a guard"
-  )
-)]
 fn require_picture_layout<T>(result: Result<T, RowLayoutError>) -> Result<T, Never> {
   Ok(result.expect("picture buffer must cover its declared geometry"))
 }
@@ -1724,13 +1418,6 @@ impl<'a> Rav1dPictureDataComponentOffset<'a> {
   #[inline]
   #[cfg_attr(debug_assertions, track_caller)]
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "this picture access adapter returns the existing native disjoint guard"
-    )
-  )]
   pub fn index<BD: BitDepth>(
     &self,
   ) -> DisjointImmutGuard<'a, Rav1dPictureDataComponentInner, BD::Pixel> {
@@ -1740,13 +1427,6 @@ impl<'a> Rav1dPictureDataComponentOffset<'a> {
   #[inline]
   #[cfg_attr(debug_assertions, track_caller)]
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "this picture access adapter returns the existing native disjoint guard"
-    )
-  )]
   pub fn index_mut<BD: BitDepth>(
     &self,
   ) -> DisjointMutGuard<'a, Rav1dPictureDataComponentInner, BD::Pixel> {
@@ -1756,23 +1436,9 @@ impl<'a> Rav1dPictureDataComponentOffset<'a> {
   #[inline]
   #[cfg_attr(debug_assertions, track_caller)]
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "this picture access adapter returns the existing native disjoint slice guard"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "this compatibility view requires native slice indices, lengths, and callback positions"
-    )
-  )]
   pub fn slice<BD: BitDepth>(
     &self,
-    len: NativeSize,
+    len: usize,
   ) -> DisjointImmutGuard<'a, Rav1dPictureDataComponentInner, [BD::Pixel]> {
     self.data.slice::<BD, _>((self.offset.., ..len))
   }
@@ -1780,23 +1446,9 @@ impl<'a> Rav1dPictureDataComponentOffset<'a> {
   #[inline]
   #[cfg_attr(debug_assertions, track_caller)]
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "this picture access adapter returns the existing native disjoint slice guard"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "this compatibility view requires native slice indices, lengths, and callback positions"
-    )
-  )]
   pub fn slice_mut<BD: BitDepth>(
     &self,
-    len: NativeSize,
+    len: usize,
   ) -> DisjointMutGuard<'a, Rav1dPictureDataComponentInner, [BD::Pixel]> {
     self.data.slice_mut::<BD, _>((self.offset.., ..len))
   }
@@ -1811,34 +1463,13 @@ is the index within the guard's slice that corresponds to `self.offset`."###]
   #[inline]
   #[cfg_attr(debug_assertions, track_caller)]
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the exported picture guard keeps the native guard and base-index contract"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "this compatibility entry point retains the existing positional width and height arguments"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "this compatibility view requires native slice indices, lengths, and callback positions"
-    )
-  )]
   pub fn strided_slice_mut<BD: BitDepth>(
     &self,
-    w: NativeSize,
-    h: NativeSize,
+    w: usize,
+    h: usize,
   ) -> (
     DisjointMutGuard<'a, Rav1dPictureDataComponentInner, [BD::Pixel]>,
-    NativeSize,
+    usize,
   ) {
     self.narrow_guard_mut::<BD>(w, h)
   }
@@ -1876,28 +1507,7 @@ Callers must take the stride from [`BlockMut::byte_stride`] rather than
 from the picture, because the compact buffer has its own stride."###]
   #[cfg_attr(debug_assertions, track_caller)]
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the exported native picture accessor returns the existing RAII write guard"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "this compatibility entry point retains the existing positional width and height arguments"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "this compatibility view requires native slice indices, lengths, and callback positions"
-    )
-  )]
-  pub fn block_mut<BD: BitDepth>(&self, w: NativeSize, h: NativeSize) -> BlockMut<'a, BD> {
+  pub fn block_mut<BD: BitDepth>(&self, w: usize, h: usize) -> BlockMut<'a, BD> {
     let Ok(width) = console_core_number_conversion::fixed_index(w);
     let Ok(height) = console_core_number_conversion::fixed_index(h);
     let extent = Size { width, height };
@@ -1929,41 +1539,6 @@ from the picture, because the compact buffer has its own stride."###]
         }
       }
     }
-  }
-
-  #[inline]
-  #[cfg_attr(debug_assertions, track_caller)]
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the exported picture guard keeps the native guard and base-index contract"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "this compatibility entry point retains the existing positional width and height arguments"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "this compatibility view requires native slice indices, lengths, and callback positions"
-    )
-  )]
-  pub fn strided_slice<BD: BitDepth>(
-    &self,
-    w: NativeSize,
-    h: NativeSize,
-  ) -> (
-    DisjointImmutGuard<'a, Rav1dPictureDataComponentInner, [BD::Pixel]>,
-    NativeSize,
-  ) {
-    self.narrow_guard::<BD>(w, h)
   }
 
   #[doc = "Finds the physical storage between the lowest row start and the end of the highest row, preserving the first logical row's offset for either stride direction."]
@@ -2030,34 +1605,13 @@ Returns `(guard, base)`: `base` is 0 for a positive stride and
   #[inline]
   #[cfg_attr(debug_assertions, track_caller)]
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the exported picture guard keeps the native guard and base-index contract"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "this compatibility entry point retains the existing positional width and height arguments"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "this compatibility view requires native slice indices, lengths, and callback positions"
-    )
-  )]
   pub fn narrow_guard<BD: BitDepth>(
     &self,
-    w: NativeSize,
-    h: NativeSize,
+    w: usize,
+    h: usize,
   ) -> (
     DisjointImmutGuard<'a, Rav1dPictureDataComponentInner, [BD::Pixel]>,
-    NativeSize,
+    usize,
   ) {
     let Ok(width) = console_core_number_conversion::fixed_index(w);
     let Ok(height) = console_core_number_conversion::fixed_index(h);
@@ -2073,78 +1627,6 @@ Returns `(guard, base)`: `base` is 0 for a positive stride and
     });
     let Ok(base) = console_core_number_conversion::index(hull.first);
     (guard, base)
-  }
-
-  #[doc = r###"ONE borrow registration instead of `h` when no tile worker can be alive.
-
-# The policy, and why it is the existing one
-
-A `w×h` strided block is either `h` registrations of exactly `w` pixels,
-or one registration of `(h-1)*stride + w` — the hull, which additionally
-reserves the inter-row gaps belonging to other columns of the same rows.
-[`Rav1dPictureDataComponentOffset::block_mut`] already documents the
-trade in full: the hull is "correct single-threaded and wrong under tile
-threading", because AV1 tiles partition a frame by COLUMNS, so two tile
-workers routinely write the same rows at different columns and the gap
-reservation turns a genuinely disjoint pair into a false positive.
-
-Decoder-owned pictures carry their worker policy from allocation through
-their last retained copy. Raw/legacy components use the monotone
-[`tile_threading_active`] fallback. `block_mut`, [`with_pixel_guard_immut`]
-and [`Self::compact_read`] use the same per-component decision.
-
-Neither branch can MISS an overlap: the hull is a superset of the `h`
-row ranges, and a superset registration conflicts with strictly more.
-The choice prevents false conflicts with neighbouring tile workers.
-
-# Why it exists
-
-Per-row guards over small blocks ARE the decoder's borrow-count
-distribution. Measured with `--features __probe_sites` on `v4k_8tile` 8bpc
-at t=1: collapsing the per-row loops in the loopfilter, `ipred` and
-`cdef` took registrations per frame from 15,646,727 to 7,924,706
-(-49.4%), at a mean per-row extent of ~10 bytes."###]
-  #[inline]
-  #[cfg_attr(debug_assertions, track_caller)]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the exported native slice visitor retains its existing callback and unit return"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "this compatibility entry point retains the existing positional width and height arguments"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "this compatibility view requires native slice indices, lengths, and callback positions"
-    )
-  )]
-  pub fn for_rows<BD: BitDepth, F: FnMut(NativeSize, &[BD::Pixel])>(
-    &self,
-    w: NativeSize,
-    h: NativeSize,
-    mut f: F,
-  ) {
-    use console_core_number_conversion::{fixed_index, index};
-
-    let Ok(width) = fixed_index(w);
-    let Ok(height) = fixed_index(h);
-    let Ok(()) = self.for_rows_with_context::<BD, _, _>(
-      console_core_geometry::Size { width, height },
-      &mut f,
-      |row, pixels, visit| {
-        let Ok(position) = index(row);
-        visit(position, pixels);
-      },
-    );
   }
 
   #[inline]
@@ -2184,7 +1666,35 @@ at t=1: collapsing the per-row loops in the loopfilter, `ipred` and
     Ok(Some(rows))
   }
 
-  #[doc = "Visits guarded rows with the caller's mutable context passed explicitly."]
+  #[doc = r###"ONE borrow registration instead of `h` when no tile worker can be alive.
+
+# The policy, and why it is the existing one
+
+A `w×h` strided block is either `h` registrations of exactly `w` pixels,
+or one registration of `(h-1)*stride + w` — the hull, which additionally
+reserves the inter-row gaps belonging to other columns of the same rows.
+[`Rav1dPictureDataComponentOffset::block_mut`] already documents the
+trade in full: the hull is "correct single-threaded and wrong under tile
+threading", because AV1 tiles partition a frame by COLUMNS, so two tile
+workers routinely write the same rows at different columns and the gap
+reservation turns a genuinely disjoint pair into a false positive.
+
+Decoder-owned pictures carry their worker policy from allocation through
+their last retained copy. Raw/legacy components use the monotone
+[`tile_threading_active`] fallback. `block_mut`, [`with_pixel_guard_immut`]
+and [`Self::compact_read`] use the same per-component decision.
+
+Neither branch can MISS an overlap: the hull is a superset of the `h`
+row ranges, and a superset registration conflicts with strictly more.
+The choice prevents false conflicts with neighbouring tile workers.
+
+# Why it exists
+
+Per-row guards over small blocks ARE the decoder's borrow-count
+distribution. Measured with `--features __probe_sites` on `v4k_8tile` 8bpc
+at t=1: collapsing the per-row loops in the loopfilter, `ipred` and
+`cdef` took registrations per frame from 15,646,727 to 7,924,706
+(-49.4%), at a mean per-row extent of ~10 bytes."###]
   #[inline]
   #[cfg_attr(debug_assertions, track_caller)]
   pub(crate) fn for_rows_with_context<
@@ -2241,13 +1751,6 @@ at t=1: collapsing the per-row loops in the loopfilter, `ipred` and
         }
       }
       PictureGuardMode::WholeHull => {
-        #[cfg_attr(
-          dylint_lib = "explicit051_no_machine_width",
-          expect(
-            explicit051_no_machine_width,
-            reason = "the public hull guard returns its native slice origin alongside the guard"
-          )
-        )]
         let (guard, base) = self.narrow_guard::<BD>(width, height);
         let Ok(first) = console_core_number_conversion::fixed_index(base);
 
@@ -2264,93 +1767,12 @@ at t=1: collapsing the per-row loops in the loopfilter, `ipred` and
     Ok(())
   }
 
-  #[doc = "Legacy instrumentation entry point for read reservations."]
-  #[inline(always)]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the legacy native reservation instrumentation hook retains its unit return"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "this compatibility entry point retains the existing positional width and height arguments"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "this compatibility view requires native slice indices, lengths, and callback positions"
-    )
-  )]
-  pub fn dup_rows<BD: BitDepth>(
-    &self,
-    _width: ::console_core_application_programming_interface_compatibility::NativeSize,
-    _height: ::console_core_application_programming_interface_compatibility::NativeSize,
-  ) {
-  }
-
-  #[doc = "Legacy instrumentation entry point for write reservations."]
-  #[inline(always)]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the legacy native reservation instrumentation hook retains its unit return"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "this compatibility entry point retains the existing positional width and height arguments"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "this compatibility view requires native slice indices, lengths, and callback positions"
-    )
-  )]
-  pub fn dup_rows_mut<BD: BitDepth>(
-    &self,
-    _width: ::console_core_application_programming_interface_compatibility::NativeSize,
-    _height: ::console_core_application_programming_interface_compatibility::NativeSize,
-  ) {
-  }
-
   #[inline]
   #[cfg_attr(debug_assertions, track_caller)]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the exported native slice visitor retains its existing callback and unit return"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "this compatibility entry point retains the existing positional width and height arguments"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "this compatibility view requires native slice indices, lengths, and callback positions"
-    )
-  )]
-  pub fn for_rows_mut<BD: BitDepth, F: FnMut(NativeSize, &mut [BD::Pixel])>(
+  pub fn for_rows_mut<BD: BitDepth, F: FnMut(usize, &mut [BD::Pixel])>(
     &self,
-    w: NativeSize,
-    h: NativeSize,
+    w: usize,
+    h: usize,
     mut f: F,
   ) {
     use console_core_number_conversion::{fixed_index, index};
@@ -2420,13 +1842,6 @@ at t=1: collapsing the per-row loops in the loopfilter, `ipred` and
         }
       }
       PictureGuardMode::WholeHull => {
-        #[cfg_attr(
-          dylint_lib = "explicit051_no_machine_width",
-          expect(
-            explicit051_no_machine_width,
-            reason = "the public hull guard returns its native slice origin alongside the guard"
-          )
-        )]
         let (mut guard, base) = self.narrow_guard_mut::<BD>(width, height);
         let Ok(first) = console_core_number_conversion::fixed_index(base);
 
@@ -2447,18 +1862,11 @@ at t=1: collapsing the per-row loops in the loopfilter, `ipred` and
 
   #[inline]
   #[cfg_attr(debug_assertions, track_caller)]
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "the checked adapter preserves the existing native row-index callback of for_rows_mut"
-    )
-  )]
   #[cfg(all(test, not(feature = "unchecked")))]
   pub(crate) fn checked_for_rows_mut<BD: BitDepth>(
     &self,
     extent: Size<u64>,
-    mut f: impl FnMut(NativeSize, &mut [BD::Pixel]),
+    mut f: impl FnMut(usize, &mut [BD::Pixel]),
   ) -> Result<(), RowLayoutError> {
     self.checked_for_rows_mut_with_context::<BD, _>(extent, &mut f, |row, pixels, context| {
       let Ok(position) = console_core_number_conversion::index(row);
@@ -2476,7 +1884,7 @@ at t=1: collapsing the per-row loops in the loopfilter, `ipred` and
     visit: impl FnMut(u64, &mut [BD::Pixel], &mut Context) -> Result<(), RowLayoutError>,
   ) -> Result<(), RowLayoutError> {
     let Ok(origin) = console_core_number_conversion::fixed_index(self.offset);
-    let Ok(stride) = console_core_number_conversion::fixed_offset(self.stride());
+    let Ok(stride) = self.fixed_stride();
     let layout = block_row_layout::<BD>(extent, origin, stride)?;
     layout.validate_len(self.data.pixel_len::<BD>())?;
     self.for_rows_mut_with_context::<BD, _, _>(extent, context, visit)
@@ -2491,32 +1899,7 @@ Returns `(buffer, byte_stride)` where `byte_stride` is `w * pixel_size` when
 threading (compact layout) or the original stride when single-threaded."###]
   #[cfg_attr(debug_assertions, track_caller)]
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the native compact view returns the existing buffer and byte stride"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "this compatibility entry point retains the existing positional width and height arguments"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "this compatibility view requires native slice indices, lengths, and callback positions"
-    )
-  )]
-  pub fn compact_read<BD: BitDepth>(
-    &self,
-    w: NativeSize,
-    h: NativeSize,
-  ) -> (Vec<u8>, NativeSize) {
+  pub fn compact_read<BD: BitDepth>(&self, w: usize, h: usize) -> (Vec<u8>, usize) {
     let Ok(mode) = self.compact_guard_mode::<BD>();
 
     match mode {
@@ -2563,32 +1946,7 @@ Used by the loopfilter (needs compact layout for 2D decomposition)
 and by tile threading (needs per-row guards to avoid stride overlap)."###]
   #[cfg_attr(debug_assertions, track_caller)]
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the native compact view returns the existing buffer and byte stride"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "this compatibility entry point retains the existing positional width and height arguments"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "this compatibility view requires native slice indices, lengths, and callback positions"
-    )
-  )]
-  pub fn compact_read_per_row<BD: BitDepth>(
-    &self,
-    w: NativeSize,
-    h: NativeSize,
-  ) -> (Vec<u8>, NativeSize) {
+  pub fn compact_read_per_row<BD: BitDepth>(&self, w: usize, h: usize) -> (Vec<u8>, usize) {
     use zerocopy::IntoBytes;
     let Ok(width) = console_core_number_conversion::fixed_index(w);
     let Ok(height) = console_core_number_conversion::fixed_index(h);
@@ -2611,28 +1969,7 @@ and by tile threading (needs per-row guards to avoid stride overlap)."###]
   #[doc = r###"
 Matches the layout produced by [`compact_read`]."###]
   #[cfg_attr(debug_assertions, track_caller)]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the native compact buffer write retains the established unit-returning interface"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "this compatibility entry point retains the existing positional width and height arguments"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "this compatibility view requires native slice indices, lengths, and callback positions"
-    )
-  )]
-  pub fn compact_write_back<BD: BitDepth>(&self, w: NativeSize, h: NativeSize, buf: &[u8]) {
+  pub fn compact_write_back<BD: BitDepth>(&self, w: usize, h: usize, buf: &[u8]) {
     let Ok(mode) = self.compact_guard_mode::<BD>();
 
     match mode {
@@ -2651,33 +1988,7 @@ Matches the layout produced by [`compact_read`]."###]
   }
 
   #[cfg_attr(debug_assertions, track_caller)]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the native compact buffer write retains the established unit-returning interface"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "this compatibility entry point retains the existing positional width and height arguments"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "this compatibility view requires native slice indices, lengths, and callback positions"
-    )
-  )]
-  pub fn compact_write_back_per_row<BD: BitDepth>(
-    &self,
-    w: NativeSize,
-    h: NativeSize,
-    buf: &[u8],
-  ) {
+  pub fn compact_write_back_per_row<BD: BitDepth>(&self, w: usize, h: usize, buf: &[u8]) {
     let Ok(width) = console_core_number_conversion::fixed_index(w);
     let Ok(height) = console_core_number_conversion::fixed_index(h);
     let Ok(()) = self.write_compact_rows::<BD>(Size { width, height }, buf);
@@ -2723,31 +2034,10 @@ this write-back's 7th tap row) wedged the decode wait forever.
 `work` and `pristine` must both use the compact layout produced by
 [`Self::compact_read_per_row`] (stride = `w * pixel_size`)."###]
   #[cfg_attr(debug_assertions, track_caller)]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the native compact buffer write retains the established unit-returning interface"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "this compatibility entry point retains the existing positional width and height arguments"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "this compatibility view requires native slice indices, lengths, and callback positions"
-    )
-  )]
   pub fn compact_write_back_per_row_diff<BD: BitDepth>(
     &self,
-    w: NativeSize,
-    h: NativeSize,
+    w: usize,
+    h: usize,
     work: &[u8],
     pristine: &[u8],
   ) {
@@ -2818,25 +2108,11 @@ negative offsets from the base pointer)."###]
   #[inline]
   #[cfg_attr(debug_assertions, track_caller)]
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the exported full-plane view returns its native disjoint guard and offset directly"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "this compatibility view requires native slice indices, lengths, and callback positions"
-    )
-  )]
   pub fn full_guard_mut<BD: BitDepth>(
     &self,
   ) -> (
     DisjointMutGuard<'a, Rav1dPictureDataComponentInner, [BD::Pixel]>,
-    NativeSize,
+    usize,
   ) {
     let guard = self.data.slice_mut::<BD, _>(..);
     (guard, self.offset)
@@ -2851,34 +2127,13 @@ hull starts at the last row. See [`Self::block_hull`]."###]
   #[inline]
   #[cfg_attr(debug_assertions, track_caller)]
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the exported picture guard keeps the native guard and base-index contract"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "this compatibility entry point retains the existing positional width and height arguments"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "this compatibility view requires native slice indices, lengths, and callback positions"
-    )
-  )]
   pub fn narrow_guard_mut<BD: BitDepth>(
     &self,
-    w: NativeSize,
-    h: NativeSize,
+    w: usize,
+    h: usize,
   ) -> (
     DisjointMutGuard<'a, Rav1dPictureDataComponentInner, [BD::Pixel]>,
-    NativeSize,
+    usize,
   ) {
     let Ok(width) = console_core_number_conversion::fixed_index(w);
     let Ok(height) = console_core_number_conversion::fixed_index(h);
@@ -2899,25 +2154,11 @@ hull starts at the last row. See [`Self::block_hull`]."###]
   #[inline]
   #[cfg_attr(debug_assertions, track_caller)]
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the exported full-plane view returns its native disjoint guard and offset directly"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "this compatibility view requires native slice indices, lengths, and callback positions"
-    )
-  )]
   pub fn full_guard<BD: BitDepth>(
     &self,
   ) -> (
     DisjointImmutGuard<'a, Rav1dPictureDataComponentInner, [BD::Pixel]>,
-    NativeSize,
+    usize,
   ) {
     let guard = self.data.slice::<BD, _>(..);
     (guard, self.offset)
@@ -2970,71 +2211,15 @@ impl Drop for Rav1dPictureData {
 
 #[derive(Clone, Default)]
 #[repr(C)]
-#[cfg_attr(
-  all(feature = "c-ffi", dylint_lib = "explicit065_checked_constructors"),
-  expect(
-    explicit065_checked_constructors,
-    reason = "C conversion validates the incoming parameters while the Rust decoder uses a default empty picture when it has no output"
-  )
-)]
 pub(crate) struct Rav1dPicture {
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "retained output pictures independently release their shared decoded sequence metadata"
-    )
-  )]
   pub seq_hdr: Option<Arc<DRav1d<Rav1dSequenceHeader, Dav1dSequenceHeader>>>,
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "queued and retained pictures keep the frame metadata live until their last release"
-    )
-  )]
   pub frame_hdr: Option<Arc<DRav1d<Rav1dFrameHeader, Dav1dFrameHeader>>>,
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "the scheduler and native output handles independently retain the same decoded plane allocation"
-    )
-  )]
   pub data: Option<Arc<Rav1dPictureData>>,
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "the retained Rust picture has the same signed stride representation used by existing C and Rust output views"
-    )
-  )]
-  pub stride: [NativeOffset; 2],
+  pub stride: [isize; 2],
   pub p: Rav1dPictureParameters,
   pub m: Rav1dDataProps,
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "each retained native output handle keeps the inherited content-light metadata live"
-    )
-  )]
   pub content_light: Option<Arc<Rav1dContentLightLevel>>,
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "each retained native output handle keeps the inherited display metadata live"
-    )
-  )]
   pub mastering_display: Option<Arc<Rav1dMasteringDisplay>>,
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "native picture references independently retain and release shared ITU metadata"
-    )
-  )]
   pub itut_t35: Arc<DRav1d<Box<[Rav1dITUTT35]>, Box<[Dav1dITUTT35]>>>,
 }
 
@@ -3054,13 +2239,6 @@ impl Rav1dPicture {
       expect(
         explicit058_contain_unsafe,
         reason = "the raw handle belongs to the live C picture being borrowed"
-      )
-    )]
-    #[cfg_attr(
-      dylint_lib = "explicit081_no_shared_ownership",
-      expect(
-        explicit081_no_shared_ownership,
-        reason = "the two picture references release their shared data independently"
       )
     )]
     #[must_use]
@@ -3115,13 +2293,6 @@ impl TryFrom<Dav1dPicture> for Rav1dPicture {
       expect(
         explicit058_contain_unsafe,
         reason = "each initialized picture handle transfers its one raw Arc owner to this conversion"
-      )
-    )]
-    #[cfg_attr(
-      dylint_lib = "explicit081_no_shared_ownership",
-      expect(
-        explicit081_no_shared_ownership,
-        reason = "an existing C picture handle returns to its original shared allocation"
       )
     )]
     fn reclaim<T>(raw_owner: Option<RawArc<T>>) -> Result<Option<Arc<T>>, Never> {
@@ -3185,13 +2356,6 @@ impl From<Rav1dPicture> for Dav1dPicture {
     } = value;
 
     #[must_use]
-    #[cfg_attr(
-      dylint_lib = "explicit081_no_shared_ownership",
-      expect(
-        explicit081_no_shared_ownership,
-        reason = "export hands the picture's strong reference to C until the corresponding unref"
-      )
-    )]
     fn export<T>(owner: Option<Arc<T>>) -> Result<Option<RawArc<T>>, Never> {
       Ok(owner.map(|retained| {
         let Ok(token) = RawArc::from_arc(retained);
@@ -3248,13 +2412,6 @@ impl From<Rav1dPicture> for Dav1dPicture {
 
 impl Rav1dPicture {
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the exported filtering adapter returns the established fixed set of three plane views"
-    )
-  )]
   pub fn lf_offsets<BD: BitDepth>(&self, y: c_int) -> [Rav1dPictureDataComponentOffset<'_>; 3] {
     let Ok(picture) = require_picture_layout(self.data.as_deref().ok_or(RowLayoutError::Bounds));
     let [luma, u, v] = &picture.data;
@@ -3395,13 +2552,6 @@ If frame threading is not used, this function will only be called on the main th
 #[cfg(feature = "c-ffi")]
 #[derive(Clone)]
 #[repr(C)]
-#[cfg_attr(
-  dylint_lib = "explicit065_checked_constructors",
-  expect(
-    explicit065_checked_constructors,
-    reason = "imported C allocators require both callbacks and the Rust default installs its own matched allocation and release callbacks"
-  )
-)]
 pub(crate) struct Rav1dPicAllocator {
   #[doc = r###"
 # Safety
@@ -3413,13 +2563,6 @@ so a retained picture can allocate a copy after its decoder is dropped."###]
 
   #[doc = r###"initialization. This field is not part of the public Dav1dPicAllocator
 ABI and is never exported as an owning C cookie."###]
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "retained C pictures recycle and copy their planes after their decoder has been released"
-    )
-  )]
   pub(crate) default_pool: Option<Arc<MemPool<u8>>>,
 
   #[doc = r###"
@@ -3448,13 +2591,6 @@ i.e. [`Self::cookie`] must be [`Send`]` + `[`Sync`]."###]
 #[cfg(not(feature = "c-ffi"))]
 #[derive(Clone, Default)]
 pub(crate) struct Rav1dPicAllocator {
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "retained output pictures can recycle or copy their planes after decoder shutdown"
-    )
-  )]
   pub(crate) pool: Arc<MemPool<u8>>,
 }
 
@@ -3500,13 +2636,6 @@ impl From<Rav1dPicAllocator> for Dav1dPicAllocator {
 #[cfg(feature = "c-ffi")]
 pub(crate) enum BufferReturn {
   Free,
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "the C picture release callback may return the buffer after its decoder has closed"
-    )
-  )]
   Recycle(Arc<MemPool<u8>>),
 }
 
@@ -3559,20 +2688,6 @@ fn describe_picture_planes(
 
 #[cfg(feature = "c-ffi")]
 impl Rav1dPicAllocator {
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "this compatibility entry point retains the existing positional width and height arguments"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "the output, decoder and caller may hold independent strong references to the picture and its headers"
-    )
-  )]
   #[cfg_attr(
     dylint_lib = "explicit058_contain_unsafe",
     expect(
@@ -3712,20 +2827,6 @@ impl Rav1dPicAllocator {
 
 #[cfg(not(feature = "c-ffi"))]
 impl Rav1dPicAllocator {
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "this compatibility entry point retains the existing positional width and height arguments"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "the output, decoder and caller may hold independent strong references to the picture and its headers"
-    )
-  )]
   pub fn alloc_picture_data(
     &self,
     w: c_int,
@@ -3824,16 +2925,7 @@ at `w * size_of::<BD::Pixel>()`. Always positive in the compact case;
 may be negative in the direct case, exactly as the picture's is."###]
   #[inline]
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "this RAII picture guard exposes its native byte stride directly"
-    )
-  )]
-  pub fn byte_stride(
-    &self,
-  ) -> ::console_core_application_programming_interface_compatibility::NativeOffset {
+  pub fn byte_stride(&self) -> isize {
     let Ok(stride) = console_core_number_conversion::wrapped_offset(self.byte_stride);
     stride
   }
@@ -3843,28 +2935,12 @@ Zero for a compact block; for a direct block with negative stride it is
 the last row's offset, matching `strided_slice_mut`'s second return value."###]
   #[inline]
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "this RAII picture guard exposes its native base offset directly"
-    )
-  )]
-  pub fn base(
-    &self,
-  ) -> ::console_core_application_programming_interface_compatibility::NativeSize {
+  pub fn base(&self) -> usize {
     let Ok(index) = console_core_number_conversion::index(self.base);
     index
   }
 
   #[inline]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "this RAII picture guard exposes the existing borrowed native byte slice"
-    )
-  )]
   pub fn as_mut_bytes(&mut self) -> &mut [u8] {
     match &mut self.storage {
       BlockMutStorage::Direct { guard } => guard.as_mut_bytes(),
@@ -4067,13 +3143,6 @@ mod row_guard_policy_tests {
 
   const CHILD_ENV: &str = "RAV1D_ROW_GUARD_CHILD";
 
-  #[cfg_attr(
-    dylint_lib = "explicit026_env_read_once",
-    expect(
-      explicit026_env_read_once,
-      reason = "RAV1D_ROW_GUARD_CHILD selects the test fixture process in this module"
-    )
-  )]
   fn fixture_execution() -> Result<FixtureExecution, Never> {
     Ok(
       std::env::var_os(CHILD_ENV)
@@ -4105,9 +3174,9 @@ mod row_guard_policy_tests {
       }
       FixtureExecution::Parent => {
         let exe = std::env::current_exe().map_err(FixtureError::Process)?;
-        let Ok(mut command) = console_core_external_programs::command_for(exe);
-        let out = console_core_processes::Effect::run(
-          console_core_processes::capture_output(),
+        let Ok(mut command) = console_device_external_programs::command_for(exe);
+        let out = console_operating_system_processes::Effect::run(
+          console_operating_system_processes::capture_output(),
           command
             .args(["--exact", name, "--nocapture"])
             .env(CHILD_ENV, "1"),
@@ -4264,13 +3333,6 @@ mod row_guard_policy_tests {
         let Ok(hull_length) = index(HULL);
 
         {
-          #[cfg_attr(
-            dylint_lib = "explicit051_no_machine_width",
-            expect(
-              explicit051_no_machine_width,
-              reason = "the test asserts the native hull origin through the existing public guard API"
-            )
-          )]
           let (guard, base) = top.narrow_guard::<BitDepth8>(width, height);
           let Ok(first) = fixed_index(base);
           assert_eq!(guard.len(), hull_length);
@@ -4278,13 +3340,6 @@ mod row_guard_policy_tests {
           check_bottom_up_hull(&guard, first)?;
         }
 
-        #[cfg_attr(
-          dylint_lib = "explicit051_no_machine_width",
-          expect(
-            explicit051_no_machine_width,
-            reason = "the test asserts the native mutable hull origin through the existing public guard API"
-          )
-        )]
         let (guard, base) = top.narrow_guard_mut::<BitDepth8>(width, height);
         let Ok(first) = fixed_index(base);
         assert_eq!(guard.len(), hull_length);
@@ -4395,13 +3450,6 @@ mod row_guard_policy_tests {
         };
         let Ok(width) = index(W);
         let Ok(height) = index(ROWS);
-        #[cfg_attr(
-          dylint_lib = "explicit051_no_machine_width",
-          expect(
-            explicit051_no_machine_width,
-            reason = "the compatibility view exposes its native stride for the test to verify"
-          )
-        )]
         let (buf, byte_stride) = top.compact_read::<BitDepth8>(width, height);
         let Ok(stride) = fixed_index(byte_stride);
         assert_eq!(stride, W, "compact layout starts at picture row zero");
@@ -4442,13 +3490,6 @@ mod row_guard_policy_tests {
       data: &picture,
       offset: 16,
     };
-    #[cfg_attr(
-      dylint_lib = "explicit051_no_machine_width",
-      expect(
-        explicit051_no_machine_width,
-        reason = "the test verifies the native byte stride returned by the public compact view"
-      )
-    )]
     let (pristine, stride) = top.compact_read_per_row::<BitDepth16>(5, 3);
     assert_eq!(stride, 10);
     let mut filtered = pristine.clone();
@@ -4582,7 +3623,7 @@ mod row_guard_policy_tests {
         max_frame_delay: 1,
         ..Default::default()
       },
-      &console_concurrency::HostWorkers::default(),
+      &console_operating_system_workers::HostWorkers::default(),
     )
     .map_err(|fault| FixtureError::Decode(fault.decompose().0))?;
     let single_threaded = LocalThreads::run(threads::spawn(std::thread::Builder::new(), || {
@@ -4599,13 +3640,6 @@ mod row_guard_policy_tests {
       Ok(())
     }))
     .map_err(FixtureError::StartThread)?;
-    #[cfg_attr(
-      dylint_lib = "explicit057_no_unbounded_wait",
-      expect(
-        explicit057_no_unbounded_wait,
-        reason = "the fixture joins its one worker after four fixed decoder constructions before checking latch preservation"
-      )
-    )]
     let outcome = single_threaded.join();
 
     match outcome {

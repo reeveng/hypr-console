@@ -4,9 +4,7 @@
 //! rewrite that moves one coefficient by one bit is red here.
 
 use console_core_arithmetic::WithinLimitsAdd;
-use console_core_audio_windows::{
-  Extent, Gain, KaiserAlpha, WindowType, generate_window, vorbis_half,
-};
+use console_core_audio_windows::{Extent, Gain, KaiserAlpha, Window, WindowMath, WindowType};
 use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::index;
@@ -21,6 +19,11 @@ fn folded(window: &[f32]) -> Result<u64, Never> {
 }
 
 fn rows() -> Result<Vec<(String, u64)>, Never> {
+  let math = WindowMath {
+    sine: f64::sin,
+    sine_f32: f32::sin,
+    square_root: f64::sqrt,
+  };
   let mut rows = Vec::new();
 
   for size in [
@@ -29,7 +32,7 @@ fn rows() -> Result<Vec<(String, u64)>, Never> {
     let Ok(length) = index(size);
     let mut window = vec![0.0; length.min(2048)];
 
-    let Ok(()) = vorbis_half(&mut window);
+    let Ok(()) = math.vorbis_half(&mut window);
     let Ok(hash) = folded(&window);
 
     rows.push((format!("vorbis {size}"), hash));
@@ -47,7 +50,15 @@ fn rows() -> Result<Vec<(String, u64)>, Never> {
           let Ok(length) = index(size);
           let mut window = vec![42.0; length.within_limits_add(3).min(1027)];
 
-          let Ok(()) = generate_window(kind, Gain(scale), size, extent, &mut window);
+          let Ok(()) = math.generate_window(
+            Window {
+              mode: kind,
+              gain: Gain(scale),
+              size,
+              extent,
+            },
+            &mut window,
+          );
           let Ok(hash) = folded(&window);
 
           rows.push((format!("{name} {size} half={half} scale={scale}"), hash));

@@ -13,11 +13,6 @@ enum Observation {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-#[allow(unknown_lints, reason = "checked by the Explicit Rust audit")]
-#[expect(
-  explicit064_no_unvalidated_input,
-  reason = "transaction limits the entire reply to 256 KiB before decoding the shell snapshot"
-)]
 pub struct Shell {
   pub(crate) windows: Vec<ClientWindow>,
   pub(crate) focused: Option<u64>,
@@ -30,11 +25,6 @@ pub struct Shell {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-#[allow(unknown_lints, reason = "checked by the Explicit Rust audit")]
-#[expect(
-  explicit064_no_unvalidated_input,
-  reason = "transaction limits the entire reply to 256 KiB before decoding the shell snapshot"
-)]
 pub(crate) struct ClientWindow {
   pub(crate) id: u64,
   pub(crate) identifier: String,

@@ -4,7 +4,7 @@ warning: `fontdb` overlaps an existing workspace library
 LL | pub use faces::Database;
    |         ^^^^^^^^^^^^^^^
    |
-   = help: prefer `console_core_font_database::Database` for supported operations. Document any capability the workspace API lacks
+   = help: prefer `console_operating_system_font_database::Database` for supported operations. Document any capability the workspace API lacks
    = note: `#[warn(explicit133_prefer_workspace_crates)]` on by default
 
 warning: `qrcode` overlaps an existing workspace library

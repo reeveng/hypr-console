@@ -19,7 +19,20 @@ use rustix::ioctl::{Opcode, Updater, ioctl, opcode};
 use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, IntoRawFd, OwnedFd};
 use std::{cmp::Ordering, io};
 
-const DMA_READ: u32 = 1;
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Access {
+  Read,
+  Write,
+}
+
+impl Access {
+  fn flags(self) -> Result<u32, Never> {
+    Ok(match self {
+      Self::Read => 1,
+      Self::Write => 2,
+    })
+  }
+}
 
 #[repr(C)]
 struct ExportFence {
@@ -54,7 +67,7 @@ pub(super) struct CopyPlan {
   stride: u64,
   rows: u64,
   offset: u64,
-  required: u64,
+  pub(super) required: u64,
 }
 
 impl CopyPlan {
@@ -123,7 +136,7 @@ impl CopyPlan {
 }
 
 pub(super) trait FenceSource {
-  fn read_fence(&mut self, descriptor: BorrowedFd<'_>) -> io::Result<OwnedFd>;
+  fn export_fence(&mut self, descriptor: BorrowedFd<'_>, access: Access) -> io::Result<OwnedFd>;
 }
 
 pub(super) struct LocalFenceSource;
@@ -136,9 +149,10 @@ impl FenceSource for LocalFenceSource {
       reason = "the DMA-BUF adapter owns the C ioctl layout and adopts the fresh synchronization descriptor returned by the kernel"
     )
   )]
-  fn read_fence(&mut self, descriptor: BorrowedFd<'_>) -> io::Result<OwnedFd> {
+  fn export_fence(&mut self, descriptor: BorrowedFd<'_>, access: Access) -> io::Result<OwnedFd> {
+    let Ok(flags) = access.flags();
     let mut request = ExportFence {
-      flags: DMA_READ,
+      flags,
       descriptor: -1,
     };
     // SAFETY: The ioctl reads and writes this Linux DMA-BUF layout, which remains live during the call.
@@ -165,20 +179,29 @@ impl FenceSource for LocalFenceSource {
 }
 
 #[must_use = "this effect does nothing until it is run"]
-pub(super) fn read_fence<Source: FenceSource>(
+pub(super) fn export_fence<Source: FenceSource>(
   descriptor: BorrowedFd<'_>,
+  access: Access,
 ) -> impl Effect<OwnedFd, io::Error, Source> + '_ {
-  move |source: &mut Source| source.read_fence(descriptor)
+  move |source: &mut Source| source.export_fence(descriptor, access)
 }
 
 #[must_use = "this effect does nothing until it is run"]
 pub(super) fn wait_for_fence<Poll: Polling>(fence: OwnedFd) -> impl Effect<(), io::Error, Poll> {
+  wait_with_budget(fence, Duration::from_millis(100))
+}
+
+pub(super) fn wait_with_budget<Poll: Polling>(
+  fence: OwnedFd,
+  budget: Duration,
+) -> impl Effect<(), io::Error, Poll> {
   move |polling: &mut Poll| {
     let mut watched = [WatchSource::from((&fence, Conditions::READABLE))];
-    let result = wait(&mut watched, Some(Duration::from_millis(100))).run(polling)?;
+    let result = wait(&mut watched, Some(budget)).run(polling)?;
     let [descriptor] = &watched;
 
     match result {
+      Wake::TimedOut if budget.is_zero() => Err(io::Error::from(io::ErrorKind::WouldBlock)),
       Wake::TimedOut => Err(io::Error::new(
         io::ErrorKind::TimedOut,
         "graphics buffer producer did not finish",
@@ -205,6 +228,7 @@ pub(super) fn import(
   device: &Device,
   descriptor: BorrowedFd<'_>,
   plan: CopyPlan,
+  usage: vk::BufferUsageFlags,
 ) -> io::Result<Buffer> {
   let external = device
     .external_memory
@@ -218,7 +242,7 @@ pub(super) fn import(
     vk::ExternalMemoryBufferCreateInfo::default().handle_types(handle_type);
   let info = vk::BufferCreateInfo::default()
     .size(size)
-    .usage(vk::BufferUsageFlags::TRANSFER_SRC)
+    .usage(usage)
     .push_next(&mut external_buffer);
   let mut buffer = Buffer::unbound(device, size, &info)?;
   let mut properties = vk::MemoryFdPropertiesKHR::default();
@@ -335,6 +359,25 @@ mod tests {
     let fence = eventfd(1, EventfdFlags::CLOEXEC)?;
 
     wait_for_fence(fence).run(&mut LocalPolling)
+  }
+
+  #[test]
+  fn output_writes_wait_for_readers_and_input_reads_only_wait_for_writers() {
+    assert_eq!(Access::Read.flags(), Ok(1));
+    assert_eq!(Access::Write.flags(), Ok(2));
+  }
+
+  #[test]
+  fn probes_and_worker_timeouts_have_distinct_outcomes() -> io::Result<()> {
+    for (budget, expected) in [
+      (Duration::ZERO, io::ErrorKind::WouldBlock),
+      (Duration::from_millis(1), io::ErrorKind::TimedOut),
+    ] {
+      let fence = eventfd(0, EventfdFlags::CLOEXEC)?;
+      let result = wait_with_budget(fence, budget).run(&mut LocalPolling);
+      assert_eq!(result.map_err(|error| error.kind()), Err(expected));
+    }
+    Ok(())
   }
 
   #[test]

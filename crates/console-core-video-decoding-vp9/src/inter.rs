@@ -108,8 +108,8 @@ fn fetch_window<'a>(
     0,
     stride,
   )?;
-  let Ok(source_width) = index(width.wrapping_add(1));
-  let Ok(source_height) = index(height.wrapping_add(1));
+  let source_width = width.wrapping_add(1);
+  let source_height = height.wrapping_add(1);
   let top_left = Point {
     x: i64::from(origin.x).wrapping_sub(3),
     y: i64::from(origin.y).wrapping_sub(3),
@@ -121,10 +121,10 @@ fn fetch_window<'a>(
     },
     top_left,
     (&layout, window),
-    |y, columns_2| {
-      let Ok(row_number) = fixed_index(y);
+    |row_number, columns_2| {
       let Ok(samples) = reference.row(row_number);
-      samples.get(columns_2)
+      let Ok(columns) = console_core_number_conversion::indices(columns_2);
+      samples.get(columns)
     },
     |source, into| {
       for (out, sample) in into.iter_mut().zip(source) {
@@ -359,7 +359,7 @@ fn filter_scalar_row(
   for (column, pixel) in output.iter_mut().enumerate() {
     let Ok(x) = fixed_index(column);
     let sum = convolve8(coefficients, |tap| {
-      let Ok(k) = fixed_index(tap);
+      let k = u64::from(tap);
       let Ok(sample) = read(source, x.wrapping_add(k.wrapping_mul(step)));
       i32::from(sample)
     });
@@ -533,7 +533,7 @@ fn predict_scaled(
         for (column, pixel) in destination.iter_mut().enumerate() {
           let Ok(x) = fixed_index(column);
           let sum = convolve8(coefficients, |tap| {
-            let Ok(k) = fixed_index(tap);
+            let k = u64::from(tap);
             let offset = start
               .wrapping_add(k)
               .wrapping_mul(motion.width)

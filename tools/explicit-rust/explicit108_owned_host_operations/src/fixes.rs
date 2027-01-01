@@ -94,7 +94,7 @@ fn provider<'tcx>(
 }
 
 fn hosted_clock(cx: &LateContext<'_>) -> Option<()> {
-  let root = dependency(cx, "console_waiting")?;
+  let root = dependency(cx, "console_operating_system_waiting")?;
   let module = exported(cx, root, "clock", DefKind::Mod)?;
   exported(cx, module, "SystemMonotonicClock", DefKind::Struct)?;
   Some(())
@@ -152,7 +152,7 @@ fn clock_fix<'tcx>(
         Some(start) => format!("elapsed_since({start})"),
         None => "observe()".to_owned(),
       };
-      format!("::console_waiting::clock::SystemMonotonicClock::{method}")
+      format!("::console_operating_system_waiting::clock::SystemMonotonicClock::{method}")
     }
   };
   if let Node::LetStmt(local) = cx.tcx.parent_hir_node(expr.hir_id)
@@ -211,7 +211,7 @@ fn file_fix<'tcx>(
   if !matches!(receiver.kind, ExprKind::Path(_)) || receiver.span.from_expansion() {
     return None;
   }
-  let root = dependency(cx, "console_core_atomic_writes")?;
+  let root = dependency(cx, "console_operating_system_atomic_writes")?;
   exported(cx, root, "run_shared", DefKind::Fn)?;
   let module = exported(cx, root, "filesystem", DefKind::Mod)?;
   exported(cx, module, operation, DefKind::Fn)?;
@@ -227,7 +227,7 @@ fn file_fix<'tcx>(
   Some((
     expr.span,
     format!(
-      "::console_core_atomic_writes::run_shared(::console_core_atomic_writes::filesystem::{operation}({argument}), {borrow}{file})"
+      "::console_operating_system_atomic_writes::run_shared(::console_operating_system_atomic_writes::filesystem::{operation}({argument}), {borrow}{file})"
     ),
   ))
 }
@@ -283,19 +283,19 @@ pub(super) fn replacement<'tcx>(
     }
     _ => return None,
   };
-  let root = dependency(cx, "console_core_atomic_writes")?;
+  let root = dependency(cx, "console_operating_system_atomic_writes")?;
   let module = exported(cx, root, "filesystem", DefKind::Mod)?;
   exported(cx, module, operation, DefKind::Fn)?;
   let files = exported(cx, module, "FileSystem", DefKind::Trait);
   let provider = provider(cx, expr, files, None, hosted)?;
-  let effect = format!("::console_core_atomic_writes::filesystem::{operation}{arguments}");
+  let effect = format!("::console_operating_system_atomic_writes::filesystem::{operation}{arguments}");
   let replacement = match provider {
     Provider::Injected(source) => {
-      format!("::console_core_atomic_writes::Effect::run({effect}, &mut *{source})")
+      format!("::console_operating_system_atomic_writes::Effect::run({effect}, &mut *{source})")
     }
     Provider::Host => {
       exported(cx, root, "LocalFiles", DefKind::Struct)?;
-      format!("::console_core_atomic_writes::LocalFiles::run({effect})")
+      format!("::console_operating_system_atomic_writes::LocalFiles::run({effect})")
     }
   };
   Some((expr.span, replacement))

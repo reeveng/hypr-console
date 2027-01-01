@@ -49,16 +49,8 @@ impl<'a> FontReadWithArgs<'a> for Metadata<'a> {
 pub struct ScriptLangTag<'a>(&'a str);
 
 impl<'a> ScriptLangTag<'a> {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `ScriptLangTag::as_str` method returns a borrow tied to the source lifetime directly"
-    )
-  )]
-  pub fn as_str(&self) -> &'a str {
-    self.0
+  pub fn as_str(&self) -> Result<&'a str, console_core_never::Never> {
+    Ok(self.0)
   }
 }
 

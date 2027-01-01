@@ -1816,10 +1816,6 @@ impl<'a> core::fmt::Debug for VarColorLine<'a> {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[repr(u8)]
-#[cfg_attr(
-    dylint_lib = "explicit070_spaced_discriminants",
-    expect(explicit070_spaced_discriminants, reason = "OpenType COLR gradient extend modes use these specified byte values")
-)]
 pub enum Extend {
     #[default]
     Pad = 0,
@@ -7312,10 +7308,6 @@ impl<'a> core::fmt::Debug for PaintComposite<'a> {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[repr(u8)]
-#[cfg_attr(
-    dylint_lib = "explicit070_spaced_discriminants",
-    expect(explicit070_spaced_discriminants, reason = "OpenType COLR composite modes use these specified byte values")
-)]
 pub enum CompositeMode {
     Clear = 0,
     Src = 1,

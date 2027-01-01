@@ -8,7 +8,7 @@ use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::process::ExitCode;
 use std::rc::Rc;
 use std::sync::Arc;
-use console_waiting::clock::Instant;
+use console_operating_system_waiting::clock::Instant;
 
 use console_browser_renderer::keys::PageKey;
 use console_browser_renderer::tracking::{self, Access};
@@ -23,7 +23,7 @@ use console_core_web_engine::{
   Event, FrameLayout, LoadEvent, PageCommand, PageInput, PageUpdate, Request, TabCommand,
   encoded_event,
 };
-use console_waiting::clock::SystemMonotonicClock;
+use console_operating_system_waiting::clock::SystemMonotonicClock;
 use console_operating_system_descriptors::{WatchSource, Conditions, wait_sources};
 use servo::{
   Code, DeviceIntPoint, DeviceIntRect, DeviceIntSize, DevicePoint, EventLoopWaker, InputEvent,
@@ -35,15 +35,8 @@ use servo::{
 };
 use url::Url;
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "Servo clones the event-loop waker across threads and each clone needs the same notification pipe"
-  )
-)]
 #[derive(Clone)]
-struct Wake(Arc<OwnedFd>);
+struct Wake(Arc<io::PipeWriter>);
 
 impl EventLoopWaker for Wake {
   fn clone_box(&self) -> Box<dyn EventLoopWaker> {
@@ -364,13 +357,6 @@ fn tab_command(view: &WebView, command: TabCommand) -> Result<(), Never> {
   Ok(())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "Servo keeps static page callbacks that must post their replies to the WebView delegate's event queue"
-  )
-)]
 fn page_command(
   view: &WebView,
   updates: &Rc<Updates>,
@@ -437,13 +423,6 @@ enum PollProgress {
   Disconnected,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "the renderer borrows the same delegate handle that Servo requires for its callbacks"
-  )
-)]
 struct Renderer<'a> {
   socket: BorrowedFd<'a>,
   wake_reader: BorrowedFd<'a>,
@@ -639,13 +618,6 @@ fn initialize_tls() -> io::Result<()> {
     .map_err(|_provider_already_installed| io::Error::other("could not initialize TLS"))
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "Servo receives owned waker clones and shares its rendering context and delegate with the parent event loop"
-  )
-)]
 #[must_use]
 fn run<Channel: AsFd>() -> impl console_browser_renderer::Effect<(), io::Error, Channel> {
   move |channel: &mut Channel| {

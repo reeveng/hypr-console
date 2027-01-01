@@ -1,8 +1,8 @@
 //! Save firmware setup once, before the kernel can mount a session. The
 //! capture machine receives only the EFI executable on a synthetic disk.
 use super::*;
-use console_core_external_programs::command_for;
-use console_core_processes::pipe::TimedReader;
+use console_device_external_programs::command_for;
+use console_operating_system_processes::pipe::TimedReader;
 use std::os::fd::OwnedFd;
 
 const BARRIER: &str = "ConsoleOS waiting for session disk";
@@ -136,7 +136,7 @@ pub(in super::super) fn prebuild(path: &Path) -> Result<()> {
 
   let accel = configured_accelerator()?;
   let network = adapter()?;
-  let Ok(display) = LocalPlaces::run(console_core_places::wayland_display());
+  let Ok(display) = LocalPlaces::run(console_device_locations::wayland_display());
 
   match (network, display) {
     (Adapter::Ethernet, Some(_socket)) => {
@@ -178,7 +178,7 @@ fn read_response(child: &mut BoundToParent, start: Instant) -> Result<Option<Dur
   let pipe = output.ok_or("no launcher output")?;
   let reader = TimedReader::new(
     OwnedFd::from(pipe),
-    console_core_processes::commands::COMMAND_TIMEOUT,
+    console_operating_system_processes::commands::COMMAND_TIMEOUT,
   )?;
   collect_response(&mut io::BufReader::new(reader), start)
 }

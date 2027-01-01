@@ -3,7 +3,7 @@ extern crate alloc;
 #[path = "../src/interaction.rs"]
 mod interaction;
 
-use console_waiting::clock::SystemMonotonicClock;
+use console_operating_system_waiting::clock::SystemMonotonicClock;
 use interaction::{Failure, Mode, benchmark};
 
 #[test]

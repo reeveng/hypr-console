@@ -35,7 +35,8 @@ impl Apply for PairPosFormat1<'_> {
             let coverage = self
               .coverage()
               .map_or_else(|_unreadable_font_data| None, Some)?;
-            coverage.get(gid)
+            let Ok(parsed_get) = coverage.get(gid);
+            parsed_get
           },
           first_glyph,
           &cache.coverage,
@@ -114,10 +115,15 @@ impl Apply for PairPosFormat1<'_> {
       migrated_value
     };
     let Ok(format1) = self.value_format1();
-    let format1_len = format1.record_byte_len();
+    let Ok(format1_len) = format1.record_byte_len();
     let Ok(format2) = self.value_format2();
-    let record_size =
-      u64::wrapping_add(u64::wrapping_add(format1_len, format2.record_byte_len()), 2);
+    let record_size = u64::wrapping_add(
+      u64::wrapping_add(format1_len, {
+        let Ok(parsed) = format2.record_byte_len();
+        parsed
+      }),
+      2,
+    );
     let Ok(data) = self.offset_data();
     let set_data = {
       let Ok(data_2) = (data).split_off(set_offset);
@@ -243,7 +249,8 @@ impl Apply for PairPosFormat2<'_> {
             let coverage = self
               .coverage()
               .map_or_else(|_unreadable_font_data| None, Some)?;
-            coverage.get(gid)
+            let Ok(parsed_get_2) = coverage.get(gid);
+            parsed_get_2
           },
           first_glyph,
           &cache.coverage,
@@ -358,9 +365,12 @@ impl Apply for PairPosFormat2<'_> {
     };
     let buf_idx = iter.buf_idx;
     let Ok(format1) = self.value_format1();
-    let format1_len = format1.record_byte_len();
+    let Ok(format1_len) = format1.record_byte_len();
     let Ok(format2) = self.value_format2();
-    let record_size = u64::wrapping_add(format1_len, format2.record_byte_len());
+    let record_size = u64::wrapping_add(format1_len, {
+      let Ok(parsed) = format2.record_byte_len();
+      parsed
+    });
 
     let Ok(class1_u64) = console_core_number_conversion::wrapped::<_, u64>(class1);
     let Ok(class2_u64) = console_core_number_conversion::wrapped::<_, u64>(class2);
@@ -511,7 +521,10 @@ fn apply_pair_values(
   let second = match Presence::from(has_second) {
     Presence::Absent => None,
     Presence::Present => {
-      let next = offset.wrapping_add(formats.first.record_byte_len());
+      let next = offset.wrapping_add({
+        let Ok(parsed) = formats.first.record_byte_len();
+        parsed
+      });
       let Ok(change) = super::apply_value(
         ctx,
         position.second,

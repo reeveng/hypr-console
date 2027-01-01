@@ -13,13 +13,6 @@ pub(crate) enum Token {
   Punctuation(Punctuation),
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  allow(
-    explicit080_macro_budget,
-    reason = "Each punctuation variant needs the same static one-element slice for parser diagnostics."
-  )
-)]
 macro_rules! punctuation_marks {
   ($($mark:ident),+ $(,)?) => {
     #[derive(Copy, Clone, Debug, PartialEq, Eq, CloneWithDelta)]

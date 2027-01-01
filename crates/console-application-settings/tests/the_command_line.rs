@@ -1,6 +1,6 @@
 //! Exercise the settings entry point without reading a user's configuration.
 
-use console_core_external_programs::{LocalPrograms, Programs, command_for};
+use console_device_external_programs::{LocalPrograms, Programs, command_for};
 use std::io;
 use std::process::Output;
 

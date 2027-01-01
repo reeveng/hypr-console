@@ -8,7 +8,7 @@ use core::ops::Range;
 
 use crate::{CacheKeyFlags, Metrics};
 
-pub use console_core_font_database::{Family, Stretch, Style, Weight};
+pub use console_operating_system_font_database::{Family, Stretch, Style, Weight};
 
 #[derive(Clone, Copy, Debug, PartialOrd, Ord, Eq, Hash, PartialEq)]
 pub struct Color(pub u32);
@@ -228,13 +228,6 @@ impl FontFeatures {
 }
 
 #[derive(Clone, Copy, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "letter spacing stores a fraction of an em"
-  )
-)]
 pub struct LetterSpacing(pub f32);
 
 impl PartialEq for LetterSpacing {
@@ -273,13 +266,6 @@ pub enum UnderlineStyle {
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  allow(
-    explicit048_no_unreal_state,
-    reason = "Decoration colors can be configured before enabling each independent underline, strikethrough, or overline; every flag and color combination is meaningful to the builder."
-  )
-)]
 pub struct TextDecoration {
   pub underline: UnderlineStyle,
   pub underline_color_opt: Option<Color>,
@@ -316,13 +302,6 @@ impl TextDecoration {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the decoration offsets and stroke widths are fractions of an em"
-  )
-)]
 pub struct DecorationMetrics {
   pub offset: f32,
 
@@ -330,13 +309,6 @@ pub struct DecorationMetrics {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the decoration ascent is a fraction of an em"
-  )
-)]
 pub struct GlyphDecorationData {
   pub text_decoration: TextDecoration,
 
@@ -445,13 +417,6 @@ impl<'a> Attrs<'a> {
     }
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "the public const builder accepts the scalar fraction of an em used by LetterSpacing"
-    )
-  )]
   pub const fn letter_spacing(
     mut self,
     letter_spacing: f32,

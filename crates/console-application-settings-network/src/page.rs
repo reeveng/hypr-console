@@ -3,7 +3,7 @@
 use console_application_settings_controls::{Freshness, Reading, rows::unavailable};
 use console_bluetooth_client::device::Device;
 use console_core_never::Never;
-use console_events_client::again::always;
+use console_device_events_client::again::always;
 use console_panel_user_interface::page::{ActionOutcome, Page, Showing};
 use console_panel_user_interface::tasks::Task;
 use console_program_contract::EventGroup;

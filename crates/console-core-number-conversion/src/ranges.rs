@@ -3,18 +3,24 @@
 use crate::{Ends, index};
 use console_core_never::Never;
 use core::cmp::Ordering;
-use core::ops::{Range, RangeFrom, RangeInclusive, RangeTo, RangeToInclusive};
+use core::ops::{
+  Bound, Range, RangeBounds, RangeFrom, RangeInclusive, RangeTo, RangeToInclusive,
+};
 
 enum InclusiveSource {
   Empty,
   Nonempty,
 }
 
-impl From<bool> for InclusiveSource {
-  fn from(empty: bool) -> Self {
-    match empty {
-      true => Self::Empty,
-      false => Self::Nonempty,
+impl<F: PartialOrd> From<&RangeInclusive<F>> for InclusiveSource {
+  fn from(range: &RangeInclusive<F>) -> Self {
+    match range.end_bound() {
+      Bound::Excluded(_) => Self::Empty,
+      Bound::Included(end) => match range.start().partial_cmp(end) {
+        Some(Ordering::Less | Ordering::Equal) => Self::Nonempty,
+        Some(Ordering::Greater) | None => Self::Empty,
+      },
+      Bound::Unbounded => Self::Nonempty,
     }
   }
 }
@@ -55,13 +61,12 @@ pub fn indices_inclusive<F: Ends + PartialOrd + Copy>(
 where
   usize: TryFrom<F>,
 {
-  let source = InclusiveSource::from(range.is_empty());
-  let (start, end) = range.into_inner();
-  let Ok(start_2) = index(start);
-  let Ok(end_2) = index(end);
-  let mut converted = start_2..=end_2;
+  let source = InclusiveSource::from(&range);
+  let Ok(start) = index(*range.start());
+  let Ok(end) = index(*range.end());
+  let mut converted = start..=end;
 
-  match (source, start_2.cmp(&end_2)) {
+  match (source, start.cmp(&end)) {
     (InclusiveSource::Empty, Ordering::Equal) => {
       let _past_end = converted.next();
     }
@@ -105,6 +110,16 @@ mod tests {
     assert_eq!(bytes.get(overflowing), None);
 
     Ok(())
+  }
+
+  #[test]
+  fn saturation_preserves_empty_and_nonempty_spans_with_the_same_endpoints() {
+    let Ok(mut reversed) = indices_inclusive(RangeInclusive::new(-1, -2));
+    let Ok(mut forward) = indices_inclusive(-2..=-1);
+
+    assert_eq!(reversed.next(), None);
+    assert_eq!(forward.next(), Some(0));
+    assert_eq!(forward.next(), None);
   }
 
   #[test]

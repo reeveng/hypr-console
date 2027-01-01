@@ -1,0 +1,18 @@
+[package]
+name = "console-core-state-machine-checkpoint"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[package.metadata.console]
+freestanding = "core"
+
+[dependencies]
+console-core-state-machine-contract = { path = "../console-core-state-machine-contract" }
+
+[dev-dependencies]
+console-core-arithmetic.workspace = true
+
+[lints]
+workspace = true

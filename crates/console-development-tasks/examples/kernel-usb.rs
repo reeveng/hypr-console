@@ -1,25 +1,26 @@
 //! Boots Console with an xHCI keyboard and types through the guest's USB path.
 
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
-use console_core_atomic_writes::filesystem::TemporaryPath;
+use console_operating_system_atomic_writes::filesystem::TemporaryPath;
 use console_core_computer_concepts::Equality;
-use console_core_external_programs::Program;
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::Program;
 use console_core_iteration::reject::*;
 use console_core_iteration::{Step, iterate};
 use console_core_number_conversion::index;
-use console_core_processes::pipe::LocalPipes;
-use console_core_processes::pipe::{TimedPipe, TimedReadPipe};
+use console_operating_system_processes::pipe::LocalPipes;
+use console_operating_system_processes::pipe::{TimedPipe, TimedReadPipe};
 use console_core_time::Duration;
 use console_operating_system::program_lifetime::{BoundToParent, alongside};
-use console_waiting::clock::{Clock, LiveClock};
-use console_waiting::{Schedule, until_some_handed_result};
+use console_operating_system_waiting::clock::{Clock, LiveClock};
+use console_operating_system_waiting::{Schedule, until_some_handed_result};
 use serde_json::{Value, json, value::RawValue};
 use std::collections::BTreeMap;
 use std::io::{Error, ErrorKind, Write};
 use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
-use console_waiting::clock::Instant;
+use console_operating_system_waiting::clock::Instant;
 
 #[path = "kernel-usb/distribution/mod.rs"]
 mod distribution;
@@ -129,7 +130,7 @@ impl Monitor {
   }
 
   fn deadline(&self) -> Result<Instant, Failure> {
-    let Ok(now) = console_waiting::clock::SystemMonotonicClock::observe();
+    let Ok(now) = console_operating_system_waiting::clock::SystemMonotonicClock::observe();
     let request = now
       .checked_add(MONITOR_TIMEOUT)
       .ok_or("QMP deadline overflowed")?;
@@ -192,7 +193,7 @@ impl Monitor {
     scanned: u32,
     deadline: Instant,
   ) -> Result<(Option<Vec<u8>>, Duration), Failure> {
-    let Ok(now) = console_waiting::clock::SystemMonotonicClock::observe();
+    let Ok(now) = console_operating_system_waiting::clock::SystemMonotonicClock::observe();
     let wait = deadline
       .checked_duration_since(now)
       .ok_or("QEMU did not answer the monitor")?;
@@ -289,7 +290,7 @@ impl Monitor {
   }
 
   fn write_part<'a>(&self, remaining: &'a [u8], deadline: Instant) -> Result<&'a [u8], Failure> {
-    let Ok(now) = console_waiting::clock::SystemMonotonicClock::observe();
+    let Ok(now) = console_operating_system_waiting::clock::SystemMonotonicClock::observe();
     let wait = deadline
       .checked_duration_since(now)
       .ok_or("QEMU did not read the monitor command")?;
@@ -319,7 +320,7 @@ impl Monitor {
         json!({"filename": SCREENSHOT, "device": "internal"}),
       )
       .and_then(|()| {
-        console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::filesystem::read(
+        console_operating_system_atomic_writes::LocalFiles::run(console_operating_system_atomic_writes::filesystem::read(
           screenshot,
         ))
         .map_err(Into::into)
@@ -332,8 +333,8 @@ impl Monitor {
 }
 
 fn serial_occurrences(serial: &Path, expected: &[u8]) -> Result<u32, Failure> {
-  let bytes = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read(serial),
+  let bytes = match console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read(serial),
   ) {
     Ok(bytes) => bytes,
     Err(fault) => match fault.kind().cmp(&ErrorKind::NotFound) {
@@ -372,7 +373,7 @@ fn expect_line(
   let expected = format!("console-kernel: {line}");
   let Ok(patience) = Schedule::asking_every(timeout, POLL);
   let Ok(mut clock) = LiveClock::started();
-  let found = console_waiting::Effect::run(
+  let found = console_operating_system_waiting::Effect::run(
     until_some_handed_result(patience, guest, |active| {
       let seen = serial_occurrences(serial, expected.as_bytes())?;
 
@@ -413,7 +414,7 @@ fn wait_for_shutdown(
 ) -> Result<ExitStatus, Failure> {
   let Ok(patience) = Schedule::asking_every(timeout, POLL);
   let Ok(mut clock) = LiveClock::started();
-  let status = console_waiting::Effect::run(
+  let status = console_operating_system_waiting::Effect::run(
     until_some_handed_result(patience, guest, |active| {
       console_program_lifetime::LocalChildren::run(active.try_wait())
     }),
@@ -678,8 +679,8 @@ impl Seat<'_> {
 
   fn verify_launcher(&mut self) -> Result<(), Failure> {
     self.exit_generation()?;
-    let printed = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(self.serial),
+    let printed = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read_text(self.serial),
     )?;
     (!printed.contains("Calculator"))
       .then_some(())
@@ -819,12 +820,12 @@ fn ovmf(image: FirmwareImage) -> Result<&'static Path, Failure> {
     FirmwareImage::Combined => ["/usr/share/edk2/x64/OVMF.4m.fd", "/usr/share/OVMF/OVMF.fd"],
   };
   let found = locations.into_iter().map(Path::new).find(|at| {
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::open_read_only(at),
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::open_read_only(at),
     )
     .and_then(|file| {
-      console_core_atomic_writes::run_shared(
-        console_core_atomic_writes::filesystem::file_metadata(),
+      console_operating_system_atomic_writes::run_shared(
+        console_operating_system_atomic_writes::filesystem::file_metadata(),
         &file,
       )
     })
@@ -887,8 +888,8 @@ impl BootMedia {
   fn prepare(self, esp: &Path, work: &Path) -> Result<(), Failure> {
     match self {
       Self::SessionDisk(_) => {
-        let _bytes = console_core_atomic_writes::LocalFiles::run(
-          console_core_atomic_writes::filesystem::copy(esp, work.join("session.img")),
+        let _bytes = console_operating_system_atomic_writes::LocalFiles::run(
+          console_operating_system_atomic_writes::filesystem::copy(esp, work.join("session.img")),
         )?;
         Ok(())
       }
@@ -915,8 +916,8 @@ impl BootMedia {
 
 fn fresh_variables(work: &Path) -> Result<(), Failure> {
   let template = ovmf(FirmwareImage::Variables)?;
-  let _bytes = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::copy(template, work.join("vars.fd")),
+  let _bytes = console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::copy(template, work.join("vars.fd")),
   )?;
   Ok(())
 }
@@ -1116,7 +1117,7 @@ fn run(esp: &Path, work: &Path, check: Check) -> Result<(), Failure> {
 }
 
 fn report(serial: &Path) -> Result<(), console_core_never::Never> {
-  match console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::filesystem::read(
+  match console_operating_system_atomic_writes::LocalFiles::run(console_operating_system_atomic_writes::filesystem::read(
     serial,
   )) {
     Ok(bytes) => match std::io::stderr().write_all(&bytes) {
@@ -1195,8 +1196,8 @@ fn main() -> Result<(), Failure> {
   match esp_argument.to_str() {
     Some("--distribution") => run_distribution(args),
     Some(_) | None => {
-      let esp = console_core_atomic_writes::LocalFiles::run(
-        console_core_atomic_writes::filesystem::canonicalize(esp_argument),
+      let esp = console_operating_system_atomic_writes::LocalFiles::run(
+        console_operating_system_atomic_writes::filesystem::canonicalize(esp_argument),
       )?;
       let check = parse_check(args)?;
       run_private(&esp, check)
@@ -1282,25 +1283,25 @@ fn parse_check(mut args: impl Iterator<Item = std::ffi::OsString>) -> Result<Che
 }
 
 fn run_private(esp: &Path, check: Check) -> Result<(), Failure> {
-  let Ok(configured) = console_core_temporary_directories::LocalTemporaryDirectories::run(
-    console_core_temporary_directories::configured_root(),
+  let Ok(configured) = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+    console_operating_system_temporary_directories::configured_root(),
   );
   let scratch_root = match configured {
     Some(path) => path,
     None => PathBuf::from("target/kernel"),
   };
-  let canonical_root = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::canonicalize(scratch_root),
+  let canonical_root = console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::canonicalize(scratch_root),
   )?;
-  let directory = console_core_temporary_directories::LocalTemporaryDirectories::run(
-    console_core_temporary_directories::private_under(&canonical_root, "usb"),
+  let directory = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+    console_operating_system_temporary_directories::private_under(&canonical_root, "usb"),
   )?;
   let Ok(scratch) = TemporaryPath::directory(directory, |_, fault| {
     eprintln!("removing kernel test directory: {fault}")
   });
 
   let outcome = check_in(esp, &scratch, check);
-  let Ok(()) = console_core_atomic_writes::LocalFiles::run(scratch.cleanup());
+  let Ok(()) = console_operating_system_atomic_writes::LocalFiles::run(scratch.cleanup());
 
   outcome
 }

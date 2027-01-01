@@ -318,13 +318,6 @@ const EMPTY: SectorData = [0; 512];
 pub(crate) mod session;
 
 #[cfg(any(feature = "native-session", feature = "installed-generation"))]
-#[cfg_attr(
-  dylint_lib = "explicit066_no_heap_after_init",
-  expect(
-    explicit066_no_heap_after_init,
-    reason = "the boot loader reserves at most one checked page for the installed image before scheduling"
-  )
-)]
 fn read_program(disk: &mut Disk, approved: &[u8]) -> Result<Vec<u8>, Error> {
   let mut program = Vec::new();
   program

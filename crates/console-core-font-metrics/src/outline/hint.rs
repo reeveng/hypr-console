@@ -585,12 +585,13 @@ mod tests {
     font_size: u8,
   ) -> ::core::result::Result<u8, crate::outline::error::DrawError> {
     let hdmx = font.hdmx()?;
-    let record_for_size = hdmx.record_for_size(font_size).ok_or(
+    let Ok(parsed_record_for_size) = hdmx.record_for_size(font_size);
+    let record_for_size = parsed_record_for_size.ok_or(
       console_core_font_reading::ReadError::MalformedData("missing glyph fixture data"),
     )?;
+    let Ok(parsed_widths) = record_for_size.widths();
     let hdmx_advance = ::core::result::Result::<&_, _>::copied(
-      record_for_size
-        .widths()
+      parsed_widths
         .get({
           let Ok(position) = console_core_number_conversion::index({
             let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>({
@@ -684,7 +685,7 @@ mod tests {
     .ok_or(console_core_font_reading::ReadError::MalformedData(
       "fixture has no outline for the glyph",
     ))?;
-    let mut pen = SvgPen::new();
+    let Ok(mut pen) = SvgPen::new();
     outline.draw(&hinter, &mut pen)?;
     assert_eq!(
       pen.to_string(),

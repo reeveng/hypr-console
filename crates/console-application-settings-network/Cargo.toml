@@ -13,24 +13,24 @@ console-core-computer-concepts.workspace = true
 console-application-settings-controls = { path = "../console-application-settings-controls" }
 console-application-settings-navigation = { path = "../console-application-settings-navigation" }
 console-bluetooth-client.workspace = true
-console-bus.workspace = true
+console-bus-freedesktop.workspace = true
 console-core-arguments.workspace = true
-console-core-atomic-writes.workspace = true
+console-operating-system-atomic-writes.workspace = true
 console-core-controls.workspace = true
-console-core-external-programs.workspace = true
+console-device-external-programs.workspace = true
 console-core-words.workspace = true
 console-core-geometry.workspace = true
 console-core-logging.workspace = true
 console-core-media-access-control-addresses.workspace = true
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true
-console-core-places.workspace = true
+console-device-locations.workspace = true
 console-core-quick-response-codes.workspace = true
 console-core-state-machine.workspace = true
 console-notifications-client.workspace = true
-console-events-client.workspace = true
+console-device-events-client.workspace = true
 console-panel-user-interface.workspace = true
-console-pictures.workspace = true
+console-media-pictures.workspace = true
 console-program-contract.workspace = true
 
 [dev-dependencies]

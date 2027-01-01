@@ -59,7 +59,7 @@ fn command(bind: &KeyBinding) -> Result<&str, Failure> {
 #[test]
 fn super_enter_invokes_the_directory_aware_terminal_launcher() -> Result<(), Failure> {
   let Ok(every) = unmoved();
-  let Ok(program) = console_core_internal_programs::InternalProgram::Resume.path();
+  let Ok(program) = console_device_internal_programs::InternalProgram::Resume.path();
   let bind = on(&every, &["super"], "enter")?;
   let installed = command(bind)?;
 
@@ -96,7 +96,7 @@ fn keyboard_shortcuts_quote_named_workspaces() -> Result<(), Failure> {
   let tasks = named_tasks()?;
   let Ok(table) = Table::of(&tasks);
   let Ok(bindings) = desired_binds(&table);
-  let Ok(program) = console_core_internal_programs::InternalProgram::Compositor.path();
+  let Ok(program) = console_device_internal_programs::InternalProgram::Compositor.path();
   let notes = on(&bindings, &["super", "alt"], "u")?;
   let chat = on(&bindings, &["super", "alt"], "c")?;
   let note_command = command(notes)?;
@@ -117,7 +117,7 @@ fn keyboard_shortcuts_quote_named_workspaces() -> Result<(), Failure> {
 fn pad_opens_notes_on_press_only() -> Result<(), Failure> {
   let tasks = named_tasks()?;
   let Ok(table) = Table::of(&tasks);
-  let Ok(program) = console_core_internal_programs::InternalProgram::Compositor.path();
+  let Ok(program) = console_device_internal_programs::InternalProgram::Compositor.path();
   let Ok(button) = table.what(Input::Pad, &["r2"], "y", Mode::Desktop);
   let job = button.ok_or("the controller shortcut should be available");
   let selected = job?;
@@ -138,8 +138,8 @@ fn pad_opens_notes_on_press_only() -> Result<(), Failure> {
 #[test]
 fn print_screen_and_super_shift_s_open_the_area_selector() -> Result<(), Failure> {
   let Ok(every) = unmoved();
-  let Ok(program) = console_core_internal_programs::InternalProgram::ControlCenter.path();
-  let flag = console_core_internal_programs::SELECT_SCREENSHOT_AREA.spelling;
+  let Ok(program) = console_device_internal_programs::InternalProgram::ControlCenter.path();
+  let flag = console_device_internal_programs::SELECT_SCREENSHOT_AREA.spelling;
   let print = on(&every, &[], "print")?;
   let chord = on(&every, &["super", "shift"], "s")?;
 
@@ -183,8 +183,8 @@ fn the_power_key_puts_the_panel_back_and_answers_with_the_screen_locked() -> Res
 #[test]
 fn what_a_keyboard_labels_for_itself_is_bound_to_what_the_label_says() -> Result<(), Failure> {
   let Ok(every) = unmoved();
-  let Ok(volume) = console_core_internal_programs::InternalProgram::Volume.path();
-  let Ok(brightness) = console_core_internal_programs::InternalProgram::Brightness.path();
+  let Ok(volume) = console_device_internal_programs::InternalProgram::Volume.path();
+  let Ok(brightness) = console_device_internal_programs::InternalProgram::Brightness.path();
 
   for (pressed, program, argument) in [
     ("volume-up", &volume, "up"),
@@ -232,13 +232,13 @@ fn a_level_walks_while_it_is_held_and_a_door_opens_once() -> Result<(), Failure>
 
 #[test]
 fn dedicated_laptop_keys_run_their_actions_once_per_press() -> Result<(), Failure> {
-  use console_core_internal_programs::InternalProgram;
+  use console_device_internal_programs::InternalProgram;
 
   let Ok(every) = unmoved();
   let Ok(hotkey) = InternalProgram::Hotkey.path();
   let Ok(settings) = InternalProgram::SettingsPanel.name();
   let Ok(control_center) = InternalProgram::ControlCenter.path();
-  let area = console_core_internal_programs::SELECT_SCREENSHOT_AREA.spelling;
+  let area = console_device_internal_programs::SELECT_SCREENSHOT_AREA.spelling;
 
   for (pressed, code, program, argument) in [
     ("display-switch", "code:235", settings, "Display"),

@@ -7,7 +7,7 @@ use console_application_settings_controls::Linux;
 use console_application_settings_controls::Reading;
 use console_bluetooth_client::command;
 use console_bluetooth_client::command::Action;
-use console_core_external_programs::Program;
+use console_device_external_programs::Program;
 use console_core_never::Never;
 use console_panel_user_interface::before::{self, LocalObservations, last, query};
 use console_panel_user_interface::page::{Row, Watch};

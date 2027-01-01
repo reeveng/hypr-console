@@ -2,7 +2,7 @@
 //! supplies the physical key and depressed modifiers for shortcuts, alongside
 //! the translated key for text entry. Never infer one from the other.
 
-use console_core_atomic_writes::{Effect, Reader, Stored};
+use console_operating_system_atomic_writes::{Effect, Reader, Stored};
 use console_core_never::Never;
 use std::path::Path;
 
@@ -74,7 +74,7 @@ pub fn defaults(bound: &[Bound]) -> Result<Vec<Binding>, Never> {
 pub fn for_home<Files: Reader>(home: &Path) -> impl Effect<Tasks, Never, Files> {
   move |files: &mut Files| {
     let Ok(path) = console_input_bindings::path_in(home);
-    let Ok(stored) = console_core_atomic_writes::read(&path).run(files);
+    let Ok(stored) = console_operating_system_atomic_writes::read(&path).run(files);
 
     match stored {
       Stored::Text(text) => match Tasks::read(&text) {
@@ -159,7 +159,7 @@ impl<Action: Copy> Shortcuts<Action> {
   }
 
   fn assigned(&self, chord: (u32, u64)) -> Result<Option<Action>, Never> {
-    console_core_atomic_writes::run_shared(crate::lookup(chord), self.keys.as_slice())
+    console_operating_system_atomic_writes::run_shared(crate::lookup(chord), self.keys.as_slice())
   }
 
   #[doc = "Leave Shift and AltGr available for typing in text fields."]

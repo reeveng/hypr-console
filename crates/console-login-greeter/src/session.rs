@@ -19,8 +19,8 @@ use console_draw_surface::{KeyPress, KeyPressKind, PointerEvent};
 use console_input_configuration::panel;
 use console_input_event_devices::presses::{ButtonAction, ButtonPress, Movement, Selection};
 use console_login_pattern::{Direction, Touch};
-use console_status_bar::lock_screen::LockScreenBarEvent;
-use console_status_bar::showing::Rendered;
+use console_application_status_bar::lock_screen::LockScreenBarEvent;
+use console_application_status_bar::showing::Rendered;
 
 use crate::greeting::GreeterEvent;
 use crate::picture::in_the_room;

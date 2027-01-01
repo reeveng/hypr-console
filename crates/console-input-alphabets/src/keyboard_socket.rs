@@ -3,11 +3,11 @@
 //! A native display can include its entire private directory. Hash its path
 //! so the notification socket fits the Unix socket address length limit.
 
-use console_core_places::{LocalPlaces, Locations};
+use console_device_locations::{LocalPlaces, Locations};
 use std::io;
 use std::path::{Path, PathBuf};
 
-pub use console_core_atomic_writes::Effect;
+pub use console_operating_system_atomic_writes::Effect;
 pub use console_core_interprocess_communication::datagram::Delivery;
 use console_core_never::Never;
 
@@ -65,8 +65,8 @@ impl AsRef<Path> for SocketName {
 pub fn socket<LocationService: Locations>() -> impl Effect<Option<PathBuf>, Never, LocationService>
 {
   |locations: &mut LocationService| {
-    let Ok(runtime) = console_core_places::application_runtime().run(locations);
-    let Ok(configured) = console_core_places::wayland_display().run(locations);
+    let Ok(runtime) = console_device_locations::application_runtime().run(locations);
+    let Ok(configured) = console_device_locations::wayland_display().run(locations);
     let display = match configured.as_deref().and_then(|name| name.to_str()) {
       Some(name) => name,
       None => "",

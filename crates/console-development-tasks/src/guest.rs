@@ -5,7 +5,8 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use console_core_external_programs::Program;
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::Program;
 use console_core_never::Never;
 use console_development_tasks::task::Suite;
 use console_operating_system::program_lifetime::alongside;
@@ -20,19 +21,19 @@ const PANELS: &str = concat!(
   "(package(=console-test-stages) & binary(=every_panel_answers_a_finger))"
 );
 const ARCHITECTURE: &str =
-  "package(=console-architecture) & (binary(=the_map) | binary(=the_rules))";
-const VOCABULARY: &str = "package(=console-vocabulary) & binary(=the_words)";
-const WAYLAND: &str = "package(=console-wayland) & kind(lib)";
+  "package(=console-development-architecture) & (binary(=the_map) | binary(=the_rules))";
+const VOCABULARY: &str = "package(=console-development-vocabulary) & binary(=the_words)";
+const WAYLAND: &str = "package(=console-operating-system-linux-wayland) & kind(lib)";
 const MEDIA: &str = concat!(
-  "(package(=console-sound-effects) & binary(=balanced_output)) | ",
+  "(package(=console-media-sound-effects) & binary(=balanced_output)) | ",
   "(package(=console-music-playback) & test(loudness::tests::)) | ",
   "(package(=console-wallpaper) & test(=render::tests::a_fixture_frame_finishes_after_the_encoder_input_closes)) | ",
   "(package(=console-operating-system-linux) & test(a_monochrome_stream_can_be_previewed_and_encoded))"
 );
 
 pub(super) fn run(arguments: &[String]) -> io::Result<()> {
-  let guest = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_text(GUEST),
+  let guest = console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_text(GUEST),
   )?;
   let request = GuestRequest::parse(arguments, &guest)?;
   let workspace = request.workspace()?;
@@ -75,8 +76,8 @@ impl<'a> GuestRequest<'a> {
   }
 
   fn workspace(&self) -> io::Result<PathBuf> {
-    let reported = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(self.archive.join("workspace-path")),
+    let reported = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read_text(self.archive.join("workspace-path")),
     )?;
     let workspace = Path::new(reported.trim_end());
     let _ = workspace
@@ -148,8 +149,8 @@ fn panels(workspace: &Path, selection_file: Option<&Path>) -> io::Result<()> {
   let selection = match selection_file {
     None => None,
     Some(file) => {
-      let name = console_core_atomic_writes::LocalFiles::run(
-        console_core_atomic_writes::filesystem::read_text(file),
+      let name = console_operating_system_atomic_writes::LocalFiles::run(
+        console_operating_system_atomic_writes::filesystem::read_text(file),
       )?;
 
       Some(name)
@@ -177,8 +178,8 @@ fn prepare(files: GuestFiles<'_>) -> io::Result<()> {
     archive,
     source,
   } = files;
-  console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::create_folders(workspace),
+  console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::create_folders(workspace),
   )?;
   let Ok(mut copy) = Program::Cp.command();
   copy
@@ -221,13 +222,6 @@ fn unpack_fixture(archive: &Path, workspace: &Path) -> io::Result<()> {
   }
 
   let Ok(mut extract) = Program::Tar.command();
-  #[cfg_attr(
-    dylint_lib = "explicit107_no_unconfined_archive_extraction",
-    expect(
-      explicit107_no_unconfined_archive_extraction,
-      reason = "the fixture comes from the same immutable Nextest Nix output as the runner, and its disposable guest bounds extraction by disk size and runtime"
-    )
-  )]
   extract
     .args(["--zstd", "--no-same-owner", "--no-same-permissions", "-xf"])
     .arg(archive.join("tests.tar.zst"))
@@ -265,7 +259,7 @@ fn desktop(workspace: &Path) -> io::Result<()> {
   checked(&mut session)?;
 
   let Ok(mut command) =
-    console_core_external_programs::command_for(workspace.join("target/debug/console-check"));
+    console_device_external_programs::command_for(workspace.join("target/debug/console-check"));
   let Ok(()) = in_workspace(workspace, &mut command);
   command.args(["--stage", "desktop", "--all"]);
   let said = console_program_lifetime::Effect::run(
@@ -317,7 +311,7 @@ pub(super) fn checked(command: &mut Command) -> io::Result<()> {
         format!("could not start {}: {fault}", name.display()),
       )
     })?;
-  let status = console_waiting::clock::LiveClock::run(running.wait())?;
+  let status = console_operating_system_waiting::clock::LiveClock::run(running.wait())?;
 
   match status.code() {
     Some(0) => Ok(()),

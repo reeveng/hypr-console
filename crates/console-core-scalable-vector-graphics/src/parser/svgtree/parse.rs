@@ -221,13 +221,6 @@ struct XmlFrame<'a, 'input: 'a> {
   depth: u16,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit053_no_while",
-  expect(
-    explicit053_no_while,
-    reason = "The heap work stack grows when an element expands and drains as its child iterator is consumed"
-  )
-)]
 fn parse_xml_nodes<'a, 'input: 'a>(
   root: console_core_extensible_markup::Node<'a, 'input>,
   parent_id: NodeId,
@@ -281,13 +274,6 @@ fn parse_xml_nodes<'a, 'input: 'a>(
   Ok(())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit016_no_wildcard_arm",
-  expect(
-    explicit016_no_wildcard_arm,
-    reason = "Text and use need special child handling, and all other SVG elements traverse their XML children"
-  )
-)]
 fn xml_child_frame<'a, 'input: 'a>(
   node: console_core_extensible_markup::Node<'a, 'input>,
   parent_id: NodeId,
@@ -666,13 +652,6 @@ fn append_allows_inherit_value<'input>(
   Ok(crate::AppendAttributeAnswer::Yes)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit016_no_wildcard_arm",
-  expect(
-    explicit016_no_wildcard_arm,
-    reason = "Only the presentation attributes with declared initial values have a fallback when no ancestor supplies a value"
-  )
-)]
 fn resolve_inherit(
   parent_id: NodeId,
   aid: AId,

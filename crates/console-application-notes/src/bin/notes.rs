@@ -57,17 +57,17 @@ use std::str::FromStr;
 use console_application_notes::diagrams::{self, DiagramError};
 use console_application_notes::folder::{self, Destination, Leave, Note, OnDisk, Record};
 use console_application_notes::pages;
-use console_applications::service;
+use console_device_applications::service;
 use console_core_arguments::{
   Command, CommandLine, Flag, NoSubcommand, Operands, Presence, Takes,
 };
-use console_core_atomic_writes::LocalFiles;
-use console_core_atomic_writes::read_text;
+use console_operating_system_atomic_writes::LocalFiles;
+use console_operating_system_atomic_writes::read_text;
 use console_core_color::Oklch;
 use console_core_color::palette::Wearing;
 use console_core_fonts::{EM, LETTERS};
 use console_core_geometry::{Containment, Point, Size};
-use console_core_internal_programs::InternalProgram;
+use console_device_internal_programs::InternalProgram;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, toward_zero_i32, whole_u32};
 
@@ -101,7 +101,7 @@ use console_panel_user_interface::window::{
   self, Document, Edits, Launch, Responder, Session, Update, background, logical_size, merge,
   point_of, session_path,
 };
-use console_waiting::clock::SystemMonotonicClock;
+use console_operating_system_waiting::clock::SystemMonotonicClock;
 
 type MenuPlacement = (Point<i32>, Size<u32>);
 
@@ -2202,11 +2202,11 @@ mod navigation_tests {
   #[test]
   fn failed_autosave_needs_confirmation_until_the_next_successful_save()
   -> Result<(), Box<dyn std::error::Error>> {
-    let path = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::private("notes-failed-save"),
+    let path = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::private("notes-failed-save"),
     )?;
     let Ok(folder) =
-      console_core_atomic_writes::filesystem::TemporaryPath::directory(path, |_, fault| {
+      console_operating_system_atomic_writes::filesystem::TemporaryPath::directory(path, |_, fault| {
         console_core_logging::warn!("cleaning up autosave test: {fault}")
       });
     let Ok(list) = List::of(&folder, None);
@@ -2214,7 +2214,7 @@ mod navigation_tests {
     let Ok(_) = app.open(None);
     assert_eq!(app.edits(), Ok(Edits::Saved));
     app.folder = folder.join("blocked");
-    LocalFiles::run(console_core_atomic_writes::whole(&app.folder, b"file"))?;
+    LocalFiles::run(console_operating_system_atomic_writes::whole(&app.folder, b"file"))?;
     let Ok(_) = app.key_pressed(Keysym::a, ROOM);
     assert_eq!(app.edits(), Ok(Edits::Unsaved));
     check_save_notice(&app, &app.folder)?;
@@ -2245,12 +2245,12 @@ mod navigation_tests {
   }
 
   fn recovery_root()
-  -> Result<console_core_atomic_writes::filesystem::TemporaryPath, Box<dyn std::error::Error>> {
-    let path = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::private("notes-recovery"),
+  -> Result<console_operating_system_atomic_writes::filesystem::TemporaryPath, Box<dyn std::error::Error>> {
+    let path = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::private("notes-recovery"),
     )?;
     let Ok(folder) =
-      console_core_atomic_writes::filesystem::TemporaryPath::directory(path, |_, fault| {
+      console_operating_system_atomic_writes::filesystem::TemporaryPath::directory(path, |_, fault| {
         console_core_logging::warn!("cleaning up recovery test: {fault}")
       });
     Ok(folder)
@@ -2296,7 +2296,7 @@ mod navigation_tests {
     let mut app = listed_app(root)?;
     let Ok(_) = app.open(None);
     app.folder = root.join("blocked");
-    LocalFiles::run(console_core_atomic_writes::whole(&app.folder, b"file"))?;
+    LocalFiles::run(console_operating_system_atomic_writes::whole(&app.folder, b"file"))?;
     let Ok(()) = type_keys(&mut app);
     checkpoint(&mut app)?;
     assert_eq!(app.edits(), Ok(Edits::Unsaved));
@@ -2344,7 +2344,7 @@ mod navigation_tests {
   }
 
   fn checkpoint_source(root: &Path, original: &Path) -> Result<(), Box<dyn std::error::Error>> {
-    LocalFiles::run(console_core_atomic_writes::whole(original, b"# Base\n"))?;
+    LocalFiles::run(console_operating_system_atomic_writes::whole(original, b"# Base\n"))?;
     let mut app = listed_app(root)?;
     let Ok(_) = app.open(Some(original.to_owned()));
 
@@ -2375,7 +2375,7 @@ mod navigation_tests {
     let unchanged = LocalFiles::run(read_text(original))?;
     assert_eq!(unchanged, "# Base\n");
     drop(app);
-    LocalFiles::run(console_core_atomic_writes::whole(original, b"# Revised\n"))?;
+    LocalFiles::run(console_operating_system_atomic_writes::whole(original, b"# Revised\n"))?;
     Ok(())
   }
 
@@ -2418,8 +2418,8 @@ mod navigation_tests {
   #[test]
   fn toolbar_buttons_work_in_the_list_editor_and_preview()
   -> Result<(), Box<dyn std::error::Error>> {
-    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("notes-toolbar"),
+    let folder = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("notes-toolbar"),
     )?;
     let Ok(list) = List::of(&folder, None);
     let mut app = app_in(folder, View::List(list))?;
@@ -2449,8 +2449,8 @@ mod navigation_tests {
   #[test]
   fn escape_leaves_the_note_editor_before_restoring_the_list_viewport()
   -> Result<(), Box<dyn std::error::Error>> {
-    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("notes-scroll"),
+    let folder = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("notes-scroll"),
     )?;
     let () = write_eight(&folder)?;
     let mut app = scrolled_page(folder)?;
@@ -2459,8 +2459,8 @@ mod navigation_tests {
   }
 
   fn saved_editor() -> Result<(PathBuf, String), Box<dyn std::error::Error>> {
-    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("notes-resume"),
+    let folder = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("notes-resume"),
     )?;
     let mut app = opened_app(folder.clone())?;
     let Ok(_) = app.open(None);
@@ -2551,8 +2551,8 @@ mod navigation_tests {
   }
 
   fn drawing_page() -> Result<App, Box<dyn std::error::Error>> {
-    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("notes-drawing"),
+    let folder = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("notes-drawing"),
     )?;
     let Ok(list) = List::of(&folder, None);
     let mut app = app_in(folder, View::List(list))?;
@@ -2666,7 +2666,7 @@ mod navigation_tests {
   fn write_eight(folder: &Path) -> Result<(), Box<dyn std::error::Error>> {
     for row in 0_u32..8 {
       let Ok(at) = console_application_notes::folder::path(folder, &format!("Note {row}"));
-      LocalFiles::run(console_core_atomic_writes::whole(
+      LocalFiles::run(console_operating_system_atomic_writes::whole(
         &at,
         format!("# Note {row}\n").as_bytes(),
       ))?;

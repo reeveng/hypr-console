@@ -46,13 +46,6 @@ pub struct PageText {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "Points names the page-view coordinate unit and keeps its established single-precision representation"
-  )
-)]
 pub struct Points(pub f32);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -411,13 +404,6 @@ impl Direction {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "FontAdvance carries the advance in font space and preserves double precision through glyph transforms"
-  )
-)]
 struct FontAdvance(f64);
 
 enum GlyphBounds {
@@ -440,13 +426,6 @@ enum Diagnostics {
 }
 
 impl Diagnostics {
-  #[cfg_attr(
-    dylint_lib = "explicit026_env_read_once",
-    expect(
-      explicit026_env_read_once,
-      reason = "PDF text extraction owns the legacy PDFCRAFT_TEXT_DEBUG opt-in and resolves it before giving the setting to its glyph device"
-    )
-  )]
   fn from_environment() -> Result<Self, Never> {
     Ok(match std::env::var_os("PDFCRAFT_TEXT_DEBUG") {
       Some(_enabled) => Self::RecordGlyphs,

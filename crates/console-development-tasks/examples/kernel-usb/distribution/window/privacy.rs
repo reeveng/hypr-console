@@ -1,7 +1,9 @@
 //! A seat boundary invalidates the previous image even if the guest
 //! stalls midway through painting its lock screen.
 use super::{Duration, Instant, Never};
-use console_core_state_machine::{SingleEffectMachine, SingleTransition, effect_services};
+use console_core_state_machine::{
+  EffectDependencies, Service, SingleEffectMachine, SingleTransition,
+};
 use console_core_time::ElapsedTime;
 use std::cmp::Ordering;
 
@@ -22,7 +24,11 @@ pub(super) enum Request {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Clear;
 
-effect_services! { Clear { Self => [Display] } }
+impl EffectDependencies for Clear {
+  fn services(&self) -> Result<&'static [Service], Never> {
+    Ok(&[Service::Display])
+  }
+}
 
 #[doc = "Owner = the preview owns the last visible frame"]
 #[doc = "Lifetime = 1 turn per visibility event"]

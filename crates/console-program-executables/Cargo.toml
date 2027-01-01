@@ -1,0 +1,17 @@
+[package]
+name = "console-program-executables"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[package.metadata.console]
+freestanding = "alloc"
+portable = true
+
+[dependencies]
+console-core-arguments = { path = "../console-core-arguments", default-features = false }
+console-core-never.workspace = true
+
+[lints]
+workspace = true

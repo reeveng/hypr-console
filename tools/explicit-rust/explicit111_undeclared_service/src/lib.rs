@@ -9,6 +9,8 @@ extern crate rustc_span;
 
 #[path = "../../shared/host.rs"]
 mod host;
+#[path = "../../shared/machine_contract.rs"]
+mod machine_contract;
 
 use clippy_utils::diagnostics::span_lint_hir_and_then;
 use rustc_hir::def::{DefKind, Res};
@@ -354,7 +356,7 @@ impl<'tcx> LateLintPass<'tcx> for Explicit111UndeclaredService {
         && let Some(implementation) = tcx.trait_impl_of_assoc(id.to_def_id())
         && let reference = tcx.impl_trait_ref(implementation).skip_binder()
         && let interface = reference.def_id
-        && tcx.crate_name(interface.krate).as_str() == "console_core_state_machine"
+        && machine_contract::is_owner(tcx.crate_name(interface.krate).as_str())
         && tcx.item_name(interface).as_str() == "EffectDependencies"
         && let Some(owner) = reference.self_ty().ty_adt_def()
         && owner.is_enum()

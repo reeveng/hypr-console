@@ -1,13 +1,13 @@
 use crate::Wallpaper;
 use console_application_settings_controls::Linux;
 use console_application_settings_controls::Reading;
-use console_core_atomic_writes::{Effect, LocalFiles};
-use console_core_internal_programs::InternalProgram;
+use console_operating_system_atomic_writes::{Effect, LocalFiles};
+use console_device_internal_programs::InternalProgram;
 use console_core_never::Never;
 use console_panel_user_interface::before::{self, LocalObservations, ObservationServices, last};
 use console_panel_user_interface::page::{Handler, Showing};
 use console_panel_user_interface::tasks::Task;
-use console_paper_client::{LocalWallpaper, Request, WallpaperServices};
+use console_wallpaper_client::{LocalWallpaper, Request, WallpaperServices};
 use console_wallpaper::{
   choose::{Set, Wanted},
   rules,
@@ -77,7 +77,7 @@ const UP: &str = "wallpaper";
 fn on_the_screen<Wallpaper: WallpaperServices, Observations: ObservationServices>()
 -> impl Effect<String, Never, (Wallpaper, Observations)> {
   |(wallpaper, observations): &mut (Wallpaper, Observations)| {
-    let said = match console_paper_client::ask(&Request::Query).run(wallpaper) {
+    let said = match console_wallpaper_client::ask(&Request::Query).run(wallpaper) {
       Ok(said) => {
         let Ok(()) = before::keep(UP, said.as_bytes()).run(observations);
         said
@@ -138,7 +138,7 @@ fn ask_for(showing: &dyn Showing, wanted: &Wanted, going_on: &str) -> Result<(),
 }
 
 fn dropped_jobs() -> std::io::Result<Vec<console_program_contract::background_job::Work>> {
-  use console_core_atomic_writes::filesystem;
+  use console_operating_system_atomic_writes::filesystem;
   let Ok(directory) = place::LocalPlaces::run(place::dropped());
   let folder = directory.ok_or(std::io::ErrorKind::NotFound)?;
   let files = LocalFiles::run(filesystem::read_directory(&folder))?;

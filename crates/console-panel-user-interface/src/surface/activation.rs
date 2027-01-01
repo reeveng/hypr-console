@@ -82,13 +82,6 @@ fn back_action(state: &mut CardModel, rows: &[Row]) -> Result<ActionOutcome, Nev
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the seek position is a dimensionless fraction of a recording's duration"
-  )
-)]
 pub(super) fn sought(
   state: &mut CardModel,
   rows: &[Row],

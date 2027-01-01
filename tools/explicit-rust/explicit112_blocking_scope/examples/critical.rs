@@ -124,8 +124,8 @@ impl Drop for Resource {
   }
 }
 
-use console_core_atomic_writes::LocalFiles;
-use console_core_parallel_execution::{Worker, Workers};
+use console_operating_system_atomic_writes::LocalFiles;
+use console_core_concurrency::{Worker, Workers};
 use console_core_synchronization::nonpoison;
 
 fn owned_operations(

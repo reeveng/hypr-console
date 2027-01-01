@@ -16,13 +16,13 @@ console-core-never.workspace = true
 console-operating-system-wall-clock.workspace = true
 console-operating-system-wall-clock-local.workspace = true
 console-core-bytes = { workspace = true, features = ["alloc"] }
-console-core-atomic-writes.workspace = true
+console-operating-system-atomic-writes.workspace = true
 console-core-checksums.workspace = true
-console-core-places.workspace = true
+console-device-locations.workspace = true
 console-core-randomness = { workspace = true, features = ["host"] }
 console-core-time.workspace = true
-console-waiting.workspace = true
-rustix.workspace = true
+console-operating-system-waiting.workspace = true
+console-operating-system-files-local = { workspace = true, features = ["transactions"] }
 serde_json = { version = "1" }
 url = { version = "2.5" }
 

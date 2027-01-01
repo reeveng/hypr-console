@@ -202,13 +202,6 @@ pub(crate) fn painting(
     columns.push(taps);
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit088_no_arriving_length",
-    expect(
-      explicit088_no_arriving_length,
-      reason = "image calls frame::affordable before creating the painting; rotation preserves the checked RGBA byte count"
-    )
-  )]
   let rgba = vec![0; output_bytes];
 
   Ok(Painting {

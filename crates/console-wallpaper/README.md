@@ -13,13 +13,15 @@ The wallpaper service asks `console_compositor::desktop_visibility::desktops`
 for unlocked desktops without foreground windows. Hyprland supplies power,
 workspace and layer information per output in a batch. Console supplies its
 session protection, displayed workspaces and shared layer stack. The
-`console-onscreen` policy distinguishes the transparent home screen and
+`console-device-visibility` policy distinguishes the transparent home screen and
 desktop furniture from covering menus and panels.
 
 The first exposed desktop starts the scene. When none remain, the service
-freezes the scene's whole systemd unit, retaining its memory and last frame.
-Uncovering it thaws the same unit. A different selection retires the old
-scene even when hidden. If freezing fails, Console requests a stop and can
+asks systemd to send SIGSTOP to every process in the scene unit, retaining
+its memory and last frame. Uncovering it sends SIGCONT. The unit stays
+manageable so a compositor switch can stop the paused scene and retire its
+Wayland connection. A different selection retires the old scene even when
+hidden. If pausing fails, Console requests a stop and can
 start fresh on the next reveal. An unavailable compositor counts as covered.
 Compositor events drive changes. A five-second visibility check while a
 scene is selected catches missed events, lock changes and layer fades.
@@ -27,7 +29,7 @@ scene is selected catches missed events, lock changes and layer fades.
 One unit covers all outputs. A renderer may skip individual hidden outputs.
 It can rely on Console for suspension when all are hidden. Bound simulation
 steps after a long gap in frame callbacks. Avoid holding shared locks or
-resources that other services must acquire while the scene is frozen.
+resources that other services must acquire while the scene is paused.
 
 ## Scene protocol 1
 

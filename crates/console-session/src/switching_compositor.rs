@@ -5,7 +5,7 @@ use std::io;
 use std::path::PathBuf;
 
 use console_core_never::Never;
-use console_core_places::Locations;
+use console_device_locations::Locations;
 use console_operating_system::unix_stream::{Connector, connect};
 
 use crate::Effect;

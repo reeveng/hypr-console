@@ -6,9 +6,9 @@
 
 use std::process::ExitCode;
 
-use console_core_internal_programs::KEYBOARD_AUTOMATIC_SHOW;
+use console_device_internal_programs::KEYBOARD_AUTOMATIC_SHOW;
 use console_core_state_machine::Queued;
-use console_default_applications::keyboard::{self, Automatic};
+use console_device_default_applications::keyboard::{self, Automatic};
 use console_input_keyboard_client::remote::{Sending, Show};
 
 fn main() -> ExitCode {

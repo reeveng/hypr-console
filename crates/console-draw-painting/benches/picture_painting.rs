@@ -74,13 +74,6 @@ impl Layers<'_> {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "Criterion invokes each benchmark group through a callback that returns unit"
-  )
-)]
 fn picture_painting(criterion: &mut Criterion) {
   let Ok(opaque) = picture_pixels(PictureFormat::Opaque);
   let Ok(translucent) = picture_pixels(PictureFormat::TranslucentPadded);

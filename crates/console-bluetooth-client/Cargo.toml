@@ -14,9 +14,9 @@ written = []
 
 [dependencies]
 console-program-contract.workspace = true
-console-core-internal-programs.workspace = true
+console-device-internal-programs.workspace = true
 console-core-arguments.workspace = true
-console-bus.workspace = true
+console-bus-freedesktop.workspace = true
 console-core-media-access-control-addresses.workspace = true
 console-core-never.workspace = true
 console-core-words.workspace = true

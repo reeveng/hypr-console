@@ -7,7 +7,7 @@ use std::os::unix::fs::FileExt;
 use console_core_interprocess_communication::shared_memory::{
   SealedMemory, SealedMemoryProvider,
 };
-use rustix::fs::{MemfdFlags, SealFlags, fcntl_add_seals, memfd_create};
+use console_operating_system_descriptors::memory;
 
 use crate::Effect;
 
@@ -17,13 +17,13 @@ impl LocalMemory {
   pub fn run<Value, Failure>(
     effect: impl Effect<Value, Failure, Self>,
   ) -> Result<Value, Failure> {
-    effect.provide_service(Self).run(&mut ())
+    effect.provide(Self).run(&mut ())
   }
 }
 
 impl SealedMemoryProvider for LocalMemory {
   fn seal(&mut self, name: &str, chunks: &[&[u8]]) -> io::Result<SealedMemory> {
-    let descriptor = memfd_create(name, MemfdFlags::CLOEXEC | MemfdFlags::ALLOW_SEALING)?;
+    let descriptor = memory::sealable(name)?;
     let file = File::from(descriptor);
     let mut length = 0_u64;
 
@@ -34,8 +34,7 @@ impl SealedMemoryProvider for LocalMemory {
       length = end;
     }
 
-    let seals = SealFlags::WRITE | SealFlags::SHRINK | SealFlags::GROW | SealFlags::SEAL;
-    fcntl_add_seals(&file, seals)?;
+    memory::freeze(&file)?;
 
     Ok(SealedMemory { file, length })
   }

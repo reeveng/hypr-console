@@ -21,7 +21,7 @@
 //! desktop file is a failing test rather than a file that opens in a browser.
 //! The Media catalogue retains the original MIME type even if decoding fails.
 
-use console_content_types::MimeType;
+use console_device_content_types::MimeType;
 use console_core_never::Never;
 use console_core_words::Words;
 

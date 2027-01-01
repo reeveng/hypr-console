@@ -42,7 +42,7 @@ impl From<bool> for ByteMatch {
 pub struct Reader<'a> {
   pub data: &'a [u8],
 
-  pub offset: ::console_core_application_programming_interface_compatibility::NativeSize,
+  pub offset: u64,
 }
 
 impl<'a> Reader<'a> {
@@ -54,35 +54,30 @@ impl<'a> Reader<'a> {
   #[inline]
   pub fn new_with(
     data: &'a [u8],
-    offset: ::console_core_application_programming_interface_compatibility::NativeSize,
+    offset: u64,
   ) -> core::result::Result<Self, console_core_never::Never> {
     Ok(Self { data, offset })
   }
 
   #[inline]
   pub fn at_end(&self) -> core::result::Result<crate::End, console_core_never::Never> {
-    Ok(
-      match ::core::cmp::PartialOrd::partial_cmp(&(self.offset), &(self.data.len())) {
-        Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
-          crate::End::Reached
-        }
-        Some(::core::cmp::Ordering::Less) | None => crate::End::Pending,
-      },
-    )
+    let Ok(length) = console_core_number_conversion::fixed_index(self.data.len());
+    Ok(match self.offset.cmp(&length) {
+      core::cmp::Ordering::Less => crate::End::Pending,
+      core::cmp::Ordering::Equal | core::cmp::Ordering::Greater => crate::End::Reached,
+    })
   }
 
   #[inline]
   pub fn jump_to_end(&mut self) -> core::result::Result<(), console_core_never::Never> {
-    self.offset = self.data.len();
+    let Ok(length) = self.len();
+    self.offset = length;
 
     Ok(())
   }
 
   #[inline]
-  pub fn jump(
-    &mut self,
-    offset: ::console_core_application_programming_interface_compatibility::NativeSize,
-  ) -> core::result::Result<(), console_core_never::Never> {
+  pub fn jump(&mut self, offset: u64) -> core::result::Result<(), console_core_never::Never> {
     self.offset = offset;
 
     Ok(())
@@ -90,7 +85,8 @@ impl<'a> Reader<'a> {
 
   #[inline]
   pub fn tail(&mut self) -> core::result::Result<Option<&'a [u8]>, console_core_never::Never> {
-    Ok(self.data.get(self.offset..))
+    let Ok(start) = console_core_number_conversion::index(self.offset);
+    Ok(self.data.get(start..))
   }
 
   #[inline]
@@ -98,13 +94,8 @@ impl<'a> Reader<'a> {
     clippy::len_without_is_empty,
     reason = "is_empty answers an Emptiness, which is not the bool clippy looks for"
   )]
-  pub fn len(
-    &self,
-  ) -> core::result::Result<
-    ::console_core_application_programming_interface_compatibility::NativeSize,
-    console_core_never::Never,
-  > {
-    Ok(self.data.len())
+  pub fn len(&self) -> core::result::Result<u64, console_core_never::Never> {
+    console_core_number_conversion::fixed_index(self.data.len())
   }
 
   #[inline]
@@ -118,29 +109,21 @@ impl<'a> Reader<'a> {
   #[inline]
   pub fn range(
     &self,
-    range: Range<::console_core_application_programming_interface_compatibility::NativeSize>,
+    range: Range<u64>,
   ) -> core::result::Result<Option<&'a [u8]>, console_core_never::Never> {
-    Ok(self.data.get(range))
+    let Ok(bounds) = console_core_number_conversion::indices(range);
+    Ok(self.data.get(bounds))
   }
 
   #[inline]
-  pub fn offset(
-    &self,
-  ) -> core::result::Result<
-    ::console_core_application_programming_interface_compatibility::NativeSize,
-    console_core_never::Never,
-  > {
+  pub fn offset(&self) -> core::result::Result<u64, console_core_never::Never> {
     Ok(self.offset)
-  }
-
-  pub(crate) fn fixed_offset(&self) -> Result<u64, console_core_never::Never> {
-    console_core_number_conversion::fixed_index(self.offset)
   }
 
   #[inline]
   pub fn read_bytes(
     &mut self,
-    len: ::console_core_application_programming_interface_compatibility::NativeSize,
+    len: u64,
   ) -> core::result::Result<Option<&'a [u8]>, console_core_never::Never> {
     let Ok(explicit_value) = self.peek_bytes(len);
     let v = match explicit_value {
@@ -148,8 +131,7 @@ impl<'a> Reader<'a> {
       None => return Ok(None),
     };
 
-    let ::core::result::Result::Ok(()) =
-      ::console_core_number_conversion::wrapping_add_index(len, &mut self.offset);
+    self.offset = self.offset.wrapping_add(len);
 
     Ok(Some(v))
   }
@@ -162,8 +144,7 @@ impl<'a> Reader<'a> {
       None => return Ok(None),
     };
 
-    let ::core::result::Result::Ok(()) =
-      ::console_core_number_conversion::wrapping_add_index(1, &mut self.offset);
+    let Ok(()) = self.forward();
 
     Ok(Some(v))
   }
@@ -171,19 +152,15 @@ impl<'a> Reader<'a> {
   #[inline]
   pub fn skip_bytes(
     &mut self,
-    len: ::console_core_application_programming_interface_compatibility::NativeSize,
+    len: u64,
   ) -> core::result::Result<Option<()>, console_core_never::Never> {
-    let Ok(length) = console_core_number_conversion::fixed_index(len);
-    let Ok(advanced) = self.advance_bytes(length);
+    let Ok(advanced) = self.advance_bytes(len);
 
     advanced.optional()
   }
 
   pub(crate) fn advance_bytes(&mut self, len: u64) -> Result<Advance, Never> {
-    let Ok(bytes) = self.read_bytes(match console_core_number_conversion::checked_index(len) {
-      Ok(length) => length,
-      Err(_outside_address_space) => return Ok(Advance::Incomplete),
-    });
+    let Ok(bytes) = self.read_bytes(len);
 
     Ok(Advance::from(bytes))
   }
@@ -191,19 +168,18 @@ impl<'a> Reader<'a> {
   #[inline]
   pub fn peek_bytes(
     &self,
-    len: ::console_core_application_programming_interface_compatibility::NativeSize,
+    len: u64,
   ) -> core::result::Result<Option<&'a [u8]>, console_core_never::Never> {
-    Ok(
-      self
-        .offset
-        .checked_add(len)
-        .and_then(|end| self.data.get(self.offset..end)),
-    )
+    match self.offset.checked_add(len) {
+      Some(end) => self.range(self.offset..end),
+      None => Ok(None),
+    }
   }
 
   #[inline]
   pub fn peek_byte(&self) -> core::result::Result<Option<u8>, console_core_never::Never> {
-    Ok(self.data.get(self.offset).copied())
+    let Ok(position) = console_core_number_conversion::index(self.offset);
+    Ok(self.data.get(position).copied())
   }
 
   #[inline]
@@ -228,8 +204,7 @@ impl<'a> Reader<'a> {
 
   #[inline]
   pub fn forward(&mut self) -> core::result::Result<(), console_core_never::Never> {
-    let ::core::result::Result::Ok(()) =
-      ::console_core_number_conversion::wrapping_add_index(1, &mut self.offset);
+    self.offset = self.offset.wrapping_add(1);
 
     Ok(())
   }
@@ -279,16 +254,8 @@ impl<'a> Reader<'a> {
       ByteMatch::Differs => return Ok(Advance::Incomplete),
     }
 
-    {
-      let ::core::result::Result::Ok(numeric_amount) =
-        ::console_core_number_conversion::fixed_index(tag.len());
-      let ::core::result::Result::Ok(()) = ::console_core_number_conversion::wrapping_add_index(
-        match ::console_core_number_conversion::index(numeric_amount) {
-          ::core::result::Result::Ok(native_position) => native_position,
-        },
-        &mut self.offset,
-      );
-    };
+    let Ok(length) = console_core_number_conversion::fixed_index(tag.len());
+    self.offset = self.offset.wrapping_add(length);
 
     Ok(Advance::Complete)
   }
@@ -298,7 +265,8 @@ impl<'a> Reader<'a> {
     &mut self,
     f: impl Fn(u8) -> bool,
   ) -> core::result::Result<(), console_core_never::Never> {
-    let segment = match self.data.get(self.offset..) {
+    let Ok(tail) = self.tail();
+    let segment = match tail {
       Some(bytes) => bytes,
       None => return Ok(()),
     };
@@ -377,10 +345,9 @@ mod tests {
 
   #[test]
   fn peek_bytes_rejects_overflowing_len() {
-    let Ok(reader) = Reader::new(b"abc");
-
-    match console_core_number_conversion::index(u64::MAX) {
-      Ok(everything) => assert_eq!(reader.peek_bytes(everything), Ok(None)),
-    }
+    let Ok(mut reader) = Reader::new_with(b"abc", 1);
+    assert_eq!(reader.read_bytes(u64::MAX), Ok(None));
+    assert_eq!(reader.offset(), Ok(1));
+    assert_eq!(reader.peek_bytes(2), Ok(Some(&b"bc"[..])));
   }
 }

@@ -32,7 +32,9 @@ pub(super) fn composite_glyph<D: PointCoord>(
     deltas,
     &mut (),
     |(), scalar, tuple, deltas_2| {
-      for tuple_delta in tuple.deltas() {
+      let Ok(parsed_deltas) = tuple.deltas();
+
+      for tuple_delta in parsed_deltas {
         let ix = {
           let Ok(migrated_value) =
             console_core_number_conversion::wrapped::<_, u64>(tuple_delta.position);
@@ -41,7 +43,10 @@ pub(super) fn composite_glyph<D: PointCoord>(
 
         match deltas_2.font_record_mut(ix) {
           Ok(delta) => {
-            *delta += tuple_delta.apply_scalar(scalar);
+            *delta += {
+              let Ok(parsed) = tuple_delta.apply_scalar(scalar);
+              parsed
+            };
           }
           Err(_out_of_bounds) => continue,
         }
@@ -108,7 +113,7 @@ where
           let Ok(value) = point.map(D::from);
           value
         };
-        flag.clear_marker(PointMarker::HAS_DELTA);
+        let Ok(()) = flag.clear_marker(PointMarker::HAS_DELTA);
       }
 
       tuple.accumulate_sparse_deltas(iup_buffer_2, flags_2, scalar)?;
@@ -162,7 +167,9 @@ where
     Err(_unreadable_glyph_variations) => return Ok(()),
   };
 
-  for (tuple, scalar) in var_data.active_tuples_at(coords) {
+  let Ok(parsed_active_tuples_at) = var_data.active_tuples_at(coords);
+
+  for (tuple, scalar) in parsed_active_tuples_at {
     match crate::explicit_answers::Flag::from(tuple.has_deltas_for_all_points()) {
       crate::explicit_answers::Flag::Set => {
         tuple.accumulate_dense_deltas(deltas, scalar)?;
@@ -202,18 +209,14 @@ where
     let point_ix_steps = point_ix..=end_point_ix_2;
 
     'over__point_ix_step_2: for _point_ix_step in point_ix_steps {
-      match Requirements::from(matches!(
-        (match flags.get(match console_core_number_conversion::index(point_ix) {
-          Ok(position) => position,
-        }) {
-          Some(value) => value,
-          None => return Ok(None),
-        })
-        .marker_presence(PointMarker::HAS_DELTA),
-        console_core_font_reading::Presence::Absent
-      )) {
-        Requirements::Met => {}
-        Requirements::Unmet => break 'over__point_ix_step_2,
+      let flag = match flags.font_record(point_ix) {
+        Ok(flag) => flag,
+        Err(_out_of_bounds) => return Ok(None),
+      };
+
+      match flag.marker_presence(PointMarker::HAS_DELTA) {
+        Ok(console_core_font_reading::Presence::Absent) => {}
+        Ok(console_core_font_reading::Presence::Present) => break 'over__point_ix_step_2,
       }
 
       point_ix = point_ix.wrapping_add(1);
@@ -242,7 +245,7 @@ where
       };
 
       match checked_value.marker_presence(PointMarker::HAS_DELTA) {
-        console_core_font_reading::Presence::Present => {
+        Ok(console_core_font_reading::Presence::Present) => {
           (match jiggler.interpolate(
             cur_delta_ix.wrapping_add(1)..=point_ix.wrapping_sub(1),
             RefPoints(cur_delta_ix, point_ix),
@@ -252,7 +255,7 @@ where
           });
           cur_delta_ix = point_ix;
         }
-        console_core_font_reading::Presence::Absent => {}
+        Ok(console_core_font_reading::Presence::Absent) => {}
       }
 
       point_ix = point_ix.wrapping_add(1);
@@ -565,7 +568,7 @@ mod tests {
         match (delta.x, delta.y) {
           (0, 0) => {}
           _ => {
-            flags.set_marker(PointMarker::HAS_DELTA);
+            let Ok(()) = flags.set_marker(PointMarker::HAS_DELTA);
           }
         }
 

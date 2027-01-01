@@ -19,6 +19,7 @@
 //! <https://www.unicode.org/reports/tr24/>
 
 #![no_std]
+#![forbid(unsafe_code)]
 
 mod script;
 mod tables;

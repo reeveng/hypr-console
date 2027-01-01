@@ -6,6 +6,9 @@ rust-version.workspace = true
 license.workspace = true
 description = "Embedded TrueType hinting programs for caller-provided glyph outlines."
 
+[package.metadata.console]
+freestanding = "alloc"
+
 [features]
 default = ["std"]
 std = ["console-core-font-reading/std"]

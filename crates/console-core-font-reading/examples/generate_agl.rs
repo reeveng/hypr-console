@@ -270,7 +270,7 @@ fn generate(glyphs: &str) -> Result<String, Failure> {
   let mut output = String::new();
   writeln!(
     output,
-    "pub const MAX_NAME_LEN: ::console_core_application_programming_interface_compatibility::NativeSize = {};",
+    "pub const MAX_NAME_LEN: usize = {};",
     max_length.within_limits_add(1)
   )?;
   writeln!(
@@ -315,8 +315,8 @@ fn main() -> Result<(), Failure> {
     .ok_or_else(|| Failure::from("usage: generate_agl [glyphlist.txt]"))?;
 
   let glyphs = match source {
-    Some(path) => console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(path),
+    Some(path) => console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read_text(path),
     )?,
     None => include_str!("../data/glyphlist.txt").to_string(),
   };

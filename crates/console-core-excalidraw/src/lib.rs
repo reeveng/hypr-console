@@ -46,25 +46,128 @@ pub enum Tool {
   Erase,
 }
 
-console_core_state_machine::message_groups! {
-  #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-  #[serde(rename_all = "snake_case")]
-  pub enum Selection => enum SelectionCommand {
-    Scope { All, Clear },
-    Grouping { Group, Ungroup },
-    Mutation { Duplicate, Delete, Nudge(delta: Point<i32>) },
-    Marker { StartArrowhead(head: Option<Arrowhead>), EndArrowhead(head: Option<Arrowhead>) },
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Selection {
+  All,
+  Clear,
+  Group,
+  Ungroup,
+  Duplicate,
+  Delete,
+  Nudge(Point<i32>),
+  StartArrowhead(Option<Arrowhead>),
+  EndArrowhead(Option<Arrowhead>),
+}
+
+enum SelectionCommand {
+  Scope(Scope),
+  Grouping(Grouping),
+  Mutation(Mutation),
+  Marker(Marker),
+}
+
+enum Scope {
+  All,
+  Clear,
+}
+
+enum Grouping {
+  Group,
+  Ungroup,
+}
+
+enum Mutation {
+  Duplicate,
+  Delete,
+  Nudge(Point<i32>),
+}
+
+enum Marker {
+  StartArrowhead(Option<Arrowhead>),
+  EndArrowhead(Option<Arrowhead>),
+}
+
+impl From<Selection> for SelectionCommand {
+  fn from(message: Selection) -> Self {
+    match message {
+      Selection::All => Self::Scope(Scope::All),
+      Selection::Clear => Self::Scope(Scope::Clear),
+      Selection::Group => Self::Grouping(Grouping::Group),
+      Selection::Ungroup => Self::Grouping(Grouping::Ungroup),
+      Selection::Duplicate => Self::Mutation(Mutation::Duplicate),
+      Selection::Delete => Self::Mutation(Mutation::Delete),
+      Selection::Nudge(delta) => Self::Mutation(Mutation::Nudge(delta)),
+      Selection::StartArrowhead(head) => Self::Marker(Marker::StartArrowhead(head)),
+      Selection::EndArrowhead(head) => Self::Marker(Marker::EndArrowhead(head)),
+    }
   }
 }
 
-console_core_state_machine::message_groups! {
-  #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-  #[serde(rename_all = "snake_case")]
-  pub enum Request => enum Input {
-    Command { Selection(command: Selection), Choose(tool: Tool), Style(style: Style) },
-    Contact { Down(at: Point<i32>), Move(at: Point<i32>), Up },
-    TextInput { Type(letter: char), Backspace, Finish },
-    HistoryCommand { Cancel, Undo, Redo },
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Request {
+  Selection(Selection),
+  Choose(Tool),
+  Style(Style),
+  Down(Point<i32>),
+  Move(Point<i32>),
+  Up,
+  Type(char),
+  Backspace,
+  Finish,
+  Cancel,
+  Undo,
+  Redo,
+}
+
+enum Input {
+  Command(Command),
+  Contact(Contact),
+  TextInput(TextInput),
+  HistoryCommand(HistoryCommand),
+}
+
+enum Command {
+  Selection(Selection),
+  Choose(Tool),
+  Style(Style),
+}
+
+enum Contact {
+  Down(Point<i32>),
+  Move(Point<i32>),
+  Up,
+}
+
+enum TextInput {
+  Type(char),
+  Backspace,
+  Finish,
+}
+
+enum HistoryCommand {
+  Cancel,
+  Undo,
+  Redo,
+}
+
+impl From<Request> for Input {
+  fn from(message: Request) -> Self {
+    match message {
+      Request::Selection(command) => Self::Command(Command::Selection(command)),
+      Request::Choose(tool) => Self::Command(Command::Choose(tool)),
+      Request::Style(style) => Self::Command(Command::Style(style)),
+      Request::Down(at) => Self::Contact(Contact::Down(at)),
+      Request::Move(at) => Self::Contact(Contact::Move(at)),
+      Request::Up => Self::Contact(Contact::Up),
+      Request::Type(letter) => Self::TextInput(TextInput::Type(letter)),
+      Request::Backspace => Self::TextInput(TextInput::Backspace),
+      Request::Finish => Self::TextInput(TextInput::Finish),
+      Request::Cancel => Self::HistoryCommand(HistoryCommand::Cancel),
+      Request::Undo => Self::HistoryCommand(HistoryCommand::Undo),
+      Request::Redo => Self::HistoryCommand(HistoryCommand::Redo),
+    }
   }
 }
 

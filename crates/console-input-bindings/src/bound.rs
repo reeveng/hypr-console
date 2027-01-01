@@ -22,7 +22,7 @@
 //! made the layers work and is not a property of buttons in general.
 //!
 //! Nothing here refuses that, because a timer is the only thing that could and
-//! a duration is an assumption this tree does not make (`console-waiting` is
+//! a duration is an assumption this tree does not make (`console-operating-system-waiting` is
 //! the argument, EXPLICIT021 is the rule). What happens instead is that the
 //! card says it: binding a chord over a button that plays something says which
 //! job still happens on the way in, in the same breath as saying where the job

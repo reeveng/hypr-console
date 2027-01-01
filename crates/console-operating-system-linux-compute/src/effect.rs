@@ -9,8 +9,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar};
 use std::thread;
 
-use console_core_effect::async_effect::{Deferred, deferred};
-use console_core_effect::{AsyncLayer, Effect};
+use console_core_effect_hosted::async_effect::{Deferred, deferred};
+use console_core_effect_hosted::{AsyncLayer, Effect};
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_core_synchronization::nonpoison::{Mutex, wait_while};
@@ -138,13 +138,6 @@ impl Ticket {
 
 type Dispatch = dyn FnOnce(&mut Placement<'_>, &Ticket) + Send;
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "the owner and submitter share a cancellation token for exactly one job"
-  )
-)]
 struct Task {
   ticket: Arc<Ticket>,
   execute: Box<Dispatch>,
@@ -216,13 +209,6 @@ impl Mailbox {
     })
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "abandon identifies the same ticket held by the queued or active job"
-    )
-  )]
   fn abandon(&self, ticket: &Arc<Ticket>) -> Result<(), Never> {
     ticket.0.store(true, Ordering::SeqCst);
     let removed = {
@@ -259,13 +245,6 @@ impl Mailbox {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "the submitter can cancel the owning worker's queued or active job on drop"
-  )
-)]
 struct Request<'a> {
   mailbox: &'a Mailbox,
   ticket: Option<Arc<Ticket>>,
@@ -283,13 +262,6 @@ impl Drop for Request<'_> {
 }
 
 #[doc = "Either endpoint can exit first. On unexpected termination, release pending replies and wake the other side, including on panic."]
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "the service and worker each own one end of the compute mailbox"
-  )
-)]
 struct Owner {
   mailbox: Arc<Mailbox>,
 }
@@ -325,47 +297,19 @@ pub struct Compute {
 }
 
 impl Compute {
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "this builds a lazy compute recipe. Dispatch and resource failures surface when the recipe runs"
-    )
-  )]
   pub fn cpu_layer() -> AsyncLayer<Self, ComputeError> {
     Self::worker_layer(WorkerPlacement::Cpu)
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "this builds a lazy compute recipe. Dispatch and resource failures surface when the recipe runs"
-    )
-  )]
   pub fn serial_cpu_layer() -> AsyncLayer<Self, ComputeError> {
     Self::worker_layer(WorkerPlacement::SerialCpu)
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "this builds a lazy compute recipe. Dispatch and resource failures surface when the recipe runs"
-    )
-  )]
   pub fn vulkan_layer(worker: PathBuf, mode: VulkanMode) -> AsyncLayer<Self, ComputeError> {
     Self::worker_layer(WorkerPlacement::Vulkan { worker, mode })
   }
 
   #[doc = "Acquire a compute owner in the application's own typed error environment."]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the layer's acquisition effect reports worker startup failures when it runs"
-    )
-  )]
   pub fn worker_layer<E>(placement: WorkerPlacement) -> AsyncLayer<Self, E>
   where
     E: From<ComputeError> + Send + 'static,
@@ -390,13 +334,6 @@ impl Compute {
 
   #[doc = "Scripts backend attempts on the same owner as a live service."]
   #[doc = "Each successful attempt uses the CPU kernel for its result."]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "this builds a lazy compute recipe. Dispatch and resource failures surface when the recipe runs"
-    )
-  )]
   pub fn scripted_layer<S>(
     make: impl Fn() -> S + Send + Sync + 'static,
   ) -> AsyncLayer<Self, ComputeError>
@@ -406,20 +343,6 @@ impl Compute {
     Self::layer(move |mailbox| serve(mailbox, Placement::Scripted(Box::new(make()))))
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "a reusable layer retains the immutable factory while the acquired owner launches"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "this builds a lazy compute recipe. Dispatch and resource failures surface when the recipe runs"
-    )
-  )]
   fn layer<E>(
     drive: impl Fn(&Mailbox) -> Result<(), Never> + Send + Sync + 'static,
   ) -> AsyncLayer<Self, E>
@@ -436,13 +359,6 @@ impl Compute {
     })
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "the owner thread and scoped service hold the two sides of the compute mailbox"
-    )
-  )]
   fn start(
     drive: Arc<impl Fn(&Mailbox) -> Result<(), Never> + Send + Sync + 'static>,
   ) -> io::Result<Self> {
@@ -480,13 +396,6 @@ impl Compute {
   }
 
   #[doc = "Submit reusable, owned work through the selected service. The closure runs on the compute owner."]
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "the immutable recipe can submit work repeatedly and the owner holds the pending work until dispatch"
-    )
-  )]
   pub fn execute<T>(
     workload: Workload,
     work: impl Fn(Target<'_>) -> io::Result<T> + Send + Sync + 'static,
@@ -497,13 +406,6 @@ impl Compute {
     Self::execute_with(workload, work, Arc::clone, core::convert::identity)
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "the request retains the projected compute service and the reusable operation until dispatch finishes"
-    )
-  )]
   pub(super) fn execute_with<T, E, R>(
     workload: Workload,
     work: impl Fn(Target<'_>) -> io::Result<T> + Send + Sync + 'static,
@@ -523,13 +425,6 @@ impl Compute {
     })
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "the caller and compute worker share a cancellation token for this request only"
-    )
-  )]
   async fn request<T>(
     &self,
     workload: Workload,
@@ -566,13 +461,6 @@ impl Compute {
 }
 
 fn serve(mailbox: &Mailbox, mut placement: Placement<'_>) -> Result<(), Never> {
-  #[cfg_attr(
-    dylint_lib = "explicit055_no_unbounded_loop",
-    expect(
-      explicit055_no_unbounded_loop,
-      reason = "the owning worker ends when the scoped compute service closes its mailbox"
-    )
-  )]
   let pending = core::iter::from_fn(|| {
     let Ok(job) = mailbox.take();
 
@@ -682,13 +570,6 @@ mod tests {
   use super::*;
 
   #[test]
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "the test needs the same cancellation ticket in the queue and the dropping request"
-    )
-  )]
   fn cancellation_while_the_queue_is_locked_still_frees_capacity() -> Result<(), ComputeError> {
     let mailbox = Mailbox {
       closed: AtomicBool::new(false),

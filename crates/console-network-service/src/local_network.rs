@@ -157,8 +157,13 @@ impl Transport<'_, '_> {
   fn resolve(&mut self, port: u16) -> Result<(), Error> {
     let Ok(()) = self.socket.close();
     self.socket.bind(port).map_err(|_| Error::Socket)?;
-    let Ok(question) = resolver::query(port);
-    self.transmit(resolver::SERVER, 53, &question)
+    let mut storage = [0; 30];
+    let question = resolver::query(port, &mut storage)?;
+    let Ok((server, packet)) = question.datagram();
+    self
+      .socket
+      .send_slice(packet, server)
+      .map_err(|_| Error::Socket)
   }
 
   fn fetch(&mut self, resource: Resource) -> Result<(), Error> {

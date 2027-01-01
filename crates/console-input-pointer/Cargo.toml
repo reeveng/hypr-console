@@ -22,9 +22,9 @@ console-core-geometry.workspace = true
 console-core-never.workspace = true
 console-core-arguments.workspace = true
 console-core-number-conversion.workspace = true
-console-onscreen.workspace = true
-console-screen.workspace = true
-console-waiting.workspace = true
+console-device-visibility.workspace = true
+console-device-screen.workspace = true
+console-operating-system-waiting.workspace = true
 
 [lints]
 workspace = true

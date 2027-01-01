@@ -5,7 +5,6 @@
 //! GPU2 uses the same request header and replies with a `D` byte and a DMA-BUF
 //! descriptor, or the same error frame. Requests and replies are serialized.
 
-use console_core_application_programming_interface_compatibility::NativeSize;
 use console_core_arithmetic::{WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_time::Duration;
 use std::ffi::CStr;
@@ -22,8 +21,8 @@ use std::thread::{self, ThreadId};
 use console_core_number_conversion::{fitted, fixed_index, index};
 use rustix::net::{RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, ReturnFlags, recvmsg};
 
-use console_core_processes::pipe::{LocalPipes, TimedPipe, TimedReadPipe};
 use console_operating_system_process_supervision_local::{BoundToParent, LocalSupervision};
+use console_operating_system_processes::pipe::{LocalPipes, TimedPipe, TimedReadPipe};
 use console_program_lifetime::{LocalChildren, supervision};
 
 use super::{Batch, EMPTY_TRANSFER_BUFFER, MAX_WORDS};
@@ -106,7 +105,7 @@ impl Session {
     let (output, child_output) = UnixStream::pair()?;
     let writer = LocalPipes::run(TimedPipe::new(OwnedFd::from(input)))?;
     let reader = LocalPipes::run(TimedReadPipe::new(OwnedFd::from(output)))?;
-    let Ok(mut command) = console_core_external_programs::command_for(path);
+    let Ok(mut command) = console_device_external_programs::command_for(path);
     command
       .arg("--stream")
       .stdin(Stdio::from(OwnedFd::from(child_input)))
@@ -168,7 +167,7 @@ impl Session {
 struct Transfer<'a>(&'a TimedPipe);
 
 impl Write for Transfer<'_> {
-  fn write(&mut self, bytes: &[u8]) -> io::Result<NativeSize> {
+  fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
     let written = LocalPipes::run(self.0.write_some(bytes, WORKER_IO_TIMEOUT))?;
     let Ok(native) = index(written);
     Ok(native)
@@ -220,13 +219,6 @@ fn read_descriptor(from: &TimedReadPipe) -> io::Result<OwnedFd> {
   let mut descriptor = None;
 
   for message in ancillary.drain() {
-    #[cfg_attr(
-      dylint_lib = "explicit016_no_wildcard_arm",
-      expect(
-        explicit016_no_wildcard_arm,
-        reason = "Rustix's non-exhaustive ancillary message enum requires rejecting every kind outside the DMA-BUF descriptor protocol"
-      )
-    )]
     let rights = match message {
       RecvAncillaryMessage::ScmRights(rights) => rights,
       _ => return Err(invalid()),
@@ -349,7 +341,9 @@ fn read_reported(from: &TimedReadPipe, reported: u32) -> io::Result<Vec<u32>> {
 
   for block in 0..chunks {
     let previous = block.within_limits_multiply(chunk_words.get());
-    let words = reported.within_limits_subtract(previous).min(chunk_words.get());
+    let words = reported
+      .within_limits_subtract(previous)
+      .min(chunk_words.get());
     let Ok(length) = index(words);
     let chunk = bytes.get_mut(..length).ok_or_else(|| {
       io::Error::new(

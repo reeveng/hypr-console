@@ -1,13 +1,6 @@
 //! Logging macros that evaluate arguments only when a sink accepts the message.
 //! Builds with logging disabled still check the format strings and argument types.
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "selects whether warnings are emitted while preserving format checks and caller source information"
-  )
-)]
 macro_rules! warn {
   ($($message:tt)+) => {{
     #[cfg(feature = "logging")]

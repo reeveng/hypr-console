@@ -4,13 +4,13 @@ use std::process::ExitCode;
 
 use console_compositor::DispatchResult;
 use console_compositor::socket::Connection;
-use console_core_atomic_writes::Effect;
+use console_operating_system_atomic_writes::Effect;
 use console_core_controls::Switch;
-use console_core_internal_programs::InternalProgram;
+use console_device_internal_programs::InternalProgram;
 use console_core_never::Never;
-use console_core_places::{Base, Locations};
-use console_defaults::LocalDefaults;
-use console_defaults::input::DESKTOP;
+use console_device_locations::{Base, Locations};
+use console_device_preferences::LocalDefaults;
+use console_device_preferences::input::DESKTOP;
 use console_panel_user_interface::page::{Aside, Handler, Row};
 use console_panel_user_interface::tasks::Task;
 use console_program_contract::{Command, ExitStatus, Notification};
@@ -90,9 +90,9 @@ fn toggle_task() -> Result<Task, Never> {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use console_core_atomic_writes::{LocalFiles, filesystem, read_text, whole};
-  use console_core_temporary_directories::{LocalTemporaryDirectories, fresh};
-  use console_defaults::input::WINDOW_PLACEMENT;
+  use console_operating_system_atomic_writes::{LocalFiles, filesystem, read_text, whole};
+  use console_operating_system_temporary_directories::{LocalTemporaryDirectories, fresh};
+  use console_device_preferences::input::WINDOW_PLACEMENT;
 
   #[test]
   fn toggle_reads_legacy_and_writes_only_the_central_choice()
@@ -106,7 +106,7 @@ mod tests {
   fn check_toggles(folder: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
     let old = folder.join(WINDOW_PLACEMENT);
     LocalFiles::run(whole(&old, b"new"))?;
-    let at = folder.join(console_defaults::NAMED);
+    let at = folder.join(console_device_preferences::NAMED);
 
     for expected in ["current", "new"] {
       LocalDefaults::run(DESKTOP.toggle_placement(folder))?;

@@ -9,13 +9,15 @@
 
 use console_core_iteration::reject::*;
 
+pub mod readiness;
 mod user_installation;
 
-use console_core_atomic_writes::{LocalFiles, filesystem};
-use console_core_external_programs::LocalPrograms;
-use console_core_external_programs::{Installed, Program, installed};
+use console_operating_system_atomic_writes::{LocalFiles, filesystem};
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::LocalPrograms;
+use console_device_external_programs::{Installed, Program, installed};
 use console_core_never::Never;
-use console_core_places::LocalPlaces;
+use console_device_locations::LocalPlaces;
 use console_core_time::Duration;
 use std::ffi::{OsStr, OsString};
 use std::io;
@@ -25,7 +27,7 @@ use std::process::Stdio;
 use std::process::{Command, ExitStatus};
 
 use console_core_effect::portable::Effect;
-use console_core_processes::commands::command_status;
+use console_operating_system_processes::commands::command_status;
 
 pub use user_installation::{InstallationServices, UserSystemd, install_user_service};
 
@@ -68,16 +70,9 @@ impl LocalSystemd {
 
 impl Service for LocalSystemd {
   fn runtime(&mut self) -> Result<Option<PathBuf>, Never> {
-    LocalPlaces::run(console_core_places::application_runtime())
+    LocalPlaces::run(console_device_locations::application_runtime())
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit026_env_read_once",
-    expect(
-      explicit026_env_read_once,
-      reason = "each service command reads its systemd invocation ID once at startup"
-    )
-  )]
   fn invocation(&mut self) -> io::Result<String> {
     std::env::var("INVOCATION_ID")
       .map_err(|fault| io::Error::new(io::ErrorKind::InvalidInput, fault))
@@ -94,7 +89,7 @@ impl Service for LocalSystemd {
   }
 
   fn application_scopes(&mut self) -> Result<Scopes, Never> {
-    let Ok(runtime) = LocalPlaces::run(console_core_places::runtime());
+    let Ok(runtime) = LocalPlaces::run(console_device_locations::runtime());
     let manager = runtime.and_then(|directory| {
       let at = directory.join("systemd/private");
       let metadata = match LocalFiles::run(filesystem::metadata(at)) {
@@ -186,13 +181,6 @@ fn stop_path<S: Service>(process: std::num::NonZeroI32, service: &mut S) -> io::
   let id = u128::from_str_radix(&identifier, 16)
     .map_err(|fault| io::Error::new(io::ErrorKind::InvalidInput, fault))?;
   let pid = process.get();
-  #[cfg_attr(
-    dylint_lib = "explicit086_no_climbing_join",
-    expect(
-      explicit086_no_climbing_join,
-      reason = "the invocation ID and PID are formatted from integers"
-    )
-  )]
   let socket = directory.join("stop").join(format!("{id:032x}-{pid}.sock"));
 
   Ok(socket)
@@ -244,7 +232,7 @@ fn scoped_command(
 ) -> Result<(Wrapped, Command), Never> {
   match available {
     Scopes::Unavailable => {
-      let Ok(mut command) = console_core_external_programs::command_for(program);
+      let Ok(mut command) = console_device_external_programs::command_for(program);
       command.args(arguments);
 
       Ok((Wrapped::AsItWasHandedIn, command))

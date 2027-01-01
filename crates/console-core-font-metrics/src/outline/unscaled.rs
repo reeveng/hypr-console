@@ -51,7 +51,10 @@ impl UnscaledPoint {
         value
       })
       .y,
-      flags: flags.without_markers(),
+      flags: {
+        let Ok(parsed) = flags.without_markers();
+        parsed
+      },
       is_contour_start,
     })
   }
@@ -59,7 +62,10 @@ impl UnscaledPoint {
   #[must_use]
   pub fn is_on_curve(self) -> Result<crate::explicit_answers::CurvePosition, Never> {
     Ok(crate::explicit_answers::CurvePosition::from(matches!(
-      self.flags.curve_membership(),
+      {
+        let Ok(parsed) = self.flags.curve_membership();
+        parsed
+      },
       console_core_font_reading::tables::glyf::CurveMembership::OnCurve
     )))
   }
@@ -275,12 +281,18 @@ where
           PendingElement::Cubic([x0, y0, x1, y1, x, y]) => {
             let Ok(()) = self.push(
               console_core_font_reading::types::Point { x: x0, y: y0 },
-              PointFlags::off_curve_cubic(),
+              {
+                let Ok(parsed) = PointFlags::off_curve_cubic();
+                parsed
+              },
               PointLocation::Continuation,
             );
             let Ok(()) = self.push(
               console_core_font_reading::types::Point { x: x1, y: y1 },
-              PointFlags::off_curve_cubic(),
+              {
+                let Ok(parsed) = PointFlags::off_curve_cubic();
+                parsed
+              },
               PointLocation::Continuation,
             );
             [x, y]
@@ -292,7 +304,10 @@ where
           _ => {
             let Ok(()) = self.push(
               console_core_font_reading::types::Point { x, y },
-              PointFlags::on_curve(),
+              {
+                let Ok(parsed) = PointFlags::on_curve();
+                parsed
+              },
               PointLocation::Continuation,
             );
           }
@@ -314,7 +329,10 @@ impl<T: UnscaledOutlineSink> super::OutlinePen for UnscaledPenAdapter<'_, T> {
   fn move_to(&mut self, x: f32, y: f32) {
     let Ok(()) = self.push(
       console_core_font_reading::types::Point { x, y },
-      PointFlags::on_curve(),
+      {
+        let Ok(parsed) = PointFlags::on_curve();
+        parsed
+      },
       PointLocation::Start,
     );
     self.last_start = Some((x, y));
@@ -329,12 +347,18 @@ impl<T: UnscaledOutlineSink> super::OutlinePen for UnscaledPenAdapter<'_, T> {
     let Ok(()) = self.flush_pending(FlushReason::Continue);
     let Ok(()) = self.push(
       console_core_font_reading::types::Point { x: cx0, y: cy0 },
-      PointFlags::off_curve_quad(),
+      {
+        let Ok(parsed) = PointFlags::off_curve_quad();
+        parsed
+      },
       PointLocation::Continuation,
     );
     let Ok(()) = self.push(
       console_core_font_reading::types::Point { x, y },
-      PointFlags::on_curve(),
+      {
+        let Ok(parsed) = PointFlags::on_curve();
+        parsed
+      },
       PointLocation::Continuation,
     );
   }
@@ -411,7 +435,12 @@ mod tests {
     let points = outline_2
       .points
       .iter()
-      .map(|point| (point.x, point.y, point.flags.to_bits()))
+      .map(|point| {
+        (point.x, point.y, {
+          let Ok(parsed) = point.flags.to_bits();
+          parsed
+        })
+      })
       .collect::<Vec<_>>();
     assert_eq!(points, expected);
     Ok(())
@@ -445,7 +474,12 @@ mod tests {
     let points = outline_2
       .points
       .iter()
-      .map(|point| (point.x, point.y, point.flags.to_bits()))
+      .map(|point| {
+        (point.x, point.y, {
+          let Ok(parsed) = point.flags.to_bits();
+          parsed
+        })
+      })
       .collect::<Vec<_>>();
     assert_eq!(points, expected);
     Ok(())
@@ -488,7 +522,12 @@ mod tests {
     let points = outline_2
       .points
       .iter()
-      .map(|point| (point.x, point.y, point.flags.to_bits()))
+      .map(|point| {
+        (point.x, point.y, {
+          let Ok(parsed) = point.flags.to_bits();
+          parsed
+        })
+      })
       .collect::<Vec<_>>();
     assert_eq!(points, expected);
     Ok(())
@@ -596,7 +635,10 @@ mod tests {
       .iter()
       .map(|point| {
         matches!(
-          point.flags.curve_membership(),
+          {
+            let Ok(parsed) = point.flags.curve_membership();
+            parsed
+          },
           console_core_font_reading::tables::glyf::CurveMembership::OnCurve
         )
       })

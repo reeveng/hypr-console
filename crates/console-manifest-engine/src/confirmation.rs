@@ -31,10 +31,10 @@
 //! EXPLICIT047 is about. The halves are three lines apart in one function body,
 //! and what `ended` hands back is what `Going` keeps for the line.
 
-use console_core_atomic_writes::{Effect, LocalFiles, Reader, filesystem};
+use console_operating_system_atomic_writes::{Effect, LocalFiles, Reader, filesystem};
 use console_core_time::Duration;
 use console_core_time::ElapsedTime;
-use console_waiting::clock::Instant;
+use console_operating_system_waiting::clock::Instant;
 use std::io::{self, Write};
 use std::path::Path;
 
@@ -42,9 +42,9 @@ use console_core_never::Never;
 use console_core_time::{MonotonicClock, monotonic_time};
 use console_operating_system::wall_clock::SystemWallClock;
 use console_operating_system_wall_clock::wall_time;
-use console_response_times::LocalTiming;
-use console_response_times::line::{self, Entry, LoadAverage, UptimeSeconds};
-use console_response_times::measuring::{MEASURING, Measuring};
+use console_program_response_times::LocalTiming;
+use console_program_response_times::line::{self, Entry, LoadAverage, UptimeSeconds};
+use console_program_response_times::measuring::{MEASURING, Measuring};
 
 pub const ASKED: &str = "CONSOLE_TIMINGS";
 
@@ -78,7 +78,7 @@ impl LocalConfirmation {
   pub fn run<Value, Failure>(
     effect: impl Effect<Value, Failure, Self>,
   ) -> Result<Value, Failure> {
-    effect.provide_service(Self).run(&mut ())
+    effect.provide(Self).run(&mut ())
   }
 }
 
@@ -98,7 +98,7 @@ impl Reader for LocalConfirmation {
 
 impl ConfirmationServices for LocalConfirmation {
   fn requested(&mut self) -> Result<Confirmed, Never> {
-    let Ok(value) = console_response_times::TimingSources::environment(&mut LocalTiming, ASKED);
+    let Ok(value) = console_program_response_times::TimingSources::environment(&mut LocalTiming, ASKED);
 
     Ok(match value {
       Some(_) => Confirmed::Yes,
@@ -219,12 +219,12 @@ fn observed_moment() -> Result<Moment, Never> {
   let Ok(wall) = wall_time().run(&mut &SystemWallClock);
   let Ok(since_epoch) = wall.since_epoch_or_zero();
   let at = since_epoch.as_secs();
-  let Ok(up) = console_response_times::LocalTiming::run(console_response_times::uptime());
+  let Ok(up) = console_program_response_times::LocalTiming::run(console_program_response_times::uptime());
   let up_3 = match up {
     Some(up_2) => up_2.as_secs_f64(),
     None => 0.0,
   };
-  let load = match console_response_times::LocalTiming::run(console_response_times::load()) {
+  let load = match console_program_response_times::LocalTiming::run(console_program_response_times::load()) {
     Ok(load) => load,
     Err(fault) => {
       eprintln!("console: the apply's line says no load: {fault}");
@@ -246,8 +246,8 @@ fn chosen_in<Dependency: Reader>(owner_home: &Path) -> impl Effect<Measuring, Ne
 }
 
 fn chosen_in_with(owner_home: &Path, files: &mut impl Reader) -> Result<Measuring, Never> {
-  let Ok(folder) = console_core_places::Base::Configuration.application_under(owner_home);
-  let Ok(profile) = console_defaults::Profile::available(&folder).run(files);
+  let Ok(folder) = console_device_locations::Base::Configuration.application_under(owner_home);
+  let Ok(profile) = console_device_preferences::Profile::available(&folder).run(files);
 
   MEASURING.resolve(&profile)
 }
@@ -365,34 +365,34 @@ mod tests {
   #[test]
   fn apply_inherits_measuring_until_the_owner_chooses() -> Result<(), Box<dyn std::error::Error>>
   {
-    let home = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("apply-measuring"),
+    let home = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("apply-measuring"),
     )?;
-    let Ok(at) = console_defaults::under(&home);
+    let Ok(at) = console_device_preferences::under(&home);
 
-    LocalFiles::run(console_core_atomic_writes::whole_with_folders(
+    LocalFiles::run(console_operating_system_atomic_writes::whole_with_folders(
       &at,
       b"measuring=off\n",
     ))?;
 
     assert_eq!(LocalFiles::run(chosen_in(&home)), Ok(Measuring::Off));
 
-    LocalFiles::run(console_core_atomic_writes::whole(&at, b"search=ddg\n"))?;
+    LocalFiles::run(console_operating_system_atomic_writes::whole(&at, b"search=ddg\n"))?;
 
     assert_eq!(LocalFiles::run(chosen_in(&home)), Ok(Measuring::On));
 
-    LocalFiles::run(console_core_atomic_writes::whole(
-      &at.with_file_name(console_defaults::FACTORY),
+    LocalFiles::run(console_operating_system_atomic_writes::whole(
+      &at.with_file_name(console_device_preferences::FACTORY),
       b"measuring=off\n",
     ))?;
 
     assert_eq!(LocalFiles::run(chosen_in(&home)), Ok(Measuring::Off));
 
-    LocalFiles::run(console_core_atomic_writes::whole(&at, b"measuring=on\n"))?;
+    LocalFiles::run(console_operating_system_atomic_writes::whole(&at, b"measuring=on\n"))?;
 
     assert_eq!(LocalFiles::run(chosen_in(&home)), Ok(Measuring::On));
 
-    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+    LocalFiles::run(console_operating_system_atomic_writes::filesystem::remove_folder_tree(
       &home,
     ))?;
 

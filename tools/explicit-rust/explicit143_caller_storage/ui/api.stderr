@@ -1,0 +1,59 @@
+warning: freestanding API fixes the caller's storage to `Vec`
+  --> $DIR/api.rs:9:18
+   |
+LL | pub fn decode(_: &mut Bytes) -> Result<Option<Box<[u8]>>, ()> { Ok(None) }
+   |                  ^^^^^^^^^^
+   |
+   = help: borrow a slice or str, return an iterator, or accept a fallible sink. Keep owned adapters behind an optional alloc feature
+   = note: `#[warn(explicit143_caller_storage)]` on by default
+
+warning: freestanding API fixes the caller's storage to `Box`
+  --> $DIR/api.rs:9:33
+   |
+LL | pub fn decode(_: &mut Bytes) -> Result<Option<Box<[u8]>>, ()> { Ok(None) }
+   |                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: borrow a slice or str, return an iterator, or accept a fallible sink. Keep owned adapters behind an optional alloc feature
+
+warning: freestanding API fixes the caller's storage to `BTreeMap`
+  --> $DIR/api.rs:11:16
+   |
+LL |     pub names: BTreeMap<u8, String>,
+   |                ^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: borrow a slice or str, return an iterator, or accept a fallible sink. Keep owned adapters behind an optional alloc feature
+
+warning: freestanding API fixes the caller's storage to `Vec`
+  --> $DIR/api.rs:15:27
+   |
+LL |     fn read(&self, bytes: &Buffer<u8>) -> String;
+   |                           ^^^^^^^^^^^
+   |
+   = help: borrow a slice or str, return an iterator, or accept a fallible sink. Keep owned adapters behind an optional alloc feature
+
+warning: freestanding API fixes the caller's storage to `String`
+  --> $DIR/api.rs:15:43
+   |
+LL |     fn read(&self, bytes: &Buffer<u8>) -> String;
+   |                                           ^^^^^^
+   |
+   = help: borrow a slice or str, return an iterator, or accept a fallible sink. Keep owned adapters behind an optional alloc feature
+
+warning: freestanding API fixes the caller's storage to `Vec`
+  --> $DIR/api.rs:21:28
+   |
+LL |     pub fn bytes(&self) -> &Bytes { &self.private }
+   |                            ^^^^^^
+   |
+   = help: borrow a slice or str, return an iterator, or accept a fallible sink. Keep owned adapters behind an optional alloc feature
+
+warning: freestanding API fixes the caller's storage to `Vec`
+  --> $DIR/api.rs:23:24
+   |
+LL | pub enum Output { Data(Bytes) }
+   |                        ^^^^^
+   |
+   = help: borrow a slice or str, return an iterator, or accept a fallible sink. Keep owned adapters behind an optional alloc feature
+
+warning: 7 warnings emitted
+

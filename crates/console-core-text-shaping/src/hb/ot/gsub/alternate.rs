@@ -101,12 +101,14 @@ impl WouldApply for AlternateSubstFormat1<'_> {
     match crate::explicit_answers::GlyphMatch::from(fixed_index == 1) {
       crate::explicit_answers::GlyphMatch::Matched => {
         crate::explicit_answers::GlyphMatch::from(match self.coverage() {
-          Ok(cov) => cov
-            .get(*match ctx.glyphs.first() {
+          Ok(cov) => {
+            let Ok(parsed) = cov.get(*match ctx.glyphs.first() {
               Some(element) => element,
               None => return crate::explicit_answers::GlyphMatch::Mismatched,
-            })
-            .is_some(),
+            });
+            parsed
+          }
+          .is_some(),
           Err(_invalid_coverage) => false,
         })
       }
@@ -140,8 +142,8 @@ impl Apply for AlternateSubstFormat1<'_> {
     })
     .get(glyph)
     {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
+      Ok(Some(explicit_value)) => explicit_value,
+      Ok(None) => return Ok(None),
     };
     let Ok(alternate_sets) = self.alternate_sets();
     let set = match alternate_sets.get({

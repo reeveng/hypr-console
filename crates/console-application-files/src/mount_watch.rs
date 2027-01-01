@@ -7,7 +7,7 @@ use std::os::fd::AsFd;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use console_core_atomic_writes::{LocalFiles, read_bounded_bytes};
+use console_operating_system_atomic_writes::{LocalFiles, read_bounded_bytes};
 use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
 use console_operating_system::Effect;
@@ -25,13 +25,6 @@ use monitor::{Monitor, Observation, Work};
 
 const MAX_SNAPSHOT_BYTES: u32 = 8 << 20;
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "the card and its joined watcher share one slot for the latest mount snapshot"
-  )
-)]
 pub(crate) struct Updates(Arc<Mutex<Option<Vec<Mount>>>>);
 
 impl Updates {
@@ -50,13 +43,6 @@ pub(crate) fn read() -> impl Effect<Vec<Mount>, io::Error, LocalFiles> {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "the returned worker owns the producer endpoint and the card joins it before teardown"
-  )
-)]
 #[must_use = "this effect does nothing until it is run"]
 pub(crate) fn start() -> impl Effect<
   (Updates, Fiber<File, (), io::Error>),
@@ -133,13 +119,6 @@ fn perform(
     .map(Observation::Woke)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit057_no_unbounded_wait",
-  expect(
-    explicit057_no_unbounded_wait,
-    reason = "the card only takes one snapshot while holding the guard and processes it after releasing the guard"
-  )
-)]
 fn publish(latest: &Mutex<Option<Vec<Mount>>>, mounted: Vec<Mount>) -> io::Result<()> {
   let replaced = {
     let mut slot = latest

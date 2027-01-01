@@ -41,13 +41,6 @@ pub(crate) struct Floor0 {
   coeffs: Vec<f32>,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the scalar representation of a frequency in hertz"
-  )
-)]
 struct Hertz(f64);
 
 fn bark_scale(Hertz(x): Hertz) -> Result<f64, Never> {
@@ -75,22 +68,8 @@ fn bark_map(n: u32, bark: Bark) -> Result<Vec<u16>, Never> {
 }
 
 #[derive(Debug, Clone, Copy)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the scalar representation of an accumulated line spectral product"
-  )
-)]
 struct SpectralProduct(f32);
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the scalar representation of an angle in radians"
-  )
-)]
 struct Radians(f32);
 
 #[derive(Debug, Clone, Copy)]

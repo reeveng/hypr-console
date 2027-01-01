@@ -7,12 +7,13 @@ license.workspace = true
 description = "Portable directory-watch effects and invalidation policy."
 
 [package.metadata.console]
+freestanding = "alloc"
 portable = true
 
 [dependencies]
 console-core-never.workspace = true
 console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
-console-program-contract = { path = "../console-program-contract", default-features = false }
+console-program-contract.workspace = true
 
 [lints]
 workspace = true

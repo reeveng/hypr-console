@@ -10,7 +10,9 @@
 
 use console_core_geometry::Point;
 use console_core_number_conversion::toward_zero_u32;
-use console_core_state_machine::{Never, SingleEffectMachine, SingleTransition, effect_services};
+use console_core_state_machine::{
+  EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
+};
 use console_input_event_devices::RelativeAxisCode;
 use console_input_gamepad::axis::{self, Range};
 
@@ -47,13 +49,6 @@ pub fn pushed(stick: Thumbstick) -> Result<f64, Never> {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the inner value is a signed fractional count of wheel notches"
-  )
-)]
 pub struct WheelNotches(pub f64);
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -69,8 +64,10 @@ struct Steps {
   direction: i32,
 }
 
-effect_services! {
-  Steps { Self { .. } => [] }
+impl EffectDependencies for Steps {
+  fn services(&self) -> Result<&'static [Service], Never> {
+    Ok(&[])
+  }
 }
 
 type Movement = SingleTransition<WheelNotches, Steps>;
@@ -122,8 +119,10 @@ struct Scroll;
 
 struct Frame(Vec<Output>);
 
-effect_services! {
-  Frame { Self(_) => [Input] }
+impl EffectDependencies for Frame {
+  fn services(&self) -> Result<&'static [Service], Never> {
+    Ok(&[Service::Input])
+  }
 }
 
 type Turn = SingleTransition<Wheel, Frame>;

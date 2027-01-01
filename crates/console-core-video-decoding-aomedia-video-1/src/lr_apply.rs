@@ -28,13 +28,6 @@ use console_core_number_conversion::{
 use core::cmp::Ordering;
 use core::num::NonZeroU32;
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "bitflags generates the restoration plane queries used by the decoder and loop filters"
-  )
-)]
 mod restore_planes {
   use bitflags::bitflags;
 

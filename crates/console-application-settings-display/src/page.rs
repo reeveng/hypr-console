@@ -5,14 +5,15 @@ use std::fmt;
 use console_compositor::HyprctlError;
 use console_compositor::setup::{Output, Outputs};
 use console_compositor::socket::Connection;
-use console_core_atomic_writes::Writer;
+use console_operating_system_atomic_writes::Writer;
 use console_core_never::Never;
 
-use console_home_screen::Unkept;
-use console_home_screen::shape::{self, Shape};
+use console_application_home_screen::Unkept;
+use console_application_home_screen::shape::{self, Shape};
 
 use console_panel_user_interface::before::{self, ObservationServices};
-use console_panel_user_interface::door::{self, PadInput};
+use console_panel_user_interface::door;
+use console_input_home_screen::PadInput;
 use console_panel_user_interface::page::Page;
 
 use console_application_settings_controls::rows::{adjustment, computed, with_preview};
@@ -51,8 +52,8 @@ pub(super) fn refreshed_outputs(
 }
 
 fn screen_orientation(
-  screen: Option<&console_screen::Screen>,
-) -> Result<(Option<turning::Turn>, console_screen::Shape), Never> {
+  screen: Option<&console_device_screen::Screen>,
+) -> Result<(Option<turning::Turn>, console_device_screen::Shape), Never> {
   Ok(match screen {
     Some(screen_2) => {
       let Ok(turn) = turning::current_turn(screen_2);
@@ -60,11 +61,11 @@ fn screen_orientation(
 
       (turn, shape)
     }
-    None => (None, console_screen::Shape::Wider),
+    None => (None, console_device_screen::Shape::Wider),
   })
 }
 
-fn primary_screen(outputs: &[Output]) -> Result<Option<console_screen::Screen>, Never> {
+fn primary_screen(outputs: &[Output]) -> Result<Option<console_device_screen::Screen>, Never> {
   let Ok(primary) = display::selected(outputs, None);
 
   match primary {
@@ -147,15 +148,15 @@ fn display_rows<P: crate::DisplaySettings>(
 
 pub(super) fn home_standing(
   compositor: &mut impl Connection,
-) -> Result<console_screen::Shape, Never> {
-  let observed = console_compositor::Effect::run(console_home_screen::standing(), compositor);
+) -> Result<console_device_screen::Shape, Never> {
+  let observed = console_compositor::Effect::run(console_application_home_screen::standing(), compositor);
 
   Ok(match observed {
     Ok(standing) => standing,
     Err(fault) => {
       console_core_logging::warn!("settings-panel: which way up the screen stands: {fault}");
 
-      console_screen::Shape::Wider
+      console_device_screen::Shape::Wider
     }
   })
 }
@@ -192,9 +193,9 @@ pub fn home_set<
   move |(compositor, files, notify): &mut (Compositor, Files, Notify)| {
     let Ok(standing) = home_standing(compositor);
     let Ok(configured) =
-      console_compositor::Effect::run(console_core_places::home(), compositor.locations());
+      console_compositor::Effect::run(console_device_locations::home(), compositor.locations());
     let home = configured.ok_or(HomeGridError::MissingHome)?;
-    console_compositor::Effect::run(console_home_screen::set_grid(&home, standing, shape), files)
+    console_compositor::Effect::run(console_application_home_screen::set_grid(&home, standing, shape), files)
       .map_err(HomeGridError::Save)?;
 
     notify(PadInput::Again).map_err(HomeGridError::Notify)
@@ -203,7 +204,7 @@ pub fn home_set<
 
 fn home_rows<P: crate::DisplaySettings>(
   held: &Navigation,
-  standing: console_screen::Shape,
+  standing: console_device_screen::Shape,
 ) -> Result<Vec<console_panel_user_interface::page::Row>, Never> {
   let across = held.clone();
   let down = held.clone();
@@ -332,7 +333,7 @@ mod tests {
     );
     assert_eq!(
       screen_orientation(screen.as_ref()),
-      Ok((Some(turning::Turn::Left), console_screen::Shape::Taller))
+      Ok((Some(turning::Turn::Left), console_device_screen::Shape::Taller))
     );
 
     Ok(())
@@ -351,7 +352,7 @@ mod tests {
     assert_eq!(screen, None);
     assert_eq!(
       screen_orientation(screen.as_ref()),
-      Ok((None, console_screen::Shape::Wider))
+      Ok((None, console_device_screen::Shape::Wider))
     );
 
     Ok(())

@@ -86,13 +86,6 @@ impl Filter {
     })
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit049_no_recursion",
-    expect(
-      explicit049_no_recursion,
-      reason = "PDF filter parameters and globals may be indirect; each nested object is recorded in a bounded read context"
-    )
-  )]
   pub(crate) fn apply(
     &self,
     data: &[u8],
@@ -205,13 +198,6 @@ impl Filter {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit024_no_swappable_params",
-  expect(
-    explicit024_no_swappable_params,
-    reason = "The public CCITT API takes PDF columns followed by rows"
-  )
-)]
 pub fn ccitt_size_ok(
   columns: u32,
   rows: u32,

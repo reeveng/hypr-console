@@ -42,13 +42,6 @@ pub struct u24(pub u32);
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Default)]
 pub struct i24(pub i32);
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "one definition states the same midpoint and identity clamp for each primitive integer sample, whose valid range is the whole of the type"
-  )
-)]
 macro_rules! whole_range {
   ($kind:ty, $mid:literal) => {
     impl Sample for $kind {

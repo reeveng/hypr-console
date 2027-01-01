@@ -7,7 +7,7 @@ use console_core_time::ElapsedTime;
 use console_operating_system::wayland::client::{
   EventResult, HandleEvent, QueueEvents, RegistryEvents, delegate_dispatch,
 };
-use console_waiting::clock::Instant;
+use console_operating_system_waiting::clock::Instant;
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io;
@@ -21,11 +21,11 @@ use client::{Connection, EventQueue, Proxy, QueueHandle, delegate_noop, event_cr
 use console_core_bytes::Bytes;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, fixed_index, index};
-use console_core_processes::pipe::{LocalPipes, PipeService};
 use console_core_time::Duration;
 use console_operating_system::descriptor_wait::{self, LocalPolling, Polling, Wake};
 use console_operating_system::wayland::{client, protocols, registry};
 use console_operating_system_descriptors::{Conditions, IoCondition, WatchSource, classify_io};
+use console_operating_system_processes::pipe::{LocalPipes, PipeService};
 use protocols::ext::data_control::v1::client::{
   ext_data_control_device_v1::{self, ExtDataControlDeviceV1},
   ext_data_control_manager_v1::ExtDataControlManagerV1,
@@ -807,7 +807,8 @@ struct LocalTransferPipes(LocalPipes);
 
 impl TransferPipes for LocalTransferPipes {
   fn open(&mut self) -> io::Result<(OwnedFd, OwnedFd)> {
-    console_operating_system_descriptors::transfer_pipe()
+    let (reader, writer) = console_operating_system_descriptors::transfer_pipe()?;
+    Ok((OwnedFd::from(reader), OwnedFd::from(writer)))
   }
 
   fn io(&mut self) -> &mut dyn PipeService {
@@ -970,13 +971,6 @@ impl Service<'_> {
 }
 
 impl<C: Fn() -> Instant, S: WatchServices, P: Polling> Driver<'_, C, S, P> {
-  #[cfg_attr(
-    dylint_lib = "explicit053_no_while",
-    expect(
-      explicit053_no_while,
-      reason = "the clipboard service lives for its Wayland session and exits on a disconnect or an I/O failure rather than after a fixed number of events"
-    )
-  )]
   fn run(mut self) -> Result<(), WatchError> {
     while let Session::Connected = self.clipboard.session {
       self.tick()?;
@@ -1253,13 +1247,6 @@ delegate_dispatch!(Clipboard: [wl_registry::WlRegistry: GlobalListContents] => R
 delegate_dispatch!(Clipboard: [ExtDataControlOfferV1: ()] => QueueEvents);
 
 impl HandleEvent<ExtDataControlOfferV1, ()> for Clipboard {
-  #[cfg_attr(
-    dylint_lib = "explicit016_no_wildcard_arm",
-    expect(
-      explicit016_no_wildcard_arm,
-      reason = "the compositor binds version 1 and this foreign event enum may contain events from newer versions"
-    )
-  )]
   fn event(
     clipboard: &mut Self,
     offer: &ExtDataControlOfferV1,
@@ -1283,13 +1270,6 @@ impl HandleEvent<ExtDataControlOfferV1, ()> for Clipboard {
 delegate_dispatch!(Clipboard: [ExtDataControlDeviceV1: ()] => QueueEvents);
 
 impl HandleEvent<ExtDataControlDeviceV1, ()> for Clipboard {
-  #[cfg_attr(
-    dylint_lib = "explicit016_no_wildcard_arm",
-    expect(
-      explicit016_no_wildcard_arm,
-      reason = "the compositor binds version 1 and this foreign event enum may contain events from newer versions"
-    )
-  )]
   fn event(
     clipboard: &mut Self,
     device: &ExtDataControlDeviceV1,
@@ -1340,13 +1320,6 @@ impl Clipboard {
 delegate_dispatch!(Clipboard: [ExtDataControlSourceV1: ()] => QueueEvents);
 
 impl HandleEvent<ExtDataControlSourceV1, ()> for Clipboard {
-  #[cfg_attr(
-    dylint_lib = "explicit016_no_wildcard_arm",
-    expect(
-      explicit016_no_wildcard_arm,
-      reason = "the compositor binds version 1 and this foreign event enum may contain events from newer versions"
-    )
-  )]
   fn event(
     clipboard: &mut Self,
     source: &ExtDataControlSourceV1,
@@ -1380,8 +1353,9 @@ mod tests {
 
   #[test]
   fn paused_capture_discards_a_pending_transfer_without_replaying_it() -> io::Result<()> {
-    let Ok(now) =
-      console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
+    let Ok(now) = console_operating_system_waiting::clock::SystemMonotonicClock::run(
+      console_core_time::monotonic_time(),
+    );
     let Ok(mut clipboard) = Clipboard::new(now, Box::new(LocalTransferPipes(LocalPipes)));
 
     for capture in [Capture::Paused, Capture::Recording] {
@@ -1389,7 +1363,7 @@ mod tests {
       drop(writer);
       let until = deadline(now)?;
       clipboard.incoming = CaptureTransfer::Reading(Incoming {
-        fd: reader,
+        fd: OwnedFd::from(reader),
         format: Format::Text,
         bytes: b"completed selection".to_vec(),
         state: transfer::State::Reading { until, room: 64 },
@@ -1414,8 +1388,9 @@ mod tests {
 
   #[test]
   fn a_cancelled_source_keeps_the_payload_until_its_pending_pipe_finishes() -> io::Result<()> {
-    let Ok(now) =
-      console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
+    let Ok(now) = console_operating_system_waiting::clock::SystemMonotonicClock::run(
+      console_core_time::monotonic_time(),
+    );
     let Ok(mut clipboard) = Clipboard::new(now, Box::new(LocalTransferPipes(LocalPipes)));
     let source = ObjectId::null();
     let payload = b"the active selection";
@@ -1431,7 +1406,7 @@ mod tests {
     );
 
     let (reader, writer) = console_operating_system_descriptors::notification_pipe()?;
-    clipboard.start_send(source.clone(), "text/plain", writer)?;
+    clipboard.start_send(source.clone(), "text/plain", OwnedFd::from(writer))?;
     let Ok(()) = clipboard.cancel(source.clone());
     assert!(clipboard.published.contains_key(&source));
     assert_eq!(clipboard.outgoing.len(), 1);
@@ -1439,7 +1414,10 @@ mod tests {
     let Ok(()) = clipboard.deliver();
     let mut received = [0_u8; 64];
     let delivered = console_operating_system_descriptors::read_available(&reader, &mut received)
-      .map(|count| received.get(..count))?;
+      .map(|count| {
+        let Ok(end) = console_core_number_conversion::index(count);
+        received.get(..end)
+      })?;
     assert_eq!(delivered, Some(payload.as_slice()));
     assert!(!clipboard.published.contains_key(&source));
     assert!(clipboard.outgoing.is_empty());

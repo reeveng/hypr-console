@@ -128,7 +128,7 @@ use std::collections::BTreeMap;
 use console_core_number_conversion::{fitted, toward_zero_u16};
 
 use console_core_never::Never;
-use console_terminal_progress::Progress;
+use console_program_terminal_progress::Progress;
 
 use crate::checking::Check;
 use crate::device::{Device, DryRun, shell_quote};
@@ -136,7 +136,7 @@ use crate::device::{Device, DryRun, shell_quote};
 pub const NAMED: &str = "checked";
 
 pub fn at(home: &str) -> Result<String, Never> {
-  let Ok(ours) = console_core_places::Base::State.application_under(std::path::Path::new(home));
+  let Ok(ours) = console_device_locations::Base::State.application_under(std::path::Path::new(home));
 
   Ok(ours.join(NAMED).display().to_string())
 }
@@ -245,13 +245,6 @@ pub fn pace_of(measured: &Lengths, carried: &Lengths) -> Result<f64, Never> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the inner value is the ratio of measured to baseline run times"
-  )
-)]
 pub struct Pace(pub f64);
 
 pub fn expecting(
@@ -476,13 +469,6 @@ pub const WHOLE: u16 = console_notifications_client::updating::WHOLE;
 pub const LEANING: f64 = 1.3;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the inner value is the completed share of the projected run"
-  )
-)]
 pub struct ProgressFraction(pub f64);
 
 pub fn leaning(ProgressFraction(part): ProgressFraction) -> Result<f64, Never> {

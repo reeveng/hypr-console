@@ -5,6 +5,9 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[package.metadata.console]
+freestanding = "core"
+
 [lib]
 name = "console_core_vertical_orientation"
 path = "src/lib.rs"

@@ -14,12 +14,12 @@ use console_core_arithmetic::WithinLimitsAdd;
 use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 
-pub use console_core_atomic_writes::LocalFiles;
-use console_core_atomic_writes::filesystem::FileSystem;
-use console_core_atomic_writes::{Effect, Reader, Writer, filesystem};
+pub use console_operating_system_atomic_writes::LocalFiles;
+use console_operating_system_atomic_writes::filesystem::FileSystem;
+use console_operating_system_atomic_writes::{Effect, Reader, Writer, filesystem};
 use console_core_never::Never;
-pub use console_core_places::LocalPlaces;
-use console_core_places::{Base, Locations};
+pub use console_device_locations::LocalPlaces;
+use console_device_locations::{Base, Locations};
 use console_repository::{NotFound, WorkingDirectory};
 
 pub const CAME_WITH: &str = "/usr/share/backgrounds/console";
@@ -168,7 +168,7 @@ pub fn user<Dependency: Locations>() -> impl Effect<Option<PathBuf>, Never, Depe
 #[must_use = "this effect does nothing until it is run"]
 pub fn dropped<Dependency: Locations>() -> impl Effect<Option<PathBuf>, Never, Dependency> {
   |places: &mut Dependency| {
-    let Ok(home) = console_core_places::home().run(places);
+    let Ok(home) = console_device_locations::home().run(places);
     Ok(home.map(|at| at.join("Pictures/Wallpapers")))
   }
 }

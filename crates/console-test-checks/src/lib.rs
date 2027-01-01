@@ -64,7 +64,7 @@ console_core_failures::failure! {
     Stage(fault: Error) => "{fault}",
     Machine(fault: std::io::Error) => "{fault}",
     Read(at: PathBuf, fault: std::io::Error) => ("{}: {fault}", at.display()),
-    Temporary(fault: console_core_temporary_directories::Unmade) => "{fault}",
+    Temporary(fault: console_operating_system_temporary_directories::Unmade) => "{fault}",
     Unparsed(fault: toml::de::Error) => "{fault}",
     NoGround(at: PathBuf) => ("{} sets no ground color", at.display()),
     ShowingInstead(showing: String) => "the wallpaper daemon is showing {showing}",
@@ -78,7 +78,7 @@ console_core_failures::failure! {
     SomeonesMachine =>
       "that is someone's machine. Add --dry-run to see what would happen, \
                  or --yes to do it.",
-    Concurrently(fault: console_concurrency::Error) => "{fault}",
+    Concurrently(fault: console_operating_system_workers::Error) => "{fault}",
   }
 }
 

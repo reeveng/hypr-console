@@ -21,7 +21,7 @@
 //! someone chose, the way everything else in this crate that decides something
 //! is handed what it decides about.
 
-use console_battery::{Cable, Charge, Levels, NEVER, Step};
+use console_core_battery::{Cable, Charge, Levels, NEVER, Step};
 use console_core_never::Never;
 
 pub const MARGIN: i32 = 15;
@@ -95,7 +95,7 @@ fn enough_continued(charge: Charge, levels: Levels) -> Result<Enough, Never> {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use console_battery::Filling;
+  use console_core_battery::Filling;
 
   type Failure = Box<dyn std::error::Error>;
 

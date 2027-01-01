@@ -5,6 +5,7 @@ use console_core_font_hinting::{LinearMetrics, SmoothMode};
 use console_core_font_reading::array::FontSlice;
 use console_core_never::Never;
 
+#[cfg(feature = "std")]
 use alloc::vec;
 mod blues;
 mod scale;
@@ -141,13 +142,6 @@ impl UnscaledStyleMetrics {
 #[doc = ""]
 #[doc = " For a variable font, this is dependent on the location in variation space."]
 #[derive(Clone, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "Clones for one variation location share lazily computed metrics behind the same lock"
-  )
-)]
 pub(crate) enum UnscaledStyleMetricsSet {
   #[cfg(any(test, not(feature = "std")))]
   Precomputed(Vec<UnscaledStyleMetrics>),
@@ -187,13 +181,6 @@ impl UnscaledStyleMetricsSet {
   #[doc = " initialized as needed."]
   #[cfg(feature = "std")]
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "The locked cache is shared by cloned instances to compute each unscaled style once"
-    )
-  )]
   pub fn lazy(style_map: &GlyphStyleMap) -> Result<Self, Never> {
     let Ok(count) = style_map.metrics_count();
     let Ok(size) = console_core_number_conversion::index(count);
@@ -213,6 +200,8 @@ impl UnscaledStyleMetricsSet {
     style_map: &GlyphStyleMap,
     glyph_id: GlyphId,
   ) -> Result<Option<UnscaledStyleMetrics>, Never> {
+    #[cfg(not(feature = "std"))]
+    let _ = (font, coords, shaper_mode);
     let style = {
       let Ok(explicit_value) = style_map.style(glyph_id);
 
@@ -628,13 +617,6 @@ pub(crate) fn sort_and_quantize_widths(
 }
 
 #[must_use]
-#[cfg_attr(
-  dylint_lib = "explicit024_no_swappable_params",
-  expect(
-    explicit024_no_swappable_params,
-    reason = "both operands are 16.16 fixed-point factors and exchanging them gives the identical product"
-  )
-)]
 pub(crate) fn fixed_mul(a: i32, b: i32) -> Result<i32, Never> {
   let Ok(value) = ({
     let Ok(value) = Fixed::from_bits(a);

@@ -1,12 +1,12 @@
-//! Read shared-memory buffers with positioned reads. A pool may be destroyed
-//! independently of its buffers, and a client can truncate its own file.
+//! Each shared-memory pool retains one descriptor across all its buffers and
+//! snapshot pins. Positioned reads tolerate clients truncating their own files.
 
 #![forbid(unsafe_code)]
 
 use console_core_arithmetic::{
   SignedValue, WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract,
 };
-use console_core_atomic_writes::{filesystem, run_shared};
+use console_operating_system_atomic_writes::{filesystem, run_shared};
 use console_core_computer_concepts::Equality;
 use console_core_geometry::{Bounds, PixelRegions, Point, Rectangle, Size};
 use console_core_iteration::reject::*;
@@ -24,13 +24,24 @@ use std::sync::atomic::{AtomicU64, Ordering};
 pub const MAX_SIDE: u32 = 4096;
 pub const PIXEL_BYTES: u32 = 4;
 
+#[doc = "Retain the same pool across clones, even after its protocol object is destroyed."]
+pub trait PoolHandle: Clone {
+  fn pool(&self) -> io::Result<&Pool>;
+}
+
+impl PoolHandle for &Pool {
+  fn pool(&self) -> io::Result<&Pool> {
+    Ok(self)
+  }
+}
+
 pub struct Pool {
   file: File,
   size: AtomicU64,
 }
 
-pub struct Buffer {
-  file: File,
+pub struct Buffer<Handle> {
+  handle: Handle,
   offset: u64,
   stride: u32,
   size: Size<u32>,
@@ -45,16 +56,16 @@ pub struct Frame {
 
 #[doc = "Pin the inode so its number cannot be recycled while a snapshot is held."]
 #[doc = "Only packed, whole-file sRGB subsurfaces participate in this cache."]
-pub struct SealedSource {
-  _pin: File,
+pub struct SealedSource<Handle> {
+  _pin: Handle,
   device: u64,
   inode: u64,
   size: Size<u32>,
   format: PixelFormat,
 }
 
-impl SealedSource {
-  pub fn identify(buffer: &Buffer) -> Result<Option<Self>, Never> {
+impl<Handle: PoolHandle> SealedSource<Handle> {
+  pub fn identify(buffer: &Buffer<Handle>) -> Result<Option<Self>, Never> {
     const LIMIT: u64 = 16 * 1024 * 1024;
     let bytes = u64::from(buffer.stride).within_limits_multiply(u64::from(buffer.size.height));
 
@@ -65,10 +76,19 @@ impl SealedSource {
       _ => return Ok(None),
     }
 
+    Self::identify_file(buffer, bytes)
+  }
+
+  fn identify_file(buffer: &Buffer<Handle>, bytes: u64) -> Result<Option<Self>, Never> {
     use console_operating_system_descriptors::memory::{self, Protection};
 
-    match memory::protection(&buffer.file) {
-      Ok(Protection::Immutable) => Self::identify_extent(buffer, bytes),
+    let file = match buffer.file() {
+      Ok(file) => file,
+      Err(_missing_pool) => return Ok(None),
+    };
+
+    match memory::protection(file) {
+      Ok(Protection::Immutable) => Self::identify_extent(buffer, file, bytes),
       Ok(Protection::Resizable | Protection::WritableFixedSize | Protection::NoNewWriters) => {
         Ok(None)
       }
@@ -76,8 +96,12 @@ impl SealedSource {
     }
   }
 
-  fn identify_extent(buffer: &Buffer, bytes: u64) -> Result<Option<Self>, Never> {
-    let metadata = match run_shared(filesystem::file_metadata(), &buffer.file) {
+  fn identify_extent(
+    buffer: &Buffer<Handle>,
+    file: &File,
+    bytes: u64,
+  ) -> Result<Option<Self>, Never> {
+    let metadata = match run_shared(filesystem::file_metadata(), file) {
       Ok(info) => info,
       Err(_unknown_extent) => return Ok(None),
     };
@@ -87,25 +111,21 @@ impl SealedSource {
       Equality::Equal => {}
     }
 
-    Self::identify_with_metadata(buffer, &metadata)
+    Self::identify_with_metadata(buffer, file, &metadata)
   }
 
   fn identify_with_metadata(
-    buffer: &Buffer,
+    buffer: &Buffer<Handle>,
+    file: &File,
     metadata: &std::fs::Metadata,
   ) -> Result<Option<Self>, Never> {
-    match run_shared(filesystem::read_exact_at(0, &mut [0]), &buffer.file) {
+    match run_shared(filesystem::read_exact_at(0, &mut [0]), file) {
       Ok(()) => {}
       Err(_unreadable_descriptor) => return Ok(None),
     }
 
-    let pin = match buffer.file.try_clone() {
-      Ok(file) => file,
-      Err(_cannot_pin_inode) => return Ok(None),
-    };
-
     Ok(Some(Self {
-      _pin: pin,
+      _pin: buffer.handle.clone(),
       device: metadata.dev(),
       inode: metadata.ino(),
       size: buffer.size,
@@ -115,13 +135,18 @@ impl SealedSource {
 }
 
 #[doc = "One retired frame. Mutable updates never replace a reusable opening."]
-#[derive(Default)]
-pub struct SparePixels(Option<(SealedSource, Frame)>);
+pub struct SparePixels<Handle>(Option<(SealedSource<Handle>, Frame)>);
 
-impl SparePixels {
+impl<Handle> Default for SparePixels<Handle> {
+  fn default() -> Self {
+    Self(None)
+  }
+}
+
+impl<Handle> SparePixels<Handle> {
   pub fn retire(
     &mut self,
-    source: Option<SealedSource>,
+    source: Option<SealedSource<Handle>>,
     frame: Option<Frame>,
   ) -> Result<(), Never> {
     match (source, frame) {
@@ -132,7 +157,7 @@ impl SparePixels {
     Ok(())
   }
 
-  pub fn take(&mut self, source: &SealedSource) -> Result<Option<Frame>, Never> {
+  pub fn take(&mut self, source: &SealedSource<Handle>) -> Result<Option<Frame>, Never> {
     let matching = self.0.take_if(|(old, _)| {
       (&old.device, &old.inode, &old.size, &old.format)
         == (&source.device, &source.inode, &source.size, &source.format)
@@ -161,6 +186,14 @@ pub struct BufferSpec {
   pub height: i32,
   pub stride: i32,
   pub format: PixelFormat,
+}
+
+impl BufferSpec {
+  fn size(&self) -> Result<Size<u32>, BufferError> {
+    let width = positive_side(self.width)?;
+    let height = positive_side(self.height)?;
+    Ok(Size { width, height })
+  }
 }
 
 #[derive(Debug)]
@@ -209,18 +242,36 @@ impl Pool {
     Ok(())
   }
 
-  pub fn buffer(&self, spec: BufferSpec) -> Result<Buffer, BufferError> {
+  fn check_layout(&self, stride: u32, offset: u64, bytes: Size<u64>) -> Result<(), BufferError> {
+    let rows =
+      RowLayout::new(bytes, offset, i64::from(stride)).map_err(|_| BufferError::Bounds)?;
+    let Ok(span) = rows.span();
+    let length = self.size.load(Ordering::SeqCst);
+
+    match length.checked_sub(span.end) {
+      Some(_remaining) => Ok(()),
+      None => Err(BufferError::Bounds),
+    }
+  }
+}
+
+impl<Handle: PoolHandle> Buffer<Handle> {
+  fn file(&self) -> io::Result<&File> {
+    let pool = self.handle.pool()?;
+    Ok(&pool.file)
+  }
+
+  pub fn new(handle: Handle, spec: BufferSpec) -> Result<Self, BufferError> {
     let format = spec.format;
-    let width = positive_side(spec.width)?;
-    let height = positive_side(spec.height)?;
-    let size = Size { width, height };
+    let size = spec.size()?;
     let stride = u32::try_from(spec.stride).map_err(|_| BufferError::Bounds)?;
     let offset = u64::try_from(spec.offset).map_err(|_| BufferError::Bounds)?;
     let Ok(bytes) = byte_size(size);
-    let file = self.buffer_file(stride, offset, bytes)?;
+    let pool = handle.pool().map_err(BufferError::File)?;
+    pool.check_layout(stride, offset, bytes)?;
 
-    Ok(Buffer {
-      file,
+    Ok(Self {
+      handle,
       offset,
       stride,
       size,
@@ -228,18 +279,6 @@ impl Pool {
     })
   }
 
-  fn buffer_file(&self, stride: u32, offset: u64, bytes: Size<u64>) -> Result<File, BufferError> {
-    let rows =
-      RowLayout::new(bytes, offset, i64::from(stride)).map_err(|_| BufferError::Bounds)?;
-    let Ok(span) = rows.span();
-    (span.end <= self.size.load(Ordering::SeqCst))
-      .then_some(())
-      .ok_or(BufferError::Bounds)?;
-    self.file.try_clone().map_err(BufferError::File)
-  }
-}
-
-impl Buffer {
   #[must_use]
   pub const fn size(&self) -> core::result::Result<Size<u32>, console_core_never::Never> {
     Ok(self.size)
@@ -247,7 +286,10 @@ impl Buffer {
 
   pub fn packed_opaque(&self, extent: Size<u32>) -> Result<Option<(BorrowedFd<'_>, u64)>, Never> {
     Ok(match self.check_packed_capture(extent) {
-      Ok(()) => Some((self.file.as_fd(), self.offset)),
+      Ok(()) => match self.file() {
+        Ok(file) => Some((file.as_fd(), self.offset)),
+        Err(_missing_pool) => None,
+      },
       Err(CaptureConstraint::Format | CaptureConstraint::Size | CaptureConstraint::Stride) => {
         None
       }
@@ -285,6 +327,11 @@ impl Buffer {
       None => {}
     }
 
+    self.write_normalized(frame, pitch)
+  }
+
+  fn write_normalized(&self, frame: &Frame, pitch: u32) -> io::Result<()> {
+    let file = self.file()?;
     let mut block = [[0_u8; 4]; 8192];
     let (pixels, _) = frame.pixels.as_chunks::<4>();
     let Ok(capacity) = console_core_number_conversion::fixed_index(block.len());
@@ -293,7 +340,7 @@ impl Buffer {
     let mut offset = self.offset;
 
     for source in pixels.chunks(span.max(1)) {
-      self.write_chunks(&mut block, offset, source)?;
+      Self::write_chunks(file, &mut block, offset, source)?;
       offset = offset.within_limits_add(step);
     }
 
@@ -326,7 +373,7 @@ impl Buffer {
   }
 
   fn write_chunks(
-    &self,
+    file: &File,
     block: &mut [[u8; 4]; 8192],
     offset: u64,
     source: &[[u8; 4]],
@@ -341,14 +388,18 @@ impl Buffer {
 
     run_shared(
       filesystem::write_all_at(offset, target.as_flattened()),
-      &self.file,
-    )?;
-    Ok(())
+      file,
+    )
   }
 
   #[doc = "Scale into cache-sized bands with a common sampling origin. Every"]
   #[doc = "write starts at a complete row, including the final short band."]
   pub fn write_scaled_frame(&self, frame: &Frame) -> io::Result<()> {
+    let file = self.file()?;
+    self.write_bands(file, frame)
+  }
+
+  fn write_bands(&self, file: &File, frame: &Frame) -> io::Result<()> {
     use console_core_geometry::Bounds;
     use console_core_picture_scaling::{CompositeSource, SourceAlpha, composite_nearest};
     use console_core_pixel_buffers::PixelTarget;
@@ -397,7 +448,7 @@ impl Buffer {
       let offset = self
         .offset
         .within_limits_add(u64::from(stride).within_limits_multiply(u64::from(top)));
-      run_shared(filesystem::write_all_at(offset, band), &self.file)?;
+      run_shared(filesystem::write_all_at(offset, band), file)?;
     }
 
     Ok(())
@@ -442,13 +493,7 @@ impl Buffer {
       u64::from(self.stride).cmp(&size.width),
     ) {
       (std::cmp::Ordering::Equal, std::cmp::Ordering::Equal) => {
-        let Ok(span) = rows.span();
-        let Ok(range) = indices(span);
-        let scene = pixels
-          .get(range)
-          .ok_or_else(|| io::Error::other(CAPTURE_BOUNDS))?;
-
-        return run_shared(filesystem::write_all_at(self.offset, scene), &self.file);
+        return self.write_packed(pixels, &rows);
       }
       (std::cmp::Ordering::Less | std::cmp::Ordering::Greater, _)
       | (std::cmp::Ordering::Equal, std::cmp::Ordering::Less | std::cmp::Ordering::Greater) => {}
@@ -469,14 +514,25 @@ impl Buffer {
     Ok(left_byte)
   }
 
+  fn write_packed(&self, pixels: &[u8], rows: &RowLayout) -> io::Result<()> {
+    let Ok(span) = rows.span();
+    let Ok(range) = indices(span);
+    let scene = pixels
+      .get(range)
+      .ok_or_else(|| io::Error::other(CAPTURE_BOUNDS))?;
+    let file = self.file()?;
+    run_shared(filesystem::write_all_at(self.offset, scene), file)
+  }
+
   fn write_rows(&self, pixels: &[u8], rows: &RowLayout) -> io::Result<()> {
     let source_rows = rows
       .rows(pixels)
       .map_err(|_| io::Error::other(CAPTURE_BOUNDS))?;
     let mut offset = self.offset;
+    let file = self.file()?;
 
     for source in source_rows {
-      run_shared(filesystem::write_all_at(offset, source), &self.file)?;
+      run_shared(filesystem::write_all_at(offset, source), file)?;
       offset = offset.within_limits_add(u64::from(self.stride));
     }
 
@@ -484,8 +540,9 @@ impl Buffer {
   }
 
   pub fn read(&self) -> Result<Frame, io::Error> {
+    let file = self.file()?;
     let mut pixels = frame_pixels(self.size)?;
-    self.read_full_into(&mut pixels)?;
+    self.read_full_into(file, &mut pixels)?;
 
     Ok(Frame {
       size: self.size,
@@ -543,34 +600,47 @@ impl Buffer {
   }
 
   fn read_clipped(&self, target: &mut Frame, clipped: Option<PixelRegions>) -> io::Result<()> {
+    let file = self.file()?;
+
     match clipped {
-      Some(regions) => {
-        let Ok(parts) = regions.parts();
-        for bounds in parts {
-          let Ok(origin) = bounds.top_left();
-          let Ok(size) = bounds.size();
-          self.read_region_into(&mut target.pixels, Rectangle { origin, size })?;
-        }
-      }
+      Some(regions) => return self.read_regions(file, &mut target.pixels, regions),
       None => {
-        self.read_full_into(&mut target.pixels)?;
+        self.read_full_into(file, &mut target.pixels)?;
         target.format = self.format;
       }
     }
+
     Ok(())
   }
 
-  fn read_full_into(&self, pixels: &mut [u8]) -> Result<(), io::Error> {
+  fn read_regions(
+    &self,
+    file: &File,
+    pixels: &mut [u8],
+    regions: PixelRegions,
+  ) -> io::Result<()> {
+    let Ok(parts) = regions.parts();
+
+    for bounds in parts {
+      let Ok(origin) = bounds.top_left();
+      let Ok(size) = bounds.size();
+      self.read_region_into(file, pixels, Rectangle { origin, size })?;
+    }
+
+    Ok(())
+  }
+
+  fn read_full_into(&self, file: &File, pixels: &mut [u8]) -> Result<(), io::Error> {
     let row_bytes = self.size.width.within_limits_multiply(PIXEL_BYTES);
 
     match Equality::from(self.stride == row_bytes) {
-      Equality::Equal => run_shared(filesystem::read_exact_at(self.offset, pixels), &self.file)?,
+      Equality::Equal => run_shared(filesystem::read_exact_at(self.offset, pixels), file)?,
       Equality::Unequal => {
         let Ok(row_length) = index(row_bytes);
         let mut offset = self.offset;
 
         for row in pixels.chunks_exact_mut(row_length.max(1)) {
-          run_shared(filesystem::read_exact_at(offset, row), &self.file)?;
+          run_shared(filesystem::read_exact_at(offset, row), file)?;
           offset = offset.within_limits_add(u64::from(self.stride));
         }
       }
@@ -579,12 +649,17 @@ impl Buffer {
     Ok(())
   }
 
-  fn read_region_into(&self, pixels: &mut [u8], rect: Rectangle<u32>) -> Result<(), io::Error> {
+  fn read_region_into(
+    &self,
+    file: &File,
+    pixels: &mut [u8],
+    rect: Rectangle<u32>,
+  ) -> Result<(), io::Error> {
     let row_bytes = self.size.width.within_limits_multiply(PIXEL_BYTES);
     let span_bytes = rect.size.width.within_limits_multiply(PIXEL_BYTES);
 
     match Equality::from((self.stride, span_bytes) == (row_bytes, row_bytes)) {
-      Equality::Equal => self.read_row_bytes(pixels, rect, row_bytes),
+      Equality::Equal => self.read_row_bytes(file, pixels, rect, row_bytes),
       Equality::Unequal => {
         let x_bytes = u64::from(rect.origin.x).within_limits_multiply(u64::from(PIXEL_BYTES));
         let span_u64 = u64::from(span_bytes);
@@ -604,7 +679,7 @@ impl Buffer {
             .get_mut(start..end)
             .ok_or_else(|| io::Error::other(CAPTURE_BOUNDS))?;
           let src_offset = src_row.within_limits_add(x_bytes);
-          run_shared(filesystem::read_exact_at(src_offset, slice), &self.file)?;
+          run_shared(filesystem::read_exact_at(src_offset, slice), file)?;
           dst_row = dst_row.within_limits_add(row_u64);
           src_row = src_row.within_limits_add(stride_u64);
         }
@@ -616,6 +691,7 @@ impl Buffer {
 
   fn read_row_bytes(
     &self,
+    file: &File,
     pixels: &mut [u8],
     rect: Rectangle<u32>,
     row_bytes: u32,
@@ -629,9 +705,7 @@ impl Buffer {
       .get_mut(start..end)
       .ok_or_else(|| io::Error::other(CAPTURE_BOUNDS))?;
     let file_offset = self.offset.within_limits_add(band_start);
-    run_shared(filesystem::read_exact_at(file_offset, slice), &self.file)?;
-
-    Ok(())
+    run_shared(filesystem::read_exact_at(file_offset, slice), file)
   }
 }
 
@@ -709,11 +783,19 @@ mod tests {
   use super::*;
   use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 
+  fn test_pool(descriptor: OwnedFd) -> Result<Pool, Never> {
+    Ok(Pool {
+      file: File::from(descriptor),
+      size: AtomicU64::new(0),
+    })
+  }
+
   #[test]
   fn only_the_same_immutable_pixels_and_layout_can_reuse_a_snapshot() -> io::Result<()> {
     let descriptor = console_operating_system_descriptors::memory::sealable("panel")?;
+    let Ok(pool) = test_pool(descriptor);
     let mut buffer = Buffer {
-      file: File::from(descriptor),
+      handle: &pool,
       offset: 0,
       stride: 4,
       size: Size {
@@ -726,38 +808,50 @@ mod tests {
     let allocation = frame.pixels.as_ptr();
     let mut spare = SparePixels::default();
     let Ok(()) = spare.retire(source, Some(frame));
-    let second = console_operating_system_descriptors::memory::sealable("other")?;
-    let original = core::mem::replace(&mut buffer.file, File::from(second));
-    buffer.file.write_all_at(&[9; 8], 0)?;
-    console_operating_system_descriptors::memory::freeze(&buffer.file)?;
+    let (other, original) = comparison_pools(&pool)?;
+    buffer.handle = &other;
     check_original(&mut buffer, allocation, &mut spare, &original)
   }
 
+  fn comparison_pools(pool: &Pool) -> io::Result<(Pool, Pool)> {
+    let second = console_operating_system_descriptors::memory::sealable("other")?;
+    let Ok(other) = test_pool(second);
+    other.file.write_all_at(&[9; 8], 0)?;
+    console_operating_system_descriptors::memory::freeze(&other.file)?;
+    let duplicate = pool.file.try_clone()?;
+    let Ok(copied) = test_pool(OwnedFd::from(duplicate));
+    Ok((other, copied))
+  }
+
   #[cfg(test)]
-  fn prepare_frame(buffer: &Buffer) -> io::Result<(Option<SealedSource>, Frame)> {
-    buffer.file.write_all_at(&[1, 2, 3, 4, 5, 6, 7, 8], 0)?;
-    console_operating_system_descriptors::memory::fix_size(&buffer.file)?;
+  fn prepare_frame<'a>(
+    buffer: &Buffer<&'a Pool>,
+  ) -> io::Result<(Option<SealedSource<&'a Pool>>, Frame)> {
+    buffer
+      .handle
+      .file
+      .write_all_at(&[1, 2, 3, 4, 5, 6, 7, 8], 0)?;
+    console_operating_system_descriptors::memory::fix_size(&buffer.handle.file)?;
     let Ok(unsealed) = SealedSource::identify(buffer);
     assert!(unsealed.is_none());
-    console_operating_system_descriptors::memory::freeze(&buffer.file)?;
+    console_operating_system_descriptors::memory::freeze(&buffer.handle.file)?;
     let Ok(source) = SealedSource::identify(buffer);
     let frame = buffer.read()?;
     Ok((source, frame))
   }
 
   #[cfg(test)]
-  fn check_original(
-    buffer: &mut Buffer,
+  fn check_original<'a>(
+    buffer: &mut Buffer<&'a Pool>,
     allocation: *const u8,
-    spare: &mut SparePixels,
-    original: &File,
+    spare: &mut SparePixels<&'a Pool>,
+    original: &'a Pool,
   ) -> io::Result<()> {
     let Ok(other) = SealedSource::identify(buffer);
     let second_source = other.ok_or_else(|| io::Error::other("sealed second file"))?;
     let Ok(different_file) = spare.take(&second_source);
     assert!(different_file.is_none());
-    let duplicate = original.try_clone()?;
-    buffer.file = duplicate;
+    buffer.handle = original;
     buffer.offset = 1;
     let Ok(offset) = SealedSource::identify(buffer);
     assert!(offset.is_none());
@@ -781,7 +875,7 @@ mod tests {
     Ok(())
   }
 
-  fn reuse(buffer: &Buffer, spare: &mut SparePixels) -> io::Result<()> {
+  fn reuse<'a>(buffer: &Buffer<&'a Pool>, spare: &mut SparePixels<&'a Pool>) -> io::Result<()> {
     let Ok(identified) = SealedSource::identify(buffer);
     let source = identified.ok_or_else(|| io::Error::other("expected sealed source"))?;
     let Ok(hit) = spare.take(&source);
@@ -805,13 +899,6 @@ mod tests {
 
   #[test]
   #[ignore = "opt-in Criterion benchmark of first-frame shared memory imports"]
-  #[cfg_attr(
-    dylint_lib = "explicit047_no_captured_permission",
-    expect(
-      explicit047_no_captured_permission,
-      reason = "Criterion owns the iteration callback and supplies no argument for the retained allocation"
-    )
-  )]
   fn benchmark_panel_buffer() -> io::Result<()> {
     use console_core_time::Duration;
     use criterion::{BenchmarkId, Criterion};
@@ -826,8 +913,9 @@ mod tests {
 
     for (name, width, height) in [("headless", 744_u32, 352), ("handheld", 2380, 1200)] {
       let fd = console_operating_system_descriptors::memory::sealable("panel-benchmark")?;
+      let Ok(pool) = test_pool(fd);
       let buffer = Buffer {
-        file: File::from(fd),
+        handle: &pool,
         offset: 0,
         stride: width.within_limits_multiply(PIXEL_BYTES),
         size: Size { width, height },
@@ -857,11 +945,13 @@ mod tests {
   }
 
   #[cfg(test)]
-  fn benchmark_panel_buffer_for_height(buffer: &Buffer) -> io::Result<SparePixels> {
+  fn benchmark_panel_buffer_for_height<'a>(
+    buffer: &Buffer<&'a Pool>,
+  ) -> io::Result<SparePixels<&'a Pool>> {
     let pixels = frame_pixels(buffer.size)?;
-    buffer.file.write_all_at(&pixels, 0)?;
+    buffer.handle.file.write_all_at(&pixels, 0)?;
     let mut spare = SparePixels::default();
-    console_operating_system_descriptors::memory::freeze(&buffer.file)?;
+    console_operating_system_descriptors::memory::freeze(&buffer.handle.file)?;
     let Ok(source) = SealedSource::identify(buffer);
     let initial = buffer.read()?;
     let Ok(()) = spare.retire(source, Some(initial));
@@ -871,8 +961,9 @@ mod tests {
   #[test]
   fn scaling_across_bands_preserves_the_sample_origin_and_file_offset() -> io::Result<()> {
     let descriptor = console_operating_system_descriptors::memory::anonymous("scaled-capture")?;
+    let Ok(pool) = test_pool(descriptor);
     let buffer = Buffer {
-      file: File::from(descriptor),
+      handle: &pool,
       offset: 7,
       stride: 2048,
       size: Size {
@@ -911,8 +1002,9 @@ mod tests {
   fn opaque_capture_normalizes_padding_and_preserves_the_destination_stride() -> io::Result<()> {
     for (stride, padding) in [(12, 255), (15, 255), (12, 0), (15, 0x55)] {
       let descriptor = console_operating_system_descriptors::memory::anonymous("opaque-capture")?;
+      let Ok(pool) = test_pool(descriptor);
       let buffer = Buffer {
-        file: File::from(descriptor),
+        handle: &pool,
         offset: 2,
         stride,
         size: Size {
@@ -926,7 +1018,7 @@ mod tests {
 
       buffer.write_opaque_frame(&frame)?;
       let mut actual = vec![0; 41_000];
-      buffer.file.read_exact_at(&mut actual, 0)?;
+      buffer.handle.file.read_exact_at(&mut actual, 0)?;
       assert_eq!(actual, expected);
       let _last = frame.pixels.pop();
       assert!(matches!(buffer.write_opaque_frame(&frame), Err(_short)));
@@ -939,10 +1031,10 @@ mod tests {
   fn check_write_all_at(
     stride: u32,
     padding: u8,
-    buffer: &Buffer,
+    buffer: &Buffer<&Pool>,
     expected: &mut Vec<u8>,
   ) -> io::Result<Frame> {
-    buffer.file.write_all_at(expected, 0)?;
+    buffer.handle.file.write_all_at(expected, 0)?;
     let mut frame = Frame {
       size: buffer.size,
       format: PixelFormat::Opaque,
@@ -972,8 +1064,9 @@ mod tests {
   #[test]
   fn two_clipped_columns_leave_the_middle_pixels_intact() -> io::Result<()> {
     let descriptor = console_operating_system_descriptors::memory::anonymous("console-columns")?;
+    let Ok(pool) = test_pool(descriptor);
     let buffer = Buffer {
-      file: File::from(descriptor),
+      handle: &pool,
       offset: 0,
       stride: 16,
       size: Size {
@@ -982,7 +1075,7 @@ mod tests {
       },
       format: PixelFormat::Opaque,
     };
-    buffer.file.write_all_at(&[9; 32], 0)?;
+    buffer.handle.file.write_all_at(&[9; 32], 0)?;
     let mut slot = Some(Frame {
       size: buffer.size,
       pixels: vec![1; 32],
@@ -1006,8 +1099,9 @@ mod tests {
   fn short_second_read_invalidates_the_partial_frame_until_full_recovery() -> io::Result<()> {
     let descriptor =
       console_operating_system_descriptors::memory::anonymous("console-short-read")?;
+    let Ok(pool) = test_pool(descriptor);
     let buffer = Buffer {
-      file: File::from(descriptor),
+      handle: &pool,
       offset: 0,
       stride: 4,
       size: Size {
@@ -1016,17 +1110,18 @@ mod tests {
       },
       format: PixelFormat::Opaque,
     };
-    buffer.file.write_all_at(&[1; 12], 0)?;
-    let mut slot = Some(buffer.read()?);
-    buffer.file.set_len(4)?;
-    buffer.file.write_all_at(&[2; 4], 0)?;
+    buffer.handle.file.write_all_at(&[1; 12], 0)?;
+    let initial = buffer.read()?;
+    let mut slot = Some(initial);
+    run_shared(filesystem::set_file_length(4), &pool.file)?;
+    buffer.handle.file.write_all_at(&[2; 4], 0)?;
     let Ok(first) = Bounds::new(0, 0, 1, 1);
     let Ok(last) = Bounds::new(0, 2, 1, 3);
     let damage = Some(PixelRegions::Pair([first, last]));
     assert!(buffer.read_into(&mut slot, damage).is_err());
     assert!(slot.is_none());
 
-    buffer.file.write_all_at(&[3; 12], 0)?;
+    buffer.handle.file.write_all_at(&[3; 12], 0)?;
     let applied = buffer.read_into(&mut slot, damage)?;
     assert_eq!(applied, None);
     let frame = slot.ok_or_else(|| io::Error::other("missing recovered frame"))?;
@@ -1038,8 +1133,9 @@ mod tests {
   fn changing_pixel_format_refreshes_pixels_outside_partial_damage() -> io::Result<()> {
     let descriptor =
       console_operating_system_descriptors::memory::anonymous("console-format-change")?;
+    let Ok(pool) = test_pool(descriptor);
     let buffer = Buffer {
-      file: File::from(descriptor),
+      handle: &pool,
       offset: 0,
       stride: 8,
       size: Size {
@@ -1049,7 +1145,7 @@ mod tests {
       format: PixelFormat::Premultiplied,
     };
     let pixels = [0x33, 0x66, 0xaa, 0xff].repeat(4);
-    buffer.file.write_all_at(&pixels, 0)?;
+    buffer.handle.file.write_all_at(&pixels, 0)?;
     let mut slot = Some(Frame {
       size: buffer.size,
       pixels: [0x33, 0x66, 0xaa, 0x00].repeat(4),
@@ -1077,8 +1173,9 @@ mod tests {
   fn capture_requires_all_source_rows_before_writing() -> io::Result<()> {
     let descriptor =
       console_operating_system_descriptors::memory::anonymous("console-capture-test")?;
+    let Ok(pool) = test_pool(descriptor);
     let buffer = Buffer {
-      file: File::from(descriptor),
+      handle: &pool,
       offset: 4,
       stride: 8,
       size: Size {
@@ -1096,7 +1193,7 @@ mod tests {
 
     let cropped = [[0; 4], [3; 4], [3; 4], [0; 4], [0; 4], [4; 4], [4; 4]];
     buffer.write_capture(cropped.as_flattened(), 16, Point { x: 1, y: 0 })?;
-    buffer.file.read_exact_at(&mut observed, 0)?;
+    buffer.handle.file.read_exact_at(&mut observed, 0)?;
     assert_eq!(
       observed,
       [9, 9, 9, 9, 3, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4]
@@ -1106,20 +1203,20 @@ mod tests {
   }
 
   #[cfg(test)]
-  fn prepare_observed(buffer: &Buffer, initial: [u8; 20]) -> io::Result<[u8; 20]> {
-    buffer.file.write_all_at(&initial, 0)?;
+  fn prepare_observed(buffer: &Buffer<&Pool>, initial: [u8; 20]) -> io::Result<[u8; 20]> {
+    buffer.handle.file.write_all_at(&initial, 0)?;
 
     let copied = buffer.write_capture(&[1; 8], 8, Point::default());
     assert!(matches!(copied, Err(_incomplete)));
     let mut observed = [0; 20];
-    buffer.file.read_exact_at(&mut observed, 0)?;
+    buffer.handle.file.read_exact_at(&mut observed, 0)?;
     assert_eq!(observed, initial);
 
     let source = [
       0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2,
     ];
     buffer.write_capture(&source, 8, Point { x: 0, y: 1 })?;
-    buffer.file.read_exact_at(&mut observed, 0)?;
+    buffer.handle.file.read_exact_at(&mut observed, 0)?;
     Ok(observed)
   }
 

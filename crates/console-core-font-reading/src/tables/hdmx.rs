@@ -5,15 +5,10 @@ include!("../../../../generated/console-core-font-reading/generated_hdmx.rs");
 use core::cmp::Ordering;
 
 impl<'a> Hdmx<'a> {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Hdmx::record_for_size` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn record_for_size(&self, size: u8) -> Option<DeviceRecord<'a>> {
+  pub fn record_for_size(
+    &self,
+    size: u8,
+  ) -> Result<Option<DeviceRecord<'a>>, console_core_never::Never> {
     let Ok(records) = self.records();
 
     let mut lo = 0u64;
@@ -26,18 +21,22 @@ impl<'a> Hdmx<'a> {
       }
 
       let mid = lo.midpoint(hi);
-      let record = records
+      let record = match records
         .get(mid)
-        .map_or_else(|_unreadable_font_data| None, Some)?;
+        .map_or_else(|_unreadable_font_data| None, Some)
+      {
+        Some(present) => present,
+        None => return Ok(None),
+      };
 
       match record.pixel_size.cmp(&size) {
         Ordering::Less => lo = ::core::primitive::u64::wrapping_add(mid, 1),
         Ordering::Greater => hi = mid,
-        Ordering::Equal => return Some(record),
+        Ordering::Equal => return Ok(Some(record)),
       }
     }
 
-    None
+    Ok(None)
   }
 }
 
@@ -49,40 +48,16 @@ pub struct DeviceRecord<'a> {
 }
 
 impl<'a> DeviceRecord<'a> {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `DeviceRecord::pixel_size` method returns `u8` directly in the existing parser interface"
-    )
-  )]
-  pub fn pixel_size(&self) -> u8 {
-    self.pixel_size
+  pub fn pixel_size(&self) -> Result<u8, console_core_never::Never> {
+    Ok(self.pixel_size)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `DeviceRecord::max_width` method returns `u8` directly in the existing parser interface"
-    )
-  )]
-  pub fn max_width(&self) -> u8 {
-    self.max_width
+  pub fn max_width(&self) -> Result<u8, console_core_never::Never> {
+    Ok(self.max_width)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `DeviceRecord::widths` method returns a borrow tied to the source lifetime directly"
-    )
-  )]
-  pub fn widths(&self) -> &'a [u8] {
-    self.widths
+  pub fn widths(&self) -> Result<&'a [u8], console_core_never::Never> {
+    Ok(self.widths)
   }
 }
 
@@ -139,17 +114,26 @@ impl<'a> SomeRecord<'a> for DeviceRecord<'a> {
       name: "DeviceRecord",
       get_field: Box::new(move |idx, _data| match idx {
         0u64 => {
-          let Ok(field) = Field::new("pixel_size", self.pixel_size());
+          let Ok(field) = Field::new("pixel_size", {
+            let Ok(parsed) = self.pixel_size();
+            parsed
+          });
 
           Some(field)
         }
         1u64 => {
-          let Ok(field) = Field::new("max_width", self.max_width());
+          let Ok(field) = Field::new("max_width", {
+            let Ok(parsed) = self.max_width();
+            parsed
+          });
 
           Some(field)
         }
         2u64 => {
-          let Ok(field) = Field::new("widths", self.widths());
+          let Ok(field) = Field::new("widths", {
+            let Ok(parsed) = self.widths();
+            parsed
+          });
 
           Some(field)
         }
@@ -212,22 +196,57 @@ mod tests {
       ),
       3,
     )?;
+    let Ok(parsed_record_for_size) = hdmx.record_for_size(8);
     let fixture_value =
-      crate::test_support::fixture_value(hdmx.record_for_size(8), "fixture value")?;
+      crate::test_support::fixture_value(parsed_record_for_size, "fixture value")?;
     assert_eq!(fixture_value.pixel_size, 8);
     assert_eq!(
-      { crate::test_support::fixture_value(hdmx.record_for_size(16), "fixture value")? }
-        .pixel_size,
+      {
+        crate::test_support::fixture_value(
+          {
+            let Ok(parsed) = hdmx.record_for_size(16);
+            parsed
+          },
+          "fixture value",
+        )?
+      }
+      .pixel_size,
       16
     );
     assert_eq!(
-      { crate::test_support::fixture_value(hdmx.record_for_size(32), "fixture value")? }
-        .pixel_size,
+      {
+        crate::test_support::fixture_value(
+          {
+            let Ok(parsed) = hdmx.record_for_size(32);
+            parsed
+          },
+          "fixture value",
+        )?
+      }
+      .pixel_size,
       32
     );
-    assert!(hdmx.record_for_size(7).is_none());
-    assert!(hdmx.record_for_size(20).is_none());
-    assert!(hdmx.record_for_size(72).is_none());
+    assert!(
+      {
+        let Ok(parsed) = hdmx.record_for_size(7);
+        parsed
+      }
+      .is_none()
+    );
+    assert!(
+      {
+        let Ok(parsed) = hdmx.record_for_size(20);
+        parsed
+      }
+      .is_none()
+    );
+    assert!(
+      {
+        let Ok(parsed) = hdmx.record_for_size(72);
+        parsed
+      }
+      .is_none()
+    );
     ::core::result::Result::Ok(())
   }
 

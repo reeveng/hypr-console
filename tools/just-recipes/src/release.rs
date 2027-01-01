@@ -6,8 +6,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, ExitStatus, Output};
 
 use console_core_arguments::{Flag, Operands, Presence, Reason, Takes, ValidationError};
-use console_core_atomic_writes::{LocalFiles, filesystem};
-use console_core_external_programs::Program;
+use console_operating_system_atomic_writes::{LocalFiles, filesystem};
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::Program;
 use console_core_never::Never;
 use console_program_lifetime::{Effect, capture_output, wait_for_exit};
 
@@ -134,7 +135,7 @@ enum ReleaseFault {
 
 #[derive(Debug)]
 enum Refusal {
-  Scratch(console_core_temporary_directories::Unmade),
+  Scratch(console_operating_system_temporary_directories::Unmade),
   PublicCheckout(PathBuf, io::Error),
   Snapshot(SnapshotFault),
 }
@@ -209,7 +210,7 @@ impl From<io::Error> for ReleaseFault {
 }
 
 fn scratch() -> Result<filesystem::TemporaryPath, ReleaseFault> {
-  use console_core_temporary_directories::{LocalTemporaryDirectories, private_under};
+  use console_operating_system_temporary_directories::{LocalTemporaryDirectories, private_under};
   let requested = crate::recipes::temporary_dir()?;
   let root = LocalFiles::run(filesystem::canonicalize(requested))?;
   let private = LocalTemporaryDirectories::run(private_under(&root, "hypr-console-release"))
@@ -569,13 +570,6 @@ fn remote_path(checkout: &Path, url: &str) -> io::Result<PathBuf> {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit086_no_climbing_join",
-  expect(
-    explicit086_no_climbing_join,
-    reason = "A configured Git remote can be a sibling repository such as ../remote. Resolve the checkout owner's relative path before cloning into scratch."
-  )
-)]
 fn local_or_remote(checkout: &Path, path: &Path) -> io::Result<PathBuf> {
   let relative = checkout.join(path);
 

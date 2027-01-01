@@ -33,25 +33,24 @@ use console_operating_system::program_runtime::background_job::queue::BrowserTra
 use console_program_contract::background_job::Activity;
 
 use console_core_time::Duration;
+use console_operating_system_waiting::clock::Instant;
 use std::collections::{HashMap, VecDeque};
-use std::fs::File;
 use std::io::{self, BufRead, BufReader};
 use std::os::fd::{AsFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use console_waiting::clock::Instant;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use console_browser_renderer::keys::PageKey;
 use console_browser_renderer::privacy::Browsing;
 use console_browser_renderer::tracking::{self, TITLE_BINDING};
 use console_browser_renderer::{Effect, Instruction, MAX_SIDE, invalid};
-use console_core_external_programs::Program;
+use console_device_external_programs::Program;
 use console_core_geometry::{Point, Size};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
-use console_core_processes::pipe::LocalPipes;
-use console_core_processes::pipe::TimedPipe;
+use console_operating_system_processes::pipe::LocalPipes;
+use console_operating_system_processes::pipe::TimedPipe;
 use console_core_state_machine::SingleEffectMachine;
 use console_core_state_machine::batch::{Batch, Merge};
 use console_core_web_engine::page_tools::{self, TextRequest};
@@ -76,7 +75,7 @@ const INBOUND_IDLE: console_core_time::Duration = console_core_time::Duration::n
 pub(crate) const POOL_FLAG: &str = "--chromium-pool";
 
 struct Pipe {
-  incoming: BufReader<File>,
+  incoming: BufReader<io::PipeReader>,
   outgoing: TimedPipe,
   _process: BoundToParent,
   staging: Option<Staging>,
@@ -92,13 +91,13 @@ trait DebuggingTransport {
 
   fn write(&mut self, pipe: &TimedPipe, bytes: &[u8], wait: Duration) -> io::Result<u32>;
 
-  fn wait_for_input(&mut self, pipe: &File, wait: Duration) -> io::Result<()>;
+  fn wait_for_input(&mut self, pipe: &io::PipeReader, wait: Duration) -> io::Result<()>;
 }
 
 struct DebuggingPipes {
   browser_input: OwnedFd,
   browser_output: OwnedFd,
-  replies: File,
+  replies: io::PipeReader,
   requests: TimedPipe,
 }
 
@@ -122,7 +121,7 @@ struct LocalDebuggingTransport;
 
 impl LocalDebuggingTransport {
   fn run<Value, Failure>(effect: impl Effect<Value, Failure, Self>) -> Result<Value, Failure> {
-    effect.provide_service(Self).run(&mut ())
+    effect.provide(Self).run(&mut ())
   }
 }
 
@@ -135,7 +134,7 @@ impl DebuggingTransport for LocalDebuggingTransport {
     LocalPipes::run(pipe.write_some(bytes, wait))
   }
 
-  fn wait_for_input(&mut self, pipe: &File, wait: Duration) -> io::Result<()> {
+  fn wait_for_input(&mut self, pipe: &io::PipeReader, wait: Duration) -> io::Result<()> {
     ready_for_input(pipe, wait)
   }
 }
@@ -164,12 +163,12 @@ impl DebuggingProcess for LocalDebuggingTransport {
     let (browser_input, outgoing) = console_operating_system_descriptors::transfer_pipe()?;
     let (incoming, browser_output) = console_operating_system_descriptors::transfer_pipe()?;
     console_operating_system_descriptors::nonblocking(&incoming)?;
-    let requests = LocalPipes::run(TimedPipe::new(outgoing))?;
+    let requests = LocalPipes::run(TimedPipe::new(OwnedFd::from(outgoing)))?;
 
     Ok(DebuggingPipes {
-      browser_input,
-      browser_output,
-      replies: File::from(incoming),
+      browser_input: OwnedFd::from(browser_input),
+      browser_output: OwnedFd::from(browser_output),
+      replies: incoming,
       requests,
     })
   }
@@ -194,7 +193,7 @@ impl DebuggingProcess for LocalDebuggingTransport {
   }
 
   fn reap(&mut self, process: &mut BoundToParent) -> io::Result<()> {
-    console_waiting::clock::LiveClock::run(process.wait()).map(drop)
+    console_operating_system_waiting::clock::LiveClock::run(process.wait()).map(drop)
   }
 }
 
@@ -712,7 +711,7 @@ fn remaining_time(until: Instant, now: Instant) -> io::Result<Duration> {
     .ok_or_else(|| io::Error::from(io::ErrorKind::TimedOut))
 }
 
-fn ready_for_input(pipe: &File, wait: Duration) -> io::Result<()> {
+fn ready_for_input(pipe: &io::PipeReader, wait: Duration) -> io::Result<()> {
   let timeout = wait;
   let mut descriptors = [WatchSource::from((pipe, Conditions::READABLE))];
 
@@ -1560,7 +1559,7 @@ impl Chromium {
   }
 
   fn upload_path(location: &str) -> Result<Option<String>, Never> {
-    let Ok(decoded) = console_core_file_uniform_resource_locators::path(location);
+    let Ok(decoded) = console_operating_system_file_uniform_resource_locators::path(location);
     let path = match decoded.reject(|candidate| !candidate.is_absolute()) {
       Some(path) => path,
       None => return Ok(None),
@@ -1569,7 +1568,7 @@ impl Chromium {
 
     Ok(match metadata {
       Ok(attributes) => {
-        let kind = EntryKind::from(attributes.st_mode);
+        let kind = attributes.kind;
         path
           .to_str()
           .reject(|_| matches!(kind, EntryKind::Other))
@@ -2226,7 +2225,7 @@ mod privacy_check;
 mod profile_tests {
   use super::*;
   use console_browser_downloads::{DownloadServices, LocalDownloads};
-  use console_core_atomic_writes::{LocalFiles, filesystem};
+  use console_operating_system_atomic_writes::{LocalFiles, filesystem};
 
   #[test]
   fn chromium_can_only_read_the_host_policy_and_selected_files() {

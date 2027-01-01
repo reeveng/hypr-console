@@ -7,7 +7,7 @@ use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_never::Never;
 use console_core_time::Duration;
 use console_kernel::scheduling::{RoundRobin, RunSlot, RunnableSlots};
-use console_kernel_scheduling::{
+use console_core_task_scheduling::{
   Choice, Frequency, Instant, JobId, Lavd, Runnable, Scheduler, Statistics, TaskId,
 };
 

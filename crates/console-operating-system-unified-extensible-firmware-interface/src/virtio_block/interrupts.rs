@@ -23,20 +23,6 @@ const MASKED: u32 = 1 << 30;
 const LAPIC_BOOT_CPU: u32 = 0xfee0_0000;
 const UNASSIGNED: u32 = 0xffff;
 
-#[cfg_attr(
-  dylint_lib = "explicit044_no_ambient_value",
-  allow(
-    explicit044_no_ambient_value,
-    reason = "the processor enters the interrupt gate without passing a Rust reference"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit068_no_global_mutable_state",
-  allow(
-    explicit068_no_global_mutable_state,
-    reason = "only the interrupt gate counts arrivals on the bootstrap CPU"
-  )
-)]
 static ARRIVALS: AtomicU64 = AtomicU64::new(0);
 
 pub(super) fn arrived() -> Result<(), Never> {
@@ -177,13 +163,6 @@ fn read_capability(function: Function) -> Result<(u32, u32), Error> {
   Err(Error::Interrupt)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "the x86-64 MSI-X address is converted at the pointer boundary"
-  )
-)]
 #[cfg_attr(
   dylint_lib = "explicit058_contain_unsafe",
   expect(

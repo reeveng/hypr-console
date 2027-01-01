@@ -1,10 +1,11 @@
 //! Run Kani harnesses in the workspace packages that own them.
 
 use cargo_metadata::{Metadata, MetadataCommand, Package, Target};
-use console_core_atomic_writes::{LocalFiles, filesystem};
+use console_operating_system_atomic_writes::{LocalFiles, filesystem};
 use console_core_computer_concepts::Equality;
-use console_core_directory_listing::{Descend, LocalDirectories, recursive};
-use console_core_external_programs::Program;
+use console_operating_system_directory_listing::{Descend, LocalDirectories, recursive};
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::Program;
 use console_core_iteration::reject::*;
 use console_core_never::Never;
 use std::ffi::OsStr;
@@ -54,7 +55,7 @@ fn find_proof(directory: &Path) -> io::Result<Proof> {
       RegularFile::Other => continue,
     }
 
-    let source = LocalFiles::run(console_core_atomic_writes::read_text(&path))?;
+    let source = LocalFiles::run(console_operating_system_atomic_writes::read_text(&path))?;
 
     let found = source.lines().map(str::trim).any(|line| match line {
       "#[kani::proof]" => true,

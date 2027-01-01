@@ -15,7 +15,7 @@ use std::cmp::Ordering;
 use std::io;
 use std::path::Path;
 
-use console_concurrency::Cores;
+use console_operating_system_workers::Cores;
 use console_core_number_conversion::index;
 use console_operating_system_compute::{Invocation, Kernel};
 use console_operating_system_processor_budget_local::{SystemProcessorBudget, cores};

@@ -37,7 +37,7 @@ fn mastering_display_checks_the_primary_color_index() {
 
 #[test]
 fn a_partial_worker_start_joins_the_workers_that_started() -> Result<(), Error> {
-  use console_core_parallel_execution::Failed;
+  use console_core_concurrency::Failed;
   use std::cell::Cell;
   use std::io;
   use std::num::NonZeroU32;
@@ -58,7 +58,7 @@ fn a_partial_worker_start_joins_the_workers_that_started() -> Result<(), Error> 
       match self.joined.take() {
         None => Err(io::Error::from(io::ErrorKind::WouldBlock)),
         Some(joined) => {
-          let started = console_concurrency::HostWorkers::default().start(name, work)?;
+          let started = console_operating_system_workers::HostWorkers::default().start(name, work)?;
           let Ok(id) = started.id();
           let Ok(handle) = Worker::new(id, move || {
             started.join()?;
@@ -88,7 +88,7 @@ fn a_partial_worker_start_joins_the_workers_that_started() -> Result<(), Error> 
 
 #[test]
 fn closing_a_decoder_joins_each_worker_through_the_executor() -> Result<(), Error> {
-  use console_core_parallel_execution::Failed;
+  use console_core_concurrency::Failed;
   use std::cell::Cell;
   use std::io;
   use std::num::NonZeroU32;
@@ -103,7 +103,7 @@ fn closing_a_decoder_joins_each_worker_through_the_executor() -> Result<(), Erro
     }
 
     fn start(&self, name: String, work: impl FnOnce() + Send + 'static) -> io::Result<Worker> {
-      console_concurrency::HostWorkers::default().start(name, work)
+      console_operating_system_workers::HostWorkers::default().start(name, work)
     }
 
     fn join(&self, worker: Worker) -> Result<(), Failed> {
@@ -137,7 +137,7 @@ fn open_fixture(settings: Settings) -> Result<Decoder, Error> {
   // These fixtures assert the requested tile layout even on a single-core
   // test host. Include one slot for the packet parser in the fixture grant.
   let slots = std::num::NonZeroU32::MIN.within_limits_add(settings.threads);
-  let Ok(grant) = console_concurrency::Cores::limited(slots);
+  let Ok(grant) = console_operating_system_workers::Cores::limited(slots);
   Decoder::with_workers(settings, &grant).map_err(|fault| fault.decompose().0)
 }
 
@@ -338,13 +338,6 @@ fn retained_allocator_allocates_after_decoder_drop() -> Result<(), Error> {
 
   for allocator_2 in [allocator, imported] {
     let seq_hdr = crate::src::obu::rav1d_parse_sequence_header(STREAM).map_err(Error::from)?;
-    #[cfg_attr(
-      dylint_lib = "explicit081_no_shared_ownership",
-      expect(
-        explicit081_no_shared_ownership,
-        reason = "the allocated C picture needs a retained sequence header across copies and source release"
-      )
-    )]
     let shared_header = Arc::new(seq_hdr);
     let mut picture = allocator_2
       .alloc_picture_data(16, 16, shared_header, None)
@@ -385,13 +378,6 @@ fn check_planes(frame: &Frame) -> Result<(), Error> {
 }
 
 #[test]
-#[cfg_attr(
-  dylint_lib = "explicit103_no_thread_per_item",
-  expect(
-    explicit103_no_thread_per_item,
-    reason = "the fixture starts exactly two decoders, one for each fixed threading configuration"
-  )
-)]
 fn serial_and_threaded_decoders_run_concurrently_with_local_policies() -> Result<(), Error> {
   let start = console_core_synchronization::nonpoison::RwLock::new(());
   let completed = std::thread::scope(|scope| {
@@ -504,12 +490,12 @@ fn submit_fixture_packet(decoder: &mut Decoder, output: &mut Vec<Frame>) -> Resu
 
   let timeout = Duration::from_secs(30);
   let deadline = {
-    let Ok(clock_reading) = console_waiting::clock::SystemMonotonicClock::observe();
+    let Ok(clock_reading) = console_operating_system_waiting::clock::SystemMonotonicClock::observe();
     clock_reading
   }
   .checked_add(timeout)
   .ok_or(Error::InvalidData)?;
-  let attempts = (0..timeout.as_nanos()).take_while(|_| { let Ok(clock_reading) = console_waiting::clock::SystemMonotonicClock::observe(); clock_reading } < deadline);
+  let attempts = (0..timeout.as_nanos()).take_while(|_| { let Ok(clock_reading) = console_operating_system_waiting::clock::SystemMonotonicClock::observe(); clock_reading } < deadline);
 
   for _ in attempts {
     match decoder.decode(STREAM) {

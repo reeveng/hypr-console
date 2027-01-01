@@ -1,0 +1,17 @@
+[package]
+name = "console-wallpaper-client"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Request wallpaper rendering"
+
+[dependencies]
+console-core-number-conversion.workspace = true
+console-operating-system.workspace = true
+console-core-time.workspace = true
+console-device-locations.workspace = true
+console-core-never.workspace = true
+
+[lints]
+workspace = true

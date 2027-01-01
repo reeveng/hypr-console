@@ -2,7 +2,9 @@
 //! joining its worker and running its finalizer. A zero budget still allows
 //! one immediate probe, including after an interruption consumed the budget.
 
-use console_core_state_machine::{Never, SingleEffectMachine, SingleTransition, effect_services};
+use console_core_state_machine::{
+  EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
+};
 use console_core_time::{Duration, DurationArithmetic};
 
 use super::{DrawingError, Progress, Wake, drawing_ended};
@@ -62,10 +64,12 @@ pub(super) enum Work {
   Wait(Duration),
 }
 
-effect_services! {
-  Work {
-    Self::Measure => [Clock],
-    Self::Wait(_) => [Channels, Clock],
+impl EffectDependencies for Work {
+  fn services(&self) -> Result<&'static [Service], Never> {
+    Ok(match self {
+      Self::Measure => &[Service::Clock],
+      Self::Wait(_) => &[Service::Channels, Service::Clock],
+    })
   }
 }
 

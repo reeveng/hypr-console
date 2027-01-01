@@ -14,6 +14,7 @@ pub(super) enum Submission {
 
 pub(super) enum Request {
   Check,
+  Finish,
   Queued(Completion),
   Drain,
   Observed(Observation),
@@ -21,6 +22,7 @@ pub(super) enum Request {
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Completion {
+  Deferred,
   Bounded,
   Blocking,
 }
@@ -72,6 +74,7 @@ impl Submission {
 #[doc = "Authorize Initialize by queue owner -> none"]
 #[doc = "Authorize Queued by queue submitter -> Wait"]
 #[doc = "Authorize Check by fence owner -> Probe"]
+#[doc = "Authorize Finish by display owner -> Wait"]
 #[doc = "Authorize Drain by fence owner -> Drain"]
 #[doc = "Authorize Observed by fence driver -> none"]
 impl SingleEffectMachine for Submission {
@@ -97,16 +100,23 @@ impl SingleEffectMachine for Submission {
 
   fn handle(state: Self, request: Request) -> Result<SingleTransition<Self, FenceAction>, Never> {
     let (next, effect) = match (state, request) {
+      (Self::Idle, Request::Queued(Completion::Deferred)) => (Self::InFlight, None),
       (Self::Idle, Request::Queued(completion)) => {
         (Self::InFlight, Some(FenceAction::Wait(completion)))
       }
       (Self::InFlight, Request::Check) => (Self::InFlight, Some(FenceAction::Probe)),
+      (Self::InFlight, Request::Finish) => {
+        (Self::InFlight, Some(FenceAction::Wait(Completion::Bounded)))
+      }
       (Self::InFlight, Request::Drain) => (Self::InFlight, Some(FenceAction::Drain)),
       (Self::InFlight, Request::Observed(Observation::Complete)) => (Self::Idle, None),
       (_, Request::Observed(Observation::DeviceLost)) => (Self::Lost, None),
       (unchanged, Request::Observed(Observation::Pending))
       | (unchanged @ (Self::Idle | Self::Lost), Request::Observed(Observation::Complete))
-      | (unchanged @ (Self::Idle | Self::Lost), Request::Check | Request::Drain)
+      | (
+        unchanged @ (Self::Idle | Self::Lost),
+        Request::Check | Request::Drain | Request::Finish,
+      )
       | (unchanged @ (Self::InFlight | Self::Lost), Request::Queued(_)) => (unchanged, None),
     };
 
@@ -120,6 +130,21 @@ impl SingleEffectMachine for Submission {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn deferred_work_only_probes_on_a_later_turn() {
+    let mut state = Submission::default();
+    assert_eq!(
+      state.request(Request::Queued(Completion::Deferred)),
+      Ok(None)
+    );
+    assert_eq!(state, Submission::InFlight);
+    assert_eq!(state.request(Request::Check), Ok(Some(FenceAction::Probe)));
+    let Ok(_) = state.request(Request::Observed(Observation::Pending));
+    assert_eq!(state, Submission::InFlight);
+    let Ok(_) = state.request(Request::Observed(Observation::Complete));
+    assert_eq!(state, Submission::Idle);
+  }
 
   #[test]
   fn a_timed_out_batch_keeps_the_fence_until_it_signals() {

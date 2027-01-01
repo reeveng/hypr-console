@@ -94,13 +94,6 @@ fn transform_dimensions(
   Ok(dav1d_txfm_dimensions.get(index))
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "The transform split depth advances from root to child to leaf and cannot recurse at a leaf"
-  )
-)]
 fn decomp_tx(
   map: &mut TransformMap,
   size: TxfmSize,

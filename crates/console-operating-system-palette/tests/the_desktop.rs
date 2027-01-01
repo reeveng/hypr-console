@@ -17,7 +17,7 @@ use std::error::Error;
 use std::path::{Path, PathBuf};
 
 use console_core_color::{Ansi, Ground};
-use console_core_directory_listing::Descend;
+use console_operating_system_directory_listing::Descend;
 use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
 
@@ -408,8 +408,8 @@ fn every_file(files: &Path) -> Result<Vec<(PathBuf, String)>, Never> {
 }
 
 fn listed(files: &Path) -> Result<Vec<PathBuf>, Never> {
-  let Ok(listing) = console_core_directory_listing::LocalDirectories::run(
-    console_core_directory_listing::recursive(files, |at| {
+  let Ok(listing) = console_operating_system_directory_listing::LocalDirectories::run(
+    console_operating_system_directory_listing::recursive(files, |at| {
       match at.file_name().and_then(std::ffi::OsStr::to_str) {
         Some("__pycache__") => Descend::Past,
         Some(_) | None => Descend::Into,
@@ -443,8 +443,8 @@ fn read_paths(paths: Vec<PathBuf>) -> Result<Vec<(PathBuf, String)>, Never> {
 }
 
 fn read_carried(path: &Path) -> Result<Option<String>, Never> {
-  let read = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read(path),
+  let read = console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read(path),
   );
 
   Ok(match read.map(String::from_utf8) {
@@ -775,8 +775,8 @@ mod the_palette {
   #[test]
   fn every_color_says_what_it_is_for() -> Result<(), Box<dyn Error>> {
     let root = root()?;
-    let palette_text = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(root.join("theme/palette.toml")),
+    let palette_text = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read_text(root.join("theme/palette.toml")),
     )?;
     let configuration: toml::Table = palette_text.parse()?;
     let colors = configuration
@@ -914,7 +914,7 @@ fn check() -> Result<Output, Box<dyn Error>> {
     console_program_lifetime::capture_output(),
     {
       let Ok(prepared_command) =
-        console_core_external_programs::command_for(env!("CARGO_BIN_EXE_console-palette"));
+        console_device_external_programs::command_for(env!("CARGO_BIN_EXE_console-palette"));
       prepared_command
     }
     .arg("--check")
@@ -930,8 +930,8 @@ fn check() -> Result<Output, Box<dyn Error>> {
 
 fn spent() -> Result<Vec<(String, String)>, Box<dyn Error>> {
   let root = root()?;
-  let report = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_text(root.join("theme/report.md")),
+  let report = console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_text(root.join("theme/report.md")),
   )?;
 
   colors_from_report(&report)
@@ -976,8 +976,8 @@ fn color_from_line(line: &str) -> Result<Option<(String, String)>, Never> {
 
 fn bright_lift() -> Result<f64, Box<dyn Error>> {
   let root = root()?;
-  let declared = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_text(root.join("theme/palette.toml")),
+  let declared = console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_text(root.join("theme/palette.toml")),
   )?;
   let configuration: toml::Table = declared.parse()?;
 

@@ -55,13 +55,12 @@ use std::os::unix::process::CommandExt;
 use std::process::{Child, ChildStderr, ChildStdout, Command, ExitStatus};
 
 use console_core_never::Never;
+use console_operating_system_linux_processes::observe_exit;
 use console_program_lifetime::{Insistence, Reached};
-use console_waiting::clock::Clock;
+use console_operating_system_waiting::clock::Clock;
 use rustix::fs::fstat;
 use rustix::io::Errno;
-use rustix::process::{
-  Pid, PidfdFlags, Signal, WaitId, WaitIdOptions, kill_process_group, pidfd_open, waitid,
-};
+use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, waitid};
 
 use super::{COMMAND_TIMEOUT, ProcessHandle, ProcessSignals, wait_for_exit};
 use crate::{Effect, Exit};
@@ -105,7 +104,7 @@ pub(super) fn start_fork(command: &mut Command) -> io::Result<Forked> {
 
   let mut child = command.spawn()?;
   let process = Pid::from_child(&child);
-  let named = pidfd_open(process, PidfdFlags::empty()).and_then(|descriptor| {
+  let named = observe_exit(process.as_raw_nonzero()).and_then(|descriptor| {
     let stat = fstat(&descriptor)?;
 
     Ok((descriptor, stat.st_ino))
@@ -120,7 +119,7 @@ pub(super) fn start_fork(command: &mut Command) -> io::Result<Forked> {
     Err(fault) => {
       let Ok(()) = Phase::Running.cancel().run(&mut child);
 
-      Err(io::Error::from(fault))
+      Err(fault)
     }
   }
 }
@@ -266,9 +265,9 @@ mod tests {
   use std::os::unix::process::ExitStatusExt;
   use std::process::Stdio;
 
-  use console_core_external_programs::Program;
+  use console_device_external_programs::{ExternalCommand as _, Program};
   use console_program_lifetime::Still;
-  use console_waiting::{Outcome, Ready, Schedule, until_handed};
+  use console_operating_system_waiting::{Outcome, Ready, Schedule, until_handed};
 
   use super::*;
   use crate::process_presence;
@@ -308,7 +307,7 @@ mod tests {
   fn gone_within(process: Pid, seconds: u64) -> Result<Outcome, Never> {
     let Ok(patience) = Schedule::of(Duration::from_secs(seconds));
 
-    console_waiting::clock::LiveClock::run(until_handed(patience, &mut (), |()| {
+    console_operating_system_waiting::clock::LiveClock::run(until_handed(patience, &mut (), |()| {
       let Ok(state) = process_presence(process);
 
       Ok(match state {

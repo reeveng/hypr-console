@@ -1,5 +1,5 @@
-//! QEMU-only composition of the document transfer contract. The two
-//! provider slots are reused only after the storage tasks have been reaped.
+//! QEMU-only composition of an approved export and an optional local copy.
+//! After confirmation each pair owns its pages, jobs, route and deadlines.
 //! A denied transfer never opens the network device. A confirmed transfer
 //! has one link session, two sends, at most 32 receives and no retry.
 
@@ -7,10 +7,13 @@ use super::{Document, Error, Host, Installed, ResultOfCall, damaged};
 use crate::{
   serial::{PrimarySerialPort, Serial},
   userspace::scheduled::{
-    AddressSpace, Kernel, Task, Turn,
+    AddressSpace, Kernel, Task,
     context::Context,
+    driver,
     frame::{Call, Entry},
+    providers::{self, Behavior, Dispatch, Pool},
   },
+  virtio_block::recovery::{Disk, command::Location},
   virtio_network,
 };
 use console_core_state_machine::{identity::Grant, portable::Effect};
@@ -19,11 +22,11 @@ use console_operating_system_consoleos::{
   interprocess_communication::{
     Packet, RequestIdentifier,
     block::Volume,
-    document_store::Recovery,
+    document_store::{Commit, Recovery},
     supervised::{Route, Ticket},
   },
 };
-use core::fmt::Write;
+use core::{fmt::Write, future::poll_fn, task::Poll};
 
 #[path = "../../../../native-storage/network_wire.rs"]
 mod wire;
@@ -41,7 +44,7 @@ impl super::Services {
 struct Reopen<'a, 'space, 'cpu> {
   host: &'a mut Host<'space, 'cpu>,
   volume: Volume,
-  disk: &'a mut crate::virtio_block::recovery::Disk,
+  disk: &'a mut Disk,
 }
 
 impl Recovery for Reopen<'_, '_, '_> {
@@ -60,10 +63,10 @@ impl Installed {
     &mut self,
     host: &mut Host<'_, '_>,
   ) -> Result<(), Error> {
-    match self.initial {
+    let document = match self.initial {
       None => return Ok(()),
-      Some(_) => {}
-    }
+      Some(document) => document,
+    };
 
     let mut serial = PrimarySerialPort;
     let Ok(()) = serial.discard_input();
@@ -95,52 +98,130 @@ impl Installed {
       .confirm(grant)
       .run(&mut source)
       .map_err(|_| damaged())?;
-    self.volume.0.close().map_err(|_| Error::Transport)?;
-    let mut network = Connection {
-      host,
-      request: volume.generation,
-    };
-    let _confirmed = transfer
-      .send_confirmed(grant)
-      .run(&mut network)
-      .map_err(|_| Error::Transport)?;
-    let _success = writeln!(
+    let Ok(()) = serial.discard_input();
+    let _prompt = writeln!(
       Serial,
-      "console-kernel: isolated network confirmed 8 document bytes\r"
+      "console-kernel: save local copy during echo [s save, b save with stalled block driver, l save with stalled link driver, n skip]\r"
     );
-    Ok(())
+    let Ok(choice) = serial.answer();
+    let (copy, link) = match choice {
+      Some(b's') => (Some(Behavior::Run), Behavior::Run),
+      Some(b'b') => (Some(Behavior::Stall), Behavior::Run),
+      Some(b'l') => (Some(Behavior::Run), Behavior::Stall),
+      _ => (None, Behavior::Run),
+    };
+    let save = match copy {
+      Some(behavior) => Some(Save {
+        document,
+        volume: self.next_volume()?,
+        behavior,
+      }),
+      None => None,
+    };
+    let before = host.kernel.object_count()?;
+    let cpu = Dispatch::new(host.kernel, &mut host.turn);
+    let local = save_copy(save, &mut host.storage, &cpu, &mut self.volume.0);
+    let (saved, sent) = providers::alongside(local, |advance| {
+      let mut network = Connection {
+        pool: host.network.borrow(),
+        cpu: &cpu,
+        advance,
+        request: volume.generation,
+        link,
+      };
+      match transfer.send_confirmed(grant).run(&mut network) {
+        Ok(_) => {
+          let _success = writeln!(
+            Serial,
+            "console-kernel: isolated network confirmed 8 document bytes\r"
+          );
+          Ok(())
+        }
+        Err(Failure::Expired) => {
+          let _failed = writeln!(
+            Serial,
+            "console-kernel: network transfer timed out without retry\r"
+          );
+          Ok(())
+        }
+        Err(_) => Err(Error::Transport),
+      }
+    });
+    let after = host.kernel.object_count()?;
+    (before == after).then_some(()).ok_or(Error::Accounting)?;
+    saved.and(sent)
   }
 }
 
+struct Save {
+  document: Document,
+  volume: Volume,
+  behavior: Behavior,
+}
+
+async fn save_copy(
+  save: Option<Save>,
+  storage: &mut Pool<'_>,
+  cpu: &Dispatch<'_, '_>,
+  disk: &mut Disk,
+) -> Result<(), Error> {
+  let copy = match save {
+    Some(request) => request,
+    None => return Ok(()),
+  };
+  let target = driver::Target {
+    disk,
+    location: Location::Copy,
+    behavior: copy.behavior,
+  };
+  let result = storage
+    .attempt(cpu, target, copy.volume, Some(copy.document), None)
+    .await;
+  let outcome = match result {
+    Ok(ResultOfCall::Committed(Commit::Published)) => "flushed",
+    Ok(ResultOfCall::Committed(Commit::Recovered)) => "reopened",
+    Ok(_) => return Err(damaged()),
+    Err(Error::DispatchLimit) => "timed out",
+    Err(error) => return Err(error),
+  };
+  let _trace = writeln!(Serial, "console-kernel: local copy {outcome}\r");
+  Ok(())
+}
+
 struct Connection<'a, 'space, 'cpu> {
-  host: &'a mut Host<'space, 'cpu>,
+  pool: Pool<'a>,
+  cpu: &'a Dispatch<'space, 'cpu>,
+  advance: &'a mut dyn FnMut(),
   request: u64,
+  link: Behavior,
 }
 
 impl Network for Connection<'_, '_, '_> {
   fn echo(&mut self, bytes: [u8; 8]) -> Result<[u8; 8], Failure> {
-    self.exchange(bytes).map_err(|error| {
+    let send = self
+      .pool
+      .with_pair(self.cpu, PROTOCOL, LINK, async |tasks| {
+        let [service, link] = tasks.spaces;
+        let pair = Pair {
+          protocol: tasks.service,
+          driver: tasks.driver,
+          service,
+          link,
+          request: self.request,
+          behavior: self.link,
+          driver_traps: providers::DRIVER_TRAPS,
+        };
+        pair.run(self.cpu, bytes).await
+      });
+    providers::run_with(send, self.advance).map_err(|error| {
       let _diagnostic = writeln!(
         Serial,
         "console-kernel: network exchange failed {error:?}\r"
       );
-      Failure::Network
-    })
-  }
-}
-
-impl Connection<'_, '_, '_> {
-  fn exchange(&mut self, bytes: [u8; 8]) -> Result<[u8; 8], Error> {
-    self.host.with_pair(PROTOCOL, LINK, |kernel, turn, tasks| {
-      let [service, link] = tasks.spaces;
-      let pair = Pair {
-        protocol: tasks.service,
-        driver: tasks.driver,
-        service,
-        link,
-        request: self.request,
-      };
-      pair.run(kernel, turn, bytes)
+      match error {
+        Error::DispatchLimit => Failure::Expired,
+        _ => Failure::Network,
+      }
     })
   }
 }
@@ -150,6 +231,8 @@ struct Pair<'a> {
   driver: &'a mut Task,
   service: &'a mut AddressSpace,
   link: &'a mut AddressSpace,
+  driver_traps: u32,
+  behavior: Behavior,
   request: u64,
 }
 
@@ -158,13 +241,25 @@ fn network_error(error: virtio_network::Error) -> Error {
   Error::Transport
 }
 
+// The session's poll budget covers receives and final transmit retirement.
+// A pending observation hands the next turn to the independent storage pair.
+async fn poll_device<T>(
+  mut sample: impl FnMut() -> Result<Poll<T>, virtio_network::Error>,
+) -> Result<T, virtio_network::Error> {
+  poll_fn(|_| {
+    let observation = sample();
+
+    match observation {
+      Ok(Poll::Pending) => Poll::Pending,
+      Ok(Poll::Ready(value)) => Poll::Ready(Ok(value)),
+      Err(error) => Poll::Ready(Err(error)),
+    }
+  })
+  .await
+}
+
 impl Pair<'_> {
-  fn run(
-    mut self,
-    kernel: &mut Kernel,
-    turn: &mut Turn<'_>,
-    bytes: [u8; 8],
-  ) -> Result<[u8; 8], Error> {
+  async fn run(mut self, cpu: &Dispatch<'_, '_>, bytes: [u8; 8]) -> Result<[u8; 8], Error> {
     let Ok(first) = self.protocol.endpoint();
     let Ok(second) = self.driver.endpoint();
     let Ok(mut route) = Route::new(first.process);
@@ -173,25 +268,32 @@ impl Pair<'_> {
       .map_err(|_| Error::Transport)?;
     let _service = writeln!(
       Serial,
-      "console-kernel: ring-3 network protocol {:?} root {:#x} entry {:#x}\r",
-      first.process, self.protocol.root, self.protocol.context.instruction
+      "console-kernel: ring-3 network protocol {:?} root {:#x} endpoint {:?} entry {:#x}\r",
+      first.process, self.protocol.root, first.handle, self.protocol.context.instruction
     );
     let _link = writeln!(
       Serial,
-      "console-kernel: ring-3 network driver {:?} root {:#x} entry {:#x}\r",
-      second.process, self.driver.root, self.driver.context.instruction
+      "console-kernel: ring-3 network driver {:?} root {:#x} endpoint {:?} entry {:#x}\r",
+      second.process, self.driver.root, second.handle, self.driver.context.instruction
     );
     let mut device = virtio_network::Session::open(self.request).map_err(network_error)?;
-    let result = self.dispatch(kernel, turn, &mut route, &mut device, bytes);
+    let result = self.dispatch(cpu, &mut route, &mut device, bytes).await;
     let Ok(_settled) = route.revoke();
+    let drained = poll_device(|| device.poll_drain()).await;
     device.close().map_err(network_error)?;
-    result
+    drained.map_err(network_error)?;
+    let confirmed = result?;
+    let _usage = writeln!(
+      Serial,
+      "console-kernel: document exchange {:?} sent {} received {} payload bytes\r",
+      first.process, bytes.len(), confirmed.len()
+    );
+    Ok(confirmed)
   }
 
-  fn dispatch(
+  async fn dispatch(
     &mut self,
-    kernel: &mut Kernel,
-    turn: &mut Turn<'_>,
+    cpu: &Dispatch<'_, '_>,
     route: &mut Route,
     device: &mut virtio_network::Session,
     bytes: [u8; 8],
@@ -211,7 +313,7 @@ impl Pair<'_> {
     let mut remaining = 0_u64;
 
     for index in 1..=(2 * (1 + wire::RECEIVE_LIMIT) + 1) {
-      let call = self.protocol.next_call(turn)?;
+      let call = self.protocol.next_call(cpu).await?;
       (call.argument == self.request)
         .then_some(())
         .ok_or(Error::Transport)?;
@@ -241,11 +343,12 @@ impl Pair<'_> {
       let length = u32::try_from(value).map_err(|_| Error::Transport)?;
       let client = self.protocol.process.id;
       let ticket = route
-        .submit_with_payload(kernel, client, packet, length)
+        .submit_with_payload(&mut *cpu.kernel()?, client, packet, length)
         .map_err(|_| Error::Transport)?;
       let reply = self
-        .frame(device, turn, packet, value)
-        .and_then(|count| self.reply(kernel, route, ticket, count));
+        .frame(device, cpu, packet, value)
+        .await
+        .and_then(|count| self.reply(&mut *cpu.kernel()?, route, ticket, count));
 
       match reply {
         Ok(count) => {
@@ -292,10 +395,10 @@ impl Pair<'_> {
     Ok(count)
   }
 
-  fn frame(
+  async fn frame(
     &mut self,
     device: &mut virtio_network::Session,
-    turn: &mut Turn<'_>,
+    cpu: &Dispatch<'_, '_>,
     packet: Packet,
     length: u64,
   ) -> Result<u64, Error> {
@@ -309,7 +412,7 @@ impl Pair<'_> {
         extra: length,
         action: 0,
       },
-      extension: 0,
+      extension: self.behavior.extension(),
     });
     self.driver.context = context;
     let slot = self.link.scratch::<60>()?;
@@ -321,7 +424,7 @@ impl Pair<'_> {
       _ => return Err(Error::Transport),
     }
 
-    let command = self.driver.next_call(turn)?;
+    let command = self.driver.until_call(cpu, &mut self.driver_traps).await?;
     let number = packet.identifier.0;
     (command.argument == number)
       .then_some(())
@@ -332,12 +435,14 @@ impl Pair<'_> {
         device.send(&original).map_err(network_error)?;
         0
       }
-      (wire::RECEIVE, wire::POLL_RECEIVE, 0) => device.receive(target).map_err(network_error)?,
+      (wire::RECEIVE, wire::POLL_RECEIVE, 0) => poll_device(|| device.poll_receive(target))
+        .await
+        .map_err(network_error)?,
       _ => return Err(Error::Transport),
     };
     let snapshot = *target;
     let Ok(()) = self.driver.context.respond(count);
-    let done = self.driver.next_call(turn)?;
+    let done = self.driver.until_call(cpu, &mut self.driver_traps).await?;
     let expected = count.max(length);
     let returned = *self.link.scratch::<60>()?;
     ((done.argument, done.action, done.value, returned)

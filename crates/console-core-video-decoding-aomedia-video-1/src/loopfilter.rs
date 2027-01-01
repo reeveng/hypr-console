@@ -175,13 +175,6 @@ fn loopfilter_sb_direct<BD: BitDepth>(edge: SuperblockEdge<'_>) -> Result<(), Ne
 }
 
 impl loopfilter_sb::Fn {
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "preserves the public loop-filter callback's native picture width"
-    )
-  )]
   pub fn call<BD: BitDepth>(
     &self,
     f: &Rav1dFrameData,
@@ -311,13 +304,6 @@ impl<'a, Pixel> SliceTaps<'a, Pixel> {
 
 impl<BD: BitDepth> LfTaps<BD> for SliceTaps<'_, BD::Pixel> {
   #[inline(always)]
-  #[cfg_attr(
-    dylint_lib = "explicit014_no_index_slice",
-    expect(
-      explicit014_no_index_slice,
-      reason = "SliceTaps::new checks the four corners of the linear footprint containing every tap"
-    )
-  )]
   fn get(&self, position: Point<i64>) -> i32 {
     let Ok(offset) = self.offset(position);
     let Ok(index) = console_core_number_conversion::index(offset);
@@ -325,13 +311,6 @@ impl<BD: BitDepth> LfTaps<BD> for SliceTaps<'_, BD::Pixel> {
   }
 
   #[inline(always)]
-  #[cfg_attr(
-    dylint_lib = "explicit014_no_index_slice",
-    expect(
-      explicit014_no_index_slice,
-      reason = "SliceTaps::new checks the four corners of the linear footprint containing every tap"
-    )
-  )]
   fn set(&mut self, position: Point<i64>, value: BD::Pixel) {
     let Ok(offset) = self.offset(position);
     let Ok(index) = console_core_number_conversion::index(offset);
@@ -512,7 +491,7 @@ impl<'a> FilterPictureWindow<'a> {
       .max(last)
       .checked_add(size.width)
       .ok_or(Rav1dError::ERANGE)?;
-    let Ok(available) = fixed_index(anchor.data.pixel_len::<BD>());
+    let available = anchor.data.pixel_len::<BD>();
 
     match end.cmp(&available) {
       core::cmp::Ordering::Less | core::cmp::Ordering::Equal => {}

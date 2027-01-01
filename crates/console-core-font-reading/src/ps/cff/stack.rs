@@ -30,51 +30,27 @@ pub struct Stack {
 }
 
 impl Stack {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Stack::new` method supports direct construction or chaining with its existing Self return"
-    )
-  )]
-  pub fn new() -> Self {
-    Self {
+  pub fn new() -> Result<Self, console_core_never::Never> {
+    Ok(Self {
       values: [0; _],
       kinds: [NumberKind::Integer; _],
       top: 0,
-    }
+    })
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Stack::is_empty` method returns `Emptiness` directly in the existing parser interface"
-    )
-  )]
-  pub fn is_empty(&self) -> Emptiness {
-    match self.top {
+  pub fn is_empty(&self) -> Result<Emptiness, console_core_never::Never> {
+    Ok(match self.top {
       0 => Emptiness::Empty,
       _ => Emptiness::NonEmpty,
-    }
+    })
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Stack::len` method returns `u64` directly in the existing parser interface"
-    )
-  )]
   #[allow(
     clippy::len_without_is_empty,
     reason = "is_empty returns the typed Emptiness state required by the interface"
   )]
-  pub fn len(&self) -> u64 {
-    self.top
+  pub fn len(&self) -> Result<u64, console_core_never::Never> {
+    Ok(self.top)
   }
 
   pub fn verify_exact_len(&self, len: u64) -> Result<(), Error> {
@@ -97,40 +73,20 @@ impl Stack {
     }
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Stack::operand_parity` method returns `OperandParity` directly in the existing parser interface"
-    )
-  )]
-  pub fn operand_parity(&self) -> OperandParity {
-    match self.top & 1 {
+  pub fn operand_parity(&self) -> Result<OperandParity, console_core_never::Never> {
+    Ok(match self.top & 1 {
       0 => OperandParity::Even,
       _ => OperandParity::Odd,
-    }
+    })
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Stack::clear` method is called through its existing unit-returning signature"
-    )
-  )]
-  pub fn clear(&mut self) {
+  pub fn clear(&mut self) -> Result<(), console_core_never::Never> {
     self.top = 0;
+
+    Ok(())
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Stack::reverse` method is called through its existing unit-returning signature"
-    )
-  )]
-  pub fn reverse(&mut self) {
+  pub fn reverse(&mut self) -> Result<(), console_core_never::Never> {
     let Ok(used) = index(self.top);
     let operands = self.values.get_mut(..used).zip(self.kinds.get_mut(..used));
 
@@ -141,6 +97,8 @@ impl Stack {
       }
       None => {}
     }
+
+    Ok(())
   }
 
   pub(crate) fn exch(&mut self) -> Result<(), Error> {
@@ -186,15 +144,10 @@ impl Stack {
     self.write_slot(index, value, kind)
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Stack::drop` method is called through its existing unit-returning signature"
-    )
-  )]
-  pub fn drop(&mut self, n: u64) {
+  pub fn drop(&mut self, n: u64) -> Result<(), console_core_never::Never> {
     self.top = self.top.within_limits_subtract(n);
+
+    Ok(())
   }
 
   pub fn get_i32(&self, index: u64) -> Result<i32, Error> {
@@ -231,28 +184,25 @@ impl Stack {
   }
 
   #[must_use = "iterators are lazy and must be consumed"]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Stack::fixed_values` method returns its iterator or trait value directly for existing callers to compose"
-    )
-  )]
-  pub fn fixed_values(&self) -> impl Iterator<Item = Fixed> + '_ {
-    let numbers = self.number_values();
+  pub fn fixed_values(
+    &self,
+  ) -> Result<impl Iterator<Item = Fixed> + '_, console_core_never::Never> {
+    let Ok(numbers) = self.number_values();
 
-    numbers.map(|number| {
+    Ok(numbers.map(|number| {
       let Ok(fixed) = number.into_fixed();
 
       fixed
-    })
+    }))
   }
 
   pub fn fixed_array<const N: usize>(&self, first_index: u64) -> Result<[Fixed; N], Error> {
     let mut result = [Fixed::ZERO; N];
     let Ok(start) = index(first_index.min(self.top));
 
-    for (value, dest) in self.fixed_values().skip(start).zip(&mut result) {
+    let Ok(parsed_fixed_values) = self.fixed_values();
+
+    for (value, dest) in parsed_fixed_values.skip(start).zip(&mut result) {
       *dest = value;
     }
 
@@ -260,36 +210,26 @@ impl Stack {
   }
 
   #[must_use = "iterators are lazy and must be consumed"]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Stack::number_values` method returns its iterator or trait value directly for existing callers to compose"
-    )
-  )]
-  pub fn number_values(&self) -> impl Iterator<Item = Number> + '_ {
+  pub fn number_values(
+    &self,
+  ) -> Result<impl Iterator<Item = Number> + '_, console_core_never::Never> {
     let Ok(used) = index(self.top);
 
-    self
-      .values
-      .iter()
-      .zip(&self.kinds)
-      .take(used)
-      .map(|(value, kind)| {
-        let Ok(number) = Number::from_stack(*value, *kind);
+    Ok(
+      self
+        .values
+        .iter()
+        .zip(&self.kinds)
+        .take(used)
+        .map(|(value, kind)| {
+          let Ok(number) = Number::from_stack(*value, *kind);
 
-        number
-      })
+          number
+        }),
+    )
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Stack::apply_delta_prefix_sum` method is called through its existing unit-returning signature"
-    )
-  )]
-  pub fn apply_delta_prefix_sum(&mut self) {
+  pub fn apply_delta_prefix_sum(&mut self) -> Result<(), console_core_never::Never> {
     match ::core::cmp::Ord::cmp(
       &::core::convert::identity(self.top),
       &::core::convert::identity(1),
@@ -325,6 +265,8 @@ impl Stack {
       }
       ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {}
     }
+
+    Ok(())
   }
 
   #[inline(never)]
@@ -338,7 +280,8 @@ impl Stack {
     let (region_count, operand_count) =
       self.apply_region_count(blend_state, target_value_count)?;
 
-    let start = ::core::primitive::u64::wrapping_sub(self.len(), operand_count);
+    let Ok(parsed_len) = self.len();
+    let start = ::core::primitive::u64::wrapping_sub(parsed_len, operand_count);
     let end = ::core::primitive::u64::wrapping_add(start, operand_count);
 
     let Ok(first_operand) = index(start);
@@ -426,8 +369,10 @@ impl Stack {
       ::core::primitive::u64::wrapping_add(region_count, 1),
     );
 
+    let Ok(parsed_len_2) = self.len();
+
     match ::core::cmp::Ord::cmp(
-      &::core::convert::identity(self.len()),
+      &::core::convert::identity(parsed_len_2),
       &::core::convert::identity(operand_count),
     ) {
       ::core::cmp::Ordering::Less => {
@@ -542,7 +487,8 @@ impl Stack {
 
 impl Default for Stack {
   fn default() -> Self {
-    Self::new()
+    let Ok(parsed_new) = Self::new();
+    parsed_new
   }
 }
 
@@ -617,7 +563,7 @@ mod tests {
   #[test]
   fn push_pop() -> ::core::result::Result<(), crate::ps::error::Error> {
     let mut stack = push_stack()?;
-    assert_eq!(stack.operand_parity(), OperandParity::Even);
+    assert_eq!(stack.operand_parity(), Ok(OperandParity::Even));
     stack.verify_exact_len(2)?;
     stack.verify_at_least_len(2)?;
     let sample = stack.pop_fixed()?;
@@ -635,7 +581,7 @@ mod tests {
 
   #[cfg(test)]
   fn push_stack() -> ::core::result::Result<Stack, crate::ps::error::Error> {
-    let mut stack = Stack::new();
+    let Ok(mut stack) = Stack::new();
     stack.push(20)?;
     stack.push({
       let Ok(value) = Fixed::from_f64(42.42);
@@ -646,7 +592,7 @@ mod tests {
 
   #[test]
   fn push_fixed_pop_i32() -> ::core::result::Result<(), crate::ps::error::Error> {
-    let mut stack = Stack::new();
+    let Ok(mut stack) = Stack::new();
     stack.push({
       let Ok(value) = Fixed::from_f64(42.42);
       value
@@ -660,7 +606,7 @@ mod tests {
 
   #[test]
   fn push_i32_pop_fixed() -> ::core::result::Result<(), crate::ps::error::Error> {
-    let mut stack = Stack::new();
+    let Ok(mut stack) = Stack::new();
     stack.push(123)?;
     let sample = stack.pop_fixed()?;
     assert_eq!(
@@ -680,7 +626,7 @@ mod tests {
       let Ok(value) = Fixed::from_f64(4.2);
       value
     })?;
-    stack.reverse();
+    let Ok(()) = stack.reverse();
     let sample = stack.pop_fixed()?;
     assert_eq!(
       sample,
@@ -704,7 +650,7 @@ mod tests {
 
   #[cfg(test)]
   fn reverse_stack() -> ::core::result::Result<Stack, crate::ps::error::Error> {
-    let mut stack = Stack::new();
+    let Ok(mut stack) = Stack::new();
     stack.push({
       let Ok(value) = Fixed::from_f64(1.5);
       value
@@ -715,7 +661,7 @@ mod tests {
 
   #[test]
   fn delta_prefix_sum() -> ::core::result::Result<(), crate::ps::error::Error> {
-    let mut stack = Stack::new();
+    let Ok(mut stack) = Stack::new();
     stack.push({
       let Ok(value) = Fixed::from_f64(1.5);
       value
@@ -725,9 +671,10 @@ mod tests {
       let Ok(value) = Fixed::from_f64(4.2);
       value
     })?;
-    stack.apply_delta_prefix_sum();
-    assert_eq!(stack.operand_parity(), OperandParity::Odd);
-    let values: Vec<_> = stack.fixed_values().collect();
+    let Ok(()) = stack.apply_delta_prefix_sum();
+    assert_eq!(stack.operand_parity(), Ok(OperandParity::Odd));
+    let Ok(parsed_fixed_values_2) = stack.fixed_values();
+    let values: Vec<_> = parsed_fixed_values_2.collect();
     let expected = &[
       {
         let Ok(value) = Fixed::from_f64(1.5);
@@ -767,7 +714,7 @@ mod tests {
     }];
     let blend_state =
       crate::test_support::fixture_value(BlendState::new(ivs, coords, 0), "fixture value")?;
-    let mut stack = Stack::new();
+    let Ok(mut stack) = Stack::new();
 
     crate::test_support::fixture_value(stack.push(10), "fixture value")?;
     crate::test_support::fixture_value(stack.push(20), "fixture value")?;
@@ -780,7 +727,8 @@ mod tests {
 
     crate::test_support::fixture_value(stack.push(2), "fixture value")?;
     crate::test_support::fixture_value(stack.apply_blend(&blend_state), "fixture value")?;
-    let result: Vec<_> = stack.fixed_values().collect();
+    let Ok(parsed_fixed_values_3) = stack.fixed_values();
+    let result: Vec<_> = parsed_fixed_values_3.collect();
 
     let expected = &[
       {
@@ -798,7 +746,7 @@ mod tests {
 
   #[test]
   fn invalid_access_yields_zero() -> ::core::result::Result<(), crate::ps::error::Error> {
-    let mut stack = Stack::new();
+    let Ok(mut stack) = Stack::new();
     let asserted_value = stack.pop_i32()?;
     assert_eq!(asserted_value, 0);
     let sample = stack.pop_fixed()?;
@@ -844,7 +792,7 @@ mod tests {
       })
     );
 
-    stack.clear();
+    let Ok(()) = stack.clear();
     stack.push(1)?;
     assert!(matches!(stack.exch(), Err(Error::StackUnderflow)));
     ::core::result::Result::Ok(())
@@ -852,7 +800,7 @@ mod tests {
 
   #[cfg(test)]
   fn exch_stack() -> ::core::result::Result<Stack, crate::ps::error::Error> {
-    let mut stack = Stack::new();
+    let Ok(mut stack) = Stack::new();
     stack.push(4)?;
     stack.push({
       let Ok(value) = Fixed::from_f64(2.5);
@@ -863,7 +811,7 @@ mod tests {
 
   #[test]
   fn div() -> ::core::result::Result<(), crate::ps::error::Error> {
-    let mut stack = Stack::new();
+    let Ok(mut stack) = Stack::new();
 
     div_stack(&mut stack)?;
     let sample_2 = div_sample(&mut stack)?;
@@ -961,7 +909,7 @@ mod tests {
 
   #[cfg(test)]
   fn set_stack() -> ::core::result::Result<Stack, crate::ps::error::Error> {
-    let mut stack = Stack::new();
+    let Ok(mut stack) = Stack::new();
     stack.push(0)?;
     stack.push(0)?;
     Ok(stack)
@@ -969,7 +917,7 @@ mod tests {
 
   #[test]
   fn drop() -> ::core::result::Result<(), crate::ps::error::Error> {
-    let mut stack = Stack::new();
+    let Ok(mut stack) = Stack::new();
 
     for _ in 0..20 {
       match stack.push(0) {
@@ -980,14 +928,14 @@ mod tests {
       };
     }
 
-    assert_eq!(stack.len(), 20);
-    stack.drop(4);
-    assert_eq!(stack.len(), 16);
-    stack.drop(10);
-    assert_eq!(stack.len(), 6);
+    assert_eq!(stack.len(), Ok(20));
+    let Ok(()) = stack.drop(4);
+    assert_eq!(stack.len(), Ok(16));
+    let Ok(()) = stack.drop(10);
+    assert_eq!(stack.len(), Ok(6));
 
-    stack.drop(7);
-    assert_eq!(stack.len(), 0);
+    let Ok(()) = stack.drop(7);
+    assert_eq!(stack.len(), Ok(0));
     ::core::result::Result::Ok(())
   }
 }

@@ -30,7 +30,7 @@ impl EarlyLintPass for Explicit132FileUrlFormat {
         args.span,
         "interpolating a path after a file URL scheme can change the meaning of its bytes",
         None,
-        "build the complete URL with `console_core_file_uniform_resource_locators::url` before formatting. Use `escaped` for just the encoded path",
+        "build the complete URL with `console_operating_system_file_uniform_resource_locators::url` before formatting. Use `escaped` for just the encoded path",
       );
     }
   }

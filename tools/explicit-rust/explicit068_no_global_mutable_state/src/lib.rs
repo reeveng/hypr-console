@@ -18,13 +18,13 @@
 //!
 //! What the rule asks for is the shape the rest of the tree already runs on:
 //! state is handed in. A program's values live in its `main` and are passed
-//! down, or behind an actor (`console-actor`) that owns them and answers
+//! down, or behind an actor (`console_core_concurrency_actors`) that owns them and answers
 //! requests about them, so every function that decides from a value says
 //! which value in its signature and can be pressed twice with the same
 //! answer. Where a process really has one global thing -- the program's own
 //! name, a lock the allocator owns -- the site carries the allow and its
 //! reason says why nothing else could hold it, which is the sentence
-//! `console-core-external-programs` and `console-core-places` already say for
+//! `console-device-external-programs` and `console-device-locations` already say for
 //! the values each of them owns once.
 //!
 //! It arrives `Warn`: the tree keeps a handful of `static` values, and each

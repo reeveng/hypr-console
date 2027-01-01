@@ -48,30 +48,12 @@ impl<U> AsPrimitive for U {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "the numeric adapters include the machine-native slice size and offset conversions"
-  )
-)]
 mod primitive_casts {
   use super::FromPrimitive;
 
-  #[cfg_attr(
-    dylint_lib = "explicit080_macro_budget",
-    expect(
-      explicit080_macro_budget,
-      reason = "the primitive adapter uses one uniform conversion rule for each source and destination type"
-    )
-  )]
   macro_rules! impl_FromPrimitive {
       ($T:ty => $U:ty) => {
           impl FromPrimitive<$T> for $U {
-              #[cfg_attr(
-                dylint_lib = "explicit011_no_as_cast",
-                expect(explicit011_no_as_cast, reason = "this primitive adapter deliberately preserves Rust cast semantics for every numeric pair")
-              )]
               fn from_prim(t: $T) -> $U {
                   t as $U
               }
@@ -114,13 +96,6 @@ pub enum BPC {
 
 impl BPC {
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the backend selects its existing bit-depth enum directly from the codec pixel bound"
-    )
-  )]
   pub fn from_bitdepth_max(bitdepth_max: c_int) -> Self {
     match bitdepth_max {
       255 => Self::BPC8,
@@ -129,13 +104,6 @@ impl BPC {
   }
 
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the const mask sizes and DSP interfaces use this fixed bit count directly"
-    )
-  )]
   pub const fn bitdepth(&self) -> u8 {
     match self {
       Self::BPC8 => 8,
@@ -146,13 +114,6 @@ impl BPC {
   #[doc = ""]
   #[doc = "`T` is generally meant to be `usize` or `isize`."]
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "coefficient and pixel row addressing uses the existing scalar output of this stride adapter"
-    )
-  )]
   pub fn pxstride<T>(&self, n: T) -> T
   where
     T: Copy + Eq + From<u8> + Div<Output = T> + Rem<Output = T>,
@@ -171,13 +132,6 @@ impl BPC {
   #[doc = ""]
   #[doc = "`T` is generally meant to be `usize` or `isize`."]
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "coefficient row addressing uses the existing scalar output of this stride adapter"
-    )
-  )]
   pub fn coef_stride<T>(&self, n: T) -> T
   where
     T: Copy + Eq + From<u8> + Div<Output = T> + Rem<Output = T>,
@@ -249,13 +203,6 @@ pub trait BitDepth: Clone + Copy {
 
   type Scaling: AsRef<[u8]> + AsMut<[u8]> + ArrayDefault + Copy;
   const SCALING_BITS: u32;
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "this associated constant is the Rust array length of the per-depth scaling lookup"
-    )
-  )]
   const SCALING_SIZE: usize = 1_usize.wrapping_shl(Self::SCALING_BITS);
 
   type BitDepthMax;
@@ -274,45 +221,10 @@ pub trait BitDepth: Clone + Copy {
   fn from_c(bitdepth_max: c_int) -> Self;
 
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the public DSP erasure converts each bit depth directly to its existing C bound"
-    )
-  )]
   fn into_c(self) -> c_int {
     <Self::Pixel as Into<c_int>>::into(self.bitdepth_max())
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the existing DSP copy adapter receives the already checked native slice span"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit004_no_panic",
-    expect(
-      explicit004_no_panic,
-      reason = "the existing DSP copy contract refuses a disputed slice span before changing the destination"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "the DSP copy receives an existing native Rust slice length"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit056_no_hidden_panic_api",
-    expect(
-      explicit056_no_hidden_panic_api,
-      reason = "both prefixes have the requested length and equality is checked before the native slice copy"
-    )
-  )]
   fn pixel_copy(dest: &mut [Self::Pixel], src: &[Self::Pixel], n: usize) {
     match (dest.get_mut(..n), src.get(..n)) {
       (Some(destination), Some(source)) => {
@@ -323,27 +235,6 @@ pub trait BitDepth: Clone + Copy {
     }
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the existing DSP fill adapter receives the already checked native slice span"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit004_no_panic",
-    expect(
-      explicit004_no_panic,
-      reason = "the existing DSP fill contract refuses a disputed slice span before changing the destination"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "the DSP fill receives an existing native Rust slice length"
-    )
-  )]
   fn pixel_set(dest: &mut [Self::Pixel], val: Self::Pixel, n: usize) {
     match dest.get_mut(..n) {
       Some(destination) => destination.fill(val),
@@ -354,13 +245,6 @@ pub trait BitDepth: Clone + Copy {
   fn display(pixel: Self::Pixel) -> Self::DisplayPixel;
 
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the clipping primitive supplies a bounded pixel directly to the existing DSP arithmetic"
-    )
-  )]
   fn iclip_pixel<T>(&self, pixel: T) -> Self::Pixel
   where
     T: Copy + Ord + TryInto<Self::Pixel> + ToPrimitive<Self::Pixel>,
@@ -370,13 +254,6 @@ pub trait BitDepth: Clone + Copy {
   }
 
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the DSP trait exposes the existing scalar stride result for checked picture layouts"
-    )
-  )]
   fn pxstride<T>(n: T) -> T
   where
     T: Copy + Eq + From<u8> + Div<Output = T> + Rem<Output = T>,
@@ -393,13 +270,6 @@ pub trait BitDepth: Clone + Copy {
   const PREP_BIAS: i16;
 
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the fixed bias is used directly within established fixed-point sample arithmetic"
-    )
-  )]
   fn sub_prep_bias(pixel: i32) -> i16 {
     match ::console_core_number_conversion::wrapped::<_, ::core::primitive::i16>(
       ::core::primitive::i32::wrapping_sub(pixel, i32::from(Self::PREP_BIAS)),

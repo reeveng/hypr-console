@@ -170,7 +170,7 @@ fn replacing_rows_discards_old_geometry_even_at_the_same_width() -> Result<(), F
 fn million_window() -> Result<(), Failure> {
   use console_core_effect::budget::WorkerBudget;
   use console_core_time::ElapsedTime;
-  use console_waiting::clock::SystemMonotonicClock;
+  use console_operating_system_waiting::clock::SystemMonotonicClock;
 
   let Ok(clock) = WorkerBudget::new(
     |_: &()| SystemMonotonicClock::observe(),
@@ -247,7 +247,7 @@ fn sample(
 ) -> Result<(), Never> {
   use console_core_effect::budget::WorkerBudget;
   use console_core_time::ElapsedTime;
-  use console_waiting::clock::SystemMonotonicClock;
+  use console_operating_system_waiting::clock::SystemMonotonicClock;
 
   let Ok(clock) = WorkerBudget::new(
     |_: &()| SystemMonotonicClock::observe(),

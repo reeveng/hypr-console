@@ -1,25 +1,25 @@
 //! Versioned desktop configuration and its application at startup and reload.
 
-use crate::binding_spec::{RequestedBinding, parsed_bindings};
-use crate::desktop::output::{OutputPreference, OutputSettings};
-use crate::desktop::touch::TouchscreenRoute;
-use crate::desktop::{Bindings, Desktop, TilingAppearance, default_bindings};
+use console_compositor_configuration::{
+  Bindings, MAX_FILE_BYTES, ScriptId, Scripts, Settings, TilingAppearance, TouchscreenRoute,
+  default_bindings,
+};
 use console_compositor_core::input::FocusPolicy;
-use console_compositor_core::output::{DisplayScale, InvalidScale, ModePreference};
-use console_core_atomic_writes::{Effect, Reader, filesystem, read_bounded_bytes, run_shared};
-use console_core_color::{Rgba, palette::ThemeSettings};
+use console_compositor_wayland_desktop::desktop::Desktop;
+use console_compositor_wayland_desktop::theme::DesktopColors;
 use console_core_computer_concepts::Equality;
-use console_core_geometry::{Point, Size};
+use console_core_display_modes::OutputSettings;
+use console_core_geometry::Size;
 use console_core_never::Never;
-use console_core_number_conversion::{fixed_index, index};
-use console_core_places::{Base, LocalPlaces};
-use console_core_screen_orientation::Transform;
-use console_defaults::input::{CAPS_LOCK, CapsLock, DESKTOP, Field, Value};
+use console_device_locations::{Base, LocalPlaces};
+use console_device_preferences::input::{CAPS_LOCK, CapsLock, DESKTOP, Field, Value};
 use console_operating_system::file_changes::Directories;
+use console_operating_system_atomic_writes::{
+  Effect, Reader, filesystem, read_bounded_bytes, run_shared,
+};
 use console_operating_system_file_watching::{
   DirectoryWatches, FileInvalidation, changed, open, refresh,
 };
-use serde::Deserialize;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
@@ -28,70 +28,7 @@ use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
-mod hardware;
-
 const FILE_NAME: &str = "compositor.json";
-const VERSION: u16 = 1;
-const MAX_FILE_BYTES: u32 = 128 * 1024;
-pub const MAX_PENDING_SCRIPTS: u64 = 64;
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub struct DesktopColors {
-  pub active: [u8; 3],
-  pub inactive: [u8; 3],
-  pub background: [u8; 3],
-}
-
-impl Default for DesktopColors {
-  fn default() -> Self {
-    let Ok(colors) = console_palette::bundled_colors();
-    let Ok(defaults) = Self::from_palette(&colors);
-    defaults
-  }
-}
-
-impl DesktopColors {
-  fn from_palette(colors: &BTreeMap<String, String>) -> Result<Self, Never> {
-    let rgb = |role: &str| match colors.get(role).map(|hex| Rgba::of(hex)) {
-      Some(Ok(color)) => [color.red, color.green, color.blue],
-      Some(Err(fault)) => {
-        console_core_logging::warn!("compositor: invalid palette color {role}: {fault}");
-        [0; 3]
-      }
-      None => {
-        console_core_logging::warn!("compositor: missing palette color {role}");
-        [0; 3]
-      }
-    };
-
-    Ok(Self {
-      active: rgb("pink"),
-      inactive: rgb("edge"),
-      background: rgb("night"),
-    })
-  }
-
-  fn load(path: Option<&Path>, files: &mut impl Reader) -> io::Result<Self> {
-    let at = match path {
-      Some(at) => at,
-      None => return Ok(Self::default()),
-    };
-    let Ok(stored) = console_core_atomic_writes::read(at).run(files);
-
-    match stored {
-      console_core_atomic_writes::Stored::Text(written) => Self::from_settings(&written),
-      console_core_atomic_writes::Stored::Absent => Ok(Self::default()),
-      console_core_atomic_writes::Stored::Failed(fault) => Err(io::Error::other(fault)),
-    }
-  }
-
-  fn from_settings(written: &str) -> io::Result<Self> {
-    let Ok(settings) = ThemeSettings::read(written);
-    let colors = console_palette::bundled_with(&settings).map_err(io::Error::other)?;
-    let Ok(resolved) = Self::from_palette(&colors);
-    Ok(resolved)
-  }
-}
 
 pub enum Source {
   User(Option<PathBuf>),
@@ -138,14 +75,34 @@ impl Source {
     }
   }
 
-  fn decode(&self, bytes: &DocumentBytes) -> io::Result<Settings> {
+  fn read_settings(&self, bytes: &DocumentBytes) -> io::Result<Settings> {
     let Ok(location) = self.path();
 
     match (location, bytes) {
       (Some(path), DocumentBytes::Read(contents)) => Settings::decode(contents)
         .map_err(|fault| io::Error::new(fault.kind(), format!("{}: {fault}", path.display()))),
-      (_, DocumentBytes::Absent) | (None, DocumentBytes::Read(_)) => Ok(Settings::default()),
+      (Some(_) | None, DocumentBytes::Absent) | (None, DocumentBytes::Read(_)) => {
+        Ok(Settings::default())
+      }
     }
+  }
+
+  #[doc = "Native and nested logins share the user file with headless sessions."]
+  fn decode(&self, bytes: &DocumentBytes, mode: VirtualDisplays) -> io::Result<Settings> {
+    let mut settings = self.read_settings(bytes)?;
+
+    match (mode, self, settings.virtual_outputs.as_slice()) {
+      (VirtualDisplays::Allowed, _, _) | (VirtualDisplays::Unavailable, _, []) => {}
+      (VirtualDisplays::Unavailable, Self::User(_), [_, ..]) => settings.virtual_outputs.clear(),
+      (VirtualDisplays::Unavailable, Self::Explicit(_), [_, ..]) => {
+        return Err(io::Error::new(
+          io::ErrorKind::InvalidInput,
+          "virtual_outputs requires --headless",
+        ));
+      }
+    }
+
+    Ok(settings)
   }
 }
 
@@ -162,423 +119,6 @@ fn read_document(
 enum DocumentBytes {
   Absent,
   Read(Vec<u8>),
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-#[allow(
-  unknown_lints,
-  reason = "the decoder lint checks this type before cfg_attr expands"
-)]
-#[expect(
-  explicit064_no_unvalidated_input,
-  reason = "the decoder receives at most MAX_FILE_BYTES and checks script references and hook size before installation"
-)]
-struct Document {
-  #[serde(rename = "$schema")]
-  _editor_schema: Option<String>,
-  #[serde(default)]
-  additional_drm_cards: Vec<u8>,
-  version: u16,
-  focus_policy: Option<FocusDocument>,
-  #[serde(default)]
-  tiling: TilingAppearance,
-  #[serde(default)]
-  window_rules: Vec<console_compositor_commands::window::Rule>,
-  output_scale_percent: Option<u16>,
-  #[serde(default)]
-  outputs: BTreeMap<String, OutputDocument>,
-  #[serde(default)]
-  touchscreens: BTreeMap<String, Option<String>>,
-  #[serde(default)]
-  virtual_outputs: Vec<VirtualOutput>,
-  bindings: Option<Vec<RequestedBinding>>,
-  #[serde(default)]
-  scripts: Vec<NamedScript>,
-  #[serde(default)]
-  on_start: Vec<String>,
-  #[serde(default)]
-  on_reload: Vec<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum FocusDocument {
-  FollowPointer,
-  ClickToFocus,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct VirtualOutput {
-  width: u32,
-  height: u32,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct OutputDocument {
-  mirror: Option<String>,
-  #[serde(default)]
-  signal: crate::desktop::output::SignalSettings,
-  scale_percent: Option<u16>,
-  transform: Option<i64>,
-  position: Option<OutputPosition>,
-  mode: Option<OutputModeDocument>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct OutputPosition {
-  x: i32,
-  y: i32,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct OutputModeDocument {
-  width: u32,
-  height: u32,
-  refresh_millihertz: Option<u32>,
-}
-
-impl OutputModeDocument {
-  fn compile(self, name: &str) -> io::Result<ModePreference> {
-    use crate::buffers::MAX_SIDE;
-
-    match (self.width, self.height, self.refresh_millihertz) {
-      (width @ 1..=MAX_SIDE, height @ 1..=MAX_SIDE, refresh @ (None | Some(1..))) => {
-        Ok(ModePreference {
-          size: Size { width, height },
-          refresh_millihertz: refresh,
-        })
-      }
-      _ => Err(io::Error::new(
-        io::ErrorKind::InvalidData,
-        format!(
-          "output {name:?}: mode dimensions must be in 1..={MAX_SIDE} and refresh_millihertz must be positive"
-        ),
-      )),
-    }
-  }
-}
-
-impl OutputDocument {
-  fn compile(self, name: &str) -> io::Result<OutputPreference> {
-    let scale = self
-      .scale_percent
-      .map(DisplayScale::from_percent)
-      .transpose()
-      .map_err(|_| {
-        io::Error::new(
-          io::ErrorKind::InvalidData,
-          format!("output {name:?}: scale_percent must be positive"),
-        )
-      })?;
-    let transform = Transform::of(match self.transform {
-      ::core::option::Option::Some(present) => present,
-      ::core::option::Option::None => 0,
-    })
-    .map_err(|fault| {
-      io::Error::new(
-        io::ErrorKind::InvalidData,
-        format!("output {name:?}: {fault}"),
-      )
-    })?;
-
-    let position = self.position.map(|point| Point {
-      x: point.x,
-      y: point.y,
-    });
-    let mode = self.mode.map(|mode| mode.compile(name)).transpose()?;
-
-    Ok(OutputPreference {
-      scale,
-      transform,
-      position,
-      mode,
-    })
-  }
-}
-
-impl VirtualOutput {
-  fn size(self) -> io::Result<Size<u32>> {
-    use crate::buffers::MAX_SIDE;
-
-    match (self.width, self.height) {
-      (width @ 1..=MAX_SIDE, height @ 1..=MAX_SIDE) => Ok(Size { width, height }),
-      _ => Err(io::Error::new(
-        io::ErrorKind::InvalidData,
-        format!("virtual output dimensions must be in 1..={MAX_SIDE}"),
-      )),
-    }
-  }
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-#[allow(
-  unknown_lints,
-  reason = "the decoder lint checks this type before cfg_attr expands"
-)]
-#[expect(
-  explicit064_no_unvalidated_input,
-  reason = "the decoder receives at most MAX_FILE_BYTES and checks names, executables, and argument characters before installation"
-)]
-struct NamedScript {
-  name: String,
-  program: String,
-  #[serde(default)]
-  args: Vec<String>,
-}
-
-pub struct Script {
-  pub program: String,
-  pub args: Vec<String>,
-}
-
-#[derive(Clone, Copy)]
-pub struct ScriptId(u64);
-
-#[derive(Default)]
-pub struct Scripts {
-  names: BTreeMap<String, ScriptId>,
-  commands: Vec<Script>,
-}
-
-impl Scripts {
-  fn compile(requested: Vec<NamedScript>) -> io::Result<Self> {
-    let mut scripts = Self::default();
-
-    for NamedScript {
-      name,
-      program,
-      args,
-    } in requested
-    {
-      let invalid = || {
-        io::Error::new(
-          io::ErrorKind::InvalidData,
-          format!("invalid name, program, or arguments for script {name:?}"),
-        )
-      };
-      match (name.trim(), program.trim()) {
-        ("", _) | (_, "") => return Err(invalid()),
-        _ => {}
-      }
-
-      for field in [&name, &program].into_iter().chain(&args) {
-        match field.find('\0') {
-          Some(_) => return Err(invalid()),
-          None => {}
-        }
-      }
-
-      let Ok(number) = fixed_index(scripts.commands.len());
-
-      match scripts.names.entry(name) {
-        std::collections::btree_map::Entry::Vacant(slot) => {
-          let _stored = slot.insert(ScriptId(number));
-          scripts.commands.push(Script { program, args });
-        }
-        std::collections::btree_map::Entry::Occupied(slot) => {
-          return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("duplicate script {:?}", slot.key()),
-          ));
-        }
-      }
-    }
-
-    Ok(scripts)
-  }
-
-  pub fn named(&self, name: &str) -> Result<Option<ScriptId>, Never> {
-    Ok(self.names.get(name).copied())
-  }
-
-  pub fn command(&self, script: ScriptId) -> Result<Option<&Script>, Never> {
-    let Ok(position) = index(script.0);
-
-    Ok(self.commands.get(position))
-  }
-
-  fn hook(&self, names: Vec<String>, event: &str) -> io::Result<Vec<ScriptId>> {
-    let Ok(count) = fixed_index(names.len());
-
-    match count.cmp(&MAX_PENDING_SCRIPTS) {
-      Ordering::Greater => {
-        return Err(io::Error::new(
-          io::ErrorKind::InvalidData,
-          format!("{event} accepts at most {MAX_PENDING_SCRIPTS} scripts"),
-        ));
-      }
-      Ordering::Less | Ordering::Equal => {}
-    }
-
-    names
-      .into_iter()
-      .map(|name| {
-        let Ok(script) = self.named(&name);
-
-        script.ok_or_else(|| {
-          io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("unknown {event} script {name:?}"),
-          )
-        })
-      })
-      .collect()
-  }
-}
-
-#[derive(Default)]
-struct Settings {
-  focus_policy: FocusPolicy,
-  tiling: TilingAppearance,
-  window_rules: Vec<console_compositor_commands::window::Rule>,
-  outputs: OutputSettings,
-  touchscreens: BTreeMap<String, TouchscreenRoute>,
-  virtual_outputs: Vec<Size<u32>>,
-  bindings: Option<Bindings>,
-  scripts: Scripts,
-  on_start: Vec<ScriptId>,
-  on_reload: Vec<ScriptId>,
-}
-
-impl Settings {
-  fn decode(bytes: &[u8]) -> io::Result<Self> {
-    let document: Document = serde_json::from_slice(bytes)
-      .map_err(|fault| io::Error::new(io::ErrorKind::InvalidData, fault))?;
-
-    match document.version {
-      VERSION => Self::compile(document),
-      version => Err(io::Error::new(
-        io::ErrorKind::InvalidData,
-        format!("unsupported compositor configuration version {version}"),
-      )),
-    }
-  }
-
-  fn compile(document: Document) -> io::Result<Self> {
-    for rule in &document.window_rules {
-      rule
-        .validate()
-        .map_err(|message| io::Error::new(io::ErrorKind::InvalidData, message))?;
-    }
-
-    let virtual_outputs = document
-      .virtual_outputs
-      .into_iter()
-      .map(VirtualOutput::size)
-      .collect::<io::Result<_>>()?;
-    let outputs = compile_outputs(
-      document.output_scale_percent,
-      document.outputs,
-      document.additional_drm_cards,
-    )?;
-    let scripts = Scripts::compile(document.scripts)?;
-    let touchscreens = document
-      .touchscreens
-      .into_iter()
-      .map(|(device, output)| {
-        match (device.trim(), output.as_deref().map(str::trim)) {
-          ("", _) | (_, Some("")) => {
-            return Err(io::Error::new(
-              io::ErrorKind::InvalidData,
-              "touchscreen and output names must be nonempty",
-            ));
-          }
-          _ => {}
-        }
-
-        let route = match output {
-          Some(output_2) => TouchscreenRoute::Output(output_2),
-          None => TouchscreenRoute::Disabled,
-        };
-        Ok((device, route))
-      })
-      .collect::<io::Result<_>>()?;
-    let bindings = document
-      .bindings
-      .map(|specified| parsed_bindings(specified, &scripts))
-      .transpose()
-      .map_err(|fault| io::Error::new(io::ErrorKind::InvalidData, fault))?;
-    let on_start = scripts.hook(document.on_start, "on_start")?;
-    let on_reload = scripts.hook(document.on_reload, "on_reload")?;
-    let focus_policy = match document.focus_policy {
-      Some(FocusDocument::FollowPointer) => FocusPolicy::FollowPointer,
-      Some(FocusDocument::ClickToFocus) => FocusPolicy::ClickToFocus,
-      None => FocusPolicy::default(),
-    };
-
-    Ok(Self {
-      focus_policy,
-      tiling: document.tiling,
-      window_rules: document.window_rules,
-      outputs,
-      touchscreens,
-      virtual_outputs,
-      bindings,
-      scripts,
-      on_start,
-      on_reload,
-    })
-  }
-}
-
-fn compile_outputs(
-  percent: Option<u16>,
-  requested: BTreeMap<String, OutputDocument>,
-  additional_cards: Vec<u8>,
-) -> io::Result<OutputSettings> {
-  let (hardware, default_scale) =
-    compile_outputs_hardware(percent, &requested, additional_cards)?;
-  let per_output = requested
-    .into_iter()
-    .map(|(name, output)| {
-      match Equality::from(name.trim().is_empty()) {
-        Equality::Equal => {
-          return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "output name must be nonempty",
-          ));
-        }
-        Equality::Unequal => {}
-      }
-
-      let preference = output.compile(&name)?;
-
-      Ok((name, preference))
-    })
-    .collect::<io::Result<_>>()?;
-
-  Ok(OutputSettings {
-    hardware,
-    default_scale,
-    per_output,
-  })
-}
-
-fn compile_outputs_hardware(
-  percent: Option<u16>,
-  requested: &BTreeMap<String, OutputDocument>,
-  additional_cards: Vec<u8>,
-) -> io::Result<(console_monitor::HardwareSettings, DisplayScale)> {
-  let hardware = hardware::compile(additional_cards, requested)?;
-  let default_scale = match percent {
-    Some(value) => match DisplayScale::from_percent(value) {
-      Ok(scale) => scale,
-      Err(InvalidScale::Zero) => {
-        return Err(io::Error::new(
-          io::ErrorKind::InvalidData,
-          "output_scale_percent must be positive",
-        ));
-      }
-    },
-    None => DisplayScale::default(),
-  };
-  Ok((hardware, default_scale))
 }
 
 fn caps_lock(directory: Option<&Path>, files: &mut impl Reader) -> Result<CapsLock, Never> {
@@ -613,18 +153,6 @@ pub enum VirtualDisplays {
   Unavailable,
 }
 
-impl VirtualDisplays {
-  fn validate(self, outputs: &[Size<u32>]) -> io::Result<()> {
-    match (self, outputs) {
-      (Self::Allowed, _) | (Self::Unavailable, []) => Ok(()),
-      (Self::Unavailable, [_, ..]) => Err(io::Error::new(
-        io::ErrorKind::InvalidInput,
-        "virtual_outputs requires --headless",
-      )),
-    }
-  }
-}
-
 impl Configuration {
   pub fn load(
     source: Source,
@@ -637,8 +165,7 @@ impl Configuration {
     let theme = directory.as_ref().map(|path| path.join("color-theme"));
     let Ok(watch) = Watch::open(location, directory.as_deref(), watches, files);
     let observed = source.read(files)?;
-    let settings = source.decode(&observed)?;
-    virtual_displays.validate(&settings.virtual_outputs)?;
+    let settings = source.decode(&observed, virtual_displays)?;
     let colors = match DesktopColors::load(theme.as_deref(), files) {
       Ok(colors) => colors,
       Err(fault) => {
@@ -688,7 +215,7 @@ impl Configuration {
     files: &mut impl Reader,
   ) -> Result<(), Never> {
     let Ok(key) = caps_lock(self.preferences.as_deref(), files);
-    desktop.caps_lock = key;
+    let Ok(()) = desktop.set_caps_lock(key);
     let theme = self
       .preferences
       .as_ref()
@@ -743,8 +270,7 @@ impl Configuration {
 
   fn install(&mut self, desktop: &mut Desktop, observed: DocumentBytes) -> io::Result<()> {
     self.observed = observed;
-    let settings = self.source.decode(&self.observed)?;
-    self.virtual_displays.validate(&settings.virtual_outputs)?;
+    let settings = self.source.decode(&self.observed, self.virtual_displays)?;
     let Ok(()) = desktop.configure_focus(settings.focus_policy);
     let Ok(()) = desktop.configure_tiling(settings.tiling);
     let Ok(()) = desktop.configure_rules(settings.window_rules);
@@ -790,7 +316,7 @@ impl Loaded {
   }
 
   pub fn start(self, desktop: &mut Desktop) -> Result<Configuration, Never> {
-    desktop.caps_lock = self.caps_lock;
+    let Ok(()) = desktop.set_caps_lock(self.caps_lock);
     let Ok(()) = desktop.configure_colors(self.colors);
     let Ok(()) = desktop.configure_focus(self.focus_policy);
     let Ok(()) = desktop.configure_tiling(self.tiling);
@@ -818,7 +344,12 @@ impl Change {
     ) {
       (
         Some((directory, parent)),
-        Some("color-theme" | console_defaults::NAMED | console_defaults::FACTORY | CAPS_LOCK),
+        Some(
+          "color-theme"
+          | console_device_preferences::NAMED
+          | console_device_preferences::FACTORY
+          | CAPS_LOCK,
+        ),
       ) => match directory.cmp(parent) {
         Ordering::Equal => return Ok(Self::Pending),
         Ordering::Less | Ordering::Greater => {}
@@ -979,13 +510,47 @@ mod preference_tests {
   use super::*;
 
   #[test]
+  fn shared_headless_preferences_do_not_prevent_native_login() -> io::Result<()> {
+    let path = PathBuf::from(FILE_NAME);
+    let source = Source::User(Some(path.clone()));
+    let bytes = DocumentBytes::Read(
+      br#"{"version":1,"focus_policy":"click_to_focus","virtual_outputs":[{"width":1280,"height":720}]}"#
+        .to_vec(),
+    );
+    let native = source.decode(&bytes, VirtualDisplays::Unavailable)?;
+    assert!(matches!(native.virtual_outputs.as_slice(), []));
+    assert!(matches!(native.focus_policy, FocusPolicy::ClickToFocus));
+    let headless = source.decode(&bytes, VirtualDisplays::Allowed)?;
+    assert_eq!(headless.virtual_outputs.len(), 1);
+    let explicit = Source::Explicit(path).decode(&bytes, VirtualDisplays::Unavailable);
+    assert_eq!(
+      explicit.map(drop).map_err(|fault| fault.kind()),
+      Err(io::ErrorKind::InvalidInput)
+    );
+    Ok(())
+  }
+
+  #[test]
+  fn native_login_still_validates_virtual_output_dimensions() {
+    let source = Source::User(Some(PathBuf::from(FILE_NAME)));
+    let invalid = DocumentBytes::Read(
+      br#"{"version":1,"virtual_outputs":[{"width":0,"height":720}]}"#.to_vec(),
+    );
+    let rejected = source.decode(&invalid, VirtualDisplays::Unavailable);
+    assert_eq!(
+      rejected.map(drop).map_err(|fault| fault.kind()),
+      Err(io::ErrorKind::InvalidData)
+    );
+  }
+
+  #[test]
   fn caps_lock_uses_the_desktop_setting_before_the_legacy_file() {
     struct Files;
 
     impl Reader for Files {
       fn bytes_up_to(&mut self, at: &Path, _: u64) -> io::Result<Vec<u8>> {
         match at.file_name().and_then(OsStr::to_str) {
-          Some(console_defaults::NAMED) => Ok(b"caps-lock=super\n".to_vec()),
+          Some(console_device_preferences::NAMED) => Ok(b"caps-lock=super\n".to_vec()),
           Some(CAPS_LOCK) => Ok(b"default\n".to_vec()),
           Some(_) | None => Err(io::Error::from(io::ErrorKind::NotFound)),
         }
@@ -1007,8 +572,8 @@ mod preference_tests {
     let watched = [Some(config), theme.parent(), None];
 
     for name in [
-      console_defaults::NAMED,
-      console_defaults::FACTORY,
+      console_device_preferences::NAMED,
+      console_device_preferences::FACTORY,
       CAPS_LOCK,
     ] {
       assert!(matches!(

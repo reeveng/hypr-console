@@ -72,8 +72,8 @@ console_core_failures::failure! {
       stderr: String,
     } =>
       "{host}: {command}: {status}: {stderr}",
-    Scratch(fault: console_core_temporary_directories::Unmade) => "{fault}",
-    Unwritten(fault: console_core_atomic_writes::Unwritten) => "{fault}",
+    Scratch(fault: console_operating_system_temporary_directories::Unmade) => "{fault}",
+    Unwritten(fault: console_operating_system_atomic_writes::Unwritten) => "{fault}",
     NoPointer(at: PathBuf) =>
       ("{} is not there, so nothing would be pressed: cargo build -p console-input-pointer", at.display()),
     AlreadyTaken(what: &'static str) =>
@@ -103,10 +103,10 @@ console_core_failures::failure! {
     Hostless =>
       "CONSOLE_HOST is not set, so there is no device to talk to. \
                 Set it to the device, as in CONSOLE_HOST=root@handheld.",
-    Unnamed(reported: console_device_name::Unnamed) => "{reported}",
+    Unnamed(reported: console_deployment_device_name::Unnamed) => "{reported}",
     DeviceWroteNoPicture => "the device never wrote a picture to /tmp",
     DevicePictureGone => "the device took a picture and then had none",
-    Undeclared(reported: console_screen::Undeclared) => "{reported}",
+    Undeclared(reported: console_device_screen::Undeclared) => "{reported}",
     NotInside(spot: Point<i32>, panel: String) =>
       ("({}, {}) is not a place inside {panel}", spot.x, spot.y),
     UnnamedKey => "a key with no name",
@@ -150,14 +150,14 @@ impl From<console_input_gamepad::GamepadError> for Error {
   }
 }
 
-impl From<console_device_name::Unnamed> for Error {
-  fn from(fault: console_device_name::Unnamed) -> Self {
+impl From<console_deployment_device_name::Unnamed> for Error {
+  fn from(fault: console_deployment_device_name::Unnamed) -> Self {
     Error::Unnamed(fault)
   }
 }
 
-impl From<console_screen::Undeclared> for Error {
-  fn from(fault: console_screen::Undeclared) -> Self {
+impl From<console_device_screen::Undeclared> for Error {
+  fn from(fault: console_device_screen::Undeclared) -> Self {
     Error::Undeclared(fault)
   }
 }
@@ -168,14 +168,14 @@ impl From<console_panel_user_interface::description::RenderError> for Error {
   }
 }
 
-pub fn screen() -> Result<console_screen::Screen, Error> {
+pub fn screen() -> Result<console_device_screen::Screen, Error> {
   let Ok(root) = root();
-  let written = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_text(root.join(console_screen::CONFIGURATION)),
+  let written = console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_text(root.join(console_device_screen::CONFIGURATION)),
   )
   .map_err(Error::Machine)?;
 
-  console_screen::Screen::read(&written).map_err(Error::Undeclared)
+  console_device_screen::Screen::read(&written).map_err(Error::Undeclared)
 }
 
 pub fn root() -> Result<std::path::PathBuf, console_core_never::Never> {
@@ -186,8 +186,8 @@ pub fn root() -> Result<std::path::PathBuf, console_core_never::Never> {
   };
 
   Ok(
-    match console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::canonicalize(&from),
+    match console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::canonicalize(&from),
     ) {
       Ok(tidied) => tidied,
       Err(_sandboxed) => from,
@@ -226,8 +226,8 @@ fn missing_is_removed(action: io::Result<()>) -> io::Result<()> {
 }
 
 fn remove_scratch(path: &Path) -> Result<(), Never> {
-  match missing_is_removed(console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::remove_folder_tree(path),
+  match missing_is_removed(console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::remove_folder_tree(path),
   )) {
     Ok(()) => {}
     Err(fault) => {

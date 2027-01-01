@@ -248,31 +248,10 @@ impl WedgeCodeBook {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit011_no_as_cast",
-  expect(
-    explicit011_no_as_cast,
-    reason = "constant evaluation needs a native array index and every generated mask slot is below 4096"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "this is the native indexing boundary for the constant-size Rust mask arrays"
-  )
-)]
 const fn native_slot(value: u32) -> Result<usize, Never> {
   Ok(value as usize)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "the array initializer consumes the native index at the same const-evaluated access site"
-  )
-)]
 macro_rules! slot {
   ($position:expr) => {{
     let Ok(index) = native_slot($position);
@@ -280,13 +259,6 @@ macro_rules! slot {
   }};
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit011_no_as_cast",
-  expect(
-    explicit011_no_as_cast,
-    reason = "the wedge table is indexed by the explicit u8 block-size discriminants from the coded bitstream"
-  )
-)]
 const fn block_slot(block: BlockSize) -> Result<u32, Never> {
   Ok(::console_core_number_conversion::const_wrapped_integer!(unsigned u8 => u32, block as u8))
 }
@@ -450,13 +422,6 @@ struct WedgeMasks<const LEN_444: usize, const LEN_422: usize, const LEN_420: usi
 impl<const LEN_444: usize, const LEN_422: usize, const LEN_420: usize>
   WedgeMasks<LEN_444, LEN_422, LEN_420>
 {
-  #[cfg_attr(
-    dylint_lib = "explicit004_no_panic",
-    expect(
-      explicit004_no_panic,
-      reason = "only static wedge mask initializers generate these tables, so incompatible mask dimensions fail compilation"
-    )
-  )]
   const fn fill2d_16x2(
     size: Size<u32>,
     master: &WedgeMaster,
@@ -604,13 +569,6 @@ pub static dav1d_wedge_masks: [[[[&[u8]; 16]; 2]; 3]; BlockSize::COUNT] = {
   let mut masks: [[[[&[u8]; 16]; 2]; 3]; BlockSize::COUNT] =
     [[[[&[]; 16]; 2]; 3]; BlockSize::COUNT];
 
-  #[cfg_attr(
-    dylint_lib = "explicit080_macro_budget",
-    expect(
-      explicit080_macro_budget,
-      reason = "each literal block size determines both its three const array lengths and the fixed mask lookup entry"
-    )
-  )]
   macro_rules! fill {
     ($block:ident, $w:literal x $h:literal, $signs:expr) => {{
       static MASKS: WedgeMasks<{ $w * $h }, { ($w / 2) * $h }, { ($w / 2) * ($h / 2) }> = {
@@ -764,13 +722,6 @@ pub static dav1d_ii_masks: [[[&[u8]; InterIntraPredMode::COUNT]; 3]; BlockSize::
   let mut masks: [[[&[u8]; InterIntraPredMode::COUNT]; 3]; BlockSize::COUNT] =
     [[[&[]; InterIntraPredMode::COUNT]; 3]; BlockSize::COUNT];
 
-  #[cfg_attr(
-    dylint_lib = "explicit080_macro_budget",
-    expect(
-      explicit080_macro_budget,
-      reason = "each plane borrows a static weight table of its own dimensions and alignment"
-    )
-  )]
   macro_rules! set {
     ($($non_dc:ident),+) => {
       [$({

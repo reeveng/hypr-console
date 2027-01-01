@@ -52,8 +52,8 @@ pub struct Archive {
 
 impl Archive {
   pub fn read(at: &Path) -> Result<Archive, BookError> {
-    let bytes = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read(at),
+    let bytes = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read(at),
     )
     .map_err(|fault| BookError::Reading(at.to_path_buf(), fault))?;
     let entries = console_core_zip_files::entries(&bytes)?;
@@ -89,7 +89,7 @@ pub struct OpenPublication {
 
 pub fn publication(at: &Path) -> Result<OpenPublication, BookError> {
   let bytes =
-    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::filesystem::read(at))
+    console_operating_system_atomic_writes::LocalFiles::run(console_operating_system_atomic_writes::filesystem::read(at))
       .map_err(|fault| BookError::Reading(at.to_path_buf(), fault))?;
   let epub = Epub::read(&bytes).map_err(|fault| match fault {
     ReadError::Zip(fault_2) => BookError::Zip(fault_2),

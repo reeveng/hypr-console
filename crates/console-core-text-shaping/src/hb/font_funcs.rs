@@ -59,11 +59,8 @@ impl<'a> AdvanceWidthBatch<'a> {
     clippy::len_without_is_empty,
     reason = "is_empty returns the named Emptiness outcome"
   )]
-  pub fn len(
-    &self,
-  ) -> Result<::console_core_application_programming_interface_compatibility::NativeSize, Never>
-  {
-    Ok(self.infos.len())
+  pub fn len(&self) -> Result<u64, Never> {
+    console_core_number_conversion::fixed_index(self.infos.len())
   }
 
   #[doc = " Returns true if the batch is empty."]
@@ -159,7 +156,8 @@ impl<'a> BuiltinFontFuncs<'a> {
     Ok(self.charmap.get_or_init(|| match &self.face.font {
       FontKind::FontRef(font) => font.charmap.clone(),
       FontKind::FontInstance(instance, _) => {
-        let Ok(explicit_value) = Charmap::from_tables(&instance.tables());
+        let Ok(parsed_tables) = instance.tables();
+        let Ok(explicit_value) = Charmap::from_tables(&parsed_tables);
         explicit_value
       }
     }))
@@ -170,7 +168,8 @@ impl<'a> BuiltinFontFuncs<'a> {
     Ok(self.glyph_metrics.get_or_init(|| match &self.face.font {
       FontKind::FontRef(font) => font.glyph_metrics.clone(),
       FontKind::FontInstance(instance, metrics) => {
-        let Ok(explicit_value) = GlyphMetrics::from_tables(&instance.tables(), metrics);
+        let Ok(parsed_tables_2) = instance.tables();
+        let Ok(explicit_value) = GlyphMetrics::from_tables(&parsed_tables_2, metrics);
         explicit_value
       }
     }))

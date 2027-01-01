@@ -1,4 +1,4 @@
-//! A marked QEMU volume with one approved program and one publication slot.
+//! A marked QEMU volume with one approved program and immutable publication slots.
 //! Only the installer marker permits provisioning. Publish the installed
 //! marker last so a normal boot never repairs or replaces a damaged program.
 
@@ -48,6 +48,20 @@ fn install(disk: &mut Disk, approved: &[u8]) -> Result<(), Error> {
   match Equality::from(slot == EMPTY) {
     Equality::Equal => {}
     Equality::Unequal => return Err(Error::Media(super::super::MediaError::Record)),
+  }
+
+  #[cfg(feature = "native-network")]
+  {
+    use super::command::{COPY_BODY, COPY_SELECTOR};
+    let body = disk.transfer(Transfer::Read(COPY_BODY), EMPTY)?;
+    let selector = disk.transfer(Transfer::Read(COPY_SELECTOR), EMPTY)?;
+
+    match (body, selector) {
+      (EMPTY, EMPTY | publication::VACANT) => {}
+      _ => return Err(Error::Media(super::super::MediaError::Record)),
+    }
+
+    let _empty = disk.transfer(Transfer::Write(COPY_SELECTOR), publication::VACANT)?;
   }
 
   write_program(disk, approved)?;

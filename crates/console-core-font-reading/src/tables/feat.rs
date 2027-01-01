@@ -3,68 +3,40 @@
 include!("../../../../generated/console-core-font-reading/generated_feat.rs");
 
 impl Feat<'_> {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Feat::find` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn find(&self, feature: u16) -> Option<FeatureName> {
+  pub fn find(&self, feature: u16) -> Result<Option<FeatureName>, console_core_never::Never> {
     let Ok(names) = self.names();
 
-    match names.binary_search_by(|name| {
-      let Ok(name_feature) = name.feature();
-      name_feature.cmp(&feature)
-    }) {
-      Ok(position) => names.get(position).copied(),
-      Err(_insertion_position) => None,
-    }
+    Ok(
+      match names.binary_search_by(|name| {
+        let Ok(name_feature) = name.feature();
+        name_feature.cmp(&feature)
+      }) {
+        Ok(position) => names.get(position).copied(),
+        Err(_insertion_position) => None,
+      },
+    )
   }
 }
 
 impl FeatureName {
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `FeatureName::is_exclusive` method returns `bool` directly in the existing parser interface"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit007_no_bool_return",
-    expect(
-      explicit007_no_bool_return,
-      reason = "the published `FeatureName::is_exclusive` method retains the Boolean result used by existing predicate callers and implementations"
-    )
-  )]
   pub fn is_exclusive(&self) -> bool {
     let Ok(feature_flags) = self.feature_flags();
 
     feature_flags & 0x8000 != 0
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `FeatureName::default_setting_index` method returns `u16` directly in the existing parser interface"
-    )
-  )]
-  pub fn default_setting_index(&self) -> u16 {
+  pub fn default_setting_index(&self) -> Result<u16, console_core_never::Never> {
     let Ok(feature_flags) = self.feature_flags();
 
-    match feature_flags & 0x4000 {
+    Ok(match feature_flags & 0x4000 {
       0 => 0,
       _ => {
         let Ok(own_feature_flags) = self.feature_flags();
 
         own_feature_flags & 0xFF
       }
-    }
+    })
   }
 }
 
@@ -105,7 +77,10 @@ mod tests {
           feature_flags,
           name_index,
           crate::Presence::from(name.is_exclusive()),
-          name.default_setting_index(),
+          {
+            let Ok(parsed) = name.default_setting_index();
+            parsed
+          },
         )
       })
       .collect::<Vec<_>>();
@@ -144,7 +119,7 @@ mod tests {
     )?;
 
     for index in 0..10 {
-      let name = feat.find(index);
+      let Ok(name) = feat.find(index);
 
       match index {
         0 | 1 | 3 | 6 => {

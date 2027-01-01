@@ -558,7 +558,7 @@ fn shared_export_selection_honors_bold_and_italic_faces() {
             .iter()
             .flat_map(|span| &span.positioned_glyphs)
             .map(|glyph| {
-                tree.console_core_font_database()
+                tree.console_operating_system_font_database()
                     .face(glyph.font)
                     .unwrap()
                     .post_script_name
@@ -945,7 +945,7 @@ fn painted_families(context: &NativeFontContext, family: &str, label: &str) -> B
         .flat_map(|text| text.layouted())
         .flat_map(|span| &span.positioned_glyphs)
         .map(|glyph| {
-            tree.console_core_font_database()
+            tree.console_operating_system_font_database()
                 .face(glyph.font)
                 .unwrap()
                 .post_script_name

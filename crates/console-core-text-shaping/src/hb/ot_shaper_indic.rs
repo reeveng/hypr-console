@@ -413,13 +413,6 @@ enum BlwfMode {
 }
 
 #[derive(Clone, Copy)]
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  expect(
-    explicit048_no_unreal_state,
-    reason = "The script tag selects a configuration and the old specification flag identifies scripts with two shaping standards"
-  )
-)]
 struct IndicConfig {
   script: Option<Script>,
   has_old_spec: bool,

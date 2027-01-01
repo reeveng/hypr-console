@@ -27,19 +27,20 @@ console-core-arithmetic.workspace = true
 console-notifications-client.workspace = true
 console-browser-downloads = { path = "../console-browser-downloads" }
 console-browser-renderer = { path = "../console-browser-renderer" }
-console-concurrency.workspace = true
+console-operating-system-workers.workspace = true
 console-core-arguments.workspace = true
-console-core-atomic-writes.workspace = true
+console-operating-system-atomic-writes.workspace = true
 console-core-bounded-reads.workspace = true
 console-core-byte-sources = { workspace = true, features = ["std"] }
 console-core-color.workspace = true
-console-core-external-programs.workspace = true
-console-core-file-uniform-resource-locators.workspace = true
+console-core-effect.workspace = true
+console-device-external-programs.workspace = true
+console-operating-system-file-uniform-resource-locators.workspace = true
 console-core-fonts.workspace = true
 console-core-geometry.workspace = true
 console-core-highlight.workspace = true
 console-core-initialization-files.workspace = true
-console-core-internal-programs.workspace = true
+console-device-internal-programs.workspace = true
 console-core-iteration.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }
 console-core-schema.workspace = true
@@ -48,21 +49,21 @@ console-core-words.workspace = true
 console-core-finite-numbers.workspace = true
 console-core-number-conversion.workspace = true
 console-core-operation-slots.workspace = true
-console-core-places.workspace = true
+console-device-locations.workspace = true
 console-core-state-machine.workspace = true
-console-core-temporary-directories.workspace = true
+console-operating-system-temporary-directories.workspace = true
 console-core-text-boundaries.workspace = true
 console-core-time.workspace = true
 console-core-web-engine.workspace = true
-console-default-applications = { path = "../console-default-applications" }
-console-applications.workspace = true
+console-device-default-applications = { path = "../console-device-default-applications" }
+console-device-applications.workspace = true
 console-input-key-symbols.workspace = true
 console-input-text.workspace = true
 console-operating-system.workspace = true
 console-panel-user-interface.workspace = true
 console-program-lifetime.workspace = true
-console-repository.workspace = true
-console-waiting.workspace = true
+console-operating-system-relative-paths.workspace = true
+console-operating-system-waiting.workspace = true
 console-operating-system-descriptors.workspace = true
 serde_json = "1"
 

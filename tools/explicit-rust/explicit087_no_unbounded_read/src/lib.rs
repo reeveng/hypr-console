@@ -131,12 +131,12 @@ impl<'tcx> LateLintPass<'tcx> for Explicit087NoUnboundedRead {
         let (message, help) = match named.as_str() {
             "std::fs::read" | "std::fs::read_to_string" if !fixed_path(cx, reader, 4) => (
                 format!("`{named}` reads a runtime path with no byte limit"),
-                "use `console_core_atomic_writes::read_bounded_bytes` or `read_bounded_text` and \
+                "use `console_operating_system_atomic_writes::read_bounded_bytes` or `read_bounded_text` and \
                  choose a byte limit. A metadata size check alone leaves the read unbounded",
             ),
             "std::process::Command::output" | "std::process::Child::wait_with_output" => (
                 format!("`{named}` waits and captures subprocess output without limits"),
-                "use `console_core_processes::commands::capture_command` with a deadline and byte \
+                "use `console_operating_system_processes::commands::capture_command` with a deadline and byte \
                  budgets for stdout and stderr",
             ),
             named if reads_without_a_limit(named) && !ends(cx, reader) => (

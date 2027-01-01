@@ -30,6 +30,7 @@ pub use console_core_state_machine::{admission, feed, registration};
 pub use console_core_time::{MonotonicClock, monotonic_time};
 
 pub mod accounts;
+pub mod backup;
 pub mod connectivity;
 pub mod control;
 pub mod desktop;

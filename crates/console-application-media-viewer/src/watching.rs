@@ -26,13 +26,13 @@
 //! so the offer is the list's alone.
 
 use console_core_arithmetic::WithinLimitsMultiply;
-use console_core_internal_programs::InternalProgram;
+use console_device_internal_programs::InternalProgram;
 use console_core_time::DurationArithmetic;
 use std::path::PathBuf;
 
 use crate::units::Fraction;
 
-use console_content_types::MimeType;
+use console_device_content_types::MimeType;
 use console_core_never::Never;
 use console_core_state_machine::{
   EffectDependencies, Service, SingleEffectMachine, SingleTransition,
@@ -100,27 +100,100 @@ impl Default for Watching {
   }
 }
 
-console_core_state_machine::message_groups! {
-  #[derive(Debug, Clone, PartialEq)]
-  pub enum ViewerEvent => enum Update {
-    Navigation {
-      Stepped { by: i32, at: Since },
-      StoodOn { name: String, at: Since },
-      Listed { listing: Vec<(String, MimeType)>, at: Since },
-      Shown(path: PathBuf),
-    },
-    Playback {
-      Scrubbed { by: i32, at: Since },
-      SoughtTo { fraction: Fraction, at: Since },
-      Running(at: Since),
-      Speed { which: u32, at: Since },
-      Text { which: u32, at: Since },
-    },
-    Report {
-      Tracks(count: u32),
-      Where { at: u64, whole: u64 },
-      WakeOutcome(at: Since),
-    },
+#[derive(Debug, Clone, PartialEq)]
+pub enum ViewerEvent {
+  Stepped {
+    by: i32,
+    at: Since,
+  },
+  StoodOn {
+    name: String,
+    at: Since,
+  },
+  Listed {
+    listing: Vec<(String, MimeType)>,
+    at: Since,
+  },
+  Shown(PathBuf),
+  Scrubbed {
+    by: i32,
+    at: Since,
+  },
+  SoughtTo {
+    fraction: Fraction,
+    at: Since,
+  },
+  Running(Since),
+  Speed {
+    which: u32,
+    at: Since,
+  },
+  Text {
+    which: u32,
+    at: Since,
+  },
+  Tracks(u32),
+  Where {
+    at: u64,
+    whole: u64,
+  },
+  WakeOutcome(Since),
+}
+
+enum Update {
+  Navigation(Navigation),
+  Playback(Playback),
+  Report(Report),
+}
+
+enum Navigation {
+  Stepped {
+    by: i32,
+    at: Since,
+  },
+  StoodOn {
+    name: String,
+    at: Since,
+  },
+  Listed {
+    listing: Vec<(String, MimeType)>,
+    at: Since,
+  },
+  Shown(PathBuf),
+}
+
+enum Playback {
+  Scrubbed { by: i32, at: Since },
+  SoughtTo { fraction: Fraction, at: Since },
+  Running(Since),
+  Speed { which: u32, at: Since },
+  Text { which: u32, at: Since },
+}
+
+enum Report {
+  Tracks(u32),
+  Where { at: u64, whole: u64 },
+  WakeOutcome(Since),
+}
+
+impl From<ViewerEvent> for Update {
+  fn from(message: ViewerEvent) -> Self {
+    match message {
+      ViewerEvent::Stepped { by, at } => Self::Navigation(Navigation::Stepped { by, at }),
+      ViewerEvent::StoodOn { name, at } => Self::Navigation(Navigation::StoodOn { name, at }),
+      ViewerEvent::Listed { listing, at } => Self::Navigation(Navigation::Listed { listing, at }),
+      ViewerEvent::Shown(path) => Self::Navigation(Navigation::Shown(path)),
+      ViewerEvent::Scrubbed { by, at } => Self::Playback(Playback::Scrubbed { by, at }),
+      ViewerEvent::SoughtTo { fraction, at } => {
+        Self::Playback(Playback::SoughtTo { fraction, at })
+      }
+      ViewerEvent::Running(at) => Self::Playback(Playback::Running(at)),
+      ViewerEvent::Speed { which, at } => Self::Playback(Playback::Speed { which, at }),
+      ViewerEvent::Text { which, at } => Self::Playback(Playback::Text { which, at }),
+      ViewerEvent::Tracks(count) => Self::Report(Report::Tracks(count)),
+      ViewerEvent::Where { at, whole } => Self::Report(Report::Where { at, whole }),
+      ViewerEvent::WakeOutcome(at) => Self::Report(Report::WakeOutcome(at)),
+    }
   }
 }
 

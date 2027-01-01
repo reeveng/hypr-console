@@ -65,6 +65,7 @@
 //! recognise, and nothing here reads that directory.
 
 #![no_std]
+#![forbid(unsafe_code)]
 
 use console_core_iteration::reject::*;
 
@@ -207,13 +208,6 @@ impl Name {
 
 impl<D: Digest> Store<D> {
   pub fn new(digest: D) -> Result<Store<D>, Never> {
-    #[cfg_attr(
-      dylint_lib = "explicit066_no_heap_after_init",
-      expect(
-        explicit066_no_heap_after_init,
-        reason = "store initialization creates the empty arrival index and Vec::new has zero capacity"
-      )
-    )]
     let arrivals = Vec::new();
 
     Ok(Store {

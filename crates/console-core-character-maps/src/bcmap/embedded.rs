@@ -90,20 +90,6 @@ const NAMES: [&[u8]; 65] = [
 ];
 
 #[cfg(feature = "embed-cmaps")]
-#[cfg_attr(
-  dylint_lib = "explicit044_no_ambient_value",
-  allow(
-    explicit044_no_ambient_value,
-    reason = "load_embedded hands out slices of the one decompressed bundle for the life of the process, so the bundle can live nowhere but in the process and nobody is in a position to hand it in"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit068_no_global_mutable_state",
-  expect(
-    explicit068_no_global_mutable_state,
-    reason = "the bundle is filled once on first use and never changed after, and the static lifetime of what load_embedded returns is the contract of its callers"
-  )
-)]
 static BUNDLE: LazyLock<Result<Bundle, ParseError>> = LazyLock::new(load);
 
 #[derive(Debug)]

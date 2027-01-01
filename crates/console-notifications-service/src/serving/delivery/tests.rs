@@ -1,7 +1,7 @@
 use super::*;
 use crate::serving::tests::{calling, notify};
 use crate::serving::{CLEAR_ALL, CLOSE_NOTIFICATION, Choice, QUIET_ON};
-use console_bus::messages::{Kind, Value};
+use console_bus_freedesktop::messages::{Kind, Value};
 
 #[derive(Debug, PartialEq)]
 enum Call {
@@ -53,7 +53,7 @@ const FIRST: Target = Target {
 
 fn recorder() -> Result<Recorder, Never> {
   let Ok(now) =
-    console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
+    console_operating_system_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
   Ok(Recorder {
     now,
     calls: Vec::new(),

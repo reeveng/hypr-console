@@ -25,8 +25,8 @@ use console_operating_system_linux::resource_usage::{
 };
 use console_operating_system_linux::wall_clock::LinuxWallClock;
 use console_operating_system_wall_clock::{Effect, UnixTime, wall_time};
-use console_resource_usage::{summarize, summarize_hardware, usage_between};
-use console_response_times::measuring::{self, Measuring};
+use console_core_resource_usage::{summarize, summarize_hardware, usage_between};
+use console_program_response_times::measuring::{self, Measuring};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Words)]
 enum Taking {
@@ -122,7 +122,7 @@ fn note(file: Option<&str>) -> Result<(), ExitCode> {
 
   let path = main_store(file)?;
 
-  let Ok(observed) = wall_time().provide_service(&LinuxWallClock).run(&mut ());
+  let Ok(observed) = wall_time().provide(&LinuxWallClock).run(&mut ());
   let now = match observed {
     UnixTime::SinceEpoch(elapsed) => elapsed.as_secs(),
     UnixTime::BeforeEpoch(distance) => {

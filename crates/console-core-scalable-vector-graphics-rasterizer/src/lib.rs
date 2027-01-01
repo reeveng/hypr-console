@@ -26,13 +26,6 @@ mod path;
 mod render;
 
 #[doc = "Draws the SVG tree in sRGB with the supplied root transform."]
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "This is the established public draw entry point, which reports no value"
-  )
-)]
 pub fn render(tree: &Tree, transform: Transform, pixmap: &mut PixmapMut<'_>) {
   let Ok(()) = render_tree(tree, transform, pixmap, &filter::convolve_matrix::apply);
 }
@@ -100,13 +93,6 @@ pub fn convolution_glsl() -> std::io::Result<String> {
 
 #[doc = "Draws one node in sRGB. Returns None when its layer has no size."]
 #[doc = "Use the node's absolute layer bounding box to determine the expected pixmap size."]
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "The established public node renderer reports an empty node through Option"
-  )
-)]
 pub fn render_node(node: &Node, transform: Transform, pixmap: &mut PixmapMut<'_>) -> Option<()> {
   let Ok(layer) = node.abs_layer_bounding_box();
   let bbox = layer?;

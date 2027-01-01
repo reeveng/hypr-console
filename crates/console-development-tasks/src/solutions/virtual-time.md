@@ -12,4 +12,4 @@ assert_eq!(driver.advance_by(Duration::from_secs(2)), Ok(()));
 assert!(matches!(driver.exit(), Some(Exit::Success(((), ())))));
 ```
 
-See crates/console-core-effect/tests/the_test_driver.rs.
+See crates/console-core-effect-hosted/tests/the_test_driver.rs.

@@ -21,7 +21,8 @@ impl WouldApply for ReverseChainSingleSubstFormat1<'_> {
         }
         .and_then(|coverage| {
           let first = ctx.glyphs.first()?;
-          coverage.get(*first)
+          let Ok(parsed_get) = coverage.get(*first);
+          parsed_get
         })
         .is_some(),
       ),
@@ -58,31 +59,16 @@ impl Apply for ReverseChainSingleSubstFormat1<'_> {
       Ok(value_) => value_,
       Err(_unreadable_font_data) => return Ok(None),
     };
-    let index = {
-      let checked_value = match coverage.get(glyph) {
-        Some(explicit_value) => explicit_value,
-        None => return Ok(None),
-      };
-      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(checked_value);
-      migrated_value
+    let index = match coverage.get(glyph) {
+      Ok(Some(index)) => index,
+      Ok(None) => return Ok(None),
     };
     let Ok(substitutes) = self.substitute_glyph_ids();
-
-    let Ok(len_count) = console_core_number_conversion::fixed_index(substitutes.len());
-
-    match crate::explicit_answers::Minimum::from((index) >= len_count) {
-      crate::explicit_answers::Minimum::Reached => return Ok(None),
-      crate::explicit_answers::Minimum::NotReached => {}
-    }
-
-    let subst = {
-      let checked_value_2 = match substitutes.font_record(index) {
-        Ok(explicit_value) => explicit_value,
-        Err(_out_of_bounds) => return Ok(None),
-      };
-      let Ok(value) = checked_value_2.get();
-      value
+    let substitute = match substitutes.font_record(index) {
+      Ok(record) => record,
+      Err(_out_of_bounds) => return Ok(None),
     };
+    let Ok(subst) = substitute.get();
 
     let Ok(backtrack_coverages) = self.backtrack_coverages();
     let Ok(lookahead_coverages) = self.lookahead_coverages();
@@ -92,7 +78,10 @@ impl Apply for ReverseChainSingleSubstFormat1<'_> {
       backtrack_coverages
         .get(index_2_u64)
         .map_or_else(|_invalid_context_coverage| None, Some)
-        .and_then(|coverage_2| coverage_2.get(info.glyph_id))
+        .and_then(|coverage_2| {
+          let Ok(parsed) = coverage_2.get(info.glyph_id);
+          parsed
+        })
         .is_some()
     };
 
@@ -101,7 +90,10 @@ impl Apply for ReverseChainSingleSubstFormat1<'_> {
       lookahead_coverages
         .get(index_3_u64)
         .map_or_else(|_invalid_context_coverage| None, Some)
-        .and_then(|coverage_3| coverage_3.get(info.glyph_id))
+        .and_then(|coverage_3| {
+          let Ok(parsed) = coverage_3.get(info.glyph_id);
+          parsed
+        })
         .is_some()
     };
 

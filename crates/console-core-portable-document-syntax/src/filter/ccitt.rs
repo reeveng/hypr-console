@@ -16,13 +16,6 @@ enum FaxPolarity {
   WhiteIsOne,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "The fax dictionary's indirect values resolve with the existing object ancestry and depth limit"
-  )
-)]
 pub(crate) fn decode(
   data: &[u8],
   params: &Dict<'_>,

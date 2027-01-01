@@ -1,11 +1,12 @@
-use console_core_atomic_writes::{LocalFiles, filesystem};
+use console_operating_system_atomic_writes::{LocalFiles, filesystem};
 use console_program_lifetime::{Effect, capture_output};
 use std::error::Error;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
-use console_core_external_programs::Program;
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::Program;
 
 const PUBLISHER: &str = env!("CARGO_BIN_EXE_console-just-recipes");
 
@@ -147,7 +148,7 @@ fn a_failed_privacy_check_leaves_public_refs_untouched() -> Result<(), Box<dyn E
 }
 
 fn write(path: PathBuf, contents: &str) -> Result<(), Box<dyn Error>> {
-  LocalFiles::run(console_core_atomic_writes::whole(
+  LocalFiles::run(console_operating_system_atomic_writes::whole(
     &path,
     contents.as_bytes(),
   ))?;
@@ -163,8 +164,8 @@ struct Fixture {
 
 impl Fixture {
   fn new() -> Result<Self, Box<dyn Error>> {
-    let directory = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::private("publish-release-test"),
+    let directory = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::private("publish-release-test"),
     )?;
     let Ok(scratch) = filesystem::TemporaryPath::directory(directory, |path, fault| {
       eprintln!("{}: {fault}", path.display())
@@ -236,7 +237,7 @@ impl Fixture {
   }
 
   fn release(&self, arguments: &[&str]) -> std::io::Result<Output> {
-    let Ok(mut publisher) = console_core_external_programs::command_for(PUBLISHER);
+    let Ok(mut publisher) = console_device_external_programs::command_for(PUBLISHER);
     publisher
       .current_dir(&self.source)
       .env("TMPDIR", &*self.directory)

@@ -33,7 +33,8 @@ enum Reply {
 pub(super) struct RowRefresh {
   state: refresh::State,
   effects: Queue<Effect<Reply>>,
-  pending: Option<Reading>,
+  ids: refresh::ReadIds,
+  pending: Option<(refresh::ReadId, Reading)>,
 }
 
 impl RowRefresh {
@@ -43,12 +44,13 @@ impl RowRefresh {
     Ok(Self {
       state,
       effects,
+      ids: refresh::ReadIds::default(),
       pending: None,
     })
   }
 
   pub(super) fn pending(&self) -> Result<Option<&Reading>, Never> {
-    Ok(self.pending.as_ref())
+    Ok(self.pending.as_ref().map(|(_, reading)| reading))
   }
 
   pub(super) fn leave(&mut self) -> Result<(), Never> {
@@ -82,7 +84,8 @@ impl RowRefresh {
         return Ok(());
       }
       (Stale::Yes, Rows::Computed(_)) => {
-        let Ok(next) = Refresh::handle(self.state, Request::Refresh, &mut self.effects);
+        let Ok(request) = self.ids.request();
+        let Ok(next) = Refresh::handle(self.state, request, &mut self.effects);
         self.state = next;
       }
       (Stale::No, _) => {}
@@ -94,13 +97,21 @@ impl RowRefresh {
   }
 
   fn receive(&mut self) -> Result<(), Never> {
-    let answer = match self.pending.as_ref().map(|read| read.arrived.try_recv()) {
-      Some(Ok(rows)) => Reply::Loaded(rows),
-      Some(Err(TryRecvError::Disconnected)) => Reply::Disconnected,
-      Some(Err(TryRecvError::Empty)) | None => return Ok(()),
+    let (id, reading) = match &self.pending {
+      Some((id, reading)) => (*id, reading),
+      None => return Ok(()),
+    };
+    let answer = match reading.arrived.try_recv() {
+      Ok(rows) => Reply::Loaded(rows),
+      Err(TryRecvError::Disconnected) => Reply::Disconnected,
+      Err(TryRecvError::Empty) => return Ok(()),
     };
     self.pending = None;
-    let Ok(next) = Refresh::handle(self.state, Request::Completed(answer), &mut self.effects);
+    let Ok(next) = Refresh::handle(
+      self.state,
+      Request::Completed(id, answer),
+      &mut self.effects,
+    );
     self.state = next;
     Ok(())
   }
@@ -115,9 +126,9 @@ impl RowRefresh {
 
     for effect in effects {
       match effect {
-        Effect::Read(_) => {
+        Effect::Read(id, _) => {
           let Ok(started) = reader.read(page);
-          self.pending = Some(started);
+          self.pending = Some((id, started));
         }
         Effect::Publish(_, answer) => accepted = Some(answer),
       }

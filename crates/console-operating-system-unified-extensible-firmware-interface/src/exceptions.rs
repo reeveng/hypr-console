@@ -69,20 +69,6 @@ const _: () = {
   assert!(core::mem::offset_of!(Frame, instruction) == 16);
 };
 
-#[cfg_attr(
-  dylint_lib = "explicit044_no_ambient_value",
-  allow(
-    explicit044_no_ambient_value,
-    reason = "an interrupt handler is entered by the processor, which hands it a stack frame and nothing else, so what it counts can only be where both it and the code it interrupted can reach"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit068_no_global_mutable_state",
-  allow(
-    explicit068_no_global_mutable_state,
-    reason = "an interrupt handler is entered by the processor, which hands it a stack frame and nothing else, so what it counts can only be where both it and the code it interrupted can reach"
-  )
-)]
 static BREAKPOINTS: AtomicU64 = AtomicU64::new(0);
 
 #[cfg(feature = "native-task-scheduling")]

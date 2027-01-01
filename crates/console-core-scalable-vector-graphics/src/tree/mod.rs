@@ -53,24 +53,10 @@ impl NonEmptyString {
 }
 
 #[derive(Clone, Copy, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "This type stores the nonzero unitless divisor used by SVG convolution kernels"
-  )
-)]
 pub struct NonZeroF32(f32);
 
 impl NonZeroF32 {
   #[inline]
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "The public constructor accepts the unitless scalar read from filter data"
-    )
-  )]
   pub fn new(n: f32) -> core::result::Result<Option<Self>, console_core_never::Never> {
     Ok(match n.zero_proximity(4) {
       ZeroProximity::NearZero => None,
@@ -508,24 +494,10 @@ impl Pattern {
 pub type StrokeWidth = NonZeroPositiveF32;
 
 #[derive(Clone, Copy, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "The newtype represents the unitless miter-length to stroke-width ratio"
-  )
-)]
 pub struct StrokeMiterlimit(f32);
 
 impl StrokeMiterlimit {
   #[inline]
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "The SVG miter limit is the unitless ratio of miter length to stroke width"
-    )
-  )]
   pub fn new(ratio: f32) -> core::result::Result<Self, console_core_never::Never> {
     use core::{cmp::Ordering, num::FpCategory};
 
@@ -584,13 +556,6 @@ pub enum LineJoin {
 }
 
 #[derive(Clone, Copy, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "This newtype stores the signed dash offset in resolved SVG user units"
-  )
-)]
 pub(crate) struct StrokeDashOffset(pub(crate) f32);
 
 #[derive(Clone, Debug)]
@@ -747,13 +712,6 @@ pub struct Color {
 
 impl Color {
   #[inline]
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "The published constructor takes conventional red, green and blue channel order"
-    )
-  )]
   pub fn new_rgb(
     red: u8,
     green: u8,
@@ -778,13 +736,6 @@ impl Color {
 }
 
 #[derive(Clone, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "The public paint variants point to independently reusable immutable document definitions"
-  )
-)]
 pub enum Paint {
   Color(Color),
   LinearGradient(Arc<LinearGradient>),
@@ -794,13 +745,6 @@ pub enum Paint {
 
 impl PartialEq for Paint {
   #[inline]
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "Each paint server keeps identity independently from its authored attributes"
-    )
-  )]
   fn eq(&self, other: &Self) -> bool {
     match (self, other) {
       (Self::Color(lc), Self::Color(rc)) => lc == rc,
@@ -813,13 +757,6 @@ impl PartialEq for Paint {
 }
 
 #[derive(Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "A compiled clip may reuse another immutable clip already present in the document"
-  )
-)]
 pub struct ClipPath {
   pub(crate) id: NonEmptyString,
   pub(crate) transform: Transform,
@@ -870,13 +807,6 @@ pub enum MaskType {
 }
 
 #[derive(Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "A compiled mask may reuse another immutable mask already present in the document"
-  )
-)]
 pub struct Mask {
   pub(crate) id: NonEmptyString,
   pub(crate) rect: NonZeroRect,
@@ -1129,13 +1059,6 @@ pub(crate) enum GroupPaintContext {
 }
 
 #[derive(Clone, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "Groups preserve the identity of reusable clip, mask and filter definitions"
-  )
-)]
 pub struct Group {
   pub(crate) id: String,
   pub(crate) transform: Transform,
@@ -1212,13 +1135,6 @@ impl Group {
     Ok(self.mask.as_deref())
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "The public view borrows the immutable filter handles without creating owners"
-    )
-  )]
   pub fn filters(
     &self,
   ) -> core::result::Result<&[Arc<filter::Filter>], console_core_never::Never> {
@@ -1418,13 +1334,6 @@ pub enum PaintOrder {
 }
 
 #[derive(Clone, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "A drawing path shares its immutable outline between transformed nodes and cloned trees"
-  )
-)]
 pub struct Path {
   pub(crate) id: String,
   pub(crate) visible: Visibility,
@@ -1440,13 +1349,6 @@ pub struct Path {
   pub(crate) abs_stroke_bounding_box: FloatRectangle,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "Shape, fill and stroke nodes can keep a single immutable outline alongside separate paint properties"
-  )
-)]
 pub(crate) struct PathParts {
   pub(crate) id: String,
   pub(crate) visible: Visibility,
@@ -1619,13 +1521,6 @@ fn assemble_path(
 }
 
 impl Path {
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "The constructor takes the immutable geometric outline already held by the caller"
-    )
-  )]
   pub(crate) fn new_simple(
     data: Arc<console_core_paths::Path>,
   ) -> core::result::Result<Option<Self>, console_core_never::Never> {
@@ -1771,13 +1666,6 @@ impl Path {
 }
 
 #[derive(Clone)]
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "The public raster variants retain reusable immutable encoded bytes for multiple image nodes"
-  )
-)]
 #[expect(
   clippy::large_enum_variant,
   reason = "The public image variants preserve their existing byte and tree representations"
@@ -1906,13 +1794,6 @@ impl Image {
 }
 
 #[derive(Clone, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "The definition table and drawing nodes retain the same immutable resource identities"
-  )
-)]
 pub struct Tree {
   pub(crate) size: Size,
   pub(crate) root: Group,
@@ -1923,7 +1804,7 @@ pub struct Tree {
   pub(crate) masks: Vec<Arc<Mask>>,
   pub(crate) filters: Vec<Arc<filter::Filter>>,
   #[cfg(feature = "text")]
-  pub(crate) console_core_font_database: Arc<console_core_font_database::Database>,
+  pub(crate) console_operating_system_font_database: Arc<console_operating_system_font_database::Database>,
 }
 
 impl Tree {
@@ -1983,72 +1864,30 @@ impl Tree {
     )
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "The public view borrows the tree's immutable gradient handles without creating owners"
-    )
-  )]
   pub fn linear_gradients(
     &self,
   ) -> core::result::Result<&[Arc<LinearGradient>], console_core_never::Never> {
     Ok(&self.linear_gradients)
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "The public view borrows the tree's immutable gradient handles without creating owners"
-    )
-  )]
   pub fn radial_gradients(
     &self,
   ) -> core::result::Result<&[Arc<RadialGradient>], console_core_never::Never> {
     Ok(&self.radial_gradients)
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "The public view borrows the tree's immutable pattern handles without creating owners"
-    )
-  )]
   pub fn patterns(&self) -> core::result::Result<&[Arc<Pattern>], console_core_never::Never> {
     Ok(&self.patterns)
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "The public view borrows the tree's immutable clip handles without creating owners"
-    )
-  )]
   pub fn clip_paths(&self) -> core::result::Result<&[Arc<ClipPath>], console_core_never::Never> {
     Ok(&self.clip_paths)
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "The public view borrows the tree's immutable mask handles without creating owners"
-    )
-  )]
   pub fn masks(&self) -> core::result::Result<&[Arc<Mask>], console_core_never::Never> {
     Ok(&self.masks)
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "The public view borrows the immutable filter handles without creating owners"
-    )
-  )]
   pub fn filters(
     &self,
   ) -> core::result::Result<&[Arc<filter::Filter>], console_core_never::Never> {
@@ -2057,22 +1896,8 @@ impl Tree {
 
   #[cfg(feature = "text")]
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "The established accessor exposes the immutable catalogue borrowed by the parsed tree"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "Font consumers borrow the existing shared catalogue through this public accessor"
-    )
-  )]
-  pub fn console_core_font_database(&self) -> &Arc<console_core_font_database::Database> {
-    &self.console_core_font_database
+  pub fn console_operating_system_font_database(&self) -> &Arc<console_operating_system_font_database::Database> {
+    &self.console_operating_system_font_database
   }
 
   pub(crate) fn collect_definitions(&mut self) -> Result<(), console_core_never::Never> {
@@ -2179,13 +2004,6 @@ fn collect_clip(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "Each immutable definition is placed once in the tree table and remains shared by referencing nodes"
-  )
-)]
 fn insert_clip_link(
   clips: &mut Definitions<'_, ClipPath>,
   clip: &Arc<ClipPath>,
@@ -2208,13 +2026,6 @@ fn collect_mask(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "Each immutable definition is placed once in the tree table and remains shared by referencing nodes"
-  )
-)]
 fn insert_mask_link(
   masks: &mut Definitions<'_, Mask>,
   mask: &Arc<Mask>,
@@ -2238,26 +2049,12 @@ fn collect_filters(
   Ok(())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "The definition table holds the exact same immutable objects used by drawing nodes"
-  )
-)]
 struct Definitions<'a, T> {
   seen: HashSet<*const T>,
   entries: &'a mut Vec<Arc<T>>,
 }
 
 impl<'a, T> Definitions<'a, T> {
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "Pointer identity distinguishes separate definitions with equal attributes"
-    )
-  )]
   fn new(entries: &'a mut Vec<Arc<T>>) -> Result<Self, console_core_never::Never> {
     Ok(Self {
       seen: entries.iter().map(Arc::as_ptr).collect(),
@@ -2265,13 +2062,6 @@ impl<'a, T> Definitions<'a, T> {
     })
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "Each immutable definition is placed once in the tree table and remains shared by referencing nodes"
-    )
-  )]
   fn insert(&mut self, definition: &Arc<T>) -> Result<(), console_core_never::Never> {
     match crate::SetInsertion::from(self.seen.insert(Arc::as_ptr(definition))) {
       crate::SetInsertion::Inserted => self.entries.push(Arc::clone(definition)),
@@ -2370,13 +2160,6 @@ fn enqueue_references<'a>(
 impl<'a> Iterator for TreeNodes<'a> {
   type Item = &'a Node;
 
-  #[cfg_attr(
-    dylint_lib = "explicit053_no_while",
-    expect(
-      explicit053_no_while,
-      reason = "The heap stack of child iterators drains when all reachable nodes have been visited"
-    )
-  )]
   fn next(&mut self) -> Option<Self::Item> {
     while let Some(frame) = self.pending.pop() {
       match self.step(frame) {

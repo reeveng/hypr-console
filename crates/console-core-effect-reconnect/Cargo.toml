@@ -5,6 +5,9 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[package.metadata.console]
+freestanding = "core"
+
 [dependencies]
 console-core-effect-iteration = { path = "../console-core-effect-iteration" }
 console-core-iteration.workspace = true

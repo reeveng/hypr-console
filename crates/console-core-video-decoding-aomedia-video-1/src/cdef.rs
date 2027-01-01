@@ -29,13 +29,6 @@ use console_core_number_conversion::{
   fixed_index, fixed_offset, index, wrapped_index, wrapped_offset,
 };
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "bitflags generates the edge queries shared by the scalar and SIMD filters"
-  )
-)]
 mod edge_flags {
   use bitflags::bitflags;
 

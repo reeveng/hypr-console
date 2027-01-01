@@ -74,18 +74,20 @@ impl AatMapBuilder {
         }),
     ) {
       Equality::Equal => {
-        let exposes_feature = feat
-          .find({
+        let exposes_feature = {
+          let Ok(parsed) = feat.find({
             let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u16>(
               FEATURE_TYPE_CHARACTER_ALTERNATIVES,
             );
             migrated_value
-          })
-          .is_some_and(|f| {
-            let Ok(n_settings) = f.n_settings();
-
-            n_settings != 0
           });
+          parsed
+        }
+        .is_some_and(|f| {
+          let Ok(n_settings) = f.n_settings();
+
+          n_settings != 0
+        });
 
         match Flag::from(exposes_feature) {
           Flag::Clear => {
@@ -124,7 +126,7 @@ impl AatMapBuilder {
         Err(_not_mapped) => return Ok(None),
       };
 
-    let mut feature_name = feat.find({
+    let Ok(mut feature_name) = feat.find({
       let Ok(migrated_value) =
         console_core_number_conversion::wrapped::<_, u16>(mapping.aat_feature_type);
       migrated_value
@@ -146,11 +148,10 @@ impl AatMapBuilder {
           )
         )) {
           crate::explicit_answers::Requirements::Met => {
-            feature_name = feat.find({
-              let Ok(migrated_value) =
-                console_core_number_conversion::wrapped::<_, u16>(FEATURE_TYPE_LETTER_CASE);
-              migrated_value
-            });
+            let Ok(letter_case) =
+              console_core_number_conversion::wrapped::<_, u16>(FEATURE_TYPE_LETTER_CASE);
+            let Ok(letter_case_feature) = feat.find(letter_case);
+            feature_name = letter_case_feature;
           }
           crate::explicit_answers::Requirements::Unmet => {}
         }

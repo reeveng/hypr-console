@@ -295,13 +295,6 @@ impl Scratch {
     let Ok(frame) = index(frame_length);
     let Ok(tails) = index(tail_length);
 
-    #[cfg_attr(
-      dylint_lib = "explicit088_no_arriving_length",
-      expect(
-        explicit088_no_arriving_length,
-        reason = "the frame count is capped at MAX_FRAME_LENGTH and the tail count at two channels before converting either to an allocation index"
-      )
-    )]
     let scratch = Scratch {
       first: vec![0; frame],
       second: vec![0; frame],

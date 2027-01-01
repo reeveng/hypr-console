@@ -15,4 +15,4 @@ let Ok(()) = jobs.resolve(Ok(""));
 assert_eq!(jobs, Observation::Ready(""));
 ```
 
-See crates/console-core-state-machine/src/observation.rs.
+See crates/console-core-state-machine-observation/src/observation.rs.

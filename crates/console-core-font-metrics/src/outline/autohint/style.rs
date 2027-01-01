@@ -268,11 +268,7 @@ impl GlyphStyleMap {
 
     match compute_coverage {
       crate::explicit_answers::Application::Applied => {
-        ({
-          let Ok(fixed_index) = console_core_number_conversion::fixed_index(default_style.index);
-          let Ok(explicit_value) = map.use_style(fixed_index);
-          explicit_value
-        });
+        let Ok(()) = map.use_style(default_style.index);
       }
       crate::explicit_answers::Application::Skipped => {}
     }
@@ -296,12 +292,7 @@ impl GlyphStyleMap {
 
     match crate::explicit_answers::Flag::from(need_hani) {
       crate::explicit_answers::Flag::Set => {
-        ({
-          let Ok(fixed_index) =
-            console_core_number_conversion::fixed_index(StyleClass::HANI.index);
-          let Ok(explicit_value) = map.use_style(fixed_index);
-          explicit_value
-        });
+        let Ok(()) = map.use_style(StyleClass::HANI.index);
       }
       crate::explicit_answers::Flag::Clear => {}
     }
@@ -389,6 +380,7 @@ impl GlyphStyleMap {
     )
   }
 
+  #[cfg(feature = "std")]
   #[doc = " Returns the required size of the compacted metrics array."]
   #[must_use]
   pub fn metrics_count(&self) -> core::result::Result<u64, console_core_never::Never> {
@@ -521,7 +513,7 @@ pub struct StyleClass {
   #[doc = " The name of the style class."]
   pub name: &'static str,
   #[doc = " Index of self in the STYLE_CLASSES array."]
-  pub index: ::console_core_application_programming_interface_compatibility::NativeSize,
+  pub index: u64,
   #[doc = " Associated Unicode script."]
   pub script: &'static ScriptClass,
   #[doc = " OpenType feature tag for styles that derive coverage from layout"]
@@ -685,8 +677,7 @@ impl GlyphStyleMap {
 
       match applied {
         crate::explicit_answers::Application::Applied => {
-          let Ok(index) = console_core_number_conversion::fixed_index(style.index);
-          let Ok(()) = self.use_style(index);
+          let Ok(()) = self.use_style(style.index);
         }
         crate::explicit_answers::Application::Skipped => {}
       }

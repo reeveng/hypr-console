@@ -43,13 +43,6 @@ impl<'a> Context<'a> {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Each child enters render_node, which consumes one unit of the inherited render depth before visiting another SVG group"
-  )
-)]
 pub(super) fn render_nodes(
   group: &Group,
   context: &Context<'_>,
@@ -65,13 +58,6 @@ pub(super) fn render_nodes(
   Ok(())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Every group, path pattern, embedded SVG, or text render inherits a decremented depth before dispatch"
-  )
-)]
 pub(super) fn render_node(
   node: &Node,
   context: &Context<'_>,
@@ -100,13 +86,6 @@ pub(super) fn render_node(
   Ok(())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "The group inherits a reduced node depth, and its children, filter image content, clip, and mask reuse that same context"
-  )
-)]
 fn render_group(
   group: &Group,
   context: &Context<'_>,
@@ -134,13 +113,6 @@ enum LayerKind {
   Filter,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Children and filter image inserts consume inherited render depth, and clip and mask processing consume depth independently along each chain"
-  )
-)]
 fn isolated_group(
   group: &Group,
   context: &Context<'_>,

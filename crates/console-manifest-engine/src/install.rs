@@ -9,7 +9,7 @@
 //! beside the path, which is the difference between a file no one compares and a
 //! file that happens to match today.
 
-use console_core_atomic_writes::LocalFiles;
+use console_operating_system_atomic_writes::LocalFiles;
 use std::path::{Path, PathBuf};
 
 use console_core_never::Never;
@@ -154,8 +154,8 @@ pub fn state(
 
   Ok(
     match (
-      LocalFiles::run(console_core_atomic_writes::read_bytes(&from)),
-      console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::filesystem::read(
+      LocalFiles::run(console_operating_system_atomic_writes::read_bytes(&from)),
+      console_operating_system_atomic_writes::LocalFiles::run(console_operating_system_atomic_writes::filesystem::read(
         to,
       )),
     ) {
@@ -241,12 +241,12 @@ mod tests {
 
   #[test]
   fn a_symbolic_link_is_refused_as_a_manifest_source() -> Result<(), Failure> {
-    let here = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("manifest-source"),
+    let here = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("manifest-source"),
     )?;
     let live = here.join("live/bar.css");
     let observed = prepare_observed(&here, &live)?;
-    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+    LocalFiles::run(console_operating_system_atomic_writes::filesystem::remove_folder_tree(
       here,
     ))?;
 
@@ -263,11 +263,11 @@ mod tests {
     let source = laid_out((here, live), (b"declared\n", b"live\n"))?;
     let declared = live.to_str().ok_or("a UTF-8 test path")?;
     let at = source_of(&source, declared)?;
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::remove_file(&at),
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::remove_file(&at),
     )?;
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::symbolic_link(live, at),
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::symbolic_link(live, at),
     )?;
     Ok(state(&source, declared, LIVING_HERE, Written::Always))
   }
@@ -279,10 +279,10 @@ mod tests {
     let above = at.parent().ok_or("a source with a directory above it")?;
     let (should_be, is) = held;
 
-    LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+    LocalFiles::run(console_operating_system_atomic_writes::filesystem::create_folders(
       above,
     ))?;
-    LocalFiles::run(console_core_atomic_writes::whole(&at, should_be))?;
+    LocalFiles::run(console_operating_system_atomic_writes::whole(&at, should_be))?;
     laid_out_with_is(here, live, source, is)
   }
 
@@ -292,21 +292,21 @@ mod tests {
     source: PathBuf,
     is: &[u8],
   ) -> Result<PathBuf, Failure> {
-    LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+    LocalFiles::run(console_operating_system_atomic_writes::filesystem::create_folders(
       here.join("live"),
     ))?;
-    LocalFiles::run(console_core_atomic_writes::whole(live, is))?;
+    LocalFiles::run(console_operating_system_atomic_writes::whole(live, is))?;
 
     Ok(source)
   }
 
   #[test]
   fn a_file_no_one_here_may_read_is_not_a_file_that_is_missing() -> Result<(), Failure> {
-    use console_core_atomic_writes::{Effect, filesystem};
+    use console_operating_system_atomic_writes::{Effect, filesystem};
     use std::os::unix::fs::PermissionsExt;
 
-    let here = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("shut"),
+    let here = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("shut"),
     )?;
     let live = here.join("live/console");
     let source = laid_out(
@@ -325,14 +325,14 @@ mod tests {
     filesystem::set_file_permissions(std::fs::Permissions::from_mode(0o000))
       .run(&mut &directory)?;
 
-    let shut = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read(&live),
+    let shut = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read(&live),
     )
     .map_err(|fault| fault.kind());
     let said = state(&source, at, LIVING_HERE, Written::Always);
     filesystem::set_file_permissions(std::fs::Permissions::from_mode(0o755))
       .run(&mut &directory)?;
-    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+    LocalFiles::run(console_operating_system_atomic_writes::filesystem::remove_folder_tree(
       &here,
     ))?;
 
@@ -355,8 +355,8 @@ mod tests {
   #[test]
   fn a_file_written_once_is_installed_when_it_is_gone_and_never_compared() -> Result<(), Failure>
   {
-    let here = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("once"),
+    let here = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("once"),
     )?;
     let live = here.join("live/bar.css");
     let source = laid_out(
@@ -375,8 +375,8 @@ mod tests {
       "a file something else on the machine writes was read as drift"
     );
 
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::remove_file(&live),
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::remove_file(&live),
     )?;
 
     assert_eq!(
@@ -385,7 +385,7 @@ mod tests {
       "nothing would have put it back"
     );
 
-    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+    LocalFiles::run(console_operating_system_atomic_writes::filesystem::remove_folder_tree(
       &here,
     ))?;
 

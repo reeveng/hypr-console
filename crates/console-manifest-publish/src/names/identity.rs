@@ -5,8 +5,9 @@ use std::path::Path;
 use std::process::{Command, ExitStatus, Output};
 use std::sync::mpsc::{TryRecvError, sync_channel};
 
-use console_concurrency::{Effect, HostWorkers, Worker, Workers};
-use console_core_external_programs::{LocalPrograms, Program, Programs};
+use console_operating_system_workers::{Effect, HostWorkers, Worker, Workers};
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::{LocalPrograms, Program, Programs};
 use console_core_never::Never;
 
 use super::{Watched, push};
@@ -22,7 +23,7 @@ pub struct LocalIdentity;
 
 impl LocalIdentity {
   pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
-    effect.provide_service(Self).run(&mut ())
+    effect.provide(Self).run(&mut ())
   }
 }
 
@@ -69,7 +70,7 @@ fn joined(
 ) -> Result<[Reading; 2], Never> {
   match services.join(worker) {
     Ok(()) => reported(received, host_probes),
-    Err(console_concurrency::Failed) => {
+    Err(console_operating_system_workers::Failed) => {
       Ok(host_probes.map(|probe| (probe, Err(Unavailable::WorkerPanicked))))
     }
   }

@@ -4,15 +4,15 @@
 //! its result back to the owning card, which keeps it here after accepting it.
 
 use console_core_arguments::{Flag, Takes};
-use console_core_atomic_writes::filesystem::{FileSystem, TemporaryPath};
-use console_core_atomic_writes::{Effect, LocalFiles};
+use console_operating_system_atomic_writes::filesystem::{FileSystem, TemporaryPath};
+use console_operating_system_atomic_writes::{Effect, LocalFiles};
 use console_core_never::Never;
-use console_core_places::LocalPlaces;
-use console_core_temporary_directories::{
+use console_device_locations::LocalPlaces;
+use console_operating_system_temporary_directories::{
   LocalTemporaryDirectories, Unmade, private, private_under,
 };
 use console_core_words::Words;
-use console_repository::RelativePath;
+use console_operating_system_relative_paths::RelativePath;
 use std::path::{Path, PathBuf};
 
 const SOUND_TAB: &str = "Audio";
@@ -93,7 +93,7 @@ impl Kind {
 }
 
 pub fn cache() -> Result<Option<PathBuf>, Never> {
-  LocalPlaces::run(console_core_places::Base::Cache.user())
+  LocalPlaces::run(console_device_locations::Base::Cache.user())
 }
 
 pub struct Scratch(TemporaryPath);
@@ -129,8 +129,8 @@ impl Scratch {
 }
 
 pub fn remove_if_present(at: &Path) -> std::io::Result<()> {
-  console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::remove_file(at),
+  console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::remove_file(at),
   )
   .or_else(
     |fault| match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
@@ -158,7 +158,7 @@ pub fn keep(cache: &Path, kind: Kind, looked: &crate::looking::Looked) -> std::i
   let Ok(at) = found_at(cache, kind);
   let said = crate::looking::serialize(looked).map_err(std::io::Error::other)?;
 
-  LocalFiles::run(console_core_atomic_writes::whole_with_folders(
+  LocalFiles::run(console_operating_system_atomic_writes::whole_with_folders(
     &at,
     said.as_bytes(),
   ))

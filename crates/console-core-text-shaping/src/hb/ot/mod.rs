@@ -370,24 +370,18 @@ impl<'a> OtTables<'a> {
 
   #[must_use]
   pub fn glyph_class(&self, glyph_id: u32) -> Result<u16, Never> {
-    Ok(
-      self
-        .gdef
-        .classes
-        .as_ref()
-        .map_or(0, |class_def| class_def.get(glyph_id)),
-    )
+    Ok(self.gdef.classes.as_ref().map_or(0, |class_def| {
+      let Ok(parsed) = class_def.get(glyph_id);
+      parsed
+    }))
   }
 
   #[must_use]
   pub fn glyph_mark_attachment_class(&self, glyph_id: u32) -> Result<u16, Never> {
-    Ok(
-      self
-        .gdef
-        .mark_classes
-        .as_ref()
-        .map_or(0, |class_def| class_def.get(glyph_id)),
-    )
+    Ok(self.gdef.mark_classes.as_ref().map_or(0, |class_def| {
+      let Ok(parsed) = class_def.get(glyph_id);
+      parsed
+    }))
   }
 
   #[must_use]
@@ -470,7 +464,10 @@ impl<'a> OtTables<'a> {
             Err(_unreadable_font_data) => None,
           },
         )
-        .is_some_and(|coverage| coverage.get(glyph_id).is_some()),
+        .is_some_and(|coverage| {
+          let Ok(parsed_get) = coverage.get(glyph_id);
+          parsed_get.is_some()
+        }),
     ))
   }
 
@@ -590,11 +587,15 @@ impl<'a> OtTables<'a> {
               let Ok(outer) = varix.delta_set_outer_index();
               let Ok(inner) = varix.delta_set_inner_index();
 
-              match vs.compute_float_delta(DeltaSetIndex { outer, inner }, self.coords) {
-                Ok(value) => value,
-                Err(_unavailable_delta) => Default::default(),
+              {
+                let Ok(parsed) =
+                  match vs.compute_float_delta(DeltaSetIndex { outer, inner }, self.coords) {
+                    Ok(value) => value,
+                    Err(_unavailable_delta) => Default::default(),
+                  }
+                  .to_f64();
+                parsed
               }
-              .to_f64()
             });
             _converted_number
           }
@@ -682,7 +683,8 @@ impl<'a> LayoutTable<'a> {
       }
     };
 
-    Ok(script.lang_sys_index_for_tag(tag))
+    let Ok(parsed_lang_sys_index_for_tag) = script.lang_sys_index_for_tag(tag);
+    Ok(parsed_lang_sys_index_for_tag)
   }
 
   #[must_use]
@@ -960,7 +962,10 @@ impl<'a> LayoutTable<'a> {
     script_tags: &[Tag],
   ) -> Result<Option<console_core_font_reading::tables::layout::SelectedScript>, Never> {
     let Ok(scripts) = self.script_list();
-    Ok(scripts.and_then(|list| list.select(script_tags)))
+    Ok(scripts.and_then(|list| {
+      let Ok(parsed) = list.select(script_tags);
+      parsed
+    }))
   }
 
   #[doc = " Returns the index of the first found language tag in the given GSUB or GPOS table,"]
@@ -1046,8 +1051,8 @@ impl<'a> LayoutTable<'a> {
     lang_index: Option<u16>,
     feature_tag: Tag,
   ) -> Result<Option<u16>, Never> {
-    Ok(
-      (match self.langsys(script_index, lang_index) {
+    Ok({
+      let Ok(parsed) = (match self.langsys(script_index, lang_index) {
         Ok(Some(explicit_value)) => explicit_value,
         Ok(None) => return Ok(None),
       })
@@ -1057,8 +1062,9 @@ impl<'a> LayoutTable<'a> {
           Ok(None) => return Ok(None),
         }),
         feature_tag,
-      ),
-    )
+      );
+      parsed
+    })
   }
 }
 
@@ -1072,7 +1078,10 @@ fn coverage_index(
       Ok(value_) => Some(value_),
       Err(_unreadable_font_data) => None,
     }
-    .and_then(|coverage_2| coverage_2.get(gid)),
+    .and_then(|coverage_2| {
+      let Ok(parsed) = coverage_2.get(gid);
+      parsed
+    }),
   )
 }
 
@@ -1185,10 +1194,15 @@ fn covered(
 
 #[must_use]
 fn glyph_class(class_def: Result<ClassDef, ReadError>, gid: GlyphId) -> Result<u16, Never> {
-  Ok(match class_def.map(|class_def_2| class_def_2.get(gid)) {
-    Ok(value) => value,
-    Err(_invalid_class_definition) => Default::default(),
-  })
+  Ok(
+    match class_def.map(|class_def_2| {
+      let Ok(parsed) = class_def_2.get(gid);
+      parsed
+    }) {
+      Ok(value) => value,
+      Err(_invalid_class_definition) => Default::default(),
+    },
+  )
 }
 
 #[must_use]

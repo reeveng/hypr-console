@@ -6,6 +6,9 @@ rust-version.workspace = true
 license.workspace = true
 description = "Shared format selection, decoding, and encoding for raster images."
 
+[package.metadata.console]
+freestanding = "alloc"
+
 [features]
 default = ["std"]
 std = ["console-core-joint-photographic-experts-group-files/std", "console-core-webp-files/std"]

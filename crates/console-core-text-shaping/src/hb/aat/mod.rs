@@ -98,7 +98,9 @@ impl AatCache {
   fn from_kern(num_glyphs: u32, kern: &Kern<'_>) -> Result<Vec<KernSubtableCache>, Never> {
     let mut entries = Vec::new();
 
-    for subtable in kern.subtables() {
+    let Ok(parsed_subtables) = kern.subtables();
+
+    for subtable in parsed_subtables {
       let subtable_5 = match subtable {
         Ok(subtable_4) => subtable_4,
         Err(_invalid_subtable) => continue,

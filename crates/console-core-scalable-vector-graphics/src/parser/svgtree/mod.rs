@@ -71,13 +71,6 @@ impl<'input> Document<'input> {
   }
 
   #[inline]
-  #[cfg_attr(
-    dylint_lib = "explicit014_no_index_slice",
-    expect(
-      explicit014_no_index_slice,
-      reason = "Node IDs come from the initial root slot or append, and the document never removes or renumbers a slot"
-    )
-  )]
   fn get<'a>(
     &'a self,
     id: NodeId,
@@ -944,13 +937,6 @@ impl EId {
 }
 
 impl AId {
-  #[cfg_attr(
-    dylint_lib = "explicit050_no_long_function",
-    expect(
-      explicit050_no_long_function,
-      reason = "the presentation property list is one membership test with no separate stages or decisions"
-    )
-  )]
   fn is_presentation(&self) -> Result<crate::IsPresentationAnswer, console_core_never::Never> {
     Ok(crate::IsPresentationAnswer::from(matches!(
       self,

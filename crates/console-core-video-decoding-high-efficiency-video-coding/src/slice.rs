@@ -134,13 +134,6 @@ impl NalHeader {
   }
 
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the public NAL header classifier retains its direct typed output"
-    )
-  )]
   pub fn kind(&self) -> NalKind {
     match self.nal_type {
       nal_type::BLA_W_LP..=nal_type::BLA_N_LP => NalKind::RandomAccess(RandomAccess::Bla),
@@ -155,13 +148,6 @@ impl NalHeader {
   }
 
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the public NAL header classifier retains its direct typed output"
-    )
-  )]
   pub fn sublayer_reference(&self) -> SublayerReference {
     match (self.nal_type, self.nal_type & 1) {
       (nal_type::TRAIL_N..=nal_type::RSV_VCL_N14, 0) => SublayerReference::NonReference,
@@ -170,13 +156,6 @@ impl NalHeader {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit070_spaced_discriminants",
-  expect(
-    explicit070_spaced_discriminants,
-    reason = "the public slice discriminants are the documented HEVC syntax values"
-  )
-)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SliceType {
   B = 0,
@@ -184,13 +163,6 @@ pub enum SliceType {
   I = 2,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  expect(
-    explicit048_no_unreal_state,
-    reason = "the public weighting record exposes separate luma and chroma syntax flags"
-  )
-)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct WpEntry {
   pub luma: (i32, i32),
@@ -207,13 +179,6 @@ pub struct PredWeightTable {
   pub l: [Vec<WpEntry>; 2],
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  expect(
-    explicit048_no_unreal_state,
-    reason = "the public slice header retains its parsed independent syntax flags and optional payload fields"
-  )
-)]
 #[derive(Clone, Debug)]
 pub struct SliceHeader {
   pub nal: NalHeader,
@@ -227,7 +192,7 @@ pub struct SliceHeader {
   pub poc_lsb: u32,
 
   pub st_rps: StRps,
-  pub st_rps_bits: ::console_core_application_programming_interface_compatibility::NativeSize,
+  pub st_rps_bits: u64,
 
   pub lt: Vec<(u32, bool, bool, u32)>,
   pub temporal_mvp: bool,
@@ -250,7 +215,7 @@ pub struct SliceHeader {
   pub loop_filter_across_slices: bool,
   pub entry_points: Vec<u32>,
 
-  pub data_offset: ::console_core_application_programming_interface_compatibility::NativeSize,
+  pub data_offset: u64,
 }
 
 fn ceil_log2(n: u32) -> core::result::Result<u32, console_core_never::Never> {
@@ -465,12 +430,10 @@ impl SliceHeader {
     )?;
     let Ok(()) = r.byte_align();
     let Ok(data_offset) = r.byte_pos();
-    sh.data_offset = {
-      let Ok(numeric_value) = console_core_number_conversion::wrapped_index(data_offset);
-      numeric_value
-    };
+    sh.data_offset = data_offset;
+    let Ok(available) = console_core_number_conversion::fixed_index(rbsp.len());
     ensure(
-      sh.data_offset <= rbsp.len(),
+      sh.data_offset <= available,
       || "slice header runs past the NAL unit",
     )?;
     Ok((sh, pps, sps))
@@ -707,9 +670,10 @@ fn read_picture_references(r: &mut BitReader, header: &mut SliceHeader, sps: &Sp
   match from_sps {
     Bit::Zero => {
       let Ok(start) = r.position();
-      let inline_rps = StRps::parse(r, sps.st_rps.len(), &sps.st_rps, sps.st_rps.len())?;
+      let Ok(count) = console_core_number_conversion::fixed_index(sps.st_rps.len());
+      let inline_rps = StRps::parse(r, count, &sps.st_rps, count)?;
       let Ok(end) = r.position();
-      let Ok(bits) = index(end.wrapping_sub(start));
+      let bits = end.wrapping_sub(start);
       header.st_rps = inline_rps;
       header.st_rps_bits = bits;
     }

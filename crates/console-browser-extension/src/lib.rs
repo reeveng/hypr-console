@@ -30,13 +30,6 @@ pub const PROFILE: &str = ".librewolf/console";
 pub const PALETTE: &str = ".librewolf/console/chrome/palette.css";
 
 pub fn xpi(home: &Path) -> Result<PathBuf, Never> {
-  #[cfg_attr(
-    dylint_lib = "explicit086_no_climbing_join",
-    expect(
-      explicit086_no_climbing_join,
-      reason = "the extension filename comes from the fixed add-on ID and .xpi suffix"
-    )
-  )]
   let path = home
     .join(PROFILE)
     .join("extensions")

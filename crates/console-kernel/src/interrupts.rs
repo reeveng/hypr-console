@@ -763,13 +763,6 @@ mod tests {
   }
 
   #[test]
-  #[cfg_attr(
-    dylint_lib = "explicit066_no_heap_after_init",
-    expect(
-      explicit066_no_heap_after_init,
-      reason = "this hosted formatting test collects strings for assertions; the interrupt handler has no live allocation"
-    )
-  )]
   fn a_fault_says_what_where_and_why_on_one_line() -> Result<(), Never> {
     let invalid_opcode = ExceptionReport {
       vector: Vector(6),

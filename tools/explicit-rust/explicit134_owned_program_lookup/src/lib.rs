@@ -1,4 +1,4 @@
-//! Resolve the running executable through console-core-internal-programs.
+//! Resolve the running executable through console-device-internal-programs.
 #![feature(rustc_private)]
 
 extern crate rustc_hir;
@@ -18,17 +18,17 @@ use rustc_middle::ty::print::with_no_trimmed_paths;
 use rustc_span::Span;
 
 dylint_linting::declare_late_lint! {
-    /// EXPLICIT134: Resolve the running executable through console-core-internal-programs.
+    /// EXPLICIT134: Resolve the running executable through console-device-internal-programs.
     pub EXPLICIT134_OWNED_PROGRAM_LOOKUP,
     Warn,
-    "Resolve the running executable through console-core-internal-programs"
+    "Resolve the running executable through console-device-internal-programs"
 }
 
 fn check(cx: &LateContext<'_>, id: DefId, span: Span) {
   if cx.tcx.crate_name(id.krate).as_str() == "std"
     && cx.tcx.item_name(id).as_str() == "current_exe"
     && !span.in_external_macro(cx.sess().source_map())
-    && cx.tcx.crate_name(LOCAL_CRATE).as_str() != "console_core_internal_programs"
+    && cx.tcx.crate_name(LOCAL_CRATE).as_str() != "console_device_internal_programs"
     && with_no_trimmed_paths!(cx.tcx.def_path_str(id)) == "std::env::current_exe"
   {
     span_lint_and_help(
@@ -37,7 +37,7 @@ fn check(cx: &LateContext<'_>, id: DefId, span: Span) {
       span,
       "the running executable is looked up outside the program provider",
       None,
-      "use `console_core_internal_programs::current_command` to relaunch, `beside_this_program` for a sibling, or the supplied `InternalPrograms::current_executable` for its path",
+      "use `console_device_internal_programs::current_command` to relaunch, `beside_this_program` for a sibling, or the supplied `InternalPrograms::current_executable` for its path",
     );
   }
 }

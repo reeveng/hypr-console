@@ -5,11 +5,15 @@
 use super::unix::Exit;
 use crate::Effect;
 use crate::unix_stream::LocalSocket;
-use console_core_atomic_writes::{LocalFiles, filesystem};
+use console_operating_system_atomic_writes::{LocalFiles, filesystem, run_shared};
 use console_core_time::{Duration, DurationArithmetic};
-use console_operating_system_files_local::transactions::remove_if_same_entry;
+use console_operating_system_files_local::transactions::{
+  EntryIdentity, entry_identity, open_directory_no_follow, remove_if_same_entry,
+  require_private_directory,
+};
 use std::cmp::Ordering;
 use std::ffi::OsString;
+use std::fs::File;
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::net::UnixStream;
@@ -18,12 +22,10 @@ use std::path::Path;
 use crate::{LocalSignals, ProcessSignals};
 use console_core_iteration::{Step, iterate};
 use console_operating_system_linux_processes::when_present;
-use console_waiting::clock::{Clock, LiveClock};
-use rustix::fs::{AtFlags, Mode, OFlags, Stat, fstat, open, statat};
+use console_operating_system_waiting::clock::{Clock, LiveClock};
 use rustix::net::{
   AddressFamily, SocketAddrUnix, SocketFlags, SocketType, bind, listen, socket_with,
 };
-use rustix::process::geteuid;
 use std::num::NonZeroI32;
 
 use crate::unix_stream::connect;
@@ -92,9 +94,9 @@ impl StopControls for LocalStopControls {
 #[doc = "A listener in a private directory. A connection makes its descriptor readable."]
 pub struct StopSocket {
   socket: OwnedFd,
-  directory: OwnedFd,
+  directory: File,
   name: OsString,
-  entry: Stat,
+  entry: EntryIdentity,
 }
 
 impl StopSocket {
@@ -111,15 +113,15 @@ impl StopSocket {
     let name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?;
     let directory = private_directory(parent)?;
     let socket = bind_socket(path)?;
-    let entry = statat(&directory, name, AtFlags::SYMLINK_NOFOLLOW)?;
+    let entry = entry_identity(&directory, name)?;
     Self::listen(socket, directory, name.to_os_string(), entry)
   }
 
   fn listen(
     socket: OwnedFd,
-    directory: OwnedFd,
+    directory: File,
     name: OsString,
-    entry: Stat,
+    entry: EntryIdentity,
   ) -> io::Result<Self> {
     let stopping = Self {
       socket,
@@ -131,8 +133,8 @@ impl StopSocket {
     Ok(stopping)
   }
 
-  fn remove_entry(&self) -> rustix::io::Result<()> {
-    remove_if_same_entry(self.directory.as_fd(), &self.name, &self.entry)
+  fn remove_entry(&self) -> io::Result<()> {
+    remove_if_same_entry(&self.directory, &self.name, &self.entry)
   }
 }
 
@@ -163,7 +165,7 @@ impl Drop for StopSocket {
   }
 }
 
-fn private_directory(path: &Path) -> io::Result<OwnedFd> {
+fn private_directory(path: &Path) -> io::Result<File> {
   match LocalFiles::run(filesystem::create_private_directory(path)) {
     Ok(()) => open_private_directory(path),
     Err(fault) => match fault.kind().cmp(&io::ErrorKind::AlreadyExists) {
@@ -173,30 +175,13 @@ fn private_directory(path: &Path) -> io::Result<OwnedFd> {
   }
 }
 
-fn open_private_directory(path: &Path) -> io::Result<OwnedFd> {
-  let directory = open(
-    path,
-    OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-    Mode::empty(),
-  )?;
-  let metadata = fstat(&directory)?;
-  let mode = Mode::from_raw_mode(metadata.st_mode);
-  #[cfg_attr(
-    dylint_lib = "explicit101_no_open_mode",
-    expect(
-      explicit101_no_open_mode,
-      reason = "inspect the directory permissions and reject group or other access"
-    )
-  )]
-  let sharing = (mode & (Mode::RWXG | Mode::RWXO)).bits();
-
-  match (metadata.st_uid.cmp(&geteuid().as_raw()), sharing) {
-    (Ordering::Equal, 0) => Ok(directory),
-    _ => Err(io::Error::new(
-      io::ErrorKind::PermissionDenied,
-      "stop socket requires an owner-only directory",
-    )),
-  }
+fn open_private_directory(path: &Path) -> io::Result<File> {
+  let directory = open_directory_no_follow(path)?;
+  let metadata = run_shared(filesystem::file_metadata(), &directory)?;
+  require_private_directory(&metadata).map_err(|fault| {
+    io::Error::new(fault.kind(), "stop socket requires an owner-only directory")
+  })?;
+  Ok(directory)
 }
 
 enum Request {

@@ -1,11 +1,43 @@
 //! Validated input for the compositor compute shader.
 
+use super::LinearLayout;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use console_core_geometry::{Bounds, Point, Size};
 use console_core_never::Never;
 use console_core_number_conversion::{checked_index, fixed_index, index};
 use console_core_screen_orientation::{PictureTransform, Reflection};
 use std::io;
+use std::os::fd::{BorrowedFd, OwnedFd};
+
+pub enum PixelOrder {
+  BlueFirst,
+  RedFirst,
+  BlueFirstInverted,
+  RedFirstInverted,
+}
+
+impl PixelOrder {
+  fn shader_flags(self) -> Result<u32, Never> {
+    Ok(match self {
+      Self::BlueFirst => 0,
+      Self::RedFirst => 4,
+      Self::BlueFirstInverted => 8,
+      Self::RedFirstInverted => 12,
+    })
+  }
+}
+
+pub struct Plane<'buffer> {
+  pub descriptor: BorrowedFd<'buffer>,
+  pub layout: LinearLayout,
+  pub order: PixelOrder,
+}
+
+pub(super) struct Source {
+  identity: super::display::Identity,
+  pub(super) descriptor: OwnedFd,
+  pub(super) layout: LinearLayout,
+}
 
 const WORDS_PER_LAYER: u32 = 15;
 
@@ -25,11 +57,11 @@ pub struct Image<'pixels> {
 }
 
 impl Image<'_> {
-  fn sampled_bounds(&self) -> io::Result<Bounds<u32>> {
+  fn sampled_bounds(&self, pixels: u64) -> io::Result<Bounds<u32>> {
     let Ok(size) = self.bounds.size();
     let Ok(area) = self.size.area();
     let Ok(upright) = self.transform.picture_size(self.size);
-    let Ok(pixels) = fixed_index(self.pixels.len());
+
     let Ok(columns) = fixed_index(self.columns.len());
     let Ok(rows) = fixed_index(self.rows.len());
     let valid = match (
@@ -73,10 +105,11 @@ impl Image<'_> {
 }
 
 pub struct Scene {
-  clip: Bounds<u32>,
+  pub(super) clip: Bounds<u32>,
   layers: Vec<[u32; 15]>,
   data: Vec<u32>,
   limit: u32,
+  pub(super) sources: Vec<Source>,
 }
 
 impl Scene {
@@ -86,6 +119,7 @@ impl Scene {
       layers: Vec::new(),
       data: Vec::new(),
       limit,
+      sources: Vec::new(),
     })
   }
 
@@ -94,6 +128,7 @@ impl Scene {
     self.clip = clip;
     self.layers.clear();
     self.data.clear();
+    self.sources.clear();
 
     Ok(())
   }
@@ -117,8 +152,23 @@ impl Scene {
     }
   }
 
+  /// Apply 8.8 RGB gains to the composed scene before adding cursor layers.
+  pub fn gains(&mut self, bounds: Bounds<u32>, gains: [u16; 3]) -> io::Result<()> {
+    if gains == [256; 3] {
+      return Ok(());
+    }
+    self.reserve(0)?;
+    let [red, green, blue] = gains.map(u32::from);
+    let Bounds { x0, y0, x1, y1 } = bounds;
+    self
+      .layers
+      .push([x0, y0, x1, y1, 3, blue, green, red, 0, 0, 0, 0, 0, 0, 0]);
+    Ok(())
+  }
+
   pub fn image(&mut self, image: Image<'_>) -> io::Result<()> {
-    let storage = image.sampled_bounds()?;
+    let Ok(pixels) = fixed_index(image.pixels.len());
+    let storage = image.sampled_bounds(pixels)?;
     let Ok(extent) = storage.size();
     let Ok(uploaded) = extent.area();
     let Ok(columns) = fixed_index(image.columns.len());
@@ -126,6 +176,74 @@ impl Scene {
     let additional = u32::try_from(uploaded.within_limits_add(columns).within_limits_add(rows))
       .map_err(io::Error::other)?;
     let (start, horizontal) = self.image_horizontal(&image, storage, extent, additional)?;
+    self.layer(image, start, horizontal, storage, extent.width, 0)
+  }
+
+  #[doc = "Retain the producer lease until the display submission completes. Only the sample axes are staged."]
+  pub fn imported_image(&mut self, image: Image<'_>, plane: Plane<'_>) -> io::Result<()> {
+    let Plane {
+      descriptor,
+      layout,
+      order,
+    } = plane;
+    let Ok(flags) = order.shader_flags();
+
+    (image.size == layout.size)
+      .then_some(())
+      .ok_or_else(|| io::Error::other("imported image dimensions changed"))?;
+    let Ok(pixels) = layout.size.area();
+    let _bounds = image.sampled_bounds(pixels)?;
+    let plan = super::display::storage_plan(layout)?;
+    let identity = super::display::Identity::of(descriptor, plan.required)?;
+    let existing = self
+      .sources
+      .iter()
+      .position(|source| source.identity == identity);
+    let (binding, new_source) = match existing {
+      Some(0) => (1, None),
+      Some(1) => (2, None),
+      Some(_) => return Err(io::Error::other("invalid Vulkan image binding")),
+      None => {
+        let binding = match self.sources.len() {
+          0 => 1,
+          1 => 2,
+          _ => return Err(io::Error::other("no free Vulkan image binding")),
+        };
+        let descriptor = descriptor.try_clone_to_owned()?;
+        (
+          binding,
+          Some(Source {
+            identity,
+            descriptor,
+            layout,
+          }),
+        )
+      }
+    };
+    let Ok(extent) = image.bounds.size();
+    self.reserve(extent.width.within_limits_add(extent.height))?;
+    let horizontal = u32::try_from(self.data.len()).map_err(io::Error::other)?;
+    self.layer(
+      image,
+      layout.offset / 4,
+      horizontal,
+      Bounds::default(),
+      layout.stride / 4,
+      binding | flags,
+    )?;
+    self.sources.extend(new_source);
+    Ok(())
+  }
+
+  fn layer(
+    &mut self,
+    image: Image<'_>,
+    start: u32,
+    horizontal: u32,
+    storage: Bounds<u32>,
+    pitch: u32,
+    binding: u32,
+  ) -> io::Result<()> {
     self.data.extend_from_slice(image.columns);
     let vertical = u32::try_from(self.data.len()).map_err(io::Error::other)?;
     self.data.extend_from_slice(image.rows);
@@ -138,7 +256,7 @@ impl Scene {
       y0,
       x1,
       y1,
-      operation,
+      operation | (binding << 2),
       start,
       image.size.width,
       image.size.height,
@@ -148,7 +266,7 @@ impl Scene {
       reflected,
       storage.x0,
       storage.y0,
-      extent.width,
+      pitch,
     ]);
 
     Ok(())
@@ -211,13 +329,6 @@ impl Scene {
       .then_some(())
       .ok_or_else(|| io::Error::other("Vulkan scene exceeds the device storage limit"))?;
     let capacity = checked_index(u64::from(additional)).map_err(io::Error::other)?;
-    #[cfg_attr(
-      dylint_lib = "explicit088_no_arriving_length",
-      expect(
-        explicit088_no_arriving_length,
-        reason = "the device storage limit bounds the complete upload above, including the additional words and the layer records"
-      )
-    )]
     self.data.try_reserve(capacity).map_err(io::Error::other)?;
     self.layers.try_reserve(1).map_err(io::Error::other)?;
 
@@ -225,6 +336,15 @@ impl Scene {
   }
 
   pub(super) fn write(&self, output: &mut Vec<u32>) -> io::Result<[u32; 5]> {
+    match self.sources.as_slice() {
+      [] => self.write_display(output),
+      [_, ..] => Err(io::Error::other(
+        "imported images need a display submission",
+      )),
+    }
+  }
+
+  pub(super) fn write_display(&self, output: &mut Vec<u32>) -> io::Result<[u32; 5]> {
     let layers = u32::try_from(self.layers.len()).map_err(io::Error::other)?;
     let prefix = layers.within_limits_multiply(WORDS_PER_LAYER);
     output.clear();
@@ -257,9 +377,12 @@ impl Scene {
     ] in &self.layers
     {
       let pointers = match operation {
-        0 => [first, 0, 0],
+        0 | 3 => [first, 0, 0],
         _ => [
-          prefix.within_limits_add(first),
+          match operation >> 2 {
+            0 => prefix.within_limits_add(first),
+            _ => first,
+          },
           prefix.within_limits_add(columns),
           prefix.within_limits_add(rows),
         ],

@@ -3,7 +3,7 @@
 use console_application_settings_controls::Reading;
 use console_core_never::Never;
 use console_core_schema::Schema;
-use console_default_applications::editors::Application;
+use console_device_default_applications::editors::Application;
 
 use console_panel_user_interface::page::{Aside, Handler, Page};
 
@@ -286,7 +286,7 @@ pub fn page_with<P: crate::General>(title: &str, looking: &Navigation) -> Result
   let Ok(page) = previewed(title, move |reading| defaults_tab::<P>(&drawing, reading));
 
   let mut watching = page;
-  let Ok(fields) = console_defaults::input::DESKTOP.describe();
+  let Ok(fields) = console_device_preferences::input::DESKTOP.describe();
   let input_keys = fields.iter().map(|field| {
     let Ok(definition) = field.describe();
     definition.key
@@ -299,8 +299,10 @@ pub fn page_with<P: crate::General>(title: &str, looking: &Navigation) -> Result
     });
 
   for key in [
-    console_default_applications::clock::CLOCK.key,
-    console_default_applications::engines::SEARCH.key,
+    console_device_default_applications::clock::CLOCK.key,
+    console_device_default_applications::engines::SEARCH.key,
+    console_device_preferences::haptics::ROUTER.key,
+    console_device_preferences::haptics::GAME.key,
   ]
   .into_iter()
   .chain(input_keys)
@@ -308,7 +310,7 @@ pub fn page_with<P: crate::General>(title: &str, looking: &Navigation) -> Result
   {
     let Ok(updated) = watching.with_subscription(
       console_program_contract::EventGroup::Default(key.to_owned()),
-      console_events_client::again::always,
+      console_device_events_client::again::always,
     );
     watching = updated;
   }

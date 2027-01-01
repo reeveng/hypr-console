@@ -1,14 +1,14 @@
 fn main() -> std::process::ExitCode {
-  use console_core_external_programs::LocalPrograms;
+  use console_device_external_programs::LocalPrograms;
   use console_operating_system_dependency_check::{Invocation, run};
   use std::io;
   use std::process::ExitCode;
 
-  let Ok(resolution) = console_core_processes::launch_resolution();
+  let Ok(resolution) = console_operating_system_processes::launch_resolution();
 
   match resolution {
-    console_core_processes::LaunchResolution::Search => {}
-    console_core_processes::LaunchResolution::System => {
+    console_operating_system_processes::LaunchResolution::Search => {}
+    console_operating_system_processes::LaunchResolution::System => {
       eprintln!("console-dependencies requires a Unix host");
       return ExitCode::FAILURE;
     }

@@ -167,13 +167,6 @@ struct Case {
   heard: Audio,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "a fixture's name is the name of its file, and one definition keeps the two from being spelled apart"
-  )
-)]
 macro_rules! fixture {
   ($name:literal, $checksum:literal, $samples:literal) => {
     Case {

@@ -51,7 +51,7 @@ c-ffi = [
     "unchecked",
     "dav1d-compat",
     "dep:console-operating-system-error-numbers",
-    "dep:console-concurrency",
+    "dep:console-operating-system-workers",
 ]
 dav1d-compat = []
 default = [
@@ -64,14 +64,11 @@ unchecked = []
 name = "console_core_video_decoding_aomedia_video_1"
 path = "lib.rs"
 
-[dependencies.console-core-application-programming-interface-compatibility]
-workspace = true
-
-[dependencies.console-concurrency]
+[dependencies.console-operating-system-workers]
 workspace = true
 optional = true
 
-[dependencies.console-core-parallel-execution]
+[dependencies.console-core-concurrency]
 workspace = true
 
 [dependencies.console-core-synchronization]
@@ -172,14 +169,14 @@ workspace = true
 [dev-dependencies.console-core-checksums]
 path = "../console-core-checksums"
 
-[dev-dependencies.console-concurrency]
+[dev-dependencies.console-operating-system-workers]
 workspace = true
 
 [dev-dependencies]
-console-waiting.workspace = true
-console-core-atomic-writes.workspace = true
-console-core-external-programs.workspace = true
-console-core-processes.workspace = true
+console-operating-system-waiting.workspace = true
+console-operating-system-atomic-writes.workspace = true
+console-device-external-programs.workspace = true
+console-operating-system-processes.workspace = true
 console-program-lifetime.workspace = true
 
 [dependencies]

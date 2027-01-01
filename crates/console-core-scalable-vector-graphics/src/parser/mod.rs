@@ -268,13 +268,6 @@ impl Drop for DocumentDepth {
 }
 
 impl crate::Tree {
-  #[cfg_attr(
-    dylint_lib = "explicit049_no_recursion",
-    expect(
-      explicit049_no_recursion,
-      reason = "Document conversion enters the bounded per-thread depth before resolving embedded SVGs"
-    )
-  )]
   pub fn from_data(data: &[u8], opt: &Options) -> Result<Self, Error> {
     match data {
       [0x1f, 0x8b, ..] => {
@@ -295,20 +288,6 @@ impl crate::Tree {
     }
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit049_no_recursion",
-    expect(
-      explicit049_no_recursion,
-      reason = "Nested SVG data enters the same per-thread document depth before converting another tree"
-    )
-  )]
-  #[cfg_attr(
-    all(feature = "text", dylint_lib = "explicit081_no_shared_ownership"),
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "Nested images reuse the parent’s immutable font catalogue"
-    )
-  )]
   pub fn from_data_nested(data: &[u8], opt: &Options) -> Result<Self, Error> {
     let nested_opt = Options {
       resources_dir: None,
@@ -326,7 +305,7 @@ impl crate::Tree {
       },
 
       #[cfg(feature = "text")]
-      console_core_font_database: opt.console_core_font_database.clone(),
+      console_operating_system_font_database: opt.console_operating_system_font_database.clone(),
 
       #[cfg(feature = "text")]
       font_resolver: crate::FontResolver {
@@ -341,13 +320,6 @@ impl crate::Tree {
     Self::from_data(data, &nested_opt)
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit049_no_recursion",
-    expect(
-      explicit049_no_recursion,
-      reason = "Document conversion enters the bounded per-thread depth before resolving embedded SVGs"
-    )
-  )]
   pub fn from_str(text: &str, opt: &Options) -> Result<Self, Error> {
     let xml_opt = console_core_extensible_markup::ParsingOptions {
       dtd: console_core_extensible_markup::Dtd::Allow,
@@ -360,13 +332,6 @@ impl crate::Tree {
     Self::from_xmltree(&doc, opt)
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit049_no_recursion",
-    expect(
-      explicit049_no_recursion,
-      reason = "The document guard caps same-thread nested SVG conversion before invoking any image resolver"
-    )
-  )]
   pub fn from_xmltree(
     doc: &console_core_extensible_markup::Document,
     opt: &Options,
@@ -394,13 +359,6 @@ pub fn decompress_svgz(data: &[u8]) -> Result<Vec<u8>, Error> {
   })
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "The limits and value share the same dimensionless filter or gradient quantity"
-  )
-)]
 pub(crate) struct UnitClamp {
   pub lower: f32,
   pub value: f32,

@@ -5,6 +5,9 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[package.metadata.console]
+freestanding = "core"
+
 [dependencies]
 console-core-effect-socket = { path = "../console-core-effect-socket" }
 console-core-effect-scope = { path = "../console-core-effect-scope" }

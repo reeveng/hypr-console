@@ -9,7 +9,7 @@ use console_compositor::events::CompositorEvent;
 use console_compositor::socket::Connection;
 use console_core_never::Never;
 use console_core_state_machine::portable::Effect;
-use console_onscreen::{Over, over_the_desktop};
+use console_device_visibility::{Over, over_the_desktop};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Notified {
@@ -18,7 +18,7 @@ pub enum Notified {
   Already,
 }
 
-pub use console_onscreen::SYSTEM_SURFACES;
+pub use console_device_visibility::SYSTEM_SURFACES;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Covered {

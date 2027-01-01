@@ -55,17 +55,9 @@ pub mod vvar;
 #[cfg(feature = "ift")]
 pub mod ift;
 
-#[must_use]
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "the published `compute_checksum` function returns `u32` directly in the existing parser interface"
-  )
-)]
-pub fn compute_checksum(table: &[u8]) -> u32 {
+pub fn compute_checksum(table: &[u8]) -> Result<u32, console_core_never::Never> {
   let Ok(sum) = console_core_checksums::opentype::of(table);
-  sum
+  Ok(sum)
 }
 
 #[cfg(feature = "hosted-compute")]

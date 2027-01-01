@@ -8,15 +8,17 @@ license.workspace = true
 [package.metadata.console]
 host-services = ["FileSystem", "Network", "Process", "System"]
 
-[target.'cfg(unix)'.dependencies]
-console-core-application-programming-interface-compatibility.workspace = true
-console-core-number-conversion.workspace = true
-console-core-never.workspace = true
+[dependencies]
 console-core-time.workspace = true
-rustix.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+console-operating-system-unix-descriptors.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+console-operating-system-linux-descriptors.workspace = true
 
 [features]
-packets = ["rustix/net"]
+packets = ["console-operating-system-linux-descriptors/packets"]
 
 [lints]
 workspace = true

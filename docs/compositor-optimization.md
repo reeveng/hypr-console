@@ -61,7 +61,7 @@ Treat small differences and tail rankings as provisional.
 
 ## What changed
 
-The [nested renderer](../crates/console-compositor-wayland-service/src/presentation/nested_scene.rs)
+The [nested renderer](../crates/console-compositor-wayland-desktop/src/presentation/nested_scene.rs)
 requests a host frame callback with the buffer commit. While waiting it keeps
 the latest scene and pending client callbacks. Input, control requests and
 screen captures can continue. A resize or the initial lock frame can draw

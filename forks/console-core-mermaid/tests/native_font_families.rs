@@ -653,7 +653,7 @@ fn rich_text_fallback_shapes_selected_faces_without_svg_only_style_interference(
                     for span in text.layouted() {
                         for glyph in &span.positioned_glyphs {
                             faces.insert(
-                                tree.console_core_font_database()
+                                tree.console_operating_system_font_database()
                                     .face(glyph.font)
                                     .unwrap()
                                     .post_script_name

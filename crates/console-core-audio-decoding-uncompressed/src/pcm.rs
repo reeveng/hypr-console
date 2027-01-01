@@ -157,13 +157,6 @@ impl<S: Sample> Lane<S> {
     }
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit047_no_captured_permission",
-    allow(
-      explicit047_no_captured_permission,
-      reason = "the buffer's fill takes one closure of a frame and nothing else, so the packet being read has to be captured by it"
-    )
-  )]
   fn fill_from(
     &mut self,
     reader: &mut BufReader<'_>,

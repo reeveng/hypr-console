@@ -3,10 +3,10 @@
 
 use super::{Ahead, Ended, Instant, Never, Progress, Watching, late, percent_of};
 use console_core_state_machine::{
-  SingleEffectMachine, SingleTransition, distinct::Distinct, effect_services,
+  EffectDependencies, Service, SingleEffectMachine, SingleTransition, distinct::Distinct,
 };
 use console_core_time::{Duration, ElapsedTime};
-use console_terminal_progress::{Bar, Change, Ending, Watched};
+use console_program_terminal_progress::{Bar, Change, Ending, Watched};
 
 #[derive(Debug, Default)]
 pub(super) enum Run {
@@ -44,10 +44,15 @@ pub(super) enum Output {
   Wipe,
 }
 
-effect_services! {
-  Output {
-    Self::Update { ending: Some(_), .. } | Self::Wipe => [Console],
-    Self::Update { ending: None, .. } => [],
+impl EffectDependencies for Output {
+  fn services(&self) -> Result<&'static [Service], Never> {
+    Ok(match self {
+      Self::Update {
+        ending: Some(_), ..
+      }
+      | Self::Wipe => &[Service::Console],
+      Self::Update { ending: None, .. } => &[],
+    })
   }
 }
 

@@ -34,21 +34,19 @@ pub(super) struct Device {
   pub(super) family: u32,
   pub(super) limits: vk::PhysicalDeviceLimits,
   pub(super) external_memory: Option<ash::khr::external_memory_fd::Device>,
-  #[cfg(test)]
   pub(super) export: ExportSupport,
   memory: vk::PhysicalDeviceMemoryProperties,
   _instance: Instance,
 }
 
-#[cfg(test)]
 pub(super) struct ExportSupport {
+  #[cfg(test)]
   pub(super) transfer: vk::ExternalMemoryFeatureFlags,
   pub(super) storage: vk::ExternalMemoryFeatureFlags,
 }
 
 struct Sharing {
   enabled: Extension,
-  #[cfg(test)]
   export: ExportSupport,
 }
 
@@ -61,7 +59,6 @@ struct Created {
   raw: ash::Device,
   queue: vk::Queue,
   external_memory: Option<ash::khr::external_memory_fd::Device>,
-  #[cfg(test)]
   export: ExportSupport,
 }
 
@@ -129,7 +126,6 @@ impl Device {
             family,
             limits,
             external_memory: created.external_memory,
-            #[cfg(test)]
             export: created.export,
             memory,
             _instance: instance,
@@ -157,7 +153,6 @@ impl Device {
       .usage(vk::BufferUsageFlags::TRANSFER_SRC)
       .handle_type(vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT);
     let mut support = vk::ExternalBufferProperties::default();
-    #[cfg(test)]
     let mut storage = vk::ExternalBufferProperties::default();
     let [external_fd, dma_buf] = EXTERNAL.map(|name| {
       let Ok(found) = extension(&available, name);
@@ -173,7 +168,6 @@ impl Device {
             &query,
             &mut support,
           );
-          #[cfg(test)]
           instance.0.get_physical_device_external_buffer_properties(
             physical,
             &query
@@ -189,8 +183,8 @@ impl Device {
     let enabled = Extension::from(features.contains(vk::ExternalMemoryFeatureFlags::IMPORTABLE));
     Ok(Sharing {
       enabled,
-      #[cfg(test)]
       export: ExportSupport {
+        #[cfg(test)]
         transfer: features,
         storage: storage.external_memory_properties.external_memory_features,
       },
@@ -232,7 +226,6 @@ impl Device {
       raw,
       queue,
       external_memory,
-      #[cfg(test)]
       export: support.export,
     })
   }

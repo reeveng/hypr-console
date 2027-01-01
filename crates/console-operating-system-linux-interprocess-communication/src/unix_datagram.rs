@@ -1,6 +1,5 @@
 //! Unix datagram endpoints and pairs used by local services.
 
-use console_core_application_programming_interface_compatibility::NativeSize;
 use console_core_time::Duration;
 use std::io;
 use std::os::unix::net::{SocketAddr, UnixDatagram};
@@ -32,7 +31,7 @@ pub struct LocalDatagrams;
 
 impl LocalDatagrams {
   pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
-    effect.provide_service(Self).run(&mut ())
+    effect.provide(Self).run(&mut ())
   }
 }
 
@@ -147,17 +146,22 @@ pub fn send<'socket>(message: &[u8]) -> impl Effect<(), io::Error, &'socket Unix
 }
 
 #[must_use = "this effect does nothing until it is run"]
-pub fn receive<'socket>(
-  buffer: &mut [u8],
-) -> impl Effect<NativeSize, io::Error, &'socket UnixDatagram> {
-  move |socket: &mut &'socket UnixDatagram| socket.recv(buffer)
+pub fn receive<'socket>(buffer: &mut [u8]) -> impl Effect<u64, io::Error, &'socket UnixDatagram> {
+  move |socket: &mut &'socket UnixDatagram| {
+    let Ok(count) = console_core_number_conversion::fixed_index(socket.recv(buffer)?);
+    Ok(count)
+  }
 }
 
 #[must_use = "this effect does nothing until it is run"]
 pub fn receive_from<'socket>(
   buffer: &mut [u8],
-) -> impl Effect<(NativeSize, SocketAddr), io::Error, &'socket UnixDatagram> {
-  move |socket: &mut &'socket UnixDatagram| socket.recv_from(buffer)
+) -> impl Effect<(u64, SocketAddr), io::Error, &'socket UnixDatagram> {
+  move |socket: &mut &'socket UnixDatagram| {
+    let (received, address) = socket.recv_from(buffer)?;
+    let Ok(count) = console_core_number_conversion::fixed_index(received);
+    Ok((count, address))
+  }
 }
 
 #[must_use = "this effect does nothing until it is run"]

@@ -6,13 +6,14 @@ use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::process::Stdio;
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 
-use console_concurrency::{HostWorkers, Latest, Workers};
-use console_core_internal_programs::LocalInternalPrograms;
-use console_core_internal_programs::{CLIPBOARD_COPY_TEXT, CLIPBOARD_READ_TEXT, InternalProgram};
+use console_operating_system_workers::{HostWorkers, Latest, Workers};
+use console_device_internal_programs::InternalCommand as _;
+use console_device_internal_programs::LocalInternalPrograms;
+use console_device_internal_programs::{CLIPBOARD_COPY_TEXT, CLIPBOARD_READ_TEXT, InternalProgram};
 use console_core_never::Never;
 use console_core_number_conversion::index;
 use console_core_operation_slots::{InsertError, LatestOperation, ReplyStatus};
-use console_core_processes::pipe::{LocalPipes, PipeService};
+use console_operating_system_processes::pipe::{LocalPipes, PipeService};
 use console_core_state_machine::portable;
 use console_core_state_machine::{
   EffectDependencies, Service, SingleEffectMachine, SingleTransition,

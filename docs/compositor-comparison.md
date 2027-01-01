@@ -46,7 +46,7 @@ the new image. A physical panel may still be showing the previous frame.
 again immediately after a callback, Console allows much more work than a
 60 Hz output can display. The client therefore drives the nested compositor
 close to a full CPU core. At a fixed 60 updates/s the CPU measurements were
-close. Check the [nested presentation and callback path](../crates/console-compositor-wayland-service/src/main.rs#L699)
+close. Check the [nested presentation and callback path](../crates/console-compositor-wayland-service/src/lib.rs#L856)
 against host frame availability before drawing conclusions about power use.
 The native KMS path has separate scheduling.
 
@@ -64,7 +64,7 @@ can combine many commits into one painted frame.
 
 Hyprland's lead was largest with a sync after every commit. Console normally
 calls `present()` before the final `flush_clients()` in its
-[event loop](../crates/console-compositor-wayland-service/src/main.rs#L476).
+[event loop](../crates/console-compositor-wayland-service/src/lib.rs#L532).
 Profile the cost of painting before replying, especially when updates can be
 combined. The timing alone cannot isolate that cost.
 

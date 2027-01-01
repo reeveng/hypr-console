@@ -39,7 +39,7 @@ extern crate alloc;
 
 use core::fmt;
 
-use console_core_geometry::{Point, Rectangle, Size};
+use console_core_geometry::{Bounds, Point, Rectangle, Size};
 use console_core_never::Never;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -80,6 +80,40 @@ impl PictureTransform {
     self.rotation.picture_size(storage)
   }
 
+  /// Map half-open damage in storage to the upright, possibly mirrored picture.
+  pub fn bounds_on_picture(
+    self,
+    storage: Size<u32>,
+    damage: Bounds<u32>,
+  ) -> Result<Bounds<u32>, Never> {
+    let Ok(upright) = self.picture_size(storage);
+    let Ok(inverse) = self.rotation.inverse();
+    let Ok(rotated) = rotate_bounds(inverse, upright, damage);
+    self.reflect_bounds(upright.width, rotated)
+  }
+
+  /// Map half-open picture damage back into the stored buffer.
+  pub fn bounds_on_storage(
+    self,
+    storage: Size<u32>,
+    damage: Bounds<u32>,
+  ) -> Result<Bounds<u32>, Never> {
+    let Ok(upright) = self.picture_size(storage);
+    let Ok(reflected) = self.reflect_bounds(upright.width, damage);
+    rotate_bounds(self.rotation, storage, reflected)
+  }
+
+  fn reflect_bounds(self, width: u32, bounds: Bounds<u32>) -> Result<Bounds<u32>, Never> {
+    Ok(match self.reflection {
+      Reflection::None => bounds,
+      Reflection::AcrossVerticalAxis => Bounds {
+        x0: width.within_limits_subtract(bounds.x1),
+        x1: width.within_limits_subtract(bounds.x0),
+        ..bounds
+      },
+    })
+  }
+
   #[doc = "Map an upright pixel to storage. The reflection is applied before the rotation when laying out the stored buffer."]
   pub fn pixel_on_storage(
     self,
@@ -101,6 +135,17 @@ impl PictureTransform {
 
     inverse.pixel_on_picture(upright, position)
   }
+}
+
+fn rotate_bounds(
+  rotation: Transform,
+  panel: Size<u32>,
+  bounds: Bounds<u32>,
+) -> Result<Bounds<u32>, Never> {
+  let Ok(origin) = bounds.top_left();
+  let Ok(size) = bounds.size();
+  let Ok(mapped) = rotation.rectangle_on_panel(panel, Rectangle { origin, size });
+  mapped.bounds()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -333,6 +378,33 @@ mod tests {
     Point { x: 1.0, y: 0.5 },
     Point { x: 0.125, y: 1.0 },
   ];
+
+  #[test]
+  fn damage_round_trips_and_tracks_every_sample_in_a_non_square_buffer() {
+    let storage = Size {
+      width: 5,
+      height: 3,
+    };
+    let Ok(region) = Bounds::new(1, 0, 5, 2);
+    for rotation in EVERY {
+      for reflection in [Reflection::None, Reflection::AcrossVerticalAxis] {
+        let transform = PictureTransform {
+          rotation,
+          reflection,
+        };
+        let Ok(picture) = transform.picture_size(storage);
+        let Ok(mapped) = transform.bounds_on_picture(storage, region);
+        assert_eq!(transform.bounds_on_storage(storage, mapped), Ok(region));
+        for y in 0..picture.height {
+          for x in 0..picture.width {
+            let at = Point { x, y };
+            let Ok(pixel) = transform.pixel_on_storage(storage, at);
+            assert_eq!(region.contains(pixel), mapped.contains(at));
+          }
+        }
+      }
+    }
+  }
 
   #[test]
   fn the_compositors_numbers_are_read_and_written_the_same_way() {

@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [package.metadata.console]
+freestanding = "alloc"
 portable = true
 
 [dependencies]
@@ -13,7 +14,6 @@ console-core-computer-concepts.workspace = true
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true
 console-core-operation-slots.workspace = true
-console-concurrency = { path = "../console-concurrency", default-features = false }
 console-core-effect.workspace = true
 console-core-iteration.workspace = true
 console-core-networking.workspace = true

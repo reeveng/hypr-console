@@ -8,10 +8,10 @@
 //! None of it is required to work. A file that cannot be read or written is a
 //! panel that opens the way it did before there was one.
 
-use console_core_atomic_writes::{Effect, LocalFiles, Reader, Writer, filesystem};
+use console_operating_system_atomic_writes::{Effect, LocalFiles, Reader, Writer, filesystem};
 use console_core_iteration::reject::*;
 use console_core_never::Never;
-use console_core_places::{APPLICATION, Base, LocalPlaces, Locations};
+use console_device_locations::{APPLICATION, Base, LocalPlaces, Locations};
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io;
@@ -76,7 +76,7 @@ impl PanelStorage for LocalNotes {
   }
 
   fn lock_for_save(&mut self, file: &File) -> io::Result<()> {
-    console_core_atomic_writes::run_shared(console_core_atomic_writes::filesystem::lock(), file)?;
+    console_operating_system_atomic_writes::run_shared(console_operating_system_atomic_writes::filesystem::lock(), file)?;
     Ok(())
   }
 }
@@ -137,7 +137,7 @@ pub fn write<Dependency: PanelStorage>(
       Some(path) => path,
       None => return Ok(()),
     };
-    let write = console_core_atomic_writes::whole_with_folders(&path, said.as_bytes());
+    let write = console_operating_system_atomic_writes::whole_with_folders(&path, said.as_bytes());
 
     match write.run(storage.files()) {
       Ok(()) => {}
@@ -190,7 +190,7 @@ fn remember_change(
 
 fn save_position(path: &Path, value: &str, files: &mut impl Writer) -> Result<(), Never> {
   use std::os::unix::fs::PermissionsExt;
-  let write = console_core_atomic_writes::whole_with_folders_and_permissions(
+  let write = console_operating_system_atomic_writes::whole_with_folders_and_permissions(
     path,
     value.as_bytes(),
     std::fs::Permissions::from_mode(0o600),

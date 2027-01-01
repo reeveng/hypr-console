@@ -3,7 +3,7 @@ use std::sync::mpsc::Receiver;
 use std::thread::sleep as wait;
 use std::time::Duration;
 
-use console_actor::{Actor, Completions};
+use console_core_concurrency_actors::{Actor, Completions};
 use console_core_state_machine::{EffectCollector, Never, SingleEffectMachine, SingleTransition};
 
 const WAIT: Duration = Duration::from_millis(1);
@@ -86,8 +86,8 @@ impl SingleEffectMachine for Inline {
     }
 }
 
-use console_core_atomic_writes::LocalFiles;
-use console_core_parallel_execution::Worker;
+use console_operating_system_atomic_writes::LocalFiles;
+use console_core_concurrency::Worker;
 use console_core_synchronization::nonpoison;
 
 pub struct Background;

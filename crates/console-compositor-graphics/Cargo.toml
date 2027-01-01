@@ -1,0 +1,35 @@
+[package]
+name = "console-compositor-graphics"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Compositor graphics devices and the bounded display submission worker."
+
+[package.metadata.console]
+host-services = ["FileSystem", "System"]
+
+[features]
+vulkan = [
+    "dep:console-core-effect-hosted",
+    "dep:console-core-logging",
+    "dep:console-operating-system",
+    "console-operating-system/vulkan-display",
+    "dep:console-operating-system-descriptors",
+    "dep:console-program-lifetime",
+]
+
+[dependencies]
+console-core-effect-hosted = { workspace = true, optional = true }
+console-core-geometry.workspace = true
+console-core-logging = { workspace = true, features = ["std"], optional = true }
+console-core-never.workspace = true
+console-core-pixel-buffers.workspace = true
+console-core-screen-orientation.workspace = true
+console-core-time.workspace = true
+console-operating-system = { workspace = true, optional = true }
+console-operating-system-descriptors = { workspace = true, optional = true }
+console-program-lifetime = { workspace = true, optional = true }
+
+[lints]
+workspace = true

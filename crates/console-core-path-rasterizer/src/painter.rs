@@ -18,8 +18,6 @@ use crate::pixmap::SubPixmapMut;
 use crate::scan;
 
 use crate::geom::IntSizeExt;
-#[cfg(all(not(feature = "std"), feature = "no-std-float"))]
-use console_core_paths::NoStdFloat;
 
 #[derive(Copy, Clone, Default, PartialEq, Debug)]
 pub enum FillRule {
@@ -71,13 +69,6 @@ impl Paint<'_> {
     Ok(())
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "the existing API follows RGBA channel order"
-    )
-  )]
   pub fn set_color_rgba8(
     &mut self,
     r: u8,
@@ -169,13 +160,6 @@ impl Pixmap {
     Ok(())
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "the existing API takes the horizontal then vertical destination coordinate"
-    )
-  )]
   pub fn draw_pixmap(
     &mut self,
     x: i32,
@@ -493,13 +477,6 @@ impl PixmapMut<'_> {
     Ok(())
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "the existing API takes the horizontal then vertical destination coordinate"
-    )
-  )]
   pub fn draw_pixmap(
     &mut self,
     x: i32,
@@ -669,13 +646,6 @@ impl PixmapMut<'_> {
 }
 
 #[derive(Clone, Copy)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "coverage is the geometric fraction of a pixel covered by a hairline"
-  )
-)]
 struct HairlineOptions {
   coverage: f32,
   cap: LineCap,

@@ -38,13 +38,6 @@ impl From<bool> for AspectFit {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit065_checked_constructors",
-  expect(
-    explicit065_checked_constructors,
-    reason = "default and named alignments are valid typed values, and FromStr refuses malformed SVG text"
-  )
-)]
 pub struct AspectRatio {
   pub defer: Defer,
 

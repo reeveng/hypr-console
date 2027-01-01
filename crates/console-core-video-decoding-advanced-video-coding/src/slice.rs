@@ -81,13 +81,6 @@ pub struct Mmco {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  expect(
-    explicit048_no_unreal_state,
-    reason = "The H.264 luma and chroma weight overrides are independent, and the four flag combinations are all encoded"
-  )
-)]
 pub struct WeightEntry {
   pub luma_weight: i32,
   pub luma_offset: i32,
@@ -124,13 +117,6 @@ pub enum PriorPictures {
 }
 
 #[derive(Clone, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  expect(
-    explicit048_no_unreal_state,
-    reason = "The public header exposes the raw slice syntax, including presence bits interpreted with the active SPS and PPS"
-  )
-)]
 pub struct SliceHeader {
   pub nal_ref_idc: u8,
   pub nal_unit_type: u8,
@@ -165,7 +151,7 @@ pub struct SliceHeader {
   pub slice_beta_offset_div2: i32,
   pub slice_group_change_cycle: u32,
 
-  pub header_bits: ::console_core_application_programming_interface_compatibility::NativeSize,
+  pub header_bits: u64,
 }
 
 const MAX_REFERENCE_COMMANDS: u8 = 66;
@@ -665,13 +651,6 @@ impl SliceHeader {
   }
 
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "Preserve the public query returning the two H.264 reference-reset states"
-    )
-  )]
   pub fn reference_reset(&self) -> ReferenceReset {
     self
       .mmcos
@@ -718,8 +697,7 @@ impl SliceHeader {
       read_prediction_weights(&mut reader, pps, sps, slice_type, num_ref_idx_active)?;
     let marking = read_slice_marking(&mut reader, nal, refresh)?;
     let tail = read_slice_tail(&mut reader, pps, sps, slice_type)?;
-    let Ok(bits) = reader.position();
-    let Ok(header_bits) = console_core_number_conversion::index(bits);
+    let Ok(header_bits) = reader.position();
     Ok((
       Self {
         nal_ref_idc: nal.nal_ref_idc,

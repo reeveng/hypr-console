@@ -44,9 +44,15 @@ fn program(cx: &LateContext<'_>, value: &Expr<'_>) -> Option<Archiver> {
         return None;
     };
     let variant = cx.tcx.parent(constructor);
-    match cx.tcx.def_path_str(variant).as_str() {
-        "console_core_external_programs::Program::Tar" => Some(Archiver::Tar),
-        "console_core_external_programs::Program::SevenZip" => Some(Archiver::SevenZip),
+    let owner = cx.tcx.parent(variant);
+    if cx.tcx.crate_name(owner.krate).as_str() != "console_program_executables"
+        || cx.tcx.item_name(owner).as_str() != "Program"
+    {
+        return None;
+    }
+    match cx.tcx.item_name(variant).as_str() {
+        "Tar" => Some(Archiver::Tar),
+        "SevenZip" => Some(Archiver::SevenZip),
         _ => None,
     }
 }
@@ -68,7 +74,7 @@ fn command(cx: &LateContext<'_>, receiver: &Expr<'_>, remaining: u8) -> Option<A
         ExprKind::MethodCall(_, inner, _, _) => {
             let id = cx.typeck_results().type_dependent_def_id(receiver.hir_id)?;
             let path = cx.tcx.def_path_str(id);
-            if path == "console_core_external_programs::Program::command" {
+            if path == "console_device_external_programs::ExternalCommand::command" {
                 program(cx, inner)
             } else if path.starts_with("std::process::Command::") {
                 command(cx, inner, remaining - 1)

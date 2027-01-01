@@ -1,14 +1,7 @@
 //! Bit-pattern conversions hold against Rust integer casts across every width.
 
-use console_core_number_conversion::wrapped;
+use console_core_number_conversion::{wrapped, wrapped_index};
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "one oracle assertion for each primitive destination is shared by every tested source width without duplicating the twelve-cast matrix"
-  )
-)]
 macro_rules! destinations {
   ($source:expr) => {
     assert_eq!(wrapped::<_, u8>($source), Ok(($source) as u8));
@@ -26,64 +19,36 @@ macro_rules! destinations {
   };
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit011_no_as_cast",
-  expect(
-    explicit011_no_as_cast,
-    reason = "Rust integer casts are the independent oracle for the bit-preserving conversion under test"
-  )
-)]
 #[test]
 fn every_sixteen_bit_pattern_keeps_its_low_bits_at_every_width() {
   for value in u16::MIN..=u16::MAX {
     destinations!(value);
-    destinations!(value as i16);
+    destinations!(value.cast_signed());
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit011_no_as_cast",
-  expect(
-    explicit011_no_as_cast,
-    reason = "Rust integer casts are the independent oracle for the bit-preserving conversion under test"
-  )
-)]
 #[test]
 fn signed_extremes_extend_their_sign_before_narrowing() {
   for value in [
     i128::MIN,
     i128::MIN.wrapping_add(1),
-    i64::MIN as i128,
-    i32::MIN as i128,
-    i16::MIN as i128,
-    i8::MIN as i128,
+    i128::from(i64::MIN),
+    i128::from(i32::MIN),
+    i128::from(i16::MIN),
+    i128::from(i8::MIN),
     -1,
     0,
     1,
-    i8::MAX as i128,
-    i16::MAX as i128,
-    i32::MAX as i128,
-    i64::MAX as i128,
+    i128::from(i8::MAX),
+    i128::from(i16::MAX),
+    i128::from(i32::MAX),
+    i128::from(i64::MAX),
     i128::MAX,
   ] {
     destinations!(value);
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit011_no_as_cast",
-  expect(
-    explicit011_no_as_cast,
-    reason = "Rust integer casts are the independent oracle for the bit-preserving conversion under test"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "the oracle deliberately compares usize and isize destinations against the pointer width on this machine"
-  )
-)]
 #[test]
 fn random_patterns_keep_the_same_bits_from_every_source_width() {
   let mut state = 0xd2a9_17b3_c654_e8f0_28e1_6a3b_f597_c40du128;
@@ -92,28 +57,28 @@ fn random_patterns_keep_the_same_bits_from_every_source_width() {
     state ^= state.wrapping_shl(23);
     state ^= state.wrapping_shr(17);
     state ^= state.wrapping_shl(37);
+    let [a, b, c, d, e, f, g, h, ..] = state.to_le_bytes();
+    let bits64 = u64::from_le_bytes([a, b, c, d, e, f, g, h]);
+    let bits32 = u32::from_le_bytes([a, b, c, d]);
+    let bits16 = u16::from_le_bytes([a, b]);
+
     destinations!(state);
-    destinations!(state as i128);
-    destinations!(state as u64);
-    destinations!(state as i64);
-    destinations!(state as u32);
-    destinations!(state as i32);
-    destinations!(state as u16);
-    destinations!(state as i16);
-    destinations!(state as u8);
-    destinations!(state as i8);
-    destinations!(state as usize);
-    destinations!(state as isize);
+    destinations!(state.cast_signed());
+    destinations!(bits64);
+    destinations!(bits64.cast_signed());
+    destinations!(bits32);
+    destinations!(bits32.cast_signed());
+    destinations!(bits16);
+    destinations!(bits16.cast_signed());
+    destinations!(a);
+    destinations!(a.cast_signed());
+
+    let Ok(native) = wrapped_index(state);
+    destinations!(native);
+    destinations!(native.cast_signed());
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit011_no_as_cast",
-  expect(
-    explicit011_no_as_cast,
-    reason = "Rust's direct integer-to-f32 cast is the independent oracle; going through f64 would introduce double rounding"
-  )
-)]
 #[test]
 fn float_rounding_preserves_midpoints_and_their_neighbors() {
   use console_core_number_conversion::nearest_f32_from_u64;
@@ -152,20 +117,6 @@ fn float_rounding_preserves_midpoints_and_their_neighbors() {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit011_no_as_cast",
-  expect(
-    explicit011_no_as_cast,
-    reason = "primitive casts are the independent oracle for signed and pointer-width rounding"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "the pointer-width conversions are compared against casts at the machine's native width"
-  )
-)]
 #[test]
 fn signed_and_pointer_width_rounding_agree_with_primitive_casts() {
   use console_core_number_conversion::{
@@ -207,13 +158,6 @@ fn checked_positions_return_the_conversion_error() {
   ));
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "the test checks the unsigned and signed endpoints of the target's native integer range"
-  )
-)]
 #[test]
 fn fixed_positions_round_trip_across_the_native_range() {
   use console_core_number_conversion::{

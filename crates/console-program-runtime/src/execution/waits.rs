@@ -4,7 +4,9 @@
 
 use alloc::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 use console_core_iteration::reject::*;
-use console_core_state_machine::{Never, SingleEffectMachine, SingleTransition, effect_services};
+use console_core_state_machine::{
+  EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
+};
 use console_program_contract::{Elapsed, EventGroup, Timer};
 use core::cmp::Ordering;
 
@@ -57,12 +59,14 @@ pub(super) enum Action {
   Disconnect,
 }
 
-effect_services! {
-  Action {
-    Self::InvalidTimer(_) | Self::Disconnect => [],
-    Self::Tick(..) => [Clock],
-    Self::Receive(Some(_)) => [Events, Clock],
-    Self::Receive(None) => [Events],
+impl EffectDependencies for Action {
+  fn services(&self) -> Result<&'static [Service], Never> {
+    Ok(match self {
+      Self::InvalidTimer(_) | Self::Disconnect => &[],
+      Self::Tick(..) => &[Service::Clock],
+      Self::Receive(Some(_)) => &[Service::Events, Service::Clock],
+      Self::Receive(None) => &[Service::Events],
+    })
   }
 }
 

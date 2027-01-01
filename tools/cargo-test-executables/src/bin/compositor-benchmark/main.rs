@@ -4,6 +4,7 @@ use console_core_iteration::reject::*;
 
 mod cpu;
 mod metrics;
+mod native;
 mod run;
 
 use serde_json::{Value, json};
@@ -19,7 +20,8 @@ type Result<T> = std::result::Result<T, Box<dyn Error>>;
 const BATCHES: &str = "4096";
 const USAGE: &str = "just bench-compositor save NAME
 just bench-compositor compare BASE CANDIDATE [--cpus 4,6] [--pairs 24] [--margin 3] [--suite all|wayland|render]
-just bench-compositor cpu";
+just bench-compositor cpu
+just bench-compositor native NAME PID idle|typing|scrolling|video|compilation SECONDS";
 
 fn output(command: &mut Command) -> Result<String> {
   let result = command.output()?;
@@ -55,7 +57,7 @@ fn build() -> Result<BTreeMap<String, PathBuf>> {
       "-p",
       "console-compositor-wayland-service",
       "-p",
-      "console-panel-user-interface",
+      "console-compositor-wayland-desktop",
       "--lib",
       "--bin",
       "console-compositor-service",
@@ -77,8 +79,8 @@ fn build() -> Result<BTreeMap<String, PathBuf>> {
     };
     let name = match item["target"]["name"].as_str() {
       Some("the_compositor") => "client",
-      Some("console-compositor-service") if item["profile"]["test"] == true => "render",
-      Some("console-compositor-service") => "server",
+      Some("console_compositor_wayland_desktop") if item["profile"]["test"] == true => "render",
+      Some("console-compositor-service") if item["profile"]["test"] == false => "server",
       _ => continue,
     };
     binaries.insert(name.to_string(), PathBuf::from(path));
@@ -148,6 +150,9 @@ fn execute() -> Result<ExitCode> {
   };
   let args: Vec<_> = env::args().skip(1).collect();
   match args.as_slice() {
+    [mode, name, pid, workload, seconds] if mode == "native" => {
+      native::observe(&snapshot(name)?, pid.parse()?, workload, seconds.parse()?)?;
+    }
     [mode, name] if mode == "save" => save(&snapshot(name)?)?,
     [mode, base, candidate, flags @ ..] if mode == "compare" => {
       return run::compare(&root, [snapshot(base)?, snapshot(candidate)?], flags);

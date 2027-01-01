@@ -12,7 +12,7 @@ console-core-bytes = { workspace = true, features = ["alloc"] }
 console-core-effect.workspace = true
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true
-console-core-places.workspace = true
+console-device-locations.workspace = true
 console-core-time.workspace = true
 console-operating-system.workspace = true
 serde = { version = "1", features = ["derive"] }

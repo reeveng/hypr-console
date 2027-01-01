@@ -19,13 +19,13 @@ use console_core_iteration::reject::*;
 use console_core_time::Duration;
 use std::process::Stdio;
 
-use console_core_external_programs::command_for;
+use console_device_external_programs::command_for;
 use console_core_never::Never;
 use console_operating_system::Effect;
 use console_operating_system::program_lifetime::alongside;
 use console_operating_system::systemd::LocalSystemd;
 use console_operating_system::systemd::{Scopes, in_a_scope_of_its_own, scopes};
-use console_waiting::clock::LiveClock;
+use console_operating_system_waiting::clock::LiveClock;
 
 type Failure = Box<dyn std::error::Error>;
 
@@ -113,9 +113,9 @@ fn moved(cgroup: &str) -> Result<Moved, Never> {
 }
 
 fn wait_for_cgroup(pid: u32) -> Result<Option<String>, Never> {
-  let Ok(patience) = console_waiting::Schedule::of(MOVES);
+  let Ok(patience) = console_operating_system_waiting::Schedule::of(MOVES);
   let found =
-    console_waiting::clock::LiveClock::run(console_waiting::until_some(patience, || {
+    console_operating_system_waiting::clock::LiveClock::run(console_operating_system_waiting::until_some(patience, || {
       let Ok(now) = read_cgroup(pid);
 
       Ok(now.reject(|now_2| moved(now_2) != Ok(Moved::Yes)))
@@ -129,8 +129,8 @@ fn wait_for_cgroup(pid: u32) -> Result<Option<String>, Never> {
 
 fn read_cgroup(pid: u32) -> Result<Option<String>, Never> {
   let at = format!("/proc/{pid}/cgroup");
-  let said = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_text(at),
+  let said = match console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_text(at),
   ) {
     Ok(said) => said,
     Err(_ended) => return Ok(None),

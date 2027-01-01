@@ -27,13 +27,6 @@ pub const STEP: f64 = 2.0;
 pub const NUDGE: f64 = 0.2;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the public zoom ratio is a dimensionless multiplier between the fitted and displayed picture size"
-  )
-)]
 pub struct Zoom {
   pub by: f64,
   pub looking: Point<f64>,
@@ -86,13 +79,6 @@ impl Zoom {
     )
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "the gesture supplies a dimensionless multiplicative ratio"
-    )
-  )]
   pub fn times(self, factor: f64) -> Result<Zoom, Never> {
     let by = (self.by * factor).clamp(1.0, MOST);
 

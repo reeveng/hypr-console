@@ -13,11 +13,28 @@ answers in `choices.json` follow the home directory. System actions require
 confirmation on each run. Review the final list before applying it. No skips
 that group, leaving its current configuration alone.
 
-Open **Console Setup** or run `console-setup --status` for a fresh report.
+Open **Settings → General → Device setup** to review options on this machine.
+You can also open **Console Setup** or run `console-setup --status` for a fresh report.
 Use `console-setup --menu` to change the selections. The checker uses the
 installed manifest. Both the release directory and a checkout in /etc/console
 are supported. The `console-application-setup` crate builds the installed
 `console-setup` program and handles both the user and administrator steps.
+
+## Local host presets
+
+The [preset catalog](../crates/console-application-setup/src/host/presets.rs)
+defines the three names the administrator operation accepts. Each name
+selects one fixed configuration file and its complete contents.
+
+| Name | Setting | File under `/etc` |
+| --- | --- | --- |
+| `delay` | Allow sleep inhibitors up to 15 seconds | `systemd/logind.conf.d/50-console-delay.conf` |
+| `zram` | Use zstd, a RAM-sized limit and swap priority 100 | `systemd/zram-generator.conf.d/60-console.conf` |
+| `watches` | Offer 524288 inotify watches per user when the current limit is lower | `sysctl.d/60-console-watches.conf` |
+
+An imported Setup answer cannot apply a preset. Review the destination with
+`console-setup --status` and choose changes in `console-setup --menu`.
+Restore requires the file to still match the exact bytes Setup wrote.
 
 ## Browser engines
 
@@ -43,6 +60,12 @@ to include all three. Any nonempty subset is supported.
 
 ## Choosing defaults
 
+The [setup schema](../crates/console-device-preferences/src/setup.rs) defines
+the 16 checklist items. The shipped defaults select all six desktop groups
+and the sleep delay for review. On Legion Go, only services and launchers
+are offered from the desktop group. Login migration requires a desktop
+running SDDM.
+
 The shipped settings are in `/usr/local/share/console/setup/defaults.ini`.
 An administrator can override specific keys in `/etc/console-setup.ini`.
 Users can do the same in `~/.config/console/setup.ini`. For example, to keep
@@ -60,6 +83,36 @@ Setup protects existing preferences in its initial suggestions and reuses
 previously confirmed desktop answers. It leaves unsupported actions and
 existing system presets alone. Detection helps decide which options to
 offer. It does not benchmark workloads or determine optimal performance.
+
+The [portable backup](../crates/console-session-restore/README.md) includes
+the answers saved in `~/.local/state/console-setup/choices.json`. Each key
+holds a JSON boolean. An imported `false` replaces an earlier `true`.
+Omitted keys keep their local answers. Setup still checks which options
+the machine supports and asks for confirmation before applying changes.
+
+## Device preferences in Settings
+
+The [factory settings](../files/home/@user@/.config/console/factory-defaults)
+list the installed defaults. Personal overrides go in the adjacent `defaults`
+file in the Console configuration directory. The first assignment for a key
+wins. Remove a personal override to inherit the installed value again. An
+older `follow-light` file takes precedence over the factory value until you
+save a new choice.
+
+| Settings tab | What you can change | Storage and backup |
+| --- | --- | --- |
+| General | Desktop and Game Mode touchpad vibration | Saved in `defaults` and applied when the controller switches profiles |
+| Display | Minimum and maximum brightness, step size and automatic brightness on devices with a sensor | Limits use thousandths of the panel maximum. The backup includes these preferences and leaves learned sensor readings local. |
+| Display | Night Light temperatures, transitions and fallback clock | The schedule uses UTC when location is unavailable. The backup includes the schedule and any saved mode. |
+| Display | Rotation and separate landscape and portrait sizes | Connector preferences live under `screens/`. The OS backup stores settled display layouts by hardware combination. |
+| Display on the native compositor | HDR, adaptive sync, mirroring and configured touchscreen routes | `console-display hardware` prints the hardware section of `compositor.json` for separate backup. Review device identifiers before reusing it. |
+| Sound | Equalizer and playback leveling | WirePlumber stores these settings separately from the OS backup. |
+| Status bar | Placement, thickness, indicators and widget order | The backup includes the saved layout. Local applet selections stay on each machine. |
+
+Use the [checkpoint and restore instructions](../crates/console-session-restore/README.md)
+to transfer personal settings. A machine profile in [machines.conf](../machines.conf)
+selects the setup options supported on that machine. Setup uses the table
+embedded in the installed build, so changing a profile requires rebuilding it.
 
 ## Defaults and ownership
 
@@ -142,7 +195,7 @@ prints the active network's credentials.
 
 ## Connecting two computers
 
-Use [console-peer](../crates/console-peer-connections/README.md) to verify
+Use [console-peer](../crates/console-network-peer-connections/README.md) to verify
 two device IDs or send one file over a local network. The receiving
 computer chooses where to save it. Each connection requires both IDs.
 

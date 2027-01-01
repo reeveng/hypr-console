@@ -60,7 +60,7 @@ impl LocalInterruptTimer {
   pub(super) fn run<Value, Failure>(
     effect: impl Effect<Value, Failure, Self>,
   ) -> Result<Value, Failure> {
-    effect.provide_service(Self).run(&mut ())
+    effect.provide(Self).run(&mut ())
   }
 }
 
@@ -198,20 +198,6 @@ const EVERY_LINE: u8 = 0xff;
 
 const TIMEOUT_CYCLES: u64 = 4_000_000_000;
 
-#[cfg_attr(
-  dylint_lib = "explicit044_no_ambient_value",
-  allow(
-    explicit044_no_ambient_value,
-    reason = "an interrupt handler is entered by the processor, which hands it a stack frame and nothing else, so what it counts can only be where both it and the code it interrupted can reach"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit068_no_global_mutable_state",
-  allow(
-    explicit068_no_global_mutable_state,
-    reason = "an interrupt handler is entered by the processor, which hands it a stack frame and nothing else, so what it counts can only be where both it and the code it interrupted can reach"
-  )
-)]
 static TICKS: AtomicU64 = AtomicU64::new(0);
 
 #[must_use = "run on the local interrupt timer"]

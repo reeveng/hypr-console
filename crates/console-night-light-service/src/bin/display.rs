@@ -11,14 +11,13 @@ use std::collections::{BTreeMap, btree_map::Entry};
 use std::io;
 use std::os::fd::AsFd;
 
-use crate::temperature::{Step, Temperature, curve, schedule};
-use console_core_atomic_writes::Reader;
-use console_core_atomic_writes::filesystem::FileSystem;
+use crate::temperature::{Curve, Temperature, curve, schedule};
 use console_core_color::temperature::white_balance;
 use console_core_iteration::iterate;
 use console_core_never::Never;
 use console_core_time::Effect;
-use console_defaults::Store;
+use console_device_preferences::Store;
+use console_operating_system::systemd::readiness::ServiceManager;
 use console_operating_system::timer::Timers;
 use console_operating_system::wayland::Connections;
 use console_operating_system::wayland::client::globals::{
@@ -32,8 +31,9 @@ use console_operating_system::wayland::color_transform::hyprland_ctm_control_man
   self, HyprlandCtmControlManagerV1,
 };
 use console_operating_system::wayland::{registry, waiting};
+use console_operating_system_atomic_writes::Reader;
+use console_operating_system_atomic_writes::filesystem::FileSystem;
 use console_operating_system_wall_clock::WallClock;
-use console_readiness::ServiceManager;
 
 use super::clock::MinuteTimer;
 
@@ -48,6 +48,7 @@ pub fn native_control() -> Result<Option<std::path::PathBuf>, Never> {
 }
 
 pub enum Look {
+  Warm,
   Scheduled,
   Fixed(Temperature),
 }
@@ -181,13 +182,6 @@ impl HandleEvent<wl_registry::WlRegistry, GlobalListContents> for Outputs {
 delegate_dispatch!(Outputs: [HyprlandCtmControlManagerV1: ()] => QueueEvents);
 
 impl HandleEvent<HyprlandCtmControlManagerV1, ()> for Outputs {
-  #[cfg_attr(
-    dylint_lib = "explicit016_no_wildcard_arm",
-    expect(
-      explicit016_no_wildcard_arm,
-      reason = "the non-exhaustive Wayland event only changes control when the compositor reports Blocked"
-    )
-  )]
   fn event(
     state: &mut Self,
     _manager: &HyprlandCtmControlManagerV1,
@@ -278,7 +272,7 @@ fn manager_of(
 }
 
 fn scheduled(
-  fallback: &[Step],
+  fallback: &Curve,
   timers: &mut (impl Timers + WallClock),
   location: &mut (impl Store, impl FileSystem + Reader),
 ) -> Result<(Temperature, Option<MinuteTimer>), Box<dyn std::error::Error>> {
@@ -291,11 +285,12 @@ fn scheduled(
 
 fn temperature_of(
   look: Look,
-  fallback: &[Step],
+  fallback: &Curve,
   timers: &mut (impl Timers + WallClock),
   location: &mut (impl Store, impl FileSystem + Reader),
 ) -> Result<(Temperature, Option<MinuteTimer>), Box<dyn std::error::Error>> {
   match look {
+    Look::Warm => Ok((Temperature::Kelvin(fallback.settings.night), None)),
     Look::Fixed(temperature) => Ok((temperature, None)),
     Look::Scheduled => scheduled(fallback, timers, location),
   }
@@ -324,7 +319,10 @@ fn open_display(
   let (globals, mut queue) = registry::queue::<Outputs>(&connection)?;
   let hand = queue.handle();
   let manager = manager_of(&globals, &hand)?;
-  let Ok(fallback) = curve();
+  let Ok(settings) = console_night_light_client::SCHEDULE
+    .current()
+    .run(&mut location.0);
+  let Ok(fallback) = curve(settings);
   let (temperature, clock) = temperature_of(look, &fallback, timers, location)?;
   let Ok(initial) = Transforms::initialize(&temperature, None);
   let mut outputs = Outputs {
@@ -355,7 +353,7 @@ fn prepare(
 ) -> Result<(), Box<dyn std::error::Error>> {
   display.refresh(timers, location)?;
   let _applied = display.queue.roundtrip(&mut display.outputs)?;
-  console_readiness::ready().run(readiness)?;
+  console_operating_system::systemd::readiness::ready().run(readiness)?;
 
   Ok(())
 }
@@ -409,7 +407,7 @@ struct Display {
   queue: EventQueue<Outputs>,
   outputs: Outputs,
   manager: Manager,
-  fallback: Vec<Step>,
+  fallback: Curve,
   gamma: GammaPercent,
   clock: Option<MinuteTimer>,
 }
@@ -430,7 +428,9 @@ impl Display {
     Ok(match work {
       Some(Work::Resolve(now)) => {
         let Ok(temperature) = schedule::temperature(&self.fallback, now).run(location);
-        let Ok(commit) = self.outputs.update(Request::ScheduledTemperature(temperature));
+        let Ok(commit) = self
+          .outputs
+          .update(Request::ScheduledTemperature(temperature));
 
         commit
       }

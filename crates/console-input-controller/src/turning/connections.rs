@@ -114,7 +114,7 @@ impl Connections {
       Some(Connection::Disconnected(_)) | None => return Ok(()),
     }
 
-    let Ok(wants) = which.wants();
+    let Ok(wants) = Wants::for_device(which);
 
     match wants {
       Wants::One => {

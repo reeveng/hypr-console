@@ -51,13 +51,6 @@ mod transform_gen;
 
 pub use decoder::{DecodeStats, Decoder};
 
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  expect(
-    explicit048_no_unreal_state,
-    reason = "horizontal and vertical sampling flags independently encode all four supported chroma sampling modes and are part of the public metadata record"
-  )
-)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct KeyframeInfo {
   pub profile: u8,
@@ -124,13 +117,6 @@ pub enum KeyframeStatus {
   NoKeyframe,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "the public keyframe probe has always answered Keyframe or NoKeyframe; malformed and non-key packets both have the defined NoKeyframe outcome"
-  )
-)]
 #[must_use]
 pub fn keyframe_status(chunk: &[u8]) -> KeyframeStatus {
   let Ok(info) = keyframe_info(chunk);
@@ -157,13 +143,6 @@ pub struct ColorInfo {
 
 pub use console_core_video_planes::Plane;
 
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  expect(
-    explicit048_no_unreal_state,
-    reason = "the public picture layout exposes two independent chroma sampling axes and the established key, intra-only and draft fields; PictureBuilder computes all fields from typed frame metadata"
-  )
-)]
 #[derive(Clone, Debug)]
 pub struct Picture {
   pub width: u32,
@@ -177,8 +156,8 @@ pub struct Picture {
   pub u: Plane,
   pub v: Plane,
 
-  pub y_stride: ::console_core_application_programming_interface_compatibility::NativeSize,
-  pub uv_stride: ::console_core_application_programming_interface_compatibility::NativeSize,
+  pub y_stride: u64,
+  pub uv_stride: u64,
 
   pub pts: i64,
   pub key: bool,

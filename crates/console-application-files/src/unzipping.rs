@@ -18,16 +18,13 @@
 //! read. A `.tar.gz` unpacked once is a `.tar`, and a row that answers a press
 //! with another archive is a row that lied about what it does.
 
-use console_content_types::MimeType;
+use console_device_content_types::MimeType;
 use console_core_never::Never;
+use console_core_schema::{Effect, first_by_key};
 
 use crate::places::Is;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Packed {
-  AnArchive,
-  NotOne,
-}
+pub use console_device_file_actions::Packed;
 
 pub const KINDS: &[&str] = &[
   "application/zip",
@@ -40,17 +37,13 @@ pub const KINDS: &[&str] = &[
 
 pub const TRIES: u32 = 64;
 
-impl From<bool> for Packed {
-  fn from(supported: bool) -> Self {
-    match supported {
-      true => Self::AnArchive,
-      false => Self::NotOne,
-    }
-  }
-}
-
 pub fn packed(kind: &MimeType) -> Result<Packed, Never> {
-  Ok(Packed::from(KINDS.contains(&kind.as_ref())))
+  let Ok(found) = first_by_key(KINDS, kind.as_ref(), |mime| *mime).run(&mut ());
+
+  Ok(match found {
+    Some(_kind) => Packed::AnArchive,
+    None => Packed::NotOne,
+  })
 }
 
 pub fn named_for(archive: &str) -> Result<String, Never> {

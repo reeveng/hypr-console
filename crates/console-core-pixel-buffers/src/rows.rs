@@ -8,12 +8,11 @@
 //! callback may convert samples, and repeated edge rows reuse the copied
 //! samples. The destination layout is checked before any writes.
 
-use console_core_application_programming_interface_compatibility::NativeSize;
 use console_core_arithmetic::{SignedValue, WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_geometry::{Point, Size};
 use console_core_iteration::reject::*;
 use console_core_never::Never;
-use console_core_number_conversion::{checked_index, fitted, fixed_index, index, indices};
+use console_core_number_conversion::{checked_index, fitted, index, indices};
 use core::cmp::Ordering;
 use core::ops::{Deref, Range};
 
@@ -116,9 +115,13 @@ impl RowLayout {
   }
 
   #[inline]
-  pub fn validate_len(&self, available: NativeSize) -> Result<(), RowLayoutError> {
-    let Ok(available_samples) = fixed_index(available);
+  pub fn validate_slice<T>(&self, samples: &[T]) -> Result<(), RowLayoutError> {
+    let Ok(count) = console_core_number_conversion::fixed_index(samples.len());
+    self.validate_len(count)
+  }
 
+  #[inline]
+  pub fn validate_len(&self, available_samples: u64) -> Result<(), RowLayoutError> {
     match self.hull.end.cmp(&available_samples) {
       Ordering::Less | Ordering::Equal => Ok(()),
       Ordering::Greater => Err(RowLayoutError::Bounds),
@@ -127,7 +130,7 @@ impl RowLayout {
 
   #[inline]
   pub fn row<'a, T>(&self, data: &'a [T], row: u64) -> Result<&'a [T], RowLayoutError> {
-    self.validate_len(data.len())?;
+    self.validate_slice(data)?;
 
     match row.cmp(&self.height) {
       Ordering::Less => {}
@@ -184,10 +187,10 @@ impl RowLayout {
 
 #[inline]
 pub fn copy_clamped_window<Sample, Pixel: Copy, Row: Deref<Target = [Sample]>>(
-  source: Size<NativeSize>,
+  source: Size<u64>,
   origin: Point<i64>,
   destination: (&RowLayout, &mut [Pixel]),
-  mut read: impl FnMut(NativeSize, Range<NativeSize>) -> Option<Row>,
+  mut read: impl FnMut(u64, Range<u64>) -> Option<Row>,
   mut copy: impl FnMut(&[Sample], &mut [Pixel]),
 ) -> Result<(), RowLayoutError> {
   match (source.width, source.height) {
@@ -196,18 +199,18 @@ pub fn copy_clamped_window<Sample, Pixel: Copy, Row: Deref<Target = [Sample]>>(
   }
 
   let (layout, pixels) = destination;
-  let Ok(source_width) = fixed_index(source.width);
-  let Ok(source_height) = fixed_index(source.height);
+
   let bound = |value| i64::try_from(value).map_err(|_outside_coordinates| RowLayoutError::Bounds);
-  let last_x = bound(source_width.wrapping_sub(1))?;
-  let last_y = bound(source_height.wrapping_sub(1))?;
+  let last_x = bound(source.width.wrapping_sub(1))?;
+  let last_y = bound(source.height.wrapping_sub(1))?;
   let last_column = bound(layout.width.wrapping_sub(1))?;
   let last_row = bound(layout.height.wrapping_sub(1))?;
   let first = origin.x.clamp(0, last_x);
   let last = origin.x.within_limits_add(last_column).clamp(0, last_x);
   let Ok(last_source_column) = fitted::<_, u64>(last);
   let Ok(first_source_column) = fitted::<_, u64>(first);
-  let Ok(columns) = indices(first_source_column..last_source_column.wrapping_add(1));
+  let columns = first_source_column..last_source_column.wrapping_add(1);
+  let column_count = columns.end.wrapping_sub(columns.start);
   let Ok(left) = index(origin.x.within_limits_reverse_sign().clamp(0, last_column));
   let mut previous: Option<(i64, &mut [Pixel])> = None;
 
@@ -221,10 +224,11 @@ pub fn copy_clamped_window<Sample, Pixel: Copy, Row: Deref<Target = [Sample]>>(
         copy_previous_row(out, previous_row)?;
       }
       None => {
-        let Ok(source_row) = index(y);
+        let Ok(source_row) = fitted::<_, u64>(y);
         let row = read(source_row, columns.clone()).ok_or(RowLayoutError::Bounds)?;
 
-        match row.len().cmp(&columns.len()) {
+        let Ok(sample_count) = console_core_number_conversion::fixed_index(row.len());
+        match sample_count.cmp(&column_count) {
           Ordering::Equal => {}
           Ordering::Less | Ordering::Greater => return Err(RowLayoutError::Bounds),
         }
@@ -285,7 +289,7 @@ impl<I: DoubleEndedIterator> Iterator for InRowOrder<I> {
   }
 
   #[inline]
-  fn size_hint(&self) -> (NativeSize, Option<NativeSize>) {
+  fn size_hint(&self) -> (usize, Option<usize>) {
     self.chunks.size_hint()
   }
 }
@@ -324,9 +328,11 @@ mod tests {
           Point { x, y },
           (&layout, &mut output),
           |row_index, columns| {
-            let row = source.get(row_index)?;
+            let Ok(position) = console_core_number_conversion::index(row_index);
+            let row = source.get(position)?;
 
-            row.get(columns)
+            let Ok(range) = console_core_number_conversion::indices(columns);
+            row.get(range)
           },
           |row, into| {
             for (&sample, target) in row.iter().zip(into) {
@@ -381,7 +387,8 @@ mod tests {
         (&layout, &mut output),
         |_, range| {
           reads.set(reads.get().wrapping_add(1));
-          source.get(range)
+          let Ok(columns) = console_core_number_conversion::indices(range);
+          source.get(columns)
         },
         |row, into| {
           for (&sample, target) in row.iter().zip(into) {

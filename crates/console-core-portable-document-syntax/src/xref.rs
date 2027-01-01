@@ -37,7 +37,6 @@ use alloc::vec::Vec;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
 use console_core_never::Never;
-use console_core_number_conversion::{checked_index, index};
 #[cfg(feature = "std")]
 use console_core_perfect_hash::collections::FixedMap;
 #[cfg(feature = "std")]
@@ -110,13 +109,6 @@ pub(crate) fn fallback(
   })
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Recovery scans twice at most, and the temporary xref is already marked repaired"
-  )
-)]
 fn fallback_xref_map<'a>(
   data: &'a PdfData,
   password: Password<'_>,
@@ -160,13 +152,6 @@ fn fallback_xref_map<'a>(
   Ok((map, input))
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "A scan with a live xref resolves references under the 128-object limit and a map already marked repaired"
-  )
-)]
 fn scan_xref<'a>(
   data: &'a [u8],
   mut context: ReaderContext<'a>,
@@ -178,7 +163,7 @@ fn scan_xref<'a>(
   let mut last_id = None;
 
   for _ in data {
-    let Ok(position) = reader.fixed_offset();
+    let Ok(position) = reader.offset();
     let Ok(next_byte) = reader.peek_byte();
 
     match next_byte {
@@ -212,7 +197,7 @@ fn scan_xref<'a>(
       Some(_) | None => {}
     }
 
-    let Ok(offset) = reader.fixed_offset();
+    let Ok(offset) = reader.offset();
 
     match Equality::from(offset == position) {
       Equality::Equal => {
@@ -253,7 +238,7 @@ fn scan_xref_forward_while(reader: &mut Reader<'_>, offset: u64) -> Result<(), N
     let Ok(whitespace) = is_white_space_character(byte);
     whitespace == crate::IsWhiteSpaceCharacterAnswer::No
   });
-  let Ok(skipped_position) = reader.fixed_offset();
+  let Ok(skipped_position) = reader.offset();
 
   match Equality::from(skipped_position == offset) {
     Equality::Equal => {
@@ -282,13 +267,6 @@ fn recover_object_header<'a>(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "The lookup context bounds nested object-stream reads and disables another repair during the resolved scan"
-  )
-)]
 fn probe_recovered_dict<'a>(
   reader: &mut Reader<'a>,
   context: &ReaderContext<'a>,
@@ -315,13 +293,6 @@ fn probe_recovered_dict<'a>(
   recovered
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Recovered dictionary fields resolve through the bounded indirect-object reader"
-  )
-)]
 fn recover_dictionary<'a>(
   stream_reader: &Reader<'a>,
   context: &ReaderContext<'a>,
@@ -368,13 +339,6 @@ fn recover_dictionary<'a>(
   Ok((trailer, catalogue))
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Object-stream headers use the indirect reader's 128-object limit for referenced fields"
-  )
-)]
 fn recover_stream_entries<'a>(
   reader: &mut Reader<'a>,
   context: &ReaderContext<'a>,
@@ -433,13 +397,6 @@ fn recover_stream_entries_with_stream_number(
   Ok(())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Recovered catalogue lookup traverses indirect fields through the bounded reader context"
-  )
-)]
 fn recovered_root_has_pages<'a>(
   data: &'a [u8],
   map: &XrefMap,
@@ -506,8 +463,7 @@ fn normal_root_has_pages<'a>(
   context: &ReaderContext<'a>,
   offset: u64,
 ) -> Result<ContainsKeyAnswer, Never> {
-  let Ok(native_offset) = index(offset);
-  let Ok(mut reader) = Reader::new_with(data, native_offset);
+  let Ok(mut reader) = Reader::new_with(data, offset);
 
   match reader.read_with_context::<IndirectObject<Dict<'_>>>(context) {
     Some(indirect) => {
@@ -518,21 +474,13 @@ fn normal_root_has_pages<'a>(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "The catalogue stream's references use the indirect-object depth limit"
-  )
-)]
 fn compressed_root_has_pages<'a>(
   data: &'a [u8],
   context: &ReaderContext<'a>,
   offset: u64,
   ordinal: u32,
 ) -> Result<ContainsKeyAnswer, Never> {
-  let Ok(native_offset) = index(offset);
-  let Ok(mut reader) = Reader::new_with(data, native_offset);
+  let Ok(mut reader) = Reader::new_with(data, offset);
   let indirect = match reader.read_with_context::<IndirectObject<Stream<'_>>>(context) {
     Some(stream) => stream,
     None => return Ok(ContainsKeyAnswer::No),
@@ -568,20 +516,6 @@ const DUMMY_XREF: XRef = XRef(Inner::Dummy);
 pub struct XRef(Inner);
 
 impl XRef {
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "Public XRef clones and borrowed document objects retain one backing document and repaired map"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit049_no_recursion",
-    expect(
-      explicit049_no_recursion,
-      reason = "Constructor lookups use an indirect reader with a depth limit and cycle detection"
-    )
-  )]
   fn new(
     data: PdfData,
     xref_map: XrefMap,
@@ -630,13 +564,6 @@ impl XRef {
     Ok(xref)
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "The xref remains uniquely owned during construction, before cloned readers retain it"
-    )
-  )]
   fn initializing_state(&mut self) -> Result<&mut SomeRepr, XRefError> {
     match &mut self.0 {
       Inner::Some(repr) => cfg_select! {
@@ -725,13 +652,6 @@ impl XRef {
     )
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit049_no_recursion",
-    expect(
-      explicit049_no_recursion,
-      reason = "The replacement is scanned with a dummy context and at most one repaired xref that cannot start another repair"
-    )
-  )]
   pub(crate) fn repair(&self) -> Result<(), Never> {
     let repr = match &self.0 {
       Inner::Some(repr) => repr,
@@ -812,13 +732,6 @@ impl XRef {
     private_bounds,
     reason = "users shouldn't be able to implement `ObjectLike` for custom objects."
   )]
-  #[cfg_attr(
-    dylint_lib = "explicit049_no_recursion",
-    expect(
-      explicit049_no_recursion,
-      reason = "Indirect lookup records each object and stops at a fixed depth"
-    )
-  )]
   pub fn get<'a, T>(
     &'a self,
     id: ObjectIdentifier,
@@ -833,13 +746,6 @@ impl XRef {
     Ok(with)
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit049_no_recursion",
-    expect(
-      explicit049_no_recursion,
-      reason = "Indirect lookup records each object and stops at a fixed depth"
-    )
-  )]
   pub(crate) fn get_with<'a, T>(
     &'a self,
     id: ObjectIdentifier,
@@ -851,13 +757,6 @@ impl XRef {
     self.lookup(id, ctx, ObjectLookupKind::Any)
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit049_no_recursion",
-    expect(
-      explicit049_no_recursion,
-      reason = "IndirectObject records each object ID in the reader context before resolving its dependent objects"
-    )
-  )]
   fn lookup<'a, T>(
     &'a self,
     id: ObjectIdentifier,
@@ -920,13 +819,6 @@ impl XRef {
     Ok(None)
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit049_no_recursion",
-    expect(
-      explicit049_no_recursion,
-      reason = "An object stream container is loaded as a standalone object, which refuses nested stream containers"
-    )
-  )]
   fn read_stream_object<'a, T>(
     &'a self,
     repr: &'a SomeRepr,
@@ -1040,13 +932,6 @@ fn read_trailer_context<'a>(xref: &'a XRef, data: &'a [u8]) -> Result<Dict<'a>, 
     .ok_or(XRefError::Unknown)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Any referenced trailer field is read under the indirect-object limit"
-  )
-)]
 fn document_fields(xref: &XRef, data: &[u8]) -> Result<DocumentFields, XRefError> {
   let trailer = read_trailer_context(xref, data)?;
   let Ok(root_id) = trailer.get_ref(ROOT);
@@ -1083,13 +968,6 @@ fn document_fields(xref: &XRef, data: &[u8]) -> Result<DocumentFields, XRefError
   })
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "A recovered catalogue resolves references under the indirect-object limit"
-  )
-)]
 fn recovered_document_fields(
   xref: &XRef,
   root_ref: ObjectIdentifier,
@@ -1121,8 +999,7 @@ pub(crate) fn find_last_xref_pos(data: &[u8]) -> Result<Option<u64>, Never> {
   let needle = b"startxref";
   let mut reader = match findr_needle(data, needle) {
     Ok(Some(offset)) => {
-      let Ok(position) = index(offset);
-      let Ok(reader) = Reader::new_with(data, position);
+      let Ok(reader) = Reader::new_with(data, offset);
       reader
     }
     Ok(None) => return Ok(None),
@@ -1208,8 +1085,7 @@ impl SomeRepr {
     T: ObjectLike<'a>,
   {
     let Ok(data) = self.data.get();
-    let Ok(position) = index(offset);
-    let Ok(mut reader) = Reader::new_with(data.as_ref(), position);
+    let Ok(mut reader) = Reader::new_with(data.as_ref(), offset);
     let Ok(()) = context.set_object_storage(ObjectStorage::Standalone);
 
     Ok(
@@ -1254,13 +1130,6 @@ impl core::fmt::Debug for SomeRepr {
 enum Inner {
   Dummy,
 
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "XRef clones and borrowed document objects share one owned index and its decoded object streams"
-    )
-  )]
   Some(
     cfg_select! {
       feature = "std" => { Arc<SomeRepr> }
@@ -1451,15 +1320,7 @@ fn read_pending_section<'a>(
     Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) | None => {}
   }
 
-  let ::core::result::Result::Ok(native) =
-    ::console_core_number_conversion::fixed_index(match checked_index(position) {
-      Ok(offset) => offset,
-      Err(_offset_outside_address_space) => return Ok(None),
-    });
-  let Ok(mut reader) = Reader::new_with(data, {
-    let Ok(native_position) = ::console_core_number_conversion::index(native);
-    native_position
-  });
+  let Ok(mut reader) = Reader::new_with(data, position);
   reader.skip_white_spaces_and_comments();
   let Ok(context) = ReaderContext::dummy();
 
@@ -1566,8 +1427,7 @@ fn populate_from_xref_table<'a>(
     };
 
     for object_number in header.start..end {
-      let Ok(entry_width) = index(XREF_ENTRY_LEN);
-      let Ok(read) = reader.read_bytes(entry_width);
+      let Ok(read) = reader.read_bytes(XREF_ENTRY_LEN);
       let data = match read {
         Some(data) => data,
         None => return Ok(None),
@@ -1723,8 +1583,7 @@ fn xref_stream_num(data: &[u8]) -> Result<Option<u32>, Never> {
 }
 
 fn read_stream_number(reader: &mut Reader<'_>, width: u8) -> Result<Option<u32>, Never> {
-  let Ok(count) = index(width);
-  let Ok(read) = reader.read_bytes(count);
+  let Ok(read) = reader.read_bytes(u64::from(width));
 
   match read {
     Some(bytes) => xref_stream_num(bytes),
@@ -1883,13 +1742,6 @@ fn read_advance_tag<'a>(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "The encryption dictionary and file ID resolve under the indirect-object limit"
-  )
-)]
 fn get_decryptor(
   trailer_dict: &Dict<'_>,
   password: Password<'_>,
@@ -1929,13 +1781,6 @@ struct ObjectStream<'a> {
 }
 
 impl<'a> ObjectStream<'a> {
-  #[cfg_attr(
-    dylint_lib = "explicit049_no_recursion",
-    expect(
-      explicit049_no_recursion,
-      reason = "Object stream N and First fields resolve through the bounded xref reader"
-    )
-  )]
   fn new(
     inner: Stream<'_>,
     data: &'a [u8],
@@ -2019,23 +1864,13 @@ impl<'a> ObjectStream<'a> {
     }
 
     let Ok(mut r) = Reader::new(self.data);
-    let Ok(()) = match checked_index(fixed_offset) {
-      Ok(offset) => r.jump(offset),
-      Err(_object_offset_out_of_range) => return Ok(None),
-    };
+    let Ok(()) = r.jump(fixed_offset);
     r.skip_white_spaces_and_comments();
 
     Ok(r.read_with_context::<T>(&context))
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Metadata fields resolve through the bounded indirect-object reader"
-  )
-)]
 fn parse_metadata(
   info_dict: &Dict<'_>,
 ) -> core::result::Result<Metadata, console_core_never::Never> {

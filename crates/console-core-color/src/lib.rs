@@ -11,6 +11,7 @@
 
 use console_core_never::Never;
 use console_core_number_conversion::{nearest_f32_from_f64, toward_zero_u8};
+use core::fmt;
 
 #[cfg(feature = "std")]
 mod contrast;
@@ -20,6 +21,35 @@ pub use contrast::*;
 pub mod palette;
 #[cfg(feature = "std")]
 pub mod temperature;
+
+#[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
+pub struct Hue(pub f64);
+
+impl fmt::Display for Hue {
+  fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+    self.0.fmt(out)
+  }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Oklch {
+  pub lightness: f64,
+  pub chroma: f64,
+  pub hue: Hue,
+}
+
+impl Oklch {
+  pub const BLACK: Self = Self {
+    lightness: 0.0,
+    chroma: 0.0,
+    hue: Hue(0.0),
+  };
+
+  pub const WHITE: Self = Self {
+    lightness: 1.0,
+    ..Self::BLACK
+  };
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Rgba<Channel = u8> {

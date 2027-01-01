@@ -8,13 +8,6 @@ use console_core_path_rasterizer::{
 };
 use console_core_scalable_vector_graphics::{ClipPath, Group, IsVisibleAnswer, Node};
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Each nested clip or clip group receives a decremented context before further traversal"
-  )
-)]
 pub(super) fn apply(
   clip: &ClipPath,
   context: &Context<'_>,
@@ -59,13 +52,6 @@ fn clip_layer<'a>(
   }))
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "The inherited clip depth decreases before paths, groups, and flattened text are drawn"
-  )
-)]
 fn draw_children(
   parent: &Group,
   blend: BlendMode,
@@ -114,13 +100,6 @@ fn draw_children(
   Ok(())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Nested clip groups and clip paths consume the supplied context before drawing further descendants"
-  )
-)]
 fn draw_group(
   group: &Group,
   blend: BlendMode,
@@ -138,13 +117,6 @@ fn draw_group(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Drawing clip content and applying nested clip paths both consume the inherited depth"
-  )
-)]
 fn clip_group(
   group: &Group,
   clip: &ClipPath,

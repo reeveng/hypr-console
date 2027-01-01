@@ -38,17 +38,17 @@
 use std::path::Path;
 
 use console_core_never::Never;
-use console_manifest_engine::manifest::{Manifest, Section};
+use console_manifest_records::manifest::{Manifest, Section};
 
 type Failure = Box<dyn std::error::Error>;
 
 const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 
-const KEYBOARD: &str = console_input_controller::mode::KEYBOARD;
+const KEYBOARD: &str = console_input_actions::mode::KEYBOARD;
 
 fn manifest() -> Result<Manifest, Failure> {
-  let held = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_text(
+  let held = console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_text(
       Path::new(ROOT).join(console_repository::MARK),
     ),
   )?;
@@ -64,8 +64,8 @@ fn section(manifest: &Manifest, want: Section) -> Result<Vec<String>, Failure> {
 }
 
 fn the_bin() -> Result<String, Failure> {
-  let held = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_text(
+  let held = console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_text(
       Path::new(ROOT).join("crates/console-input-keyboard-service/Cargo.toml"),
     ),
   )?;
@@ -105,7 +105,7 @@ fn note_line(
 
 #[test]
 fn the_program_the_manifest_builds_is_the_one_the_desktop_looks_for() -> Result<(), Failure> {
-  let looked_for = console_input_controller::mode::KEYBOARD;
+  let looked_for = console_input_actions::mode::KEYBOARD;
   let built = the_bin()?;
   let manifest = manifest()?;
   let building = section(&manifest, Section::Build)?;
@@ -137,7 +137,7 @@ fn the_keyboard_is_built_and_not_also_carried() -> Result<(), Failure> {
   let shipped = Path::new(ROOT).join("files/usr/local/bin").join(KEYBOARD);
 
   assert!(
-    matches!(console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::filesystem::link_metadata(&shipped)), Err(fault) if fault.kind() == std::io::ErrorKind::NotFound),
+    matches!(console_operating_system_atomic_writes::LocalFiles::run(console_operating_system_atomic_writes::filesystem::link_metadata(&shipped)), Err(fault) if fault.kind() == std::io::ErrorKind::NotFound),
     "there is a compiled keyboard in the tree again. The device builds this one now, and a \
          carried copy is the stale-binary bug this file exists for."
   );
@@ -149,7 +149,7 @@ fn the_keyboard_is_built_and_not_also_carried() -> Result<(), Failure> {
 fn the_unit_starts_the_program_the_desktop_looks_for() {
   let path = console_input_keyboard_service::palette::VIRTUAL_KEYBOARD;
   assert!(
-    path.ends_with(console_input_controller::mode::KEYBOARD),
+    path.ends_with(console_input_actions::mode::KEYBOARD),
     "{path} is not the program the desktop looks for"
   );
 }
@@ -162,7 +162,7 @@ fn the_toggle_the_show_and_the_keyboard_are_all_built() -> Result<(), Failure> {
   for name in [
     "keyboard-toggle",
     "keyboard-show",
-    console_input_controller::mode::KEYBOARD,
+    console_input_actions::mode::KEYBOARD,
   ] {
     assert!(
       built.contains(&name.to_string()),
@@ -175,8 +175,8 @@ fn the_toggle_the_show_and_the_keyboard_are_all_built() -> Result<(), Failure> {
 
 #[test]
 fn the_unit_names_the_keyboard_and_not_something_that_starts_it() -> Result<(), Failure> {
-  let unit = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_text(
+  let unit = console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_text(
       Path::new(ROOT).join("files/etc/systemd/user/console-input-keyboard.service"),
     ),
   )?;
@@ -201,8 +201,8 @@ fn the_unit_names_the_keyboard_and_not_something_that_starts_it() -> Result<(), 
 #[test]
 fn the_keyboard_is_a_system_surface() {
   assert!(
-    console_input_controller::mode::SYSTEM_SURFACES
-      .contains(&console_input_controller::mode::KEYBOARD),
+    console_input_actions::mode::SYSTEM_SURFACES
+      .contains(&console_input_actions::mode::KEYBOARD),
     "the keyboard is not in SYSTEM_SURFACES, so a keyboard over the desktop is read as a window"
   );
 }

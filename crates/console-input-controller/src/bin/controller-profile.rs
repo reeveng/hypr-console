@@ -50,8 +50,8 @@ impl Interpreter for Buzzing {
 fn buzzed(buzz: Buzz) -> Result<(), Never> {
   let Ok(written) = buzz.written();
 
-  match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_directory(HID),
+  match console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_directory(HID),
   ) {
     Ok(devices) => buzzed_devices(devices, written),
     Err(_no_hid_devices) => Ok(()),
@@ -59,7 +59,7 @@ fn buzzed(buzz: Buzz) -> Result<(), Never> {
 }
 
 fn buzzed_devices(
-  devices: console_core_atomic_writes::filesystem::ReadDir,
+  devices: console_operating_system_atomic_writes::filesystem::ReadDir,
   written: &str,
 ) -> Result<(), Never> {
   for device in devices.flatten() {
@@ -70,12 +70,12 @@ fn buzzed_devices(
 }
 
 fn one_touchpad(
-  device: &console_core_atomic_writes::filesystem::DirectoryEntry,
+  device: &console_operating_system_atomic_writes::filesystem::DirectoryEntry,
   written: &str,
 ) -> Result<(), Never> {
   let at: PathBuf = device.path().join("touchpad/vibration_enabled");
-  let opened = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::open_kernel_attribute(&at),
+  let opened = console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::open_kernel_attribute(&at),
   );
 
   match opened {
@@ -108,8 +108,8 @@ fn report_open(at: &PathBuf, fault: std::io::Error) -> Result<(), Never> {
 
 fn listed() -> Result<String, Never> {
   Ok(
-    match console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(front::DEVICES),
+    match console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read_text(front::DEVICES),
     ) {
       Ok(said) => said,
 
@@ -143,12 +143,12 @@ fn main() -> ExitCode {
     }
   };
   let Ok(pad) = pad();
-  let Ok(switch) = Switch::of(&line, pad);
+  let Ok(switch) = console_device_preferences::LocalDefaults::run(Switch::of(&line, pad));
   use console_operating_system::Effect;
 
   let Ok(code) =
     console_operating_system::program_runtime::run::<Profile, Buzzing>(COMMAND.name, &switch)
-      .provide_service(Buzzing)
+      .provide(Buzzing)
       .run(&mut ());
 
   code

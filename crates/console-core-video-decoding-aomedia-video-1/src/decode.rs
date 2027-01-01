@@ -1358,7 +1358,7 @@ fn read_pal_indices(
   let layouts = shape.layouts()?;
   layouts
     .source
-    .validate_len(staging.len())
+    .validate_slice(staging)
     .map_err(|_short_staging| EINVAL)?;
   layouts.validate_output(&packed)?;
   let palette_index = match entries {
@@ -10645,13 +10645,6 @@ pub fn rav1d_submit_frame(c: &Rav1dContext, state: &mut Rav1dState) -> Rav1dResu
   let mut frame_guard = fc.data.try_write().ok_or(EINVAL)?;
   let f = &mut *frame_guard;
   let seq_hdr = state.seq_hdr.as_ref().ok_or(EINVAL)?;
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "a pending frame retains the shared stable Rust and C sequence-header representations for its output picture"
-    )
-  )]
   let retained_sequence = seq_hdr.clone();
   f.seq_hdr = Some(retained_sequence);
   f.frame_hdr = mem::take(&mut state.frame_hdr);

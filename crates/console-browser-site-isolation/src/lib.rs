@@ -95,6 +95,7 @@
 //! the caller regains the kernel, with inner scopes closing first.
 
 #![no_std]
+#![forbid(unsafe_code)]
 
 extern crate alloc;
 

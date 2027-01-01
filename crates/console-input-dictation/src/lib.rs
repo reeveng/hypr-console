@@ -17,13 +17,13 @@ use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsDivide, WithinLimitsM
 pub mod comparing;
 pub mod languages;
 
-use console_core_places::LocalPlaces;
+use console_device_locations::LocalPlaces;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use console_audio_streams::{Pcm, Sample};
+use console_media_audio_streams::{Pcm, Sample};
 use console_core_arguments::{Command, Flag, Operands, Takes};
-use console_core_external_programs::Program;
+use console_device_external_programs::Program;
 use console_core_iteration::Step;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
@@ -65,13 +65,13 @@ pub const RECORDING_STOP_TIMEOUT: console_core_time::Duration =
 pub const THREADS: &str = "12";
 
 fn runtime() -> Result<PathBuf, Never> {
-  let Ok(root) = LocalPlaces::run(console_core_places::runtime_or_user());
+  let Ok(root) = LocalPlaces::run(console_device_locations::runtime_or_user());
 
-  Ok(root.join(console_core_places::APPLICATION).join("voice"))
+  Ok(root.join(console_device_locations::APPLICATION).join("voice"))
 }
 
 pub fn models_path() -> Result<Option<PathBuf>, Never> {
-  let ours = LocalPlaces::run(console_core_places::Base::Share.ours())?;
+  let ours = LocalPlaces::run(console_device_locations::Base::Share.ours())?;
 
   Ok(ours.map(|ours_2| ours_2.join("voice")))
 }
@@ -263,13 +263,6 @@ pub fn fetching(into: &Path) -> Result<Vec<OsString>, Never> {
 const FRAME: u16 = 320;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the scalar representation of RMS sample amplitude relative to full scale"
-  )
-)]
 pub struct Amplitude(pub f32);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -891,7 +884,7 @@ mod tests {
   #[test]
   fn the_recording_waits_where_a_session_ending_clears_it() {
     let Ok(runtime) = runtime();
-    let Ok(session) = LocalPlaces::run(console_core_places::application_runtime());
+    let Ok(session) = LocalPlaces::run(console_device_locations::application_runtime());
     let Ok(kept) = models_path();
 
     match session {

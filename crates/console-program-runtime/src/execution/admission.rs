@@ -2,7 +2,9 @@
 //! without consuming part of a batch or publishing a queued wake.
 
 use console_core_iteration::reject::*;
-use console_core_state_machine::{Never, SingleEffectMachine, SingleTransition, effect_services};
+use console_core_state_machine::{
+  EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
+};
 use console_program_contract::Elapsed;
 use core::cmp::Ordering;
 use core::num::TryFromIntError;
@@ -35,9 +37,15 @@ pub(super) enum Refusal {
   Backwards { previous: Elapsed, current: Elapsed },
 }
 
-effect_services! {
-  Refusal {
-    Self::Turns(_) | Self::Effects(_) | Self::Queue(_) | Self::Deadline(_) | Self::Backwards { .. } => [],
+impl EffectDependencies for Refusal {
+  fn services(&self) -> Result<&'static [Service], Never> {
+    Ok(match self {
+      Self::Turns(_)
+      | Self::Effects(_)
+      | Self::Queue(_)
+      | Self::Deadline(_)
+      | Self::Backwards { .. } => &[],
+    })
   }
 }
 

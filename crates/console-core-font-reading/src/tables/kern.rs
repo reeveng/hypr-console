@@ -5,6 +5,31 @@ pub use super::kerx::Subtable0Pair;
 
 include!("../../../../generated/console-core-font-reading/generated_kern.rs");
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Orientation {
+  Horizontal,
+  Vertical,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KerningAxis {
+  Across,
+  Along,
+}
+
+impl KerningAxis {
+  pub fn adjustment_orientation(self, text: Orientation) -> Result<Orientation, Never> {
+    Ok(match (self, text) {
+      (Self::Along, Orientation::Horizontal) | (Self::Across, Orientation::Vertical) => {
+        Orientation::Horizontal
+      }
+      (Self::Along, Orientation::Vertical) | (Self::Across, Orientation::Horizontal) => {
+        Orientation::Vertical
+      }
+    })
+  }
+}
+
 #[derive(Clone)]
 pub enum Kern<'a> {
   Ot(OtKern<'a>),
@@ -31,16 +56,12 @@ impl<'a> FontRead<'a> for Kern<'a> {
 
 impl<'a> Kern<'a> {
   #[must_use = "iterators are lazy and must be consumed"]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Kern::subtables` method returns its iterator or trait value directly for existing callers to compose"
-    )
-  )]
   pub fn subtables(
     &self,
-  ) -> impl Iterator<Item = Result<Subtable<'a>, ReadError>> + 'a + Clone + use<'a> {
+  ) -> Result<
+    impl Iterator<Item = Result<Subtable<'a>, ReadError>> + 'a + Clone + use<'a>,
+    console_core_never::Never,
+  > {
     let (data, format, n_tables) = match self {
       Self::Ot(table) => {
         let Ok(data) = table.subtable_data();
@@ -56,11 +77,11 @@ impl<'a> Kern<'a> {
       }
     };
     let Ok(data_2) = FontData::new(data);
-    Subtables {
+    Ok(Subtables {
       data: data_2,
       format,
       n_tables,
-    }
+    })
   }
 }
 
@@ -167,135 +188,64 @@ impl<'a> Subtable<'a> {
     }
   }
 
-  #[inline]
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Subtable::is_vertical` method returns `bool` directly in the existing parser interface"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit007_no_bool_return",
-    expect(
-      explicit007_no_bool_return,
-      reason = "the published `Subtable::is_vertical` method retains the Boolean result used by existing predicate callers and implementations"
-    )
-  )]
-  pub fn is_vertical(&self) -> bool {
-    match self {
-      Self::Ot(subtable) => {
-        let Ok(coverage) = subtable.coverage();
-
-        coverage & ::core::primitive::u16::wrapping_shl(1, 0_u32) == 0
+  pub fn orientation(&self) -> Result<Orientation, Never> {
+    let vertical = match self {
+      Self::Ot(table) => {
+        let Ok(coverage) = table.coverage();
+        !coverage & 1
       }
-      Self::Aat(subtable) => {
-        let Ok(coverage) = subtable.coverage();
-
-        coverage & 0x8000 != 0
+      Self::Aat(table) => {
+        let Ok(coverage) = table.coverage();
+        coverage & 0x8000
       }
-    }
+    };
+
+    Ok(match vertical {
+      0 => Orientation::Horizontal,
+      _ => Orientation::Vertical,
+    })
   }
 
-  #[inline]
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Subtable::is_horizontal` method returns `bool` directly in the existing parser interface"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit007_no_bool_return",
-    expect(
-      explicit007_no_bool_return,
-      reason = "the published `Subtable::is_horizontal` method retains the Boolean result used by existing predicate callers and implementations"
-    )
-  )]
-  pub fn is_horizontal(&self) -> bool {
-    !self.is_vertical()
+  pub fn kerning_axis(&self) -> Result<KerningAxis, Never> {
+    let bit = match self {
+      Self::Ot(table) => {
+        let Ok(coverage) = table.coverage();
+        coverage & 4
+      }
+      Self::Aat(table) => {
+        let Ok(coverage) = table.coverage();
+        coverage & 0x4000
+      }
+    };
+
+    Ok(match bit {
+      0 => KerningAxis::Along,
+      _ => KerningAxis::Across,
+    })
   }
 
-  #[inline]
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Subtable::is_cross_stream` method returns `bool` directly in the existing parser interface"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit007_no_bool_return",
-    expect(
-      explicit007_no_bool_return,
-      reason = "the published `Subtable::is_cross_stream` method retains the Boolean result used by existing predicate callers and implementations"
-    )
-  )]
-  pub fn is_cross_stream(&self) -> bool {
-    match self {
-      Self::Ot(subtable) => {
-        let Ok(coverage) = subtable.coverage();
-
-        coverage & ::core::primitive::u16::wrapping_shl(1, 2_u32) != 0
+  pub fn variation_presence(&self) -> Result<crate::Presence, Never> {
+    let coverage = match self {
+      Self::Ot(_) => return Ok(crate::Presence::Absent),
+      Self::Aat(table) => {
+        let Ok(flags) = table.coverage();
+        flags
       }
-      Self::Aat(subtable) => {
-        let Ok(coverage) = subtable.coverage();
+    };
 
-        coverage & 0x4000 != 0
-      }
-    }
+    Ok(match coverage & 0x2000 {
+      0 => crate::Presence::Absent,
+      _ => crate::Presence::Present,
+    })
   }
 
-  #[inline]
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Subtable::is_variable` method returns `bool` directly in the existing parser interface"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit007_no_bool_return",
-    expect(
-      explicit007_no_bool_return,
-      reason = "the published `Subtable::is_variable` method retains the Boolean result used by existing predicate callers and implementations"
-    )
-  )]
-  pub fn is_variable(&self) -> bool {
-    match self {
-      Self::Ot(_) => false,
-      Self::Aat(subtable) => {
-        let Ok(coverage) = subtable.coverage();
+  pub fn state_machine_presence(&self) -> Result<crate::Presence, Never> {
+    let Ok((_, format)) = self.data_and_format();
 
-        coverage & 0x2000 != 0
-      }
-    }
-  }
-
-  #[inline]
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Subtable::is_state_machine` method returns `bool` directly in the existing parser interface"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit007_no_bool_return",
-    expect(
-      explicit007_no_bool_return,
-      reason = "the published `Subtable::is_state_machine` method retains the Boolean result used by existing predicate callers and implementations"
-    )
-  )]
-  pub fn is_state_machine(&self) -> bool {
-    let Ok(data_and_format) = self.data_and_format();
-
-    data_and_format.1 == 1
+    Ok(match format {
+      1 => crate::Presence::Present,
+      _ => crate::Presence::Absent,
+    })
   }
 
   pub fn kind(&self) -> Result<SubtableKind<'a>, ReadError> {
@@ -407,20 +357,16 @@ impl<'a> SubtableKind<'a> {
 }
 
 impl Subtable0<'_> {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Subtable0::kerning` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn kerning(&self, left: GlyphId, right: GlyphId) -> Option<i32> {
+  pub fn kerning(
+    &self,
+    left: GlyphId,
+    right: GlyphId,
+  ) -> Result<Option<i32>, console_core_never::Never> {
     let Ok(pairs) = self.pairs();
 
     let Ok(pair_kerning) = super::kerx::pair_kerning(pairs, left, right);
 
-    pair_kerning
+    Ok(pair_kerning)
   }
 }
 
@@ -484,35 +430,25 @@ impl<'a> FontReadWithArgs<'a> for Subtable2<'a> {
 }
 
 impl Subtable2<'_> {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Subtable2::kerning` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn kerning(&self, left: GlyphId, right: GlyphId) -> Option<i32> {
+  pub fn kerning(
+    &self,
+    left: GlyphId,
+    right: GlyphId,
+  ) -> Result<Option<i32>, console_core_never::Never> {
     let Ok((left_offset, right_offset)) = self.kerning_left_offset(left, right);
 
-    let left_offset_2 = left_offset.checked_sub(self.header_len)?;
+    let offset = left_offset.checked_sub(self.header_len).and_then(|row| {
+      row
+        .checked_sub(self.array_offset)
+        .and_then(|_within_array| row.checked_add(right_offset))
+    });
 
-    match ::core::cmp::PartialOrd::partial_cmp(&(left_offset_2), &(self.array_offset)) {
-      Some(::core::cmp::Ordering::Less) => {
-        return None;
-      }
-      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {}
-    }
-
-    let offset = left_offset_2.checked_add(right_offset)?;
-    self
-      .data
-      .read_at::<i16>(offset)
-      .map_or_else(|_unreadable_font_data| None, Some)
-      .map(|value| {
-        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(value);
-        migrated_value
-      })
+    Ok(
+      offset.and_then(|position| match self.data.read_at::<i16>(position) {
+        Ok(value) => Some(i32::from(value)),
+        Err(_unreadable_kerning) => None,
+      }),
+    )
   }
 
   fn kerning_left_offset(
@@ -581,78 +517,37 @@ impl Subtable2ClassTable<'_> {
 }
 
 impl Subtable3<'_> {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Subtable3::kerning` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn kerning(&self, left: GlyphId, right: GlyphId) -> Option<i32> {
-    let Ok(value_6) = left.to_u32();
+  pub fn kerning(
+    &self,
+    left: GlyphId,
+    right: GlyphId,
+  ) -> Result<Option<i32>, console_core_never::Never> {
+    let Ok(left_id) = left.to_u32();
+    let Ok(right_id) = right.to_u32();
+    let Ok(left_index) = console_core_number_conversion::index(left_id);
+    let Ok(right_index) = console_core_number_conversion::index(right_id);
+    let Ok(rows) = self.left_class();
+    let Ok(columns) = self.right_class();
+    let Ok(width) = self.right_class_count();
+    let classes = rows.get(left_index).zip(columns.get(right_index));
+    let (&row, &column) = match classes {
+      Some(pair) => pair,
+      None => return Ok(None),
+    };
+    let slot = u32::from(row)
+      .wrapping_mul(u32::from(width))
+      .wrapping_add(u32::from(column));
+    let Ok(position) = console_core_number_conversion::index(slot);
+    let Ok(indices) = self.kern_index();
+    let Ok(values) = self.kern_value();
 
-    let Ok(value_13) = console_core_number_conversion::index({
-      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(value_6);
-      migrated_value
-    });
-
-    let left_class = {
-      let own_left_class = ({
-        let Ok(explicit_value) = self.left_class();
-        explicit_value
+    Ok(indices.get(position).and_then(|index| {
+      let Ok(value_position) = console_core_number_conversion::index(*index);
+      values.get(value_position).map(|value| {
+        let Ok(adjustment) = value.get();
+        i32::from(adjustment)
       })
-      .get(value_13)
-      .copied()?;
-      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(own_left_class);
-      migrated_value
-    };
-    let Ok(value_7) = right.to_u32();
-
-    let Ok(value_14) = console_core_number_conversion::index({
-      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(value_7);
-      migrated_value
-    });
-
-    let right_class = {
-      let own_right_class = ({
-        let Ok(explicit_value) = self.right_class();
-        explicit_value
-      })
-      .get(value_14)
-      .copied()?;
-      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(own_right_class);
-      migrated_value
-    };
-    let Ok(value_15) =
-      console_core_number_conversion::index(::core::primitive::u64::wrapping_add(
-        ::core::primitive::u64::wrapping_mul(left_class, {
-          let Ok(right_class_count) = self.right_class_count();
-          let Ok(migrated_value) =
-            console_core_number_conversion::wrapped::<_, u64>(right_class_count);
-          migrated_value
-        }),
-        right_class,
-      ));
-
-    let index = {
-      let Ok(own_kern_index) = self.kern_index();
-      let kern_index = own_kern_index.get(value_15).copied()?;
-      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(kern_index);
-      migrated_value
-    };
-    let Ok(value_16) = console_core_number_conversion::index(index);
-
-    let Ok(kern_value) = self.kern_value();
-
-    kern_value.get(value_16).map(|value| {
-      let Ok(value_8) = value.get();
-
-      {
-        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(value_8);
-        migrated_value
-      }
-    })
+    }))
   }
 }
 
@@ -660,6 +555,54 @@ impl Subtable3<'_> {
 mod tests {
 
   use super::*;
+
+  #[test]
+  fn coverage_flags_use_their_table_format() -> Result<(), ReadError> {
+    let Ok(ot_data) = FontData::new(&[0, 0, 0, 6, 1, 4]);
+    let ot = Subtable::read_format(ot_data, KerningFormat::OpenType)?;
+    assert_eq!(ot.orientation(), Ok(Orientation::Vertical));
+    assert_eq!(ot.kerning_axis(), Ok(KerningAxis::Across));
+    assert_eq!(ot.variation_presence(), Ok(crate::Presence::Absent));
+    assert_eq!(ot.state_machine_presence(), Ok(crate::Presence::Present));
+
+    let Ok(aat_data) = FontData::new(&[0, 0, 0, 8, 0xA0, 0, 0, 0]);
+    let aat = Subtable::read_format(aat_data, KerningFormat::Aat)?;
+    assert_eq!(aat.orientation(), Ok(Orientation::Vertical));
+    assert_eq!(aat.kerning_axis(), Ok(KerningAxis::Along));
+    assert_eq!(aat.variation_presence(), Ok(crate::Presence::Present));
+    assert_eq!(aat.state_machine_presence(), Ok(crate::Presence::Absent));
+
+    let Ok(kerx_data) = FontData::new(&[0, 0, 0, 12, 0x50, 0, 0, 0, 0, 0, 0, 0]);
+    let kerx = crate::tables::kerx::Subtable::read(kerx_data)?;
+    assert_eq!(kerx.orientation(), Ok(Orientation::Horizontal));
+    assert_eq!(kerx.kerning_axis(), Ok(KerningAxis::Across));
+    assert_eq!(kerx.variation_presence(), Ok(crate::Presence::Absent));
+    assert_eq!(kerx.process_direction(), Ok(crate::Presence::Present));
+    Ok(())
+  }
+
+  #[test]
+  fn cross_stream_adjustments_use_the_perpendicular_scale() -> Result<(), Never> {
+    use Orientation::{Horizontal, Vertical};
+
+    assert_eq!(
+      KerningAxis::Along.adjustment_orientation(Horizontal),
+      Ok(Horizontal)
+    );
+    assert_eq!(
+      KerningAxis::Along.adjustment_orientation(Vertical),
+      Ok(Vertical)
+    );
+    assert_eq!(
+      KerningAxis::Across.adjustment_orientation(Horizontal),
+      Ok(Vertical)
+    );
+    assert_eq!(
+      KerningAxis::Across.adjustment_orientation(Vertical),
+      Ok(Horizontal)
+    );
+    Ok(())
+  }
 
   #[test]
   fn ot_format_0() -> ::core::result::Result<(), crate::test_support::Failure> {
@@ -698,11 +641,12 @@ mod tests {
 
     assert_eq!(ot_kern.version(), Ok(0));
     assert_eq!(ot_kern.n_tables(), Ok(1));
-    let subtables = kern.subtables().collect::<Vec<_>>();
+    let Ok(parsed_subtables) = kern.subtables();
+    let subtables = parsed_subtables.collect::<Vec<_>>();
     assert_eq!(subtables.len(), 1);
     let fixture_value = crate::test_support::fixture_value(subtables.first(), "fixture value")?;
     let subtable = crate::test_support::fixture_value(fixture_value.as_ref(), "fixture value")?;
-    assert!(subtable.is_horizontal());
+    assert_eq!(subtable.orientation(), Ok(Orientation::Horizontal));
 
     ot_format_0_with_subtable(subtable)
   }
@@ -764,11 +708,12 @@ mod tests {
 
     assert_eq!(aat_kern.version(), Ok(MajorMinor::VERSION_1_0));
     assert_eq!(aat_kern.n_tables(), Ok(1));
-    let subtables = kern.subtables().collect::<Vec<_>>();
+    let Ok(parsed_subtables_2) = kern.subtables();
+    let subtables = parsed_subtables_2.collect::<Vec<_>>();
     assert_eq!(subtables.len(), 1);
     let fixture_value = crate::test_support::fixture_value(subtables.first(), "fixture value")?;
     let subtable = crate::test_support::fixture_value(fixture_value.as_ref(), "fixture value")?;
-    assert!(subtable.is_horizontal());
+    assert_eq!(subtable.orientation(), Ok(Orientation::Horizontal));
 
     aat_format_0_with_subtable(subtable)
   }
@@ -840,10 +785,14 @@ mod tests {
     for (left, right, value) in EXPECTED.iter().copied() {
       assert_eq!(
         format0.kerning(
-          <::console_core_font_types::GlyphId as ::core::convert::From<::core::primitive::u32>>::from(left),
-          <::console_core_font_types::GlyphId as ::core::convert::From<::core::primitive::u32>>::from(right)
-        ),
-        Some(value),
+            <::console_core_font_types::GlyphId as ::core::convert::From<
+              ::core::primitive::u32,
+            >>::from(left),
+            <::console_core_font_types::GlyphId as ::core::convert::From<
+              ::core::primitive::u32,
+            >>::from(right),
+          ),
+        Ok(Some(value)),
         "left = {left}, right = {right}"
       );
     }
@@ -857,8 +806,8 @@ mod tests {
       let Ok(explicit_value) = FontData::new(KERN_FORMAT_2);
       explicit_value
     })?;
-    let subtables = kern
-      .subtables()
+    let Ok(parsed_subtables_3) = kern.subtables();
+    let subtables = parsed_subtables_3
       .flat_map(|t| t.map_or_else(|_unreadable_font_data_| None, Some))
       .collect::<Vec<_>>();
     assert_eq!(subtables.len(), 3);
@@ -956,10 +905,14 @@ mod tests {
     for (left, right, value) in expected.iter().copied() {
       assert_eq!(
         format2.kerning(
-          <::console_core_font_types::GlyphId as ::core::convert::From<::core::primitive::u32>>::from(left),
-          <::console_core_font_types::GlyphId as ::core::convert::From<::core::primitive::u32>>::from(right)
-        ),
-        Some(value),
+            <::console_core_font_types::GlyphId as ::core::convert::From<
+              ::core::primitive::u32,
+            >>::from(left),
+            <::console_core_font_types::GlyphId as ::core::convert::From<
+              ::core::primitive::u32,
+            >>::from(right),
+          ),
+        Ok(Some(value)),
         "left = {left}, right = {right}"
       );
     }
@@ -1094,10 +1047,14 @@ mod tests {
     for (left, right, value) in EXPECTED {
       assert_eq!(
         format3.kerning(
-          <::console_core_font_types::GlyphId as ::core::convert::From<::core::primitive::u32>>::from(left),
-          <::console_core_font_types::GlyphId as ::core::convert::From<::core::primitive::u32>>::from(right)
-        ),
-        Some(value),
+            <::console_core_font_types::GlyphId as ::core::convert::From<
+              ::core::primitive::u32,
+            >>::from(left),
+            <::console_core_font_types::GlyphId as ::core::convert::From<
+              ::core::primitive::u32,
+            >>::from(right),
+          ),
+        Ok(Some(value)),
         "left = {left}, right = {right}"
       );
     }

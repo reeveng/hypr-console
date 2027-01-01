@@ -5,13 +5,13 @@ use std::io;
 use std::os::unix::fs::FileTypeExt;
 use std::path::Path;
 
-use console_core_internal_programs::InternalProgram;
+use console_device_internal_programs::InternalProgram;
 use console_core_never::Never;
-use console_core_places::Base;
-use console_core_places::LocalPlaces;
+use console_device_locations::Base;
+use console_device_locations::LocalPlaces;
 use console_operating_system::program_lifetime::alongside;
 use console_panel_user_interface::completion::{ENVIRONMENT, Progress};
-use console_waiting::{Schedule, until_some_handed};
+use console_operating_system_waiting::{Schedule, until_some_handed};
 
 const POLL: Duration = Duration::from_millis(50);
 const DEADLINE: Duration = Duration::from_secs(10);
@@ -28,9 +28,9 @@ pub fn run(request: Request<'_>) -> io::Result<()> {
     .count
     .parse::<u32>()
     .map_err(|fault| io::Error::new(io::ErrorKind::InvalidInput, fault))?;
-  let Ok(runtime) = LocalPlaces::run(console_core_places::runtime_or_user());
-  let scratch = console_core_temporary_directories::LocalTemporaryDirectories::run(
-    console_core_temporary_directories::private_under(&runtime, "panel-completion"),
+  let Ok(runtime) = LocalPlaces::run(console_device_locations::runtime_or_user());
+  let scratch = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+    console_operating_system_temporary_directories::private_under(&runtime, "panel-completion"),
   )
   .map_err(io::Error::other)?;
 
@@ -45,7 +45,7 @@ pub fn run(request: Request<'_>) -> io::Result<()> {
     let Ok(configured) = LocalPlaces::run(Base::State.configured());
     let state = configured
       .ok_or_else(|| io::Error::other("XDG_STATE_HOME is missing from the staged session"))?;
-    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::filesystem::copy(
+    console_operating_system_atomic_writes::LocalFiles::run(console_operating_system_atomic_writes::filesystem::copy(
       state.join("console/waited.jsonl"),
       request.save_to,
     ))
@@ -78,13 +78,13 @@ fn cycle(
 ) -> io::Result<()> {
   let mut host = start_host()?;
   let socket = runtime
-    .join(console_core_places::APPLICATION)
+    .join(console_device_locations::APPLICATION)
     .join(console_panel_user_interface::handoff::SOCKET);
   let () = await_socket(&socket)?;
   let Ok(put_away) = InternalProgram::PutAway.name();
-  let Ok(mut sending) = console_core_external_programs::command_for(program);
+  let Ok(mut sending) = console_device_external_programs::command_for(program);
   sending.args(arguments);
-  let Ok(mut close) = console_core_external_programs::command_for(put_away);
+  let Ok(mut close) = console_device_external_programs::command_for(put_away);
   let () = press_each(&mut sending, &mut close, count, scratch)?;
 
   stop_host(&mut host)
@@ -94,7 +94,7 @@ fn start_host() -> io::Result<console_operating_system::program_lifetime::BoundT
   let Ok(panels) = InternalProgram::Panels.name();
 
   console_operating_system::Effect::run(alongside(), &mut {
-    let Ok(prepared_command) = console_core_external_programs::command_for(panels);
+    let Ok(prepared_command) = console_device_external_programs::command_for(panels);
     prepared_command
   })
 }
@@ -102,7 +102,7 @@ fn start_host() -> io::Result<console_operating_system::program_lifetime::BoundT
 fn await_socket(socket: &Path) -> io::Result<()> {
   let Ok(schedule) = Schedule::asking_every(DEADLINE, POLL);
   let Ok(listening) =
-    console_waiting::clock::LiveClock::run(until_some_handed(schedule, &mut (), |()| {
+    console_operating_system_waiting::clock::LiveClock::run(until_some_handed(schedule, &mut (), |()| {
       socket_ready(socket)
     }));
   let () = listening
@@ -113,8 +113,8 @@ fn await_socket(socket: &Path) -> io::Result<()> {
 
 fn socket_ready(socket: &Path) -> Result<Option<()>, Never> {
   Ok(
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::link_metadata(socket),
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::link_metadata(socket),
     )
     .is_ok_and(|file| file.file_type().is_socket())
     .then_some(()),
@@ -171,9 +171,9 @@ fn stop_host(
 fn wait(completion: &Path, wanted: Progress) -> io::Result<()> {
   let Ok(word) = wanted.word();
   let Ok(schedule) = Schedule::asking_every(DEADLINE, POLL);
-  let Ok(mut clock) = console_waiting::clock::LiveClock::started();
-  let observed = console_waiting::Effect::run(
-    console_waiting::until_some_handed_result(schedule, &mut (), |()| {
+  let Ok(mut clock) = console_operating_system_waiting::clock::LiveClock::started();
+  let observed = console_operating_system_waiting::Effect::run(
+    console_operating_system_waiting::until_some_handed_result(schedule, &mut (), |()| {
       seen(completion, wanted, &word)
     }),
     &mut clock,
@@ -188,8 +188,8 @@ fn wait(completion: &Path, wanted: Progress) -> io::Result<()> {
 }
 
 fn seen(completion: &Path, wanted: Progress, word: &str) -> io::Result<Option<()>> {
-  let contents = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_text(completion),
+  let contents = match console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_text(completion),
   ) {
     Ok(contents) => contents,
     Err(cause) => return unread(cause),

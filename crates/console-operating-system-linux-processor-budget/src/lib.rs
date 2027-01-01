@@ -8,12 +8,12 @@ use std::collections::BTreeSet;
 use std::num::NonZeroU32;
 use std::path::Path;
 
-use console_concurrency::{Cores, HostWorkers, Workers, for_each};
-use console_core_atomic_writes::read_bounded_text;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
+use console_operating_system_atomic_writes::read_bounded_text;
 use console_operating_system_processor_budget::{Effect, ProcessorBudget};
 use console_operating_system_unix::RegularFiles;
+use console_operating_system_workers::{Cores, HostWorkers, Workers, for_each};
 
 const CPUS: &str = "/sys/devices/system/cpu";
 const CORE_LIST_BYTES: u32 = 4096;
@@ -39,8 +39,8 @@ fn budget_at(cpus: &Path, available: NonZeroU32) -> Result<NonZeroU32, Never> {
 }
 
 fn counted_cores(cpus: &Path, workers: Cores) -> Result<u32, Never> {
-  let listed = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_directory(cpus),
+  let listed = match console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_directory(cpus),
   ) {
     Ok(listed) => listed,
     Err(_no_topology_here) => return Ok(0),
@@ -61,9 +61,9 @@ fn counted_cores(cpus: &Path, workers: Cores) -> Result<u32, Never> {
       numbered.then(|| cpu.path().join("topology").join("core_cpus_list"))
     })
     .collect();
-  let readings = match for_each(workers, &topology, |at| {
+  let readings = match workers.run(for_each(&topology, |at| {
     read_bounded_text(at, CORE_LIST_BYTES).run(&mut RegularFiles)
-  }) {
+  })) {
     Ok(readings) => readings,
     Err(_worker_failed) => return Ok(0),
   };
@@ -94,8 +94,8 @@ mod tests {
 
   #[test]
   fn a_core_that_runs_two_threads_is_counted_once() -> Result<(), Failure> {
-    let cpus = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("concurrency-cores"),
+    let cpus = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("concurrency-cores"),
     )?;
 
     for (cpu, siblings) in [
@@ -105,22 +105,17 @@ mod tests {
       ("cpu3", "2-3"),
       ("cpu4", "4"),
     ] {
-      #[cfg_attr(
-        dylint_lib = "explicit086_no_climbing_join",
-        expect(
-          explicit086_no_climbing_join,
-          reason = "the fixture supplies literal CPU directory names"
-        )
-      )]
       let topology = cpus.join(cpu).join("topology");
 
-      console_core_atomic_writes::LocalFiles::run(
-        console_core_atomic_writes::filesystem::create_folders(&topology),
+      console_operating_system_atomic_writes::LocalFiles::run(
+        console_operating_system_atomic_writes::filesystem::create_folders(&topology),
       )?;
-      console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
-        &topology.join("core_cpus_list"),
-        siblings.as_bytes(),
-      ))?;
+      console_operating_system_atomic_writes::LocalFiles::run(
+        console_operating_system_atomic_writes::whole(
+          &topology.join("core_cpus_list"),
+          siblings.as_bytes(),
+        ),
+      )?;
     }
 
     check_cpus(cpus)
@@ -128,8 +123,8 @@ mod tests {
 
   #[cfg(test)]
   fn check_cpus(cpus: std::path::PathBuf) -> Result<(), Failure> {
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::create_folders(cpus.join("cpufreq")),
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::create_folders(cpus.join("cpufreq")),
     )?;
 
     let three = NonZeroU32::MIN.within_limits_add(2);
@@ -138,8 +133,8 @@ mod tests {
     assert_eq!(budget_at(&cpus, NonZeroU32::MIN), Ok(NonZeroU32::MIN));
     assert_eq!(budget_at(&cpus.join("not-there"), eight), Ok(eight));
 
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::remove_folder_tree(cpus),
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::remove_folder_tree(cpus),
     )?;
 
     Ok(())

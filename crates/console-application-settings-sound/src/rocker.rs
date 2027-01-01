@@ -14,11 +14,12 @@ use std::ffi::OsStr;
 use std::io;
 
 use console_core_arguments::Subcommand;
-pub use console_core_external_programs::LocalPrograms;
-use console_core_external_programs::{Effect, Program, Programs};
+use console_device_external_programs::ExternalCommand as _;
+pub use console_device_external_programs::LocalPrograms;
+use console_device_external_programs::{Effect, Program, Programs};
 use console_core_never::Never;
 use console_core_words::Words;
-pub use console_sound_effects::preview::LocalPreview;
+pub use console_media_sound_effects::preview::LocalPreview;
 
 pub use crate::preview::preview;
 use crate::sound::volume_argument_from;

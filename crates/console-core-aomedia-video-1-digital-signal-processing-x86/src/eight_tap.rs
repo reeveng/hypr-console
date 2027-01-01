@@ -1693,13 +1693,6 @@ fn v_filter_8tap_to_i16_avx512_inner(
   Ok(())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "both x86 tiers assemble the same row operations with different feature tokens"
-  )
-)]
 macro_rules! motion_compensation {
   ($install:ident, $put:ident, $prep:ident, $put_kernel:ident, $prep_kernel:ident, $token:ident;
     $buffered:ident, $horizontal:ident, $vertical:ident, $separable:ident, $prepare:ident) => {

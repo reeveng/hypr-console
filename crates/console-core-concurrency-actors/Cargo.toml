@@ -1,0 +1,28 @@
+[package]
+name = "console-core-concurrency-actors"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+console-core-arithmetic.workspace = true
+console-core-bytes = { workspace = true, features = ["alloc"] }
+console-core-concurrency.workspace = true
+console-core-effect.workspace = true
+console-core-logging = { workspace = true, features = ["std"] }
+console-core-never.workspace = true
+console-core-number-conversion.workspace = true
+console-core-schema = { workspace = true, features = ["snapshots"] }
+console-core-state-machine.workspace = true
+console-core-time.workspace = true
+console-operating-system-atomic-write-contracts.workspace = true
+
+[dev-dependencies]
+console-operating-system-atomic-writes.workspace = true
+console-operating-system-temporary-directories.workspace = true
+console-operating-system-workers.workspace = true
+console-operating-system-waiting.workspace = true
+
+[lints]
+workspace = true

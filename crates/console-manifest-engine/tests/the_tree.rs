@@ -11,15 +11,16 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
-use console_core_atomic_writes::LocalFiles;
-use console_core_atomic_writes::Stored;
-use console_core_directory_listing::Descend;
-use console_core_external_programs::Program;
-use console_core_internal_programs::InternalProgram;
+use console_operating_system_atomic_writes::LocalFiles;
+use console_operating_system_atomic_writes::Stored;
+use console_operating_system_directory_listing::Descend;
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::Program;
+use console_device_internal_programs::InternalProgram;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
-use console_manifest_engine::manifest::{BuildName, LiveFile};
-use console_manifest_engine::modes;
+use console_manifest_records::manifest::{BuildName, LiveFile};
+use console_manifest_records::modes;
 use reading::{Failure, Section, cargo_manifests, names, read, root, section};
 
 struct Unit<'a>(&'a str);
@@ -75,7 +76,7 @@ fn console(arguments: &[&str]) -> Result<Output, Failure> {
     console_program_lifetime::capture_output(),
     {
       let Ok(prepared_command) =
-        console_core_external_programs::command_for(env!("CARGO_BIN_EXE_console"));
+        console_device_external_programs::command_for(env!("CARGO_BIN_EXE_console"));
       prepared_command
     }
     .args(arguments),
@@ -136,8 +137,8 @@ fn doctor_is_listed_in_help_and_checks_paths_without_a_manifest() -> Result<(), 
 }
 
 fn walked(from: &Path) -> Result<Vec<PathBuf>, Failure> {
-  let Ok(listing) = console_core_directory_listing::LocalDirectories::run(
-    console_core_directory_listing::recursive(from, |at| {
+  let Ok(listing) = console_operating_system_directory_listing::LocalDirectories::run(
+    console_operating_system_directory_listing::recursive(from, |at| {
       match at.file_name().and_then(|part| part.to_str()) {
         Some("__pycache__") => Descend::Past,
         Some(_) | None => Descend::Into,
@@ -177,8 +178,8 @@ enum EntryKind {
 }
 
 fn entry_kind(path: &Path) -> Result<EntryKind, Failure> {
-  match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::metadata(path),
+  match console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::metadata(path),
   ) {
     Ok(metadata) => Ok(match metadata.is_dir() {
       true => EntryKind::Directory,
@@ -251,7 +252,7 @@ fn carried_or_declared(held: &str) -> Result<BTreeSet<String>, Failure> {
 fn manifest() -> Result<String, Failure> {
   let held = read("desktop.conf")?;
   let machines = read("machines.conf")?;
-  let Ok(every) = console_manifest_engine::machines::of_every(&machines);
+  let Ok(every) = console_manifest_records::machines::of_every(&machines);
 
   Ok(format!("{held}\n{every}"))
 }
@@ -328,8 +329,8 @@ fn everything_meant_to_be_run_will_be_installed_able_to_run() -> Result<(), Fail
   let carried = every_file()?;
 
   for (path, live) in carried {
-    let whole = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read(&path),
+    let whole = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read(&path),
     )?;
     let head: Vec<u8> = whole.into_iter().take(4).collect();
 
@@ -374,7 +375,7 @@ fn files_in_the_users_home_are_installed_as_the_user() -> Result<(), Failure> {
 #[test]
 fn every_program_the_device_builds_is_one_this_repository_holds() -> Result<(), Failure> {
   let (held, machines) = prepare_machines()?;
-  let Ok(overlays) = console_manifest_engine::machines::of_every(&machines);
+  let Ok(overlays) = console_manifest_records::machines::of_every(&machines);
   let made = programs()?;
   let mut built = section(&held, Section::Build)?;
   let extra_builds = section(&overlays, Section::Build)?;
@@ -431,8 +432,8 @@ fn every_file_the_manifest_lists_is_in_the_tree() -> Result<(), Failure> {
     let relative = LiveFile::parse(&path)?;
     let Ok(source_path) = relative.source_path();
     let installed = files.join(source_path);
-    let metadata = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::metadata(&installed),
+    let metadata = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::metadata(&installed),
     )
     .map_err(|fault| format!("{path} is listed but cannot be read: {fault}"))?;
 
@@ -471,7 +472,7 @@ fn assert_all_listed(listed: &BTreeSet<String>) -> Result<(), Failure> {
 
 #[test]
 fn wifi_privacy_rotates_link_and_lease_identifiers_together() -> Result<(), Failure> {
-  use console_manifest_engine::manifest::{Manifest, Written};
+  use console_manifest_records::manifest::{Manifest, Written};
 
   let path = "/etc/NetworkManager/conf.d/60-console-wifi-privacy.conf";
   let source = manifest()?;
@@ -660,8 +661,8 @@ fn check_listed(listed: &BTreeSet<String>) -> Result<(), Failure> {
   let found = every(("/etc/systemd/user/", ""))?;
 
   for unit in found {
-    let said = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(&unit),
+    let said = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read_text(&unit),
     )?;
     let name = unit
       .file_name()
@@ -698,8 +699,8 @@ fn every_program_a_carried_script_reaches_for_is_carried() -> Result<(), Failure
 #[cfg(test)]
 fn check_script_commands(listed: &BTreeSet<String>, found: Vec<PathBuf>) -> Result<(), Failure> {
   for path in found {
-    let said = match console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(&path),
+    let said = match console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read_text(&path),
     ) {
       Ok(said) => said,
       Err(_not_text_this_can_read) => continue,
@@ -767,8 +768,8 @@ fn every_shell_script_parses() -> Result<(), Failure> {
   let carried = every_file()?;
 
   for (path, live) in carried {
-    let said = match console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(&path),
+    let said = match console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read_text(&path),
     ) {
       Ok(said) => said,
       Err(_not_text_this_can_read) => continue,
@@ -828,8 +829,8 @@ fn every_yaml_file_parses() -> Result<(), Failure> {
   let found = every(("", ".yaml"))?;
 
   for path in found {
-    let said = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(&path),
+    let said = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read_text(&path),
     )?;
 
     serde_yaml_ng::from_str::<serde_yaml_ng::Value>(&said)
@@ -844,8 +845,8 @@ fn every_json_file_parses() -> Result<(), Failure> {
   let found = every(("", ".json"))?;
 
   for path in found {
-    let said = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(&path),
+    let said = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read_text(&path),
     )?;
 
     serde_json::from_str::<serde::de::IgnoredAny>(&said)
@@ -912,8 +913,8 @@ fn nothing_matches_a_process_by_a_name_the_kernel_cannot_hold() -> Result<(), Fa
   let scripts = every(("/usr/local/bin/", ""))?;
 
   for path in scripts {
-    let held = match console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(&path),
+    let held = match console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read_text(&path),
     ) {
       Ok(held) => held,
       Err(_not_text_this_can_read) => continue,
@@ -945,7 +946,7 @@ fn nothing_matches_a_process_by_a_name_the_kernel_cannot_hold() -> Result<(), Fa
 fn the_keyboard_the_desktop_asks_is_one_the_manifest_installs() -> Result<(), Failure> {
   let installed = format!(
     "/usr/local/bin/{}",
-    console_input_controller::mode::KEYBOARD
+    console_input_actions::mode::KEYBOARD
   );
   let held = manifest()?;
   let mut programs = names(&held, Section::Files)?;
@@ -1128,8 +1129,8 @@ fn every_key_a_dispatch_hands_the_compositor_is_one_it_reads() -> Result<(), Fai
   let mut unread = Vec::new();
 
   for path in written {
-    let said = match console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(&path),
+    let said = match console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read_text(&path),
     ) {
       Ok(said) => said,
       Err(_not_text_this_can_read) => continue,
@@ -1202,8 +1203,8 @@ fn modules(held: &str) -> Result<BTreeSet<(String, String)>, Never> {
 }
 
 fn reached_by(bin: &Path) -> Result<String, Failure> {
-  let own = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_text(bin),
+  let own = console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_text(bin),
   )?;
   let Ok(root) = root();
   let crates = root.join("crates");
@@ -1223,7 +1224,7 @@ fn reached_by(bin: &Path) -> Result<String, Failure> {
 
 fn reached_by_for_module(held: &mut String, source: &Path) -> Result<(), Failure> {
   for at in [source.with_extension("rs"), source.join("mod.rs")] {
-    match LocalFiles::run(console_core_atomic_writes::read(&at)) {
+    match LocalFiles::run(console_operating_system_atomic_writes::read(&at)) {
       Ok(Stored::Text(text)) => held.push_str(&text),
       Ok(Stored::Absent) => {}
       Ok(Stored::Failed(why)) => return Err(Failure::from(why)),
@@ -1303,8 +1304,8 @@ fn still_seccomp(unit: &Path) -> Result<BTreeSet<String>, Failure> {
   let read_for = read_for(unit)?;
 
   for path in std::iter::once(unit.to_path_buf()).chain(read_for) {
-    let held = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(&path),
+    let held = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read_text(&path),
     )?;
     let Ok(service) = console_core_initialization_files::lines(
       &held,
@@ -1393,8 +1394,8 @@ fn every_unit_that_can_cross_to_game_mode_may_still_become_root() -> Result<(), 
   let found = every(("etc/systemd/user", ".service"))?;
 
   for unit in found {
-    let held = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(&unit),
+    let held = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read_text(&unit),
     )?;
     let Ok(started) = Unit(&held).commands();
     let starts: BTreeSet<String> = started

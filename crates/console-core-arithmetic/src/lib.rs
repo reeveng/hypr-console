@@ -12,17 +12,33 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+use core::cmp::Ordering;
+use core::ops::{Bound, RangeBounds};
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct OutsideRange<T>(pub T);
 
+fn check_bound<T>(value: T, relation: Bound<Option<Ordering>>) -> Result<T, OutsideRange<T>> {
+  match relation {
+    Bound::Unbounded
+    | Bound::Included(Some(Ordering::Less | Ordering::Equal))
+    | Bound::Excluded(Some(Ordering::Less)) => Ok(value),
+    Bound::Included(Some(Ordering::Greater) | None)
+    | Bound::Excluded(Some(Ordering::Greater | Ordering::Equal) | None) => {
+      Err(OutsideRange(value))
+    }
+  }
+}
+
 pub fn checked_in<T: Copy + PartialOrd>(
   value: T,
-  bounds: impl core::ops::RangeBounds<T>,
+  bounds: impl RangeBounds<T>,
 ) -> Result<T, OutsideRange<T>> {
-  bounds
-    .contains(&value)
-    .then_some(value)
-    .ok_or(OutsideRange(value))
+  let lower = bounds.start_bound().map(|start| start.partial_cmp(&value));
+  check_bound(value, lower)?;
+  let upper = bounds.end_bound().map(|end| value.partial_cmp(end));
+
+  check_bound(value, upper)
 }
 
 mod constants;
@@ -33,7 +49,6 @@ pub use constants::WithinLimits;
 pub use operations::*;
 pub use percent::{InvalidPercent, Percent, Portion};
 
-use console_core_application_programming_interface_compatibility::{NativeOffset, NativeSize};
 use core::num::NonZero;
 
 impl SignedChange<i8> for u8 {
@@ -106,20 +121,6 @@ impl WithinLimitsAdd<u128> for NonZero<u128> {
   }
 }
 
-impl SignedChange<NativeOffset> for NativeSize {
-  #[inline]
-  fn within_limits_add_signed(self, change: NativeOffset) -> Self {
-    self.saturating_add_signed(change)
-  }
-}
-
-impl WithinLimitsAdd<NativeSize> for NonZero<NativeSize> {
-  #[inline]
-  fn within_limits_add(self, amount: NativeSize) -> Self {
-    self.saturating_add(amount)
-  }
-}
-
 impl WithinLimitsPower for u8 {
   #[inline]
   fn within_limits_raise_to_power(self, exponent: u32) -> Self {
@@ -149,13 +150,6 @@ impl WithinLimitsPower for u64 {
 }
 
 impl WithinLimitsPower for u128 {
-  #[inline]
-  fn within_limits_raise_to_power(self, exponent: u32) -> Self {
-    self.saturating_pow(exponent)
-  }
-}
-
-impl WithinLimitsPower for NativeSize {
   #[inline]
   fn within_limits_raise_to_power(self, exponent: u32) -> Self {
     self.saturating_pow(exponent)
@@ -197,13 +191,6 @@ impl WithinLimitsPower for i128 {
   }
 }
 
-impl WithinLimitsPower for NativeOffset {
-  #[inline]
-  fn within_limits_raise_to_power(self, exponent: u32) -> Self {
-    self.saturating_pow(exponent)
-  }
-}
-
 impl WithinLimitsPower for NonZero<u8> {
   #[inline]
   fn within_limits_raise_to_power(self, exponent: u32) -> Self {
@@ -233,13 +220,6 @@ impl WithinLimitsPower for NonZero<u64> {
 }
 
 impl WithinLimitsPower for NonZero<u128> {
-  #[inline]
-  fn within_limits_raise_to_power(self, exponent: u32) -> Self {
-    self.saturating_pow(exponent)
-  }
-}
-
-impl WithinLimitsPower for NonZero<NativeSize> {
   #[inline]
   fn within_limits_raise_to_power(self, exponent: u32) -> Self {
     self.saturating_pow(exponent)

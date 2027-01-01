@@ -18,13 +18,14 @@
 //! that skips when the program is missing is a check that says nothing on the
 //! one day it had something to say.
 
-use console_core_atomic_writes::LocalFiles;
-use console_core_internal_programs::LocalInternalPrograms;
+use console_operating_system_atomic_writes::LocalFiles;
+use console_device_internal_programs::LocalInternalPrograms;
 use console_core_iteration::reject::*;
 use std::ffi::OsString;
 use std::path::Path;
 
-use console_core_external_programs::Program;
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::Program;
 use console_core_never::Never;
 use console_test_stages::checking::{Body, Check, CheckResult, Why, failed, same};
 use console_test_stages::desktop::Desktop;
@@ -68,8 +69,8 @@ fn draws(stage: &mut Desktop) -> CheckResult {
 }
 
 fn here(_stage: &mut Here) -> CheckResult {
-  let at = console_core_temporary_directories::LocalTemporaryDirectories::run(
-    console_core_temporary_directories::private("unzipping"),
+  let at = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+    console_operating_system_temporary_directories::private("unzipping"),
   )
   .map_err(Unchecked::Temporary)?;
   let checked = unzip_fixture(&at);
@@ -77,7 +78,7 @@ fn here(_stage: &mut Here) -> CheckResult {
   after_removal(
     checked,
     &at,
-    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+    LocalFiles::run(console_operating_system_atomic_writes::filesystem::remove_folder_tree(
       &at,
     )),
   )
@@ -97,12 +98,12 @@ fn unzip_fixture(at: &Path) -> CheckResult {
 
 fn unpack(at: &Path, archive: &Path) -> CheckResult {
   let Ok(unzipping) = LocalInternalPrograms::run(
-    console_core_internal_programs::beside_this_program(UNZIPS_WITH),
+    console_device_internal_programs::beside_this_program(UNZIPS_WITH),
   );
   let status = console_program_lifetime::Effect::run(
     console_program_lifetime::wait_for_exit(),
     {
-      let Ok(prepared_command) = console_core_external_programs::command_for(&unzipping);
+      let Ok(prepared_command) = console_device_external_programs::command_for(&unzipping);
       prepared_command
     }
     .arg(archive),
@@ -169,13 +170,13 @@ enum Ran {
 }
 
 fn prepare_folders(wrapper: &Path) -> CheckResult {
-  LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+  LocalFiles::run(console_operating_system_atomic_writes::filesystem::create_folders(
     wrapper,
   ))
   .map_err(|fault| Why::Failed(format!("could not make {}: {fault}", wrapper.display())))?;
 
   for fixture in [wrapper.join(PACKAGE), wrapper.join(SCRIPT)] {
-    LocalFiles::run(console_core_atomic_writes::whole(&fixture, &[]))
+    LocalFiles::run(console_operating_system_atomic_writes::whole(&fixture, &[]))
       .map_err(|fault| Why::Failed(fault.to_string()))?;
   }
 
@@ -215,8 +216,8 @@ fn zipped_status(done: std::process::Output) -> Result<Ran, Never> {
 }
 
 fn list_names(folder: &Path) -> Result<Vec<OsString>, Never> {
-  let reading = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_directory(folder),
+  let reading = match console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_directory(folder),
   ) {
     Ok(reading) => reading,
     Err(_unreadable) => return Ok(Vec::new()),

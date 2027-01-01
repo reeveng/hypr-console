@@ -8,11 +8,11 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use console_core_never::Never;
-use console_core_places::Base;
-use console_core_places::LocalPlaces;
-use console_core_places::Locations;
+use console_device_locations::Base;
+use console_device_locations::LocalPlaces;
+use console_device_locations::Locations;
 use console_music_playback::tags::Album;
-use console_waiting::{Schedule, clock::Clock, until_some_handed_result};
+use console_operating_system_waiting::{Schedule, clock::Clock, until_some_handed_result};
 use serde::{Deserialize, Serialize};
 
 use crate::album_art::ArtworkProcesses;
@@ -21,14 +21,6 @@ use crate::review::{Audio, FoundTrack};
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(deny_unknown_fields)]
-#[allow(
-  unknown_lints,
-  reason = "Explicit Rust checks this type before cfg_attr is expanded"
-)]
-#[expect(
-  explicit064_no_unvalidated_input,
-  reason = "metadata caches are decoded by read_json after its 16 MiB file limit"
-)]
 pub struct Tags {
   pub artist: String,
   pub title: String,
@@ -61,14 +53,6 @@ pub struct Proposal {
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-#[allow(
-  unknown_lints,
-  reason = "Explicit Rust checks this type before cfg_attr is expanded"
-)]
-#[expect(
-  explicit064_no_unvalidated_input,
-  reason = "music-index decodes the argument with an explicit 128 KiB limit"
-)]
 pub struct Search {
   pub file: FoundTrack,
   title: String,
@@ -240,15 +224,15 @@ pub struct LocalMetadata;
 
 impl LocalMetadata {
   pub fn run<Value, Error>(
-    effect: impl Effect<Value, Error, (LocalPlaces, console_core_atomic_writes::LocalFiles)>,
+    effect: impl Effect<Value, Error, (LocalPlaces, console_operating_system_atomic_writes::LocalFiles)>,
   ) -> Result<Value, Error> {
     effect.provide_with(Self::acquire()).run(&mut ())
   }
 
   #[must_use = "acquire the local provider when the program runs"]
   pub fn acquire<Error>()
-  -> impl Effect<(LocalPlaces, console_core_atomic_writes::LocalFiles), Error, ()> {
-    |_: &mut ()| Ok((LocalPlaces, console_core_atomic_writes::LocalFiles))
+  -> impl Effect<(LocalPlaces, console_operating_system_atomic_writes::LocalFiles), Error, ()> {
+    |_: &mut ()| Ok((LocalPlaces, console_operating_system_atomic_writes::LocalFiles))
   }
 }
 
@@ -429,7 +413,7 @@ fn save_choice(
 }
 
 fn validate(file: &FoundTrack, files: &mut impl FileSystem) -> io::Result<()> {
-  let Ok(decoded) = console_core_file_uniform_resource_locators::path(&file.path);
+  let Ok(decoded) = console_operating_system_file_uniform_resource_locators::path(&file.path);
   let path = decoded.ok_or_else(|| io::Error::other("invalid recording path"))?;
   let Ok(now) = FileRevision::of(&path).run(files);
 
@@ -513,27 +497,11 @@ fn overlay(song: &mut Song, tags: Tags) -> Result<(), Never> {
 }
 
 #[derive(Deserialize)]
-#[allow(
-  unknown_lints,
-  reason = "Explicit Rust checks this type before cfg_attr is expanded"
-)]
-#[expect(
-  explicit064_no_unvalidated_input,
-  reason = "MusicBrainz includes response counts and offsets, and curl bounds the response body"
-)]
 struct Response {
   recordings: Vec<Recording>,
 }
 
 #[derive(Deserialize)]
-#[allow(
-  unknown_lints,
-  reason = "Explicit Rust checks this type before cfg_attr is expanded"
-)]
-#[expect(
-  explicit064_no_unvalidated_input,
-  reason = "MusicBrainz includes recording metadata outside the fields used here, and curl bounds the response body"
-)]
 struct Recording {
   title: String,
   score: u32,
@@ -544,14 +512,6 @@ struct Recording {
 }
 
 #[derive(Deserialize)]
-#[allow(
-  unknown_lints,
-  reason = "Explicit Rust checks this type before cfg_attr is expanded"
-)]
-#[expect(
-  explicit064_no_unvalidated_input,
-  reason = "MusicBrainz includes artist metadata outside the credit text used here, and curl bounds the response body"
-)]
 struct Credit {
   name: String,
   #[serde(default)]
@@ -559,14 +519,6 @@ struct Credit {
 }
 
 #[derive(Deserialize)]
-#[allow(
-  unknown_lints,
-  reason = "Explicit Rust checks this type before cfg_attr is expanded"
-)]
-#[expect(
-  explicit064_no_unvalidated_input,
-  reason = "MusicBrainz includes release metadata outside the title used here, and curl bounds the response body"
-)]
 struct Release {
   title: String,
 }
@@ -669,7 +621,7 @@ fn request_slot(
 ) -> io::Result<std::fs::File> {
   let Ok(patience) = Schedule::asking_every(Duration::from_secs(45), Duration::from_millis(150));
   let mut handed = files;
-  let available = console_waiting::Effect::run(
+  let available = console_operating_system_waiting::Effect::run(
     until_some_handed_result(patience, &mut handed, |storage| {
       use crate::album_art::RequestSlot;
 
@@ -769,7 +721,7 @@ fn save_proposals(
   let _metadata = lock(&root.join("music"), files)?;
   validate(file, files)?;
 
-  console_core_atomic_writes::whole_with_folders(at, bytes)
+  console_operating_system_atomic_writes::whole_with_folders(at, bytes)
     .run(files)
     .map_err(io::Error::other)
 }
@@ -787,8 +739,8 @@ fn lookup_to_vec(search: &Search, response: Option<Vec<u8>>) -> io::Result<Vec<u
   serde_json::to_vec(&proposals).map_err(io::Error::other)
 }
 
-use console_core_atomic_writes::filesystem::{self, FileSystem};
-use console_core_atomic_writes::{Effect, Reader, Writer, open_lock_file};
+use console_operating_system_atomic_writes::filesystem::{self, FileSystem};
+use console_operating_system_atomic_writes::{Effect, Reader, Writer, open_lock_file};
 use console_core_state_machine::portable::run_shared;
 
 #[cfg(test)]
@@ -801,7 +753,7 @@ mod tests {
   {
     use console_operating_system::wall_clock::{SystemWallClock, from_system_time};
     use console_operating_system_wall_clock::UnixTime;
-    use console_waiting::clock::TestClock;
+    use console_operating_system_waiting::clock::TestClock;
     use std::cell::Cell;
 
     struct Observations(Cell<Duration>);
@@ -817,10 +769,10 @@ mod tests {
       }
     }
 
-    let cache = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("musicbrainz-search-permits"),
+    let cache = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("musicbrainz-search-permits"),
     )?;
-    let mut files = console_core_atomic_writes::LocalFiles;
+    let mut files = console_operating_system_atomic_writes::LocalFiles;
     let mut waiting = TestClock::default();
     let first = request_slot(&cache, &SystemWallClock, &mut waiting, &mut files)?;
     drop(first);

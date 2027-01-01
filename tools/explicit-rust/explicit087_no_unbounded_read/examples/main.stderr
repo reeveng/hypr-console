@@ -77,7 +77,7 @@ warning: `std::fs::read` reads a runtime path with no byte limit
 LL |     let _ = std::fs::read(file)?;
    |             ^^^^^^^^^^^^^^^^^^^
    |
-   = help: use `console_core_atomic_writes::read_bounded_bytes` or `read_bounded_text` and choose a byte limit. A metadata size check alone leaves the read unbounded
+   = help: use `console_operating_system_atomic_writes::read_bounded_bytes` or `read_bounded_text` and choose a byte limit. A metadata size check alone leaves the read unbounded
 
 warning: `std::fs::read_to_string` reads a runtime path with no byte limit
   --> $DIR/main.rs:101:13
@@ -85,7 +85,7 @@ warning: `std::fs::read_to_string` reads a runtime path with no byte limit
 LL |     let _ = std::fs::read_to_string(file)?;
    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    |
-   = help: use `console_core_atomic_writes::read_bounded_bytes` or `read_bounded_text` and choose a byte limit. A metadata size check alone leaves the read unbounded
+   = help: use `console_operating_system_atomic_writes::read_bounded_bytes` or `read_bounded_text` and choose a byte limit. A metadata size check alone leaves the read unbounded
 
 warning: `std::process::Command::output` waits and captures subprocess output without limits
   --> $DIR/main.rs:106:13
@@ -93,7 +93,7 @@ warning: `std::process::Command::output` waits and captures subprocess output wi
 LL |     let _ = process.output()?;
    |             ^^^^^^^^^^^^^^^^
    |
-   = help: use `console_core_processes::commands::capture_command` with a deadline and byte budgets for stdout and stderr
+   = help: use `console_operating_system_processes::commands::capture_command` with a deadline and byte budgets for stdout and stderr
 
 warning: `std::process::Child::wait_with_output` waits and captures subprocess output without limits
   --> $DIR/main.rs:108:13
@@ -101,7 +101,7 @@ warning: `std::process::Child::wait_with_output` waits and captures subprocess o
 LL |     let _ = std::process::Child::wait_with_output(child)?;
    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    |
-   = help: use `console_core_processes::commands::capture_command` with a deadline and byte budgets for stdout and stderr
+   = help: use `console_operating_system_processes::commands::capture_command` with a deadline and byte budgets for stdout and stderr
 
 warning: 13 warnings emitted
 

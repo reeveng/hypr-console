@@ -127,14 +127,7 @@ pub(crate) struct AsmRefMvsFrame<'a> {
   pub rp: *mut RefMvsTemporalBlock,
   pub rp_ref: *const *mut RefMvsTemporalBlock,
   pub rp_proj: *mut RefMvsTemporalBlock,
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "the AArch64 assembly parity fixture mirrors the native ptrdiff_t stride field"
-    )
-  )]
-  pub rp_stride: console_core_application_programming_interface_compatibility::NativeOffset,
+  pub rp_stride: isize,
   pub r: *mut RefMvsBlock,
   pub n_tile_threads: i32,
   pub n_frame_threads: i32,

@@ -69,23 +69,9 @@ pub fn format_code<C: Code>(code: C, to: &mut fmt::Formatter<'_>) -> fmt::Result
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "each kernel code table defines the constants, name lookup, and formatting together, keeping the Linux names in one place across code types"
-  )
-)]
 macro_rules! codes {
     ($kind:ident, $said:literal, $($name:ident = $value:literal,)*) => {
         #[repr(transparent)]
-        #[cfg_attr(
-          dylint_lib = "explicit065_checked_constructors",
-          expect(
-            explicit065_checked_constructors,
-            reason = "every u16 is valid for this open kernel code; FromStr checks only whether a symbolic Linux name is known"
-          )
-        )]
         #[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
         pub struct $kind(pub u16);
 

@@ -13,7 +13,7 @@
 //! real one, because the real one is glass and there is no one holding the
 //! machine. The ranges are the panel's own, which is what the real digitizer
 //! reports in, so the compositor turns what this says exactly as it turns what
-//! that says -- `console_screen::Screen::on_the_panel` is the arithmetic, and
+//! that says -- `console_device_screen::Screen::on_the_panel` is the arithmetic, and
 //! it is the same arithmetic either way round. The screen it turns by is the
 //! one the compositor is showing, never the one `hyprland.lua` seeds: a device
 //! turned upright at another size once had every tap on the bar's left end
@@ -51,9 +51,9 @@ use console_core_arguments::{
 use console_core_geometry::{Point, Size};
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
-use console_screen::{LocalCompositor, here};
-use console_waiting::Effect;
-use console_waiting::clock::{Clock, LiveClock};
+use console_device_screen::{LocalCompositor, here};
+use console_operating_system_waiting::Effect;
+use console_operating_system_waiting::clock::{Clock, LiveClock};
 
 const DOWN_FOR: console_core_time::Duration = console_core_time::Duration::from_millis(120);
 
@@ -203,7 +203,7 @@ impl Gesture {
     }
   }
 
-  fn project(self, screen: &console_screen::Screen) -> Result<Self, Untouched> {
+  fn project(self, screen: &console_device_screen::Screen) -> Result<Self, Untouched> {
     let convert = |point| on_the_panel(point, screen);
 
     match self {
@@ -260,11 +260,11 @@ fn run<Dependency: Clock>(gesture: Gesture) -> impl Effect<(), Untouched, Depend
 
 fn on_the_panel(
   at: Point<u32>,
-  screen: &console_screen::Screen,
+  screen: &console_device_screen::Screen,
 ) -> Result<Point<u32>, Untouched> {
   let Ok(room) = screen.logical();
 
-  let position = console_screen::logical_position(at, room)
+  let position = console_device_screen::logical_position(at, room)
     .map_err(|outside| Untouched::OffScreen(outside.at, outside.room))?;
   let Ok(spot) = screen.on_the_panel(position);
   Ok(spot)

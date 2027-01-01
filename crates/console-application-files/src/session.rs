@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use console_core_arguments::{Command, Flag, Operands, Takes};
-use console_core_file_uniform_resource_locators::{path, url};
+use console_operating_system_file_uniform_resource_locators::{path, url};
 use console_core_never::Never;
 use console_panel_user_interface::page::PagePosition;
 
@@ -255,7 +255,7 @@ mod tests {
   #[test]
   fn each_tab_keeps_its_folder_and_highlight() {
     let home = PathBuf::from("/home/ada");
-    let Ok(folder) = console_core_places::Folder::Downloads.usual();
+    let Ok(folder) = console_device_locations::Folder::Downloads.usual();
     let downloads = home.join(folder);
     let view = View {
       active: Some(downloads.clone()),

@@ -6,6 +6,9 @@ rust-version.workspace = true
 license.workspace = true
 description = "The scalar types an OpenType font file is written in, and their big-endian bytes."
 
+[package.metadata.console]
+freestanding = "core"
+
 [features]
 bytemuck = ["dep:bytemuck"]
 serde = ["dep:serde"]

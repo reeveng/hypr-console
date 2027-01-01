@@ -42,11 +42,15 @@ fn boundaries(source: &impl ByteSource) -> Result<(), Failure> {
 
 #[test]
 fn memory_sources_answer_the_same_reads() -> Result<(), Failure> {
-  let bytes = vec![1u8, 2, 3, 4];
-
-  boundaries(&bytes)?;
+  let bytes = [1u8, 2, 3, 4];
   boundaries(&bytes.as_slice())?;
-  boundaries(&bytes.into_boxed_slice())?;
+
+  #[cfg(feature = "alloc")]
+  {
+    let owned = bytes.to_vec();
+    boundaries(&owned)?;
+    boundaries(&owned.into_boxed_slice())?;
+  }
 
   let empty = ByteSource::is_empty([].as_slice())?;
 
@@ -72,18 +76,18 @@ mod hosted {
 
   #[test]
   fn files_are_read_without_moving_the_stream_position() -> Result<(), Failure> {
-    let directory = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("byte-sources-file"),
-    )?;
+    let directory =
+      console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+        console_operating_system_temporary_directories::fresh("byte-sources-file"),
+      )?;
     let path = directory.join("bytes");
 
-    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
-      &path,
-      &[1, 2, 3, 4],
-    ))?;
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::whole(&path, &[1, 2, 3, 4]),
+    )?;
 
-    let mut file = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::open_read_only(&path),
+    let mut file = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::open_read_only(&path),
     )?;
 
     file.seek(SeekFrom::Start(1))?;
@@ -103,8 +107,8 @@ mod hosted {
 
     assert_eq!(returned_position, 1);
 
-    let unreadable = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::open_read_only(directory),
+    let unreadable = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::open_read_only(directory),
     )?;
 
     assert_eq!(
@@ -136,18 +140,7 @@ mod hosted {
   }
 
   impl Read for Reader {
-    #[cfg_attr(
-      dylint_lib = "explicit057_no_unbounded_wait",
-      expect(
-        explicit057_no_unbounded_wait,
-        reason = "the test reader delegates only to an in-memory Cursor, which cannot wait on an I/O device"
-      )
-    )]
-    fn read(
-      &mut self,
-      into: &mut [u8],
-    ) -> io::Result<console_core_application_programming_interface_compatibility::NativeSize>
-    {
+    fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
       self.reads = self.reads.within_limits_add(1);
 
       let read_fault = match self.reads {

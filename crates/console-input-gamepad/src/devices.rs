@@ -157,23 +157,9 @@ impl<S: Sink> Devices<S> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the inner value is a ratio of stick travel to the distance from center to edge"
-  )
-)]
 pub struct StickDeflection(pub f64);
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the inner value is a ratio of trigger travel to the distance from release to full pull"
-  )
-)]
 pub struct TriggerTravel(pub f64);
 
 #[cfg(test)]

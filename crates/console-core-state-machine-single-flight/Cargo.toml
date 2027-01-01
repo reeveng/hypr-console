@@ -1,0 +1,16 @@
+[package]
+name = "console-core-state-machine-single-flight"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[package.metadata.console]
+freestanding = "core"
+
+[dependencies]
+console-core-state-machine-contract = { path = "../console-core-state-machine-contract" }
+console-core-state-machine-latest = { path = "../console-core-state-machine-latest" }
+
+[lints]
+workspace = true

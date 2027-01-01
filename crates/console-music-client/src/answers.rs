@@ -11,7 +11,7 @@
 //! to seek in whatever happened to be playing when the call landed.
 //!
 //! A path is spelled into a url the way the specification asks, through
-//! `console_core_file_uniform_resource_locators`, which is also what the panel and this player's own
+//! `console_operating_system_file_uniform_resource_locators`, which is also what the panel and this player's own
 //! bus read one back with. Spelling it raw was once allowed here because the
 //! reader and the writer were both in this repository; the panel's reader then
 //! decoded what this had not encoded, and a name with `%41` in it came back as
@@ -31,8 +31,8 @@ pub enum Over {
   Round,
 }
 
-pub use console_events_client::bus::{NAME, OBJECT, PLAYER, POSITION_CHANGED};
-pub const APPLICATION: &str = console_events_client::bus::PLAYER_APPLICATION;
+pub use console_device_events_client::bus::{NAME, OBJECT, PLAYER, POSITION_CHANGED};
+pub const APPLICATION: &str = console_device_events_client::bus::PLAYER_APPLICATION;
 
 pub const ROOT: &str = "org.mpris.MediaPlayer2";
 
@@ -42,7 +42,7 @@ pub const TRACK: &str = "/org/mpris/MediaPlayer2/Track/one";
 
 const A_SECOND: f64 = 1_000_000.0;
 
-pub type Status = console_events_client::bus::Sound;
+pub type Status = console_device_events_client::bus::Sound;
 
 pub fn over_said(over: Over) -> Result<&'static str, Never> {
   Ok(match over {
@@ -104,7 +104,7 @@ pub fn metadata(song: &Song) -> Result<Vec<(String, Reply)>, Never> {
 
   match &song.art {
     Some(art) => {
-      let Ok(url) = console_core_file_uniform_resource_locators::url(art);
+      let Ok(url) = console_operating_system_file_uniform_resource_locators::url(art);
 
       said.push(("mpris:artUrl".to_string(), Reply::Word(url)));
     }
@@ -146,7 +146,7 @@ mod tests {
 
   #[test]
   fn a_song_with_a_space_in_its_name_is_spelled_as_the_specification_spells_it() {
-    let Ok(url) = console_core_file_uniform_resource_locators::url(&PathBuf::from(
+    let Ok(url) = console_operating_system_file_uniform_resource_locators::url(&PathBuf::from(
       "/music/The Last Shadow Puppets.opus",
     ));
 

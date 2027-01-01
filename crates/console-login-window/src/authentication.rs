@@ -1,7 +1,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use console_core_internal_programs::InternalProgram;
+use console_device_internal_programs::InternalProgram;
 use console_core_never::Never;
 use console_operating_system::Effect;
 use console_operating_system::files::transactions;
@@ -42,7 +42,7 @@ pub struct LocalAuthenticationFiles;
 
 impl LocalAuthenticationFiles {
   pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
-    effect.provide_service(Self).run(&mut ())
+    effect.provide(Self).run(&mut ())
   }
 }
 
@@ -75,7 +75,7 @@ impl AuthenticationFiles for LocalAuthenticationFiles {
     let rules = transactions::open_path_directory(Path::new(PAM_DIRECTORY))?;
     let file = transactions::open_path_child(&rules, Path::new(name))?;
     let metadata = transactions::descriptor_metadata(&file)?;
-    Ok(EntryKind::from(metadata.st_mode))
+    Ok(metadata.kind)
   }
 }
 

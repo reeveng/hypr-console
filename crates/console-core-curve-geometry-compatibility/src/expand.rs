@@ -14,13 +14,6 @@ use core::cmp::Ordering::{Equal, Greater, Less};
 )]
 use crate::common::FloatFuncs;
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  allow(
-    explicit067_no_unit_less_quantity,
-    reason = "Kurbo clients supply Diagonal2 coordinates and curve parameters as f64"
-  )
-)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Diagonal2 {
@@ -53,27 +46,6 @@ struct TwoPointSample<T> {
   c_n: T,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  allow(
-    explicit002_infallible_result,
-    reason = "Diagonal2 preserves its signature because Kurbo clients use its return values directly"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit024_no_swappable_params",
-  allow(
-    explicit024_no_swappable_params,
-    reason = "Kurbo clients call Diagonal2 with the upstream positional argument order"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  allow(
-    explicit067_no_unit_less_quantity,
-    reason = "Kurbo clients supply Diagonal2 coordinates and curve parameters as f64"
-  )
-)]
 impl Diagonal2 {
   #[must_use]
   pub const fn new(xx: f64, yy: f64) -> Self {
@@ -132,27 +104,6 @@ impl core::ops::Mul<Point> for Diagonal2 {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  allow(
-    explicit002_infallible_result,
-    reason = "expand_path preserves its signature because Kurbo clients use its return values directly"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit024_no_swappable_params",
-  allow(
-    explicit024_no_swappable_params,
-    reason = "Kurbo clients call expand_path with the upstream positional argument order"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  allow(
-    explicit067_no_unit_less_quantity,
-    reason = "Kurbo clients supply expand_path coordinates and curve parameters as f64"
-  )
-)]
 #[must_use]
 pub fn expand_path(
   path: impl Shape,
@@ -174,27 +125,6 @@ pub fn expand_path(
   expand_path_signed(path, expand, join, miter_limit, tolerance)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  allow(
-    explicit002_infallible_result,
-    reason = "expand_path_signed preserves its signature because Kurbo clients use its return values directly"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit024_no_swappable_params",
-  allow(
-    explicit024_no_swappable_params,
-    reason = "Kurbo clients call expand_path_signed with the upstream positional argument order"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  allow(
-    explicit067_no_unit_less_quantity,
-    reason = "Kurbo clients supply expand_path_signed coordinates and curve parameters as f64"
-  )
-)]
 #[must_use]
 pub fn expand_path_signed(
   path: impl Shape,

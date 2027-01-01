@@ -1476,13 +1476,6 @@ pub(crate) fn inv_txfm_add_16x16_16bpc_neon(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "this emits 16 8bpc transform entry points whose capability, buffer and rounding arguments are identical and only the axis transforms differ"
-  )
-)]
 macro_rules! def_16x16_8bpc {
   ($name:ident, $row:expr, $col:expr) => {
     #[cfg(target_arch = "aarch64")]
@@ -1511,13 +1504,6 @@ macro_rules! def_16x16_8bpc {
   };
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "this emits 16 16bpc transform entry points whose capability, buffer and rounding arguments are identical and only the axis transforms differ"
-  )
-)]
 macro_rules! def_16x16_16bpc {
   ($name:ident, $row:expr, $col:expr) => {
     #[cfg(target_arch = "aarch64")]

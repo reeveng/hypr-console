@@ -41,9 +41,9 @@ client are built by Cargo. The Criterion harness starts disposable sockets
 and leaves the production relay alone.
 
 ```sh
-cargo bench --locked -p console-events-service --bench ipc
+cargo bench --locked -p console-device-events-service --bench ipc
 CONSOLE_IPC_BASELINE=/path/to/previous/target/release/console-events \
-  cargo bench --locked -p console-events-service --bench ipc -- fanout
+  cargo bench --locked -p console-device-events-service --bench ipc -- fanout
 ```
 
 Set `CONSOLE_IPC_HYPRWIRE=1` to compare with the installed Hyprwire release.
@@ -53,7 +53,7 @@ and Hyprwire both time equivalent Ping/Pong work. Cold Hyprwire timing
 includes connecting, negotiating, and binding.
 
 ```sh
-CONSOLE_IPC_HYPRWIRE=1 cargo bench --locked -p console-events-service --bench ipc -- point
+CONSOLE_IPC_HYPRWIRE=1 cargo bench --locked -p console-device-events-service --bench ipc -- point
 ```
 
 Criterion saves timing data under `target/criterion`. The harness reports
@@ -70,9 +70,9 @@ typed reply. The direct and batch runs also report socket and decode
 measurements individually.
 
 ```sh
-CONSOLE_IPC_LIVE=1 cargo bench --locked -p console-events-service --bench ipc -- workspace
-cargo bench --locked -p console-events-service --bench ipc -- decode
-cargo bench --locked -p console-events-service --bench ipc -- framing
+CONSOLE_IPC_LIVE=1 cargo bench --locked -p console-device-events-service --bench ipc -- workspace
+cargo bench --locked -p console-device-events-service --bench ipc -- decode
+cargo bench --locked -p console-device-events-service --bench ipc -- framing
 ```
 
 The decode benchmark uses a fixed 32-window fixture and requires no sockets.

@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [package.metadata.console]
+freestanding = "alloc"
 portable = true
 
 [features]

@@ -3,8 +3,8 @@
 
 use super::rules::{self, Decision, Permission, Rule};
 use super::visible;
-use console_core_atomic_writes::{LocalFiles, filesystem};
-use console_core_effect::portable::Effect;
+use console_operating_system_atomic_writes::{LocalFiles, filesystem};
+use console_core_effect_hosted::portable::Effect;
 use console_core_file_names::privacy::Visibility;
 use console_operating_system_linux_files::selection::{self, Name, Purpose, child, direct};
 use std::ffi::OsStr;
@@ -213,14 +213,7 @@ impl Scan {
   }
 
   fn entries(&mut self, launch: &mut Launch, path: &Path, directory: &File) -> io::Result<()> {
-    let entries = selection::entries(directory)?;
-
-    for result in entries {
-      let entry = result?;
-      self.entry(launch, path, directory, entry.file_name().to_bytes())?;
-    }
-
-    Ok(())
+    selection::entries(directory, |name| self.entry(launch, path, directory, name))
   }
 
   fn entry(
@@ -228,13 +221,13 @@ impl Scan {
     launch: &mut Launch,
     path: &Path,
     directory: &File,
-    bytes: &[u8],
+    name: &OsStr,
   ) -> io::Result<()> {
-    let Ok(visibility) = Visibility::of(bytes);
+    let Ok(visibility) = Visibility::of(name.as_bytes());
 
     match visibility {
       Visibility::Hidden => Ok(()),
-      Visibility::Visible => self.visible_entry(launch, path, directory, bytes),
+      Visibility::Visible => self.visible_entry(launch, path, directory, name),
     }
   }
 
@@ -243,9 +236,9 @@ impl Scan {
     launch: &mut Launch,
     path: &Path,
     directory: &File,
-    bytes: &[u8],
+    name: &OsStr,
   ) -> io::Result<()> {
-    let name = Name::checked(OsStr::from_bytes(bytes))?;
+    let name = Name::checked(name)?;
     let next = path.join(&name);
     let visibility = self.access(&next)?;
 

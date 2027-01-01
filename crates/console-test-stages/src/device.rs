@@ -54,8 +54,9 @@
 
 use console_compositor::{Query, Request};
 use console_core_computer_concepts::Equality;
-use console_core_external_programs::{Program, shell};
-use console_core_internal_programs::InternalProgram;
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::{Program, shell};
+use console_device_internal_programs::InternalProgram;
 use console_core_iteration::reject::*;
 use console_core_number_conversion::fitted;
 use console_core_time::monotonic_time;
@@ -76,7 +77,7 @@ use console_input_gamepad::profile::{Kind, Profile};
 use console_input_gamepad::router::every_profile;
 use console_input_gamepad::vocabulary;
 use console_session::reaching::{self, Whom};
-use console_waiting::clock::{Clock, LiveClock, SystemMonotonicClock};
+use console_operating_system_waiting::clock::{Clock, LiveClock, SystemMonotonicClock};
 
 use crate::Error;
 use crate::checking::{CheckResult, cannot, failed, less_than, more_than};
@@ -98,7 +99,7 @@ pub fn comm(named: &str) -> Result<&str, Never> {
 }
 
 pub fn host() -> Result<String, Error> {
-  let said = console_device_name::LocalDeviceName::run(console_device_name::device())?;
+  let said = console_deployment_device_name::LocalDeviceName::run(console_deployment_device_name::device())?;
 
   match said.trim().as_bytes() {
     [] => Err(Error::Hostless),
@@ -188,13 +189,6 @@ struct RecordedCommand<'a> {
   script: &'a str,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  allow(
-    explicit048_no_unreal_state,
-    reason = "`dry` is how this stage was started and the absences are what it has learnt since -- whose machine it is, a picture taken, a profile kept, the screen, a watcher; a dry stage that has read the screen is the ordinary one"
-  )
-)]
 pub struct Device<'watch> {
   host: String,
   whom: Option<String>,
@@ -205,7 +199,7 @@ pub struct Device<'watch> {
   kept: Option<PathBuf>,
   opened: Vec<String>,
   pushed: Pushed,
-  screen: Option<console_screen::Screen>,
+  screen: Option<console_device_screen::Screen>,
   watching: Option<&'watch std::sync::Mutex<crate::watching::Watching>>,
 }
 
@@ -286,7 +280,7 @@ fn menus_up(seen: &mut Device) -> Result<Ready, Never> {
   })
 }
 
-pub use console_waiting::{Outcome, Ready};
+pub use console_operating_system_waiting::{Outcome, Ready};
 
 pub const A_MOMENT: f64 = 2.0;
 
@@ -408,9 +402,9 @@ impl<'watch> Device<'watch> {
   }
 
   fn discovered_account(&mut self) -> Result<String, Never> {
-    let Ok(homes) = console_device_name::homes();
+    let Ok(homes) = console_deployment_device_name::homes();
     let Ok(listed) = self.discovery_output(&homes);
-    let Ok(home) = console_device_name::sole_home(&listed);
+    let Ok(home) = console_deployment_device_name::sole_home(&listed);
 
     match home {
       Some(name) => Ok(name.to_owned()),
@@ -419,9 +413,9 @@ impl<'watch> Device<'watch> {
   }
 
   fn fallback_account(&mut self) -> Result<String, Never> {
-    let Ok(fallback) = console_device_name::fallback();
+    let Ok(fallback) = console_deployment_device_name::fallback();
     let Ok(found) = self.discovery_output(&fallback);
-    let Ok(owner) = console_device_name::account(&found);
+    let Ok(owner) = console_deployment_device_name::account(&found);
 
     Ok(
       match owner {
@@ -439,13 +433,6 @@ impl<'watch> Device<'watch> {
   }
 
   fn console_user() -> Result<Option<String>, Never> {
-    #[cfg_attr(
-      dylint_lib = "explicit026_env_read_once",
-      allow(
-        explicit026_env_read_once,
-        reason = "CONSOLE_USER says whose the device is when the device cannot be asked, and asking the device is what this file does"
-      )
-    )]
     let told = match std::env::var("CONSOLE_USER") {
       Ok(said) => match said.trim().as_bytes() {
         [] => None,
@@ -690,13 +677,6 @@ impl<'watch> Device<'watch> {
     })
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit082_no_built_shell_line",
-    expect(
-      explicit082_no_built_shell_line,
-      reason = "test scenarios explicitly supply a shell program; the SSH transport quotes it as one word and forwards its text verbatim"
-    )
-  )]
   pub fn user(&mut self, command: &str) -> Result<String, Never> {
     let Ok(whom) = self.whoever();
     let owner = format!("--uid={whom}");
@@ -1603,7 +1583,7 @@ impl<'watch> Device<'watch> {
 
     match dry_run {
       DryRun::Pretend => {
-        let mut clock = console_waiting::clock::TestClock::default();
+        let mut clock = console_operating_system_waiting::clock::TestClock::default();
 
         crate::completion::wait(
           &mut clock,
@@ -1614,7 +1594,7 @@ impl<'watch> Device<'watch> {
         )
       }
       DryRun::Really => {
-        let Ok(mut clock) = console_waiting::clock::LiveClock::started();
+        let Ok(mut clock) = console_operating_system_waiting::clock::LiveClock::started();
 
         crate::completion::wait(
           &mut clock,
@@ -1747,8 +1727,8 @@ impl<'watch> Device<'watch> {
   }
 
   fn fetch_and_keep(&mut self) -> Result<(), Error> {
-    let here = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("shot"),
+    let here = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("shot"),
     )
     .map_err(Error::Scratch)?;
     let shot = here.join("screen.png");
@@ -1776,7 +1756,7 @@ impl<'watch> Device<'watch> {
     where_(picture, at, logical)
   }
 
-  fn current_screen(&mut self) -> Result<console_screen::Screen, Error> {
+  fn current_screen(&mut self) -> Result<console_device_screen::Screen, Error> {
     match self.screen {
       Some(known) => Ok(known),
       None => {
@@ -1794,7 +1774,7 @@ impl<'watch> Device<'watch> {
     }
   }
 
-  pub fn standing(&mut self) -> Result<console_screen::Shape, Never> {
+  pub fn standing(&mut self) -> Result<console_device_screen::Shape, Never> {
     let Ok(shown) = self.shown();
 
     Ok(match shown {
@@ -1803,11 +1783,11 @@ impl<'watch> Device<'watch> {
 
         shape
       }
-      None => console_screen::Shape::Wider,
+      None => console_device_screen::Shape::Wider,
     })
   }
 
-  fn shown(&mut self) -> Result<Option<console_screen::Screen>, Never> {
+  fn shown(&mut self) -> Result<Option<console_device_screen::Screen>, Never> {
     let Ok(said) = self.compositor_text(Query::Monitors);
     let Ok(read) = read(&said);
 
@@ -1818,7 +1798,7 @@ impl<'watch> Device<'watch> {
 
     let Ok(monitors) = console_compositor::monitors(&found);
 
-    console_screen::shown(&monitors)
+    console_device_screen::shown(&monitors)
   }
 
   pub fn patch(&mut self, at: Point<f64>) -> Result<String, Error> {
@@ -2112,8 +2092,8 @@ mod tests {
   fn the_pieces_asked_about_are_the_ones_the_manifest_enables()
   -> Result<(), Box<dyn std::error::Error>> {
     let Ok(root) = root();
-    let held = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(root.join("desktop.conf")),
+    let held = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read_text(root.join("desktop.conf")),
     )?;
 
     let Ok(services) = console_core_initialization_files::lines(

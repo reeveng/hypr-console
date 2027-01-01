@@ -224,13 +224,6 @@ impl<T: PartialOrd> Bounds<T> {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "each coordinate representation uses the same rectangle operations with its own arithmetic"
-  )
-)]
 macro_rules! bounds_operations {
   ($coordinate:ty) => {
     impl Bounds<$coordinate> {
@@ -294,13 +287,6 @@ macro_rules! bounds_operations {
   };
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "every integer coordinate uses the same ordering and saturating extent arithmetic"
-  )
-)]
 macro_rules! integer_coordinates {
   ($($coordinate:ident),+ $(,)?) => {
     $(
@@ -335,13 +321,6 @@ macro_rules! integer_coordinates {
   };
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "both floating coordinate widths use the same floating-point ordering and extent arithmetic"
-  )
-)]
 macro_rules! floating_point_coordinates {
   ($($coordinate:ident),+ $(,)?) => {
     $(
@@ -370,9 +349,7 @@ macro_rules! floating_point_coordinates {
   };
 }
 
-integer_coordinates!(
-  u8, u16, u32, u64, u128, usize, i8, i16, i32, i64, i128, isize
-);
+integer_coordinates!(u8, u16, u32, u64, u128, i8, i16, i32, i64, i128);
 floating_point_coordinates!(f32, f64);
 
 impl Bounds<f64> {

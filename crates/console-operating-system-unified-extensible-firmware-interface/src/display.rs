@@ -62,7 +62,7 @@ impl FirmwareDisplay {
   pub fn run<Value, Failure>(
     effect: impl Effect<Value, Failure, Self>,
   ) -> Result<Value, Failure> {
-    effect.provide_service(Self).run(&mut ())
+    effect.provide(Self).run(&mut ())
   }
 }
 
@@ -107,20 +107,6 @@ pub fn write_without_waiting<DisplayService: Display>(
   move |display: &mut DisplayService| display.write_without_waiting(text)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit044_no_ambient_value",
-  allow(
-    explicit044_no_ambient_value,
-    reason = "a fault and a panic are entered with a stack frame and nothing else, so the panel their line is drawn on can only be where the whole kernel can reach it; the lock serializes it"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit068_no_global_mutable_state",
-  expect(
-    explicit068_no_global_mutable_state,
-    reason = "fault entry receives no driver context; the display lock serializes access to the installed boot framebuffer"
-  )
-)]
 static SCREEN: Result<SpinLock<Option<Screen<'static>>>, Never> = SpinLock::new(None);
 
 fn lock_screen() -> Result<console_kernel::locking::Guard<'static, Option<Screen<'static>>>, Never>

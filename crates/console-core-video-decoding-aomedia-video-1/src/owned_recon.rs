@@ -56,7 +56,6 @@
 
 use core::cmp::Ordering;
 
-use console_core_application_programming_interface_compatibility::{NativeOffset, NativeSize};
 use console_core_geometry::{Point, Rectangle, Size};
 use console_core_never::Never;
 #[cfg(any(target_arch = "aarch64", target_arch = "wasm32"))]
@@ -160,13 +159,6 @@ impl BandPlane {
     Ok((sample_size, stride))
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit088_no_arriving_length",
-    expect(
-      explicit088_no_arriving_length,
-      reason = "checked stride and extent arithmetic computes the allocation layout before reserving an exact number of aligned chunks"
-    )
-  )]
   fn ensure_storage(&mut self, target_chunks: u64) -> Rav1dResult {
     let Ok(available_chunks) = fixed_index(self.storage.len());
 
@@ -473,7 +465,7 @@ impl<'a> ReconDst<'a> {
     let (offset, available) = match self {
       Self::Pic(picture) => {
         let Ok(start) = fixed_index(picture.offset);
-        let Ok(pixel_count) = fixed_index(picture.data.pixel_len::<BD>());
+        let pixel_count = picture.data.pixel_len::<BD>();
         (start, pixel_count)
       }
       Self::Own(band) => {
@@ -505,16 +497,9 @@ impl<'a> ReconDst<'a> {
   }
 
   #[inline(always)]
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "the legacy picture offset uses the signed displacement of the backing Rust slice"
-    )
-  )]
   pub(crate) fn at(
     &mut self,
-    delta: NativeOffset,
+    delta: isize,
   ) -> core::result::Result<ReconDst<'_>, console_core_never::Never> {
     Ok({
       match self {
@@ -545,17 +530,7 @@ impl<'a> ReconDst<'a> {
   }
 
   #[inline(always)]
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "the borrowed picture guard takes an already converted native slice length"
-    )
-  )]
-  pub(crate) fn slice_mut<BD: BitDepth>(
-    &mut self,
-    length: NativeSize,
-  ) -> Rav1dResult<PxMut<'_, BD>> {
+  pub(crate) fn slice_mut<BD: BitDepth>(&mut self, length: usize) -> Rav1dResult<PxMut<'_, BD>> {
     match self {
       Self::Pic(p) => Ok(PxMut::Pic(p.slice_mut::<BD>(length))),
       Self::Own(band) => {
@@ -687,16 +662,9 @@ impl<'a> ReconDst<'a> {
 
 impl<'a> ReconSrc<'a> {
   #[inline(always)]
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "the legacy picture offset uses the signed displacement of the backing Rust slice"
-    )
-  )]
   pub(crate) fn at(
     &self,
-    delta: NativeOffset,
+    delta: isize,
   ) -> core::result::Result<ReconSrc<'a>, console_core_never::Never> {
     Ok({
       match self {
@@ -713,14 +681,7 @@ impl<'a> ReconSrc<'a> {
   }
 
   #[inline(always)]
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "the borrowed picture guard takes an already converted native slice length"
-    )
-  )]
-  pub(crate) fn slice<BD: BitDepth>(&self, length: NativeSize) -> Rav1dResult<Px<'a, BD>> {
+  pub(crate) fn slice<BD: BitDepth>(&self, length: usize) -> Rav1dResult<Px<'a, BD>> {
     match self {
       Self::Pic(p) => Ok(Px::Pic(p.slice::<BD>(length))),
       Self::Own(band) => {
@@ -863,7 +824,7 @@ fn picture_position<BD: BitDepth>(
   let address = origin
     .checked_add_signed(displacement)
     .ok_or(Rav1dError::EINVAL)?;
-  let Ok(length) = fixed_index(picture.pixel_len::<BD>());
+  let length = picture.pixel_len::<BD>();
 
   match address.cmp(&length) {
     Ordering::Less => {
@@ -1118,7 +1079,7 @@ pub(crate) fn stitch_sbrow<BD: BitDepth>(
     let Rectangle { origin, size } = band.rectangle;
     let Ok(stride) = destination.fixed_pixel_stride::<BD>();
     let pitch = u64::try_from(stride).map_err(|_negative_pitch| Rav1dError::EINVAL)?;
-    let Ok(pixel_capacity) = fixed_index(destination.pixel_len::<BD>());
+    let pixel_capacity = destination.pixel_len::<BD>();
     let Ok(columns) = index(size.width);
 
     for row in 0..band.live_rows {

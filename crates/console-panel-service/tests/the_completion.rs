@@ -4,7 +4,7 @@
 //! and closing are therefore separate observable states without a sleep
 //! deciding when the next step is safe to run.
 
-use console_core_atomic_writes::filesystem::TemporaryPath;
+use console_operating_system_atomic_writes::filesystem::TemporaryPath;
 use console_core_never::Never;
 use console_core_time::Duration;
 use std::error::Error;
@@ -18,8 +18,8 @@ use console_operating_system::unix_stream::{self, LocalSocket};
 use console_panel_user_interface::completion;
 use console_panel_user_interface::handoff::{self, DrawnBy};
 use console_program_lifetime::threads::{self, LocalThreads, let_go};
-use console_waiting::clock::LiveClock;
-use console_waiting::{Schedule, until_some_handed_result};
+use console_operating_system_waiting::clock::LiveClock;
+use console_operating_system_waiting::{Schedule, until_some_handed_result};
 
 const PATIENCE: Duration = Duration::from_secs(5);
 
@@ -42,10 +42,10 @@ fn observed_clock(
 ) -> Result<Option<std::string::String>, Box<dyn Error>> {
   let Ok(mut clock) = LiveClock::started();
   let Ok(schedule) = Schedule::of(PATIENCE);
-  let found = console_waiting::Effect::run(
+  let found = console_operating_system_waiting::Effect::run(
     until_some_handed_result(schedule, &mut (at, wanted), |(at_2, wanted_2)| {
-      let said = match console_core_atomic_writes::LocalFiles::run(
-        console_core_atomic_writes::filesystem::read_text(at_2),
+      let said = match console_operating_system_atomic_writes::LocalFiles::run(
+        console_operating_system_atomic_writes::filesystem::read_text(at_2),
       ) {
         Ok(said) => said,
         Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
@@ -157,8 +157,8 @@ fn observe_close(
 ) -> Result<(), Box<dyn Error>> {
   let held = client.recv_timeout(PATIENCE)?;
   check(held, Ok(DrawnBy::ByTheHost))?;
-  let gone = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_text(progress),
+  let gone = console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_text(progress),
   )?;
   check(gone.as_str(), "accepted\ndrawn\ngone\n")?;
   let served = host.recv_timeout(PATIENCE)?;
@@ -168,8 +168,8 @@ fn observe_close(
 #[test]
 fn acceptance_and_finished_drawing_are_separate_observable_milestones()
 -> Result<(), Box<dyn Error>> {
-  let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
-    console_core_temporary_directories::fresh("panel-completion"),
+  let folder = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+    console_operating_system_temporary_directories::fresh("panel-completion"),
   )?;
   let Ok(here) = TemporaryPath::directory(folder, |_, fault| {
     console_core_logging::warn!("removing completion fixture: {fault}")

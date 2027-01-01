@@ -23,9 +23,9 @@ use console_input_event_devices::{EventType, KeyCode};
 
 use console_input_bindings::bound::{Binding, Input, Played};
 use console_input_bindings::moved::{Moved, Tasks};
-use console_input_controller::actions::Table;
-use console_input_controller::mode::Mode;
-use console_onscreen::PadInput;
+use console_input_actions::actions::Table;
+use console_input_actions::mode::Mode;
+use console_input_home_screen::PadInput;
 use console_test_flows::screens;
 use console_test_stages::device::Ready;
 use console_test_stages::device::TriggerTravel;

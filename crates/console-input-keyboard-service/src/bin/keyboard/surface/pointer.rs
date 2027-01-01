@@ -1,7 +1,9 @@
 //! The keyboard reports pointer motion only while a key is held. Leaving
 //! releases the key. Hiding clears the hold along with the queued events.
 
-use console_core_state_machine::{Never, SingleEffectMachine, SingleTransition, effect_services};
+use console_core_state_machine::{
+  EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum PointerEvent {
@@ -10,11 +12,13 @@ pub enum PointerEvent {
   Up,
 }
 
-effect_services! {
-  PointerEvent {
-    Self::Down { .. } => [Input],
-    Self::Moved { .. } => [Input],
-    Self::Up => [Input],
+impl EffectDependencies for PointerEvent {
+  fn services(&self) -> Result<&'static [Service], Never> {
+    Ok(match self {
+      Self::Down { .. } => &[Service::Input],
+      Self::Moved { .. } => &[Service::Input],
+      Self::Up => &[Service::Input],
+    })
   }
 }
 

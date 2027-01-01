@@ -168,7 +168,7 @@ pub fn read(path: &Path, rows: u32) -> Result<Option<Cover>, Never> {
   let grid = Grid::of(rows)?;
 
   let Ok(cores) = SystemProcessorBudget::run(cores());
-  let read = console_pictures::LocalPictureSources::run(console_pictures::square(
+  let read = console_media_pictures::LocalPictureSources::run(console_media_pictures::square(
     cores,
     path,
     Size {

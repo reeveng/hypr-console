@@ -6,6 +6,9 @@ rust-version.workspace = true
 license.workspace = true
 description = "Base media box framing independent of tracks and codecs."
 
+[package.metadata.console]
+freestanding = "alloc"
+
 [dependencies]
 console-core-iteration.workspace = true
 console-core-bytes.workspace = true

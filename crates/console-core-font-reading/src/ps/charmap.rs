@@ -18,15 +18,9 @@ pub struct Charmap {
 
 impl Charmap {
   #[cfg(feature = "agl")]
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Charmap::from_glyph_names` method supports direct construction or chaining with its existing Self return"
-    )
-  )]
-  pub fn from_glyph_names<'a>(pairs: impl Iterator<Item = (GlyphId, &'a str)>) -> Self {
+  pub fn from_glyph_names<'a>(
+    pairs: impl Iterator<Item = (GlyphId, &'a str)>,
+  ) -> Result<Self, console_core_never::Never> {
     #[derive(Copy, Clone, PartialEq)]
     enum State {
       Unchecked,
@@ -55,7 +49,9 @@ impl Charmap {
         Some((State::Include | State::Exclude, _)) | None => {}
       }
 
-      let mut ch = match agl::name_to_char(name)
+      let Ok(parsed_name_to_char) = agl::name_to_char(name);
+
+      let mut ch = match parsed_name_to_char
         .map(<u32 as ::core::convert::From<::core::primitive::char>>::from)
       {
         Some(ch) => ch,
@@ -64,7 +60,9 @@ impl Charmap {
         }
       };
 
-      match crate::Presence::from(agl::split_variant(name).1.is_some()) {
+      let Ok(parsed_split_variant) = agl::split_variant(name);
+
+      match crate::Presence::from(parsed_split_variant.1.is_some()) {
         crate::Presence::Present => {
           ch |= VARIANT_BIT;
         }
@@ -110,18 +108,10 @@ impl Charmap {
         ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => a_base.cmp(&b_base),
       }
     });
-    Self { mapping }
+    Ok(Self { mapping })
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Charmap::map` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn map(&self, ch: impl Into<u32>) -> Option<GlyphId> {
+  pub fn map(&self, ch: impl Into<u32>) -> Result<Option<GlyphId>, console_core_never::Never> {
     let ch_2 = <_ as ::core::convert::Into<::core::primitive::u32>>::into(ch);
     let mut min = 0u64;
     let Ok(mut max) = console_core_number_conversion::fitted::<_, u64>(self.mapping.len());
@@ -135,7 +125,10 @@ impl Charmap {
 
       let mid = min.midpoint(max);
       let Ok(index) = console_core_number_conversion::index(mid);
-      let entry = self.mapping.get(index)?;
+      let entry = match self.mapping.get(index) {
+        Some(present) => present,
+        None => return Ok(None),
+      };
 
       match ::core::cmp::Ord::cmp(
         &::core::convert::identity(entry.0),
@@ -163,7 +156,7 @@ impl Charmap {
       }
     }
 
-    result
+    Ok(result)
   }
 
   fn map_base_gid(
@@ -186,16 +179,8 @@ impl Charmap {
     Ok(base_gid)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Charmap::iter` method returns `Iter` directly in the existing parser interface"
-    )
-  )]
-  pub fn iter(&self) -> Iter<'_> {
-    Iter(self.mapping.iter().copied())
+  pub fn iter(&self) -> Result<Iter<'_>, console_core_never::Never> {
+    Ok(Iter(self.mapping.iter().copied()))
   }
 }
 
@@ -245,14 +230,14 @@ mod tests {
       (8, "aacute", 'á'),
       (7, "union", '∪'),
     ];
-    let cmap = Charmap::from_glyph_names(cases.iter().map(|&(number, name, _character)| {
+    let Ok(cmap) = Charmap::from_glyph_names(cases.iter().map(|&(number, name, _character)| {
       let Ok(glyph) = GlyphId::new(number);
       (glyph, name)
     }));
 
     for (number, _glyph_name, character) in cases {
       let Ok(glyph) = GlyphId::new(number);
-      assert_eq!(cmap.map(character), Some(glyph));
+      assert_eq!(cmap.map(character), Ok(Some(glyph)));
     }
   }
 
@@ -262,7 +247,8 @@ mod tests {
       Type1Font::new(console_core_font_fixtures::type1::NOTO_SERIF_REGULAR_SUBSET_PFB),
       "fixture value",
     )?;
-    let cmap = Charmap::from_glyph_names(font.glyph_names());
+    let Ok(parsed_glyph_names) = font.glyph_names();
+    let Ok(cmap) = Charmap::from_glyph_names(parsed_glyph_names);
 
     let expected = [
       (
@@ -286,8 +272,8 @@ mod tests {
         4,
       ),
     ];
-    let result = cmap
-      .iter()
+    let Ok(parsed_iter) = cmap.iter();
+    let result = parsed_iter
       .map(|(ch, gid)| {
         (
           ch,
@@ -299,7 +285,7 @@ mod tests {
       })
       .collect::<Vec<_>>();
     assert_eq!(result, expected);
-    assert_eq!(cmap.map('a'), None);
+    assert_eq!(cmap.map('a'), Ok(None));
 
     for (ch, gid) in expected {
       match ::core::cmp::Ord::cmp(
@@ -307,15 +293,15 @@ mod tests {
         &::core::convert::identity(0),
       ) {
         ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
-          assert_eq!(cmap.map(ch), None);
+          assert_eq!(cmap.map(ch), Ok(None));
         }
         ::core::cmp::Ordering::Equal => {
           assert_eq!(
             cmap.map(ch),
-            Some({
+            Ok(Some({
               let Ok(value) = GlyphId::new(gid);
               value
-            }),
+            })),
             "cmap failed for {ch} -> {gid}"
           );
         }
@@ -327,7 +313,7 @@ mod tests {
 
   #[test]
   fn extra_glyphs_override() {
-    let cmap = Charmap::from_glyph_names(
+    let Ok(cmap) = Charmap::from_glyph_names(
       [(
         {
           let Ok(value) = GlyphId::new(1);
@@ -340,23 +326,23 @@ mod tests {
     assert_eq!(cmap.mapping.len(), 2);
     assert_eq!(
       cmap.map('\u{00AD}'),
-      Some({
+      Ok(Some({
         let Ok(value) = GlyphId::new(1);
         value
-      })
+      }))
     );
     assert_eq!(
       cmap.map('\u{002D}'),
-      Some({
+      Ok(Some({
         let Ok(value) = GlyphId::new(1);
         value
-      })
+      }))
     );
   }
 
   #[test]
   fn extra_glyphs_no_override() {
-    let cmap = Charmap::from_glyph_names(
+    let Ok(cmap) = Charmap::from_glyph_names(
       [(
         {
           let Ok(value) = GlyphId::new(1);
@@ -369,10 +355,10 @@ mod tests {
     assert_eq!(cmap.mapping.len(), 1);
     assert_eq!(
       cmap.map('\u{00AD}'),
-      Some({
+      Ok(Some({
         let Ok(value) = GlyphId::new(1);
         value
-      })
+      }))
     );
   }
 }

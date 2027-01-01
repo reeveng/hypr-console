@@ -31,13 +31,6 @@ pub struct Letter<'a> {
 pub type Rectangle = console_core_geometry::Rectangle<f64>;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the scalar representation of a distance in logical pixels"
-  )
-)]
 pub struct LogicalPixels(pub f64);
 
 pub fn inset(

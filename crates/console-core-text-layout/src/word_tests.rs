@@ -1,7 +1,7 @@
 //! Compare complete glyph streams before the line breaker changes their order.
 use super::{RunShaping, ShapeGlyph, shape_run};
 use crate::{Attrs, AttrsList, Family, FontSystem, RunEnd, TextDirection};
-use console_core_font_database::Database;
+use console_operating_system_font_database::Database;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 

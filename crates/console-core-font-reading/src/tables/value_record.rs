@@ -31,16 +31,8 @@ impl ValueFormat {
   };
 
   #[inline]
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `ValueFormat::record_byte_len` method returns `u64` directly in the existing parser interface"
-    )
-  )]
-  pub fn record_byte_len(self) -> u64 {
-    ::core::primitive::u64::wrapping_mul(
+  pub fn record_byte_len(self) -> Result<u64, console_core_never::Never> {
+    Ok(::core::primitive::u64::wrapping_mul(
       {
         let Ok(bits) = self.bits();
         let Ok(migrated_value) =
@@ -48,7 +40,7 @@ impl ValueFormat {
         migrated_value
       },
       u16::RAW_BYTE_LEN,
-    )
+    ))
   }
 }
 
@@ -59,42 +51,21 @@ pub struct ValueContext<'a> {
 }
 
 impl<'a> ValueContext<'a> {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `ValueContext::new` method supports direct construction or chaining with its existing Self return"
-    )
-  )]
-  pub fn new() -> Self {
-    Self::default()
+  pub fn new() -> Result<Self, console_core_never::Never> {
+    Ok(Self::default())
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `ValueContext::with_coords` method supports direct construction or chaining with its existing Self return"
-    )
-  )]
-  pub fn with_coords(mut self, coords: &'a [F2Dot14]) -> Self {
+  pub fn with_coords(mut self, coords: &'a [F2Dot14]) -> Result<Self, console_core_never::Never> {
     self.coords = coords;
-    self
+    Ok(self)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `ValueContext::with_var_store` method supports direct construction or chaining with its existing Self return"
-    )
-  )]
-  pub fn with_var_store(mut self, var_store: Option<ItemVariationStore<'a>>) -> Self {
+  pub fn with_var_store(
+    mut self,
+    var_store: Option<ItemVariationStore<'a>>,
+  ) -> Result<Self, console_core_never::Never> {
     self.var_store = var_store;
-    self
+    Ok(self)
   }
 
   #[must_use]
@@ -452,68 +423,36 @@ impl ValueRecord {
     Ok(this)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `ValueRecord::x_placement` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn x_placement(&self) -> Option<i16> {
-    self.x_placement.map(|val| {
+  pub fn x_placement(&self) -> Result<Option<i16>, console_core_never::Never> {
+    Ok(self.x_placement.map(|val| {
       let Ok(value_33) = val.get();
 
       value_33
-    })
+    }))
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `ValueRecord::y_placement` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn y_placement(&self) -> Option<i16> {
-    self.y_placement.map(|val| {
+  pub fn y_placement(&self) -> Result<Option<i16>, console_core_never::Never> {
+    Ok(self.y_placement.map(|val| {
       let Ok(value_34) = val.get();
 
       value_34
-    })
+    }))
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `ValueRecord::x_advance` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn x_advance(&self) -> Option<i16> {
-    self.x_advance.map(|val| {
+  pub fn x_advance(&self) -> Result<Option<i16>, console_core_never::Never> {
+    Ok(self.x_advance.map(|val| {
       let Ok(value_35) = val.get();
 
       value_35
-    })
+    }))
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `ValueRecord::y_advance` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn y_advance(&self) -> Option<i16> {
-    self.y_advance.map(|val| {
+  pub fn y_advance(&self) -> Result<Option<i16>, console_core_never::Never> {
+    Ok(self.y_advance.map(|val| {
       let Ok(value_36) = val.get();
 
       value_36
-    })
+    }))
   }
 
   pub fn x_placement_device<'a>(
@@ -691,7 +630,8 @@ impl core::fmt::Debug for ValueRecord {
 impl ComputeSize for ValueRecord {
   #[inline]
   fn compute_size(args: &ValueFormat) -> Result<u64, ReadError> {
-    Ok(args.record_byte_len())
+    let Ok(parsed_record_byte_len) = args.record_byte_len();
+    Ok(parsed_record_byte_len)
   }
 }
 
@@ -727,18 +667,26 @@ impl<'a> ValueRecord {
       }
     };
     let fields = [
-      self
-        .x_placement()
-        .map(|value| ("x_placement", Value::Scalar(value))),
-      self
-        .y_placement()
-        .map(|value| ("y_placement", Value::Scalar(value))),
-      self
-        .x_advance()
-        .map(|value| ("x_advance", Value::Scalar(value))),
-      self
-        .y_advance()
-        .map(|value| ("y_advance", Value::Scalar(value))),
+      {
+        let Ok(parsed) = self.x_placement();
+        parsed
+      }
+      .map(|value| ("x_placement", Value::Scalar(value))),
+      {
+        let Ok(parsed) = self.y_placement();
+        parsed
+      }
+      .map(|value| ("y_placement", Value::Scalar(value))),
+      {
+        let Ok(parsed) = self.x_advance();
+        parsed
+      }
+      .map(|value| ("x_advance", Value::Scalar(value))),
+      {
+        let Ok(parsed) = self.y_advance();
+        parsed
+      }
+      .map(|value| ("y_advance", Value::Scalar(value))),
       device("x_placement_device", x_placement_device),
       device("y_placement_device", y_placement_device),
       device("x_advance_device", x_advance_device),
@@ -794,7 +742,7 @@ mod tests {
     assert_eq!(format, ValueFormat::ANY_DEVICE_OR_VARIDX);
     assert_eq!(
       format.record_byte_len(),
-      ::core::primitive::u64::wrapping_mul(4, 2)
+      Ok(::core::primitive::u64::wrapping_mul(4, 2))
     );
   }
 }

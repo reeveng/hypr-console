@@ -1,6 +1,5 @@
 //! Operations shared by stream and packet transports.
 
-use console_core_application_programming_interface_compatibility::NativeSize;
 use console_core_time::Duration;
 use rustix::io::Errno;
 use rustix::net::{
@@ -16,35 +15,37 @@ pub fn peer_process(socket: impl AsFd) -> io::Result<i32> {
 }
 
 pub fn packet_channel() -> io::Result<(OwnedFd, OwnedFd)> {
-  let (channel, peer) = net::socketpair(
-    AddressFamily::UNIX,
-    SocketType::SEQPACKET,
-    SocketFlags::CLOEXEC,
-    None,
-  )?;
+  let (channel, peer) = console_operating_system_descriptors::packets::pair()?;
   console_operating_system_descriptors::nonblocking(&channel)?;
   Ok((channel, peer))
 }
 
-pub fn send_packet(socket: impl AsFd, packet: &[u8]) -> io::Result<NativeSize> {
-  net::send(socket, packet, SendFlags::NOSIGNAL).map_err(io::Error::from)
+pub fn send_packet(socket: impl AsFd, packet: &[u8]) -> io::Result<u64> {
+  let Ok(count) =
+    console_core_number_conversion::fixed_index(net::send(socket, packet, SendFlags::NOSIGNAL)?);
+  Ok(count)
 }
 
-pub fn receive_packet(
-  socket: impl AsFd,
-  packet: &mut [u8],
-) -> io::Result<(NativeSize, NativeSize)> {
-  net::recv(socket, packet, RecvFlags::TRUNC).map_err(io::Error::from)
+pub fn receive_packet(socket: impl AsFd, packet: &mut [u8]) -> io::Result<(u64, u64)> {
+  let (copied, total) = net::recv(socket, packet, RecvFlags::TRUNC)?;
+  let Ok(copied_bytes) = console_core_number_conversion::fixed_index(copied);
+  let Ok(packet_bytes) = console_core_number_conversion::fixed_index(total);
+  Ok((copied_bytes, packet_bytes))
 }
 
-pub fn receive_available(socket: impl AsFd, buffer: &mut [u8]) -> io::Result<NativeSize> {
-  net::recv(socket, buffer, RecvFlags::DONTWAIT)
-    .map(|(received, _)| received)
-    .map_err(io::Error::from)
+pub fn receive_available(socket: impl AsFd, buffer: &mut [u8]) -> io::Result<u64> {
+  let (received, _) = net::recv(socket, buffer, RecvFlags::DONTWAIT)?;
+  let Ok(count) = console_core_number_conversion::fixed_index(received);
+  Ok(count)
 }
 
-pub fn send_available(socket: impl AsFd, bytes: &[u8]) -> io::Result<NativeSize> {
-  net::send(socket, bytes, SendFlags::DONTWAIT | SendFlags::NOSIGNAL).map_err(io::Error::from)
+pub fn send_available(socket: impl AsFd, bytes: &[u8]) -> io::Result<u64> {
+  let Ok(count) = console_core_number_conversion::fixed_index(net::send(
+    socket,
+    bytes,
+    SendFlags::DONTWAIT | SendFlags::NOSIGNAL,
+  )?);
+  Ok(count)
 }
 
 pub fn disconnect(socket: impl AsFd) -> io::Result<()> {

@@ -16,20 +16,6 @@ mod policy;
 mod startup;
 use policy::{Event, State, Work};
 
-#[cfg_attr(
-  dylint_lib = "explicit044_no_ambient_value",
-  expect(
-    explicit044_no_ambient_value,
-    reason = "The two CPU entry points share only the dispatch state. A transition returns work after releasing the lock."
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit068_no_global_mutable_state",
-  expect(
-    explicit068_no_global_mutable_state,
-    reason = "A late startup interrupt can outlive boot. The two processors require one permanent locked handoff slot."
-  )
-)]
 static CPU: SpinLock<State> = match SpinLock::new(State::Offline) {
   Ok(lock) => lock,
 };

@@ -7,6 +7,7 @@
 //! odd positions of a quarter are walked as the two halves of its chunks of
 //! two, so no position is computed and no slice is indexed.
 
+use alloc::boxed::Box;
 use console_core_arithmetic::WithinLimitsMultiply;
 use console_core_never::Never;
 use console_core_number_conversion::narrow_f32;
@@ -14,7 +15,7 @@ use core::f64::consts::PI;
 
 use crate::complex::Complex;
 use crate::fft::Fft;
-use crate::{BufferLength, TransformError, TransformSize};
+use crate::{BufferLength, TransformError, TransformMath, TransformSize};
 
 pub struct Imdct {
   fft: Fft,
@@ -23,13 +24,6 @@ pub struct Imdct {
   twiddle: Box<[Complex]>,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "IMDCT normalization is a dimensionless multiplier"
-  )
-)]
 #[derive(Clone, Copy)]
 pub struct Scale(pub f64);
 
@@ -47,21 +41,21 @@ impl From<bool> for ScalePhase {
   }
 }
 
-fn twiddles(count: u32, scale: Scale) -> Result<Box<[Complex]>, Never> {
+fn twiddles(math: &TransformMath, count: u32, scale: Scale) -> Result<Box<[Complex]>, Never> {
   let alpha = 1.0 / 8.0
     + match ScalePhase::from(scale.0.is_sign_negative()) {
       ScalePhase::Ordinary => 0.0,
       ScalePhase::Inverted => f64::from(count),
     };
   let pi_n = PI / f64::from(count.within_limits_multiply(2));
-  let sqrt_scale = scale.0.abs().sqrt();
+  let sqrt_scale = (math.square_root)(scale.0.abs());
 
   Ok(
     (0..count)
       .map(|step| {
         let theta = pi_n * (alpha + f64::from(step));
-        let Ok(re) = narrow_f32(sqrt_scale * theta.cos());
-        let Ok(im) = narrow_f32(sqrt_scale * theta.sin());
+        let Ok(re) = narrow_f32(sqrt_scale * (math.cosine)(theta));
+        let Ok(im) = narrow_f32(sqrt_scale * (math.sine)(theta));
 
         Complex { re, im }
       })
@@ -70,17 +64,28 @@ fn twiddles(count: u32, scale: Scale) -> Result<Box<[Complex]>, Never> {
 }
 
 impl Imdct {
+  #[cfg(feature = "std")]
   pub fn new(n: u32) -> Result<Self, TransformError> {
     Imdct::new_scaled(n, Scale(1.0))
   }
 
+  #[cfg(feature = "std")]
   pub fn new_scaled(n: u32, scale: Scale) -> Result<Self, TransformError> {
+    let math = TransformMath {
+      sine: f64::sin,
+      cosine: f64::cos,
+      square_root: f64::sqrt,
+    };
+    Self::with_math(n, scale, &math)
+  }
+
+  pub fn with_math(n: u32, scale: Scale, math: &TransformMath) -> Result<Self, TransformError> {
     match TransformSize::from(n.is_power_of_two()) {
       TransformSize::Unsupported => Err(TransformError::Size),
       TransformSize::Supported => {
         let half = n.wrapping_shr(1);
-        let fft = Fft::new(half)?;
-        let Ok(twiddle) = twiddles(half, scale);
+        let fft = Fft::new(half, math)?;
+        let Ok(twiddle) = twiddles(math, half, scale);
         let Ok(fft_in) = fft.buffer();
         let Ok(fft_out) = fft.buffer();
 

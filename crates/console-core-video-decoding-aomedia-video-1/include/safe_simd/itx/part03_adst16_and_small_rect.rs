@@ -77,13 +77,6 @@ fn transform_square16_8bpc(
   Ok(())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "the transform dispatch table requires a distinct target-feature entry point for each row and column transform pair"
-  )
-)]
 macro_rules! impl_square16_transform {
   ($name:ident, $rows:expr, $columns:expr) => {
     #[cfg(target_arch = "x86_64")]
@@ -254,11 +247,7 @@ fn inv_txfm_add_dct_dct_16x16_16bpc_avx2_inner(
 }
 
 #[cfg(target_arch = "x86_64")]
-fn rectangular_transform_rows<
-  C: Copy + Into<i32>,
-  const WIDTH: console_core_application_programming_interface_compatibility::NativeSize,
-  const HEIGHT: console_core_application_programming_interface_compatibility::NativeSize,
->(
+fn rectangular_transform_rows<C: Copy + Into<i32>, const WIDTH: usize, const HEIGHT: usize>(
   coefficients: &[[C; HEIGHT]; WIDTH],
   transform: Itx1dFn,
   scale: RectangularScale,
@@ -279,8 +268,8 @@ fn rectangular_transform_rows<
 fn transform_active_rows<
   'a,
   C: Copy + Into<i32> + 'a,
-  const WIDTH: console_core_application_programming_interface_compatibility::NativeSize,
-  const HEIGHT: console_core_application_programming_interface_compatibility::NativeSize,
+  const WIDTH: usize,
+  const HEIGHT: usize,
 >(
   coefficients: impl IntoIterator<Item = &'a [C]>,
   input_height: u32,

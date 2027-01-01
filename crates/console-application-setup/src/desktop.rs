@@ -1,7 +1,7 @@
 //! Keep the marked KDE palette together when sorting and merging INI sections.
 
 use super::*;
-use console_core_places::{APPLICATIONS, Base};
+use console_device_locations::{APPLICATIONS, Base};
 use serde_json::{Value, json};
 
 type Plan = BTreeMap<String, Entry>;

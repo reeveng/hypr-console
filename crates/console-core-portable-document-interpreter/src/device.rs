@@ -27,13 +27,6 @@ pub trait Device<'a> {
 
   fn push_clip_path(&mut self, clip_path: &ClipPath);
 
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "device implementations receive the existing normalized PDF opacity through this rendering callback"
-    )
-  )]
   fn push_transparency_group(
     &mut self,
     opacity: f32,

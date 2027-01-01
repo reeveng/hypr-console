@@ -347,13 +347,6 @@ fn build_table(
   let mut table = HashMap::new();
 
   let Ok(width) = console_core_number_conversion::index(channels);
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "the fixed-width channel count is converted to the slice API's native index, and NonZeroUsize proves chunks_exact cannot divide by zero"
-    )
-  )]
   let stride = match NonZeroUsize::new(width) {
     Some(stride) => stride,
     None => return Ok(None),

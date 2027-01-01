@@ -53,10 +53,6 @@ fn measure<T: Eq>(
 }
 
 compute_map! {
-  #[cfg_attr(
-    dylint_lib = "explicit019_no_if",
-    expect(explicit019_no_if, reason = "the shared Rust and GLSL kernel syntax represents a conditional branch with a checked option")
-  )]
   static MANDELBROT = [8, 8, 1] |item| {
     let Ok(column): Result<u32, Never> = item.id(0);
     let Ok(row): Result<u32, Never> = item.id(1);
@@ -157,9 +153,9 @@ fn time_cpu(
   let mut total = Duration::ZERO;
 
   for run in 0..=REPETITIONS {
-    let Ok(start) = console_waiting::clock::SystemMonotonicClock::observe();
+    let Ok(start) = console_operating_system_waiting::clock::SystemMonotonicClock::observe();
     let actual = calculate()?;
-    let Ok(elapsed) = console_waiting::clock::SystemMonotonicClock::elapsed_since(start);
+    let Ok(elapsed) = console_operating_system_waiting::clock::SystemMonotonicClock::elapsed_since(start);
 
     (actual == expected)
       .then_some(())
@@ -375,9 +371,9 @@ fn measure_arena<T: Eq>(
   let expected = calculate(Target::SerialCpu)?;
   let Ok(device) = Vulkan::new(worker.to_path_buf());
   let checked_call = || {
-    let Ok(start) = console_waiting::clock::SystemMonotonicClock::observe();
+    let Ok(start) = console_operating_system_waiting::clock::SystemMonotonicClock::observe();
     let actual = calculate(Target::RequireVulkan(&device))?;
-    let Ok(elapsed) = console_waiting::clock::SystemMonotonicClock::elapsed_since(start);
+    let Ok(elapsed) = console_operating_system_waiting::clock::SystemMonotonicClock::elapsed_since(start);
 
     match Equality::from(actual == expected) {
       Equality::Equal => Ok(elapsed.as_secs_f64() * 1_000.0),
@@ -464,7 +460,7 @@ fn run_interleave(programs: Programs<'_>) -> io::Result<()> {
   let exported = export()?;
   let retained = File::from(exported);
   let retained_metadata = metadata(&retained)?;
-  let Ok(started) = console_waiting::clock::SystemMonotonicClock::observe();
+  let Ok(started) = console_operating_system_waiting::clock::SystemMonotonicClock::observe();
 
   for _ in 0..REPETITIONS {
     run_batch(&device, shaders, passes)?;
@@ -474,7 +470,7 @@ fn run_interleave(programs: Programs<'_>) -> io::Result<()> {
     check_export(&retained_metadata, &next)?;
   }
 
-  let Ok(elapsed) = console_waiting::clock::SystemMonotonicClock::elapsed_since(started);
+  let Ok(elapsed) = console_operating_system_waiting::clock::SystemMonotonicClock::elapsed_since(started);
   println!(
     "Mean per readback/export pair over {REPETITIONS} checked pairs (ms) {:.3}",
     elapsed.as_secs_f64() * 1_000.0 / f64::from(REPETITIONS),

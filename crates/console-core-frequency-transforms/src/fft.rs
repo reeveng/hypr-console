@@ -9,6 +9,7 @@
 //! of 65536 points is not one: the permutation table is 16-bit, which made the
 //! largest size the original advertised an empty one.
 
+use alloc::{boxed::Box, vec};
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_never::Never;
 use console_core_number_conversion::{index, narrow_f32};
@@ -16,14 +17,14 @@ use core::f32::consts::FRAC_1_SQRT_2;
 use core::f64::consts::PI;
 
 use crate::complex::Complex;
-use crate::{BufferLength, TransformError, TransformSize};
+use crate::{BufferLength, TransformError, TransformMath, TransformSize};
 
 pub(crate) struct Fft {
   permutation: Box<[u16]>,
   stages: Box<[Box<[Complex]>]>,
 }
 
-fn twiddles(log: u32) -> Result<Box<[Complex]>, Never> {
+fn twiddles(math: &TransformMath, log: u32) -> Result<Box<[Complex]>, Never> {
   let count = 1u32.wrapping_shl(log.within_limits_subtract(1));
   let theta = PI / f64::from(count);
 
@@ -31,8 +32,8 @@ fn twiddles(log: u32) -> Result<Box<[Complex]>, Never> {
     (0..count)
       .map(|step| {
         let angle = theta * f64::from(step);
-        let Ok(re) = narrow_f32(angle.cos());
-        let Ok(im) = narrow_f32(-angle.sin());
+        let Ok(re) = narrow_f32((math.cosine)(angle));
+        let Ok(im) = narrow_f32(-(math.sine)(angle));
 
         Complex { re, im }
       })
@@ -69,7 +70,7 @@ impl Fft {
     Ok(vec![Complex::default(); self.permutation.len()].into_boxed_slice())
   }
 
-  pub(crate) fn new(size: u32) -> Result<Fft, TransformError> {
+  pub(crate) fn new(size: u32, math: &TransformMath) -> Result<Fft, TransformError> {
     let count = match u16::try_from(size) {
       Ok(count) => count,
       Err(_too_large) => return Err(TransformError::Size),
@@ -85,7 +86,7 @@ impl Fft {
           .collect();
         let stages = (6..=size.trailing_zeros())
           .map(|log| {
-            let Ok(table) = twiddles(log);
+            let Ok(table) = twiddles(math, log);
 
             table
           })

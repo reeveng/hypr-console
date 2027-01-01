@@ -5,16 +5,16 @@
 use console_core_iteration::reject::*;
 use std::path::Path;
 
-use console_applications::launch;
-use console_content_types::MimeType;
+use console_device_applications::launch;
+use console_device_content_types::MimeType;
 use console_core_never::Never;
-use console_default_applications::editors::{self, Application, Support};
+use console_device_default_applications::editors::{self, Application, Support};
 
 use crate::paths;
 
 pub fn programs(kind: &MimeType) -> Result<Vec<Application>, Never> {
   let installed =
-    console_default_applications::LocalDesktopPreferences::run(editors::installed())?;
+    console_device_default_applications::LocalDesktopPreferences::run(editors::installed())?;
   let mut found: Vec<Application> = installed
     .into_iter()
     .reject(|app| {
@@ -39,7 +39,7 @@ pub fn started(at: &Path, path: &Path) -> Result<(), Never> {
       return Ok(());
     }
   };
-  let arguments = match console_core_atomic_writes::LocalFiles::run(launch::for_file(at, file)) {
+  let arguments = match console_operating_system_atomic_writes::LocalFiles::run(launch::for_file(at, file)) {
     Ok(arguments) => arguments,
     Err(fault) => {
       console_core_logging::warn!("{}: {fault}", at.display());

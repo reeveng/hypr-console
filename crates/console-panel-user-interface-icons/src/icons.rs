@@ -9,7 +9,7 @@
 //! could have said so, because the names were `&'static str` in a dozen crates
 //! and no two of them knew about each other.  So they are here, one variant
 //! each, the way every external program is one variant of
-//! `console_core_external_programs::Program`. What that buys is the same thing:
+//! `console_device_external_programs::Program`. What that buys is the same thing:
 //! the list of icons this desktop needs is [`EVERY`], exhaustive because the
 //! compiler says so, and a check can cross it against the theme the device
 //! actually has. That check is `console_test_checks::icons` and it is on the

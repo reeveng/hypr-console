@@ -6,9 +6,9 @@ use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use console_core_atomic_writes::{Effect, Reader, filesystem};
+use console_operating_system_atomic_writes::{Effect, Reader, filesystem};
 use console_core_never::Never;
-use console_core_places::{Base, Locations};
+use console_device_locations::{Base, Locations};
 use console_weather_client::conditions::Weather;
 
 use crate::choose::{self, Outside, Picture, Turn};
@@ -265,7 +265,7 @@ fn path(name: &str, places: &mut impl Locations) -> io::Result<PathBuf> {
 const MAX_RULE_BYTES: u32 = 16 * 1024;
 
 fn parse(at: &Path, files: &mut impl Reader) -> io::Result<Rule> {
-  let bytes = console_core_atomic_writes::read_prefix(at, MAX_RULE_BYTES.within_limits_add(1))
+  let bytes = console_operating_system_atomic_writes::read_prefix(at, MAX_RULE_BYTES.within_limits_add(1))
     .run(files)?;
   let Ok(length) = console_core_number_conversion::fitted::<_, u32>(bytes.len());
 
@@ -318,7 +318,7 @@ pub fn save<'rule, Dependency: WallpaperFiles>(
     let at = path(name, wallpapers.places())?;
     let written = toml::to_string(rule).map_err(io::Error::other)?;
 
-    console_core_atomic_writes::whole_with_folders(&at, written.as_bytes())
+    console_operating_system_atomic_writes::whole_with_folders(&at, written.as_bytes())
       .run(wallpapers.files())
       .map_err(io::Error::other)
   }

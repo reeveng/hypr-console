@@ -3048,13 +3048,6 @@ impl hb_buffer_t {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "bitflags generates the flag accessors and fixes their return types"
-  )
-)]
 mod unicode_props {
   bitflags::bitflags! {
       #[derive(Default, Debug, Clone, Copy)]
@@ -3076,13 +3069,6 @@ mod unicode_props {
 
 pub use unicode_props::UnicodeProps;
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "bitflags generates the flag accessors and fixes their return types"
-  )
-)]
 mod glyph_props_flags {
   bitflags::bitflags! {
       #[derive(Default, Debug, Clone, Copy)]
@@ -3149,22 +3135,13 @@ impl UnicodeBuffer {
     clippy::len_without_is_empty,
     reason = "is_empty returns the named Emptiness outcome"
   )]
-  pub fn len(
-    &self,
-  ) -> core::result::Result<
-    ::console_core_application_programming_interface_compatibility::NativeSize,
-    Never,
-  > {
-    console_core_number_conversion::index(self.0.len)
+  pub fn len(&self) -> core::result::Result<u64, Never> {
+    Ok(self.0.len)
   }
 
   #[doc = " Ensures that the buffer can hold at least `size` codepoints."]
-  pub fn reserve(
-    &mut self,
-    size: ::console_core_application_programming_interface_compatibility::NativeSize,
-  ) -> Result<(), BufferLimit> {
-    let Ok(count) = console_core_number_conversion::fixed_index(size);
-    self.0.ensure(count)
+  pub fn reserve(&mut self, size: u64) -> Result<(), BufferLimit> {
+    self.0.ensure(size)
   }
 
   #[doc = " Returns `true` if the buffer contains no elements."]
@@ -3455,13 +3432,8 @@ impl GlyphBuffer {
     clippy::len_without_is_empty,
     reason = "is_empty returns the named Emptiness outcome"
   )]
-  pub fn len(
-    &self,
-  ) -> core::result::Result<
-    ::console_core_application_programming_interface_compatibility::NativeSize,
-    Never,
-  > {
-    console_core_number_conversion::index(self.0.len)
+  pub fn len(&self) -> core::result::Result<u64, Never> {
+    Ok(self.0.len)
   }
 
   #[doc = " Returns `true` if the buffer contains no elements."]
@@ -3684,16 +3656,19 @@ impl SerializerFont for crate::Shaper<'_> {
 
 impl SerializerFont for crate::font::FontInstance {
   fn coords(&self) -> &[F2Dot14] {
-    self.normalized_coords()
+    let Ok(parsed_normalized_coords) = self.normalized_coords();
+    parsed_normalized_coords
   }
 
   fn glyph_names(&self) -> GlyphNames<'_> {
-    let Ok(explicit_value) = GlyphNames::from_tables(&self.tables());
+    let Ok(parsed_tables) = self.tables();
+    let Ok(explicit_value) = GlyphNames::from_tables(&parsed_tables);
     explicit_value
   }
 
   fn glyph_metrics(&self) -> GlyphMetrics<'_> {
-    let Ok(table_ranges) = TableRanges::from_tables(&self.tables());
+    let Ok(parsed_tables_2) = self.tables();
+    let Ok(table_ranges) = TableRanges::from_tables(&parsed_tables_2);
     let metrics = BasicFontMetrics {
       num_glyphs: table_ranges.num_glyphs,
       units_per_em: table_ranges.units_per_em,
@@ -3702,7 +3677,8 @@ impl SerializerFont for crate::font::FontInstance {
     };
 
     {
-      let Ok(explicit_value) = GlyphMetrics::from_tables(&self.tables(), &metrics);
+      let Ok(parsed_tables_3) = self.tables();
+      let Ok(explicit_value) = GlyphMetrics::from_tables(&parsed_tables_3, &metrics);
       explicit_value
     }
   }
@@ -3892,12 +3868,7 @@ mod tests {
   fn buffer_limit_is_retained_until_clear() {
     let Ok(mut buffer) = UnicodeBuffer::new();
     assert_eq!(
-      buffer.reserve({
-        let Ok(size) = console_core_number_conversion::index(
-          hb_buffer_t::MAX_LEN_DEFAULT.within_limits_add(1),
-        );
-        size
-      }),
+      buffer.reserve(hb_buffer_t::MAX_LEN_DEFAULT.within_limits_add(1)),
       Err(BufferLimit::Length)
     );
     let Ok(()) = buffer.0.record_limit(BufferLimit::Operations);

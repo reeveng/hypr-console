@@ -72,13 +72,6 @@ fn take_nested_paint(depth: u32) -> Result<PaintBudget, Never> {
 }
 
 #[derive(Clone)]
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "nested device callbacks may retain document cache handles beyond a parent context's borrow"
-  )
-)]
 pub struct InterpreterCache<'a> {
   font_cache: Rc<RefCell<HashMap<u128, Option<Font<'a>>>>>,
   pub(crate) object_cache: Cache,
@@ -93,13 +86,6 @@ impl Default for InterpreterCache<'_> {
 }
 
 impl InterpreterCache<'_> {
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "each document starts one cache allocation whose leases follow deferred rendering callbacks"
-    )
-  )]
   pub fn new() -> Result<Self, Never> {
     let Ok(object_cache) = Cache::new();
 

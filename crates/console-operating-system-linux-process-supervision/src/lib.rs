@@ -24,7 +24,7 @@ mod unix;
 
 use console_operating_system_linux_interprocess_communication::{latch, unix_stream};
 use console_program_lifetime::{Effect, Still, supervision};
-use console_waiting::clock::{Clock, LiveClock};
+use console_operating_system_waiting::clock::{Clock, LiveClock};
 pub use forks::{Forked, ProcessIdentity, forked};
 pub use pipe::read_line_until;
 pub use stop::{LocalStopControls, StopControls, StopSocket, stop_and_wait};
@@ -38,7 +38,7 @@ use std::io;
 use std::os::fd::{AsFd, OwnedFd};
 use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus};
 
-use console_core_processes::commands::{COMMAND_TIMEOUT, kill_and_reap};
+use console_operating_system_processes::commands::{COMMAND_TIMEOUT, kill_and_reap};
 use console_program_lifetime::wait::wait_for_exit;
 
 #[derive(Debug, Clone, Copy)]
@@ -53,7 +53,7 @@ impl LocalSupervision {
   pub fn run<Value, Failure>(
     effect: impl Effect<Value, Failure, Self>,
   ) -> Result<Value, Failure> {
-    effect.provide_service(Self).run(&mut ())
+    effect.provide(Self).run(&mut ())
   }
 }
 

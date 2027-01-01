@@ -416,7 +416,7 @@ fn cbp_chroma_context_residual(
 
 impl SliceDecoder<'_> {
   pub fn decode_cabac(&mut self, rbsp: &[u8]) -> Result<()> {
-    let Ok(header_bits) = fixed_index(self.sh.header_bits);
+    let header_bits = self.sh.header_bits;
     let Ok(init) = self.decode_slice_type();
     let Ok(qp) = self.sh.qp(self.pps);
     let Ok(start) = BitPosition(header_bits).byte_position_rounded_up();

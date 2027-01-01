@@ -2,8 +2,8 @@
 //! Applications restore their own documents and decide when their position changes.
 
 use console_core_effect::portable::Effect;
-use console_core_places::LocalPlaces;
-use console_core_places::session::LocalSessions;
+use console_device_locations::LocalPlaces;
+use console_device_locations::session::LocalSessions;
 use console_core_time::Duration;
 use std::fmt::Display;
 use std::os::fd::BorrowedFd;
@@ -14,7 +14,7 @@ use console_core_arguments::{Command, CommandLine, NoSubcommand, read, run_main}
 use console_core_color::Oklch;
 use console_core_color::palette::{PaletteError, Wearing};
 use console_core_geometry::{Point, Size};
-use console_core_internal_programs::InternalProgram;
+use console_device_internal_programs::InternalProgram;
 use console_core_iteration::{Endless, Step, iterate};
 use console_core_never::Never;
 use console_core_number_conversion::toward_zero_i32;
@@ -235,7 +235,7 @@ pub fn open<App: Document>(
     |asked| read(command, asked),
     |line| launch::<App>(arguments, named, command, line),
   );
-  let Ok(()) = LocalSessions::run(console_core_places::session::forget());
+  let Ok(()) = LocalSessions::run(console_device_locations::session::forget());
 
   Ok(code)
 }
@@ -269,7 +269,7 @@ fn run<App: Document>(
   line: CommandLine<NoSubcommand>,
   session: &mut Session,
 ) -> Result<(), WindowError> {
-  let Ok(location) = LocalPlaces::run(console_core_places::home());
+  let Ok(location) = LocalPlaces::run(console_device_locations::home());
   let home = location.ok_or(WindowError::NoHome(App::TITLE))?;
   let mut surface = Surface::run(Surface::connect()).map_err(WindowError::Surface)?;
   let Ok(()) = surface.accept_context_presses();

@@ -35,9 +35,9 @@ use console_core_computer_concepts::Equality;
 use console_core_iteration::reject::*;
 use std::collections::BTreeSet;
 
-use console_awake::InhibitReason;
+use console_operating_system_sleep_inhibition::InhibitReason;
 use console_core_never::Never;
-use console_core_places::{APPLICATION, Base};
+use console_device_locations::{APPLICATION, Base};
 use console_music_client::NOTE;
 use console_music_client::answers::{NAME, OBJECT, PLAYER, Status};
 use console_test_stages::checking::{Body, Check, CheckResult, Why, cannot, failed};

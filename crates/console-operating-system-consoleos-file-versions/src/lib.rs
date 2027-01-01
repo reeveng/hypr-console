@@ -38,6 +38,7 @@
 //! The kernel mediates the channel without interpreting paths or versions.
 
 #![no_std]
+#![forbid(unsafe_code)]
 
 use console_core_iteration::reject::*;
 

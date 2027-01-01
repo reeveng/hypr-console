@@ -113,57 +113,180 @@ pub struct ArtistStart {
   pub track: Option<PathBuf>,
 }
 
-console_core_state_machine::message_groups! {
-  #[derive(Clone, Debug, Eq, PartialEq)]
-  pub enum Request => enum Requests {
-    Browsing {
-      Browse(album: Option<Key>),
-      BrowseArtist(artist: Option<String>),
-    },
-    Catalogue {
-      Opened,
-      Refresh,
-      Cover(album: crate::album_art::Lookup),
-    },
-    Playback {
-      PlayAlbum(start: AlbumStart),
-      PlayArtist(start: ArtistStart),
-    },
-    Metadata {
-      OpenMetadata(file: FoundTrack),
-      OpenMusicBrainz { query: Search, cached: Cached },
-      MetadataBack,
-      ViewedMetadata(position: PagePosition),
-      SearchSong(query: Search),
-    },
-    Jobs {
-      ConfirmSong(choice: crate::suggestions::Proposal),
-      Select(changes: Vec<(PathBuf, Visibility)>),
-      Finished { id: u64, job: Task, status: ExitStatus },
-    },
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Request {
+  Browse(Option<Key>),
+  BrowseArtist(Option<String>),
+  Opened,
+  Refresh,
+  Cover(crate::album_art::Lookup),
+  PlayAlbum(AlbumStart),
+  PlayArtist(ArtistStart),
+  OpenMetadata(FoundTrack),
+  OpenMusicBrainz {
+    query: Search,
+    cached: Cached,
+  },
+  MetadataBack,
+  ViewedMetadata(PagePosition),
+  SearchSong(Search),
+  ConfirmSong(crate::suggestions::Proposal),
+  Select(Vec<(PathBuf, Visibility)>),
+  Finished {
+    id: u64,
+    job: Task,
+    status: ExitStatus,
+  },
+}
+
+enum Requests {
+  Browsing(Browsing),
+  Catalogue(Catalogue),
+  Playback(Playback),
+  Metadata(Metadata),
+  Jobs(Jobs),
+}
+
+enum Browsing {
+  Browse(Option<Key>),
+  BrowseArtist(Option<String>),
+}
+
+enum Catalogue {
+  Opened,
+  Refresh,
+  Cover(crate::album_art::Lookup),
+}
+
+enum Playback {
+  PlayAlbum(AlbumStart),
+  PlayArtist(ArtistStart),
+}
+
+enum Metadata {
+  OpenMetadata(FoundTrack),
+  OpenMusicBrainz { query: Search, cached: Cached },
+  MetadataBack,
+  ViewedMetadata(PagePosition),
+  SearchSong(Search),
+}
+
+enum Jobs {
+  ConfirmSong(crate::suggestions::Proposal),
+  Select(Vec<(PathBuf, Visibility)>),
+  Finished {
+    id: u64,
+    job: Task,
+    status: ExitStatus,
+  },
+}
+
+impl From<Request> for Requests {
+  fn from(message: Request) -> Self {
+    match message {
+      Request::Browse(album) => Self::Browsing(Browsing::Browse(album)),
+      Request::BrowseArtist(artist) => Self::Browsing(Browsing::BrowseArtist(artist)),
+      Request::Opened => Self::Catalogue(Catalogue::Opened),
+      Request::Refresh => Self::Catalogue(Catalogue::Refresh),
+      Request::Cover(album) => Self::Catalogue(Catalogue::Cover(album)),
+      Request::PlayAlbum(start) => Self::Playback(Playback::PlayAlbum(start)),
+      Request::PlayArtist(start) => Self::Playback(Playback::PlayArtist(start)),
+      Request::OpenMetadata(file) => Self::Metadata(Metadata::OpenMetadata(file)),
+      Request::OpenMusicBrainz { query, cached } => {
+        Self::Metadata(Metadata::OpenMusicBrainz { query, cached })
+      }
+      Request::MetadataBack => Self::Metadata(Metadata::MetadataBack),
+      Request::ViewedMetadata(position) => Self::Metadata(Metadata::ViewedMetadata(position)),
+      Request::SearchSong(query) => Self::Metadata(Metadata::SearchSong(query)),
+      Request::ConfirmSong(choice) => Self::Jobs(Jobs::ConfirmSong(choice)),
+      Request::Select(changes) => Self::Jobs(Jobs::Select(changes)),
+      Request::Finished { id, job, status } => Self::Jobs(Jobs::Finished { id, job, status }),
+    }
   }
 }
 
-console_core_state_machine::message_groups! {
-  #[derive(Clone, Debug, Eq, PartialEq)]
-  pub enum Work => pub(crate) enum Driver<'a> {
-    LibraryWork<'a> {
-      Refresh { id: u64 },
-      Cover { id: u64, album: crate::album_art::Lookup },
-      Select { id: u64, changes: Vec<(PathBuf, Visibility)> },
-    },
-    PlaySelection<'a> {
-      PlayAlbum(start: AlbumStart),
-      PlayArtist(start: ArtistStart),
-    },
-    SongWork<'a> {
-      SearchSong { id: u64, query: Search },
-      ConfirmSong { id: u64, choice: crate::suggestions::Proposal },
-    },
-    Presentation {
-      Redraw,
-      FocusFirst,
-    },
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Work {
+  Refresh {
+    id: u64,
+  },
+  Cover {
+    id: u64,
+    album: crate::album_art::Lookup,
+  },
+  Select {
+    id: u64,
+    changes: Vec<(PathBuf, Visibility)>,
+  },
+  PlayAlbum(AlbumStart),
+  PlayArtist(ArtistStart),
+  SearchSong {
+    id: u64,
+    query: Search,
+  },
+  ConfirmSong {
+    id: u64,
+    choice: crate::suggestions::Proposal,
+  },
+  Redraw,
+  FocusFirst,
+}
+
+pub(crate) enum Driver<'a> {
+  LibraryWork(LibraryWork<'a>),
+  PlaySelection(PlaySelection<'a>),
+  SongWork(SongWork<'a>),
+  Presentation(Presentation),
+}
+
+pub(crate) enum LibraryWork<'a> {
+  Refresh {
+    id: &'a u64,
+  },
+  Cover {
+    id: &'a u64,
+    album: &'a crate::album_art::Lookup,
+  },
+  Select {
+    id: &'a u64,
+    changes: &'a Vec<(PathBuf, Visibility)>,
+  },
+}
+
+pub(crate) enum PlaySelection<'a> {
+  PlayAlbum(&'a AlbumStart),
+  PlayArtist(&'a ArtistStart),
+}
+
+pub(crate) enum SongWork<'a> {
+  SearchSong {
+    id: &'a u64,
+    query: &'a Search,
+  },
+  ConfirmSong {
+    id: &'a u64,
+    choice: &'a crate::suggestions::Proposal,
+  },
+}
+
+pub(crate) enum Presentation {
+  Redraw,
+  FocusFirst,
+}
+
+impl<'a> From<&'a Work> for Driver<'a> {
+  fn from(message: &'a Work) -> Self {
+    match message {
+      Work::Refresh { id } => Self::LibraryWork(LibraryWork::Refresh { id }),
+      Work::Cover { id, album } => Self::LibraryWork(LibraryWork::Cover { id, album }),
+      Work::Select { id, changes } => Self::LibraryWork(LibraryWork::Select { id, changes }),
+      Work::PlayAlbum(start) => Self::PlaySelection(PlaySelection::PlayAlbum(start)),
+      Work::PlayArtist(start) => Self::PlaySelection(PlaySelection::PlayArtist(start)),
+      Work::SearchSong { id, query } => Self::SongWork(SongWork::SearchSong { id, query }),
+      Work::ConfirmSong { id, choice } => Self::SongWork(SongWork::ConfirmSong { id, choice }),
+      Work::Redraw => Self::Presentation(Presentation::Redraw),
+      Work::FocusFirst => Self::Presentation(Presentation::FocusFirst),
+    }
   }
 }
 

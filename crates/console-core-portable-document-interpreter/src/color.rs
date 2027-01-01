@@ -50,13 +50,6 @@ impl AlphaColor {
     Ok(Self { components })
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "The public RGB constructor follows the documented red-green-blue channel order"
-    )
-  )]
   pub const fn from_rgb8(
     r: u8,
     g: u8,
@@ -114,13 +107,6 @@ impl AlphaColor {
     })
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "The public RGBA constructor follows the documented red-green-blue-alpha channel order"
-    )
-  )]
   pub const fn from_rgba8(
     r: u8,
     g: u8,
@@ -198,13 +184,6 @@ impl AlphaColor {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit011_no_as_cast",
-  expect(
-    explicit011_no_as_cast,
-    reason = "Every u8 is exactly representable in f32 and this conversion must run in const constructors"
-  )
-)]
 const fn u8_to_f32(x: u8) -> core::result::Result<f32, console_core_never::Never> {
   Ok(x as f32 * (1.0 / 255.0))
 }
@@ -580,13 +559,6 @@ impl ColorSpaceType {
 pub struct ColorSpace(ColorStorage);
 
 #[derive(Debug, Clone)]
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "complex immutable color descriptions can be retained by graphics snapshots and deferred images"
-  )
-)]
 enum ColorStorage {
   Device(Channels),
   Parsed(Arc<ColorSpaceType>),
@@ -633,13 +605,6 @@ impl ColorSpace {
     }))
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "one allocation preserves the parsed color descriptor for graphics snapshots and deferred images"
-    )
-  )]
   fn from_kind(kind: ColorSpaceType) -> Result<Self, console_core_never::Never> {
     Ok(Self(match kind {
       ColorSpaceType::DeviceGray => ColorStorage::Device(Channels::Gray),
@@ -905,13 +870,6 @@ impl ColorSpace {
     })
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "The public color-space conversion accepts the normalized float opacity of existing callers"
-    )
-  )]
   pub fn to_rgba(
     &self,
     c: &[f32],
@@ -1174,13 +1132,6 @@ fn copy_gray(
 }
 
 #[derive(Debug, Clone, Copy)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "The calibrated gray gamma is the exponent of the PDF gray transfer curve"
-  )
-)]
 struct GammaExponent(f32);
 
 #[derive(Debug, Clone)]
@@ -1653,13 +1604,6 @@ pub(crate) struct DeviceN {
 }
 
 impl DeviceN {
-  #[cfg_attr(
-    dylint_lib = "explicit056_no_hidden_panic_api",
-    expect(
-      explicit056_no_hidden_panic_api,
-      reason = "The native chunk stride is exactly the NonZeroU8 component count"
-    )
-  )]
   fn expand(&self, input: &[f32]) -> Result<Vec<f32>, Never> {
     let Ok(components) = console_core_number_conversion::index(self.num_components.get());
     let mut values = Vec::new();
@@ -1681,13 +1625,6 @@ struct ICCColorRepr {
 }
 
 #[derive(Clone)]
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "decoded color transforms follow the ICC profile cached by the document and its deferred devices"
-  )
-)]
 pub(crate) struct ICCProfile(Arc<ICCColorRepr>);
 
 impl Debug for ICCProfile {
@@ -1740,13 +1677,6 @@ impl ICCProfile {
     Self::from_transform(transform, srgb, lab)
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "this constructor stores one decoded profile and its native transforms for all uses of the cached color space"
-    )
-  )]
   fn from_transform(
     transform: ToSrgb,
     srgb: crate::SrgbProfile,
@@ -1917,20 +1847,6 @@ impl Color {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit044_no_ambient_value",
-  expect(
-    explicit044_no_ambient_value,
-    reason = "the immutable transform is computed once from the embedded ICC profile; document processing only borrows it"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit068_no_global_mutable_state",
-  expect(
-    explicit068_no_global_mutable_state,
-    reason = "the immutable transform is computed once from the embedded ICC profile; document processing only borrows it"
-  )
-)]
 static CMYK_TRANSFORM: LazyLock<Option<ICCProfile>> = LazyLock::new(|| {
   let Ok(profile) = ICCProfile::new(
     console_core_international_color_consortium_profiles::CGATS001_CMYK,

@@ -1,10 +1,10 @@
 //! Settings and the launcher serialize changes through the same private lock.
 //! A one-launch decision is consumed before any descriptors leave the broker.
 
-use console_core_atomic_writes::{LocalFiles, filesystem, whole_with_permissions};
-use console_core_effect::portable::Effect;
+use console_operating_system_atomic_writes::{LocalFiles, filesystem, whole_with_permissions};
+use console_core_effect_hosted::portable::Effect;
 use console_core_never::Never;
-use console_core_places::{Base, LocalPlaces};
+use console_device_locations::{Base, LocalPlaces};
 use std::fs::Permissions;
 use std::io;
 use std::os::unix::fs::PermissionsExt;
@@ -129,7 +129,7 @@ fn parse_session(choice: &str) -> io::Result<(Decision, Option<u128>)> {
 }
 
 fn current_session() -> io::Result<u128> {
-  let Ok(runtime) = LocalPlaces::run(console_core_places::application_runtime());
+  let Ok(runtime) = LocalPlaces::run(console_device_locations::application_runtime());
   let root = runtime.ok_or(io::ErrorKind::NotFound)?;
   let at = root.join("folder-session");
 
@@ -153,7 +153,7 @@ fn new_session(root: &Path, at: &Path) -> io::Result<u128> {
     &mut console_core_randomness::SystemRandomness,
     |candidate| {
       let Ok(bits) = candidate.bits();
-      LocalFiles::run(console_core_atomic_writes::create_private(
+      LocalFiles::run(console_operating_system_atomic_writes::create_private(
         at,
         &bits.to_le_bytes(),
       ))

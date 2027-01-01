@@ -11,7 +11,7 @@
 //! of all four, in the migration that moves a machine off the old name, had to
 //! be kept in step with every one of those by hand.
 //!
-//! `console_core_places::Base` is the four of them and `OURS` is the word under
+//! `console_device_locations::Base` is the four of them and `OURS` is the word under
 //! each, so the base is decided once and what goes in it stays the owning
 //! crate's to name. This is what keeps the next one from writing the join out
 //! again: the literal is what is looked for, because a crate that spells the
@@ -35,7 +35,7 @@
 //! the next one is the one worth catching: a toolkit asked for a base is a
 //! toolkit back in a program that no longer draws with one.
 //!
-//! `console-core-places` is excused because it is the crate that answers, and
+//! `console-device-locations` is excused because it is the crate that answers, and
 //! `console-manifest-migrations` because a migration names the path an older
 //! desktop wrote, which has to stay what it was whatever `Base` answers now.
 
@@ -45,7 +45,7 @@ use std::collections::BTreeSet;
 
 use reading::{Failure, files_containing, missing, read, root};
 
-const EXCUSED: [&str; 2] = ["console-core-places", "console-manifest-migrations"];
+const EXCUSED: [&str; 2] = ["console-device-locations", "console-manifest-migrations"];
 
 const BASES: [&str; 4] = [".config", ".local/state", ".local/share", ".cache"];
 
@@ -65,7 +65,7 @@ fn one_crate_works_out_where_this_desktop_keeps_things() -> Result<(), Failure> 
   assert!(
     spelling.is_empty(),
     "these work out where this desktop keeps things for themselves; ask \
-         console_core_places::Base for the directory and join your own name onto it: {spelling:?}"
+         console_device_locations::Base for the directory and join your own name onto it: {spelling:?}"
   );
 
   Ok(())
@@ -99,7 +99,7 @@ fn the_ones_that_ask_a_toolkit_for_a_base_are_the_ones_that_are_known() -> Resul
   assert_eq!(
     asking, known,
     "a toolkit is asked for a base somewhere new, or one of the named has stopped \
-         asking; ask console_core_places::Base, and take the line out of \
+         asking; ask console_device_locations::Base, and take the line out of \
          ASKING_A_TOOLKIT when the site goes"
   );
 
@@ -108,7 +108,7 @@ fn the_ones_that_ask_a_toolkit_for_a_base_are_the_ones_that_are_known() -> Resul
 
 #[test]
 fn the_crate_that_answers_still_holds_the_four() -> Result<(), Failure> {
-  let said = read("crates/console-core-places/src/lib.rs")?;
+  let said = read("crates/console-device-locations/src/lib.rs")?;
 
   assert!(
     said.contains("pub const EVERY: [Base; 4]"),

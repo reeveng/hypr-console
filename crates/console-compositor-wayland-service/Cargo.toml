@@ -1,6 +1,7 @@
 [package]
 name = "console-compositor-wayland-service"
 version = "0.1.0"
+publish = false
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -9,65 +10,70 @@ license.workspace = true
 host-services = ["Configuration", "FileSystem", "Network"]
 test-host-services = ["Process"]
 
+[lib]
+name = "console_compositor_wayland_host"
+
 [[bin]]
 name = "console-compositor-service"
 path = "src/main.rs"
 
 [features]
 default = ["kms"]
-kms = ["console-operating-system/kms", "dep:console-waiting"]
-vulkan = ["kms", "console-operating-system/vulkan-display"]
+kms = [
+  "console-compositor-wayland-native/kms",
+  "console-compositor-wayland-desktop/kms",
+  "console-operating-system/kms",
+]
+vulkan = ["kms", "console-compositor-wayland-desktop/vulkan"]
 
 [dependencies]
-console-core-color.workspace = true
-console-palette.workspace = true
-console-defaults.workspace = true
-console-core-iteration.workspace = true
-console-core-arithmetic.workspace = true
 console-compositor-commands.workspace = true
-console-compositor-buffers.workspace = true
-console-monitor = { workspace = true, features = ["serde"] }
-console-core-randomness = { workspace = true, features = ["host"] }
-console-operating-system-file-watching.workspace = true
-console-core-time.workspace = true
+console-compositor-configuration = { path = "../console-compositor-configuration" }
 console-compositor-core.workspace = true
 console-compositor-layout.workspace = true
-console-core-atomic-writes.workspace = true
+console-compositor-wayland-buffers = { path = "../console-compositor-wayland-buffers", default-features = false }
+console-compositor-wayland-desktop = { path = "../console-compositor-wayland-desktop", default-features = false }
+console-compositor-wayland-native = { path = "../console-compositor-wayland-native", default-features = false }
+console-compositor-wayland-seat = { path = "../console-compositor-wayland-seat" }
+console-compositor-xwayland = { path = "../console-compositor-xwayland" }
 console-core-computer-concepts.workspace = true
-console-core-effect = { workspace = true, features = ["host"] }
-console-core-external-programs.workspace = true
+console-core-display-modes.workspace = true
+console-core-effect-hosted.workspace = true
 console-core-finite-numbers.workspace = true
 console-core-geometry.workspace = true
-console-core-internal-programs.workspace = true
-console-core-interprocess-communication = { workspace = true, features = ["std"] }
+console-core-iteration.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true
-console-core-picture-scaling = { path = "../console-core-picture-scaling", default-features = false }
-console-core-pixel-buffers.workspace = true
-console-core-places.workspace = true
-console-core-schema.workspace = true
 console-core-screen-orientation.workspace = true
 console-core-state-machine.workspace = true
-console-input-event-devices.workspace = true
+console-core-time.workspace = true
+console-device-external-programs.workspace = true
+console-device-internal-programs.workspace = true
+console-device-locations.workspace = true
+console-device-preferences.workspace = true
 console-input-keymaps.workspace = true
-console-operating-system = { workspace = true, features = ["wayland-server", "wayland-surface", "direct-display", "raw-input", "keyboard"] }
-console-program-lifetime.workspace = true
-console-signals = { path = "../console-signals" }
-console-waiting = { workspace = true, optional = true }
+console-operating-system = { workspace = true, features = ["wayland-server", "wayland-surface", "raw-input", "keyboard"] }
+console-operating-system-atomic-writes.workspace = true
 console-operating-system-descriptors.workspace = true
-x11rb = { version = "0.13.2", default-features = false, features = ["composite"] }
+console-operating-system-file-watching.workspace = true
+console-program-lifetime.workspace = true
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 [dev-dependencies]
 console-compositor.workspace = true
+console-core-arithmetic.workspace = true
+console-core-color.workspace = true
+console-core-interaction-measurements.workspace = true
+console-core-schema.workspace = true
 console-core-shapes.workspace = true
 console-draw-painting.workspace = true
-console-core-interaction-measurements.workspace = true
-console-waiting.workspace = true
-console-core-temporary-directories.workspace = true
+console-input-event-devices.workspace = true
+console-operating-system-temporary-directories.workspace = true
+console-operating-system-waiting.workspace = true
 criterion.workspace = true
+x11rb = { version = "0.13.2", default-features = false, features = ["composite"] }
 
 [lints]
 workspace = true

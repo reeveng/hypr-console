@@ -41,6 +41,7 @@ impl FenceAction {
             .map(Observation::from),
           Self::Wait(completion) => {
             let timeout = match completion {
+              Completion::Deferred => 0,
               Completion::Bounded => SUBMISSION_BUDGET_NANOSECONDS,
               Completion::Blocking => u64::MAX,
             };
@@ -104,6 +105,10 @@ impl Commands {
     Ok(commands)
   }
 
+  pub(super) fn finish(&mut self) -> io::Result<()> {
+    self.check_fence(Request::Finish)
+  }
+
   pub(super) fn ready(&mut self) -> io::Result<()> {
     self.check_fence(Request::Check)
   }
@@ -139,7 +144,15 @@ impl Commands {
     };
 
     match enqueue.run(self) {
-      Ok(()) => self.check_fence(Request::Queued(completion)),
+      Ok(()) => match completion {
+        Completion::Deferred => {
+          let Ok(_deferred) = self.submission.request(Request::Queued(completion));
+          Ok(())
+        }
+        Completion::Bounded | Completion::Blocking => {
+          self.check_fence(Request::Queued(completion))
+        }
+      },
       Err(failure) => self.observe_failure(failure),
     }
   }

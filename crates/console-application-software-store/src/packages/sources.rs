@@ -3,8 +3,9 @@
 use std::convert::Infallible;
 use std::io;
 
-use console_core_external_programs::LocalPrograms;
-use console_core_external_programs::{Effect, Installed, Program};
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::LocalPrograms;
+use console_device_external_programs::{Effect, Installed, Program};
 use console_package_manager::catalogue::{
   Catalogue, LocalPackages, Manager, Package, PackageServices,
 };

@@ -144,3 +144,78 @@ fn immediate_wakeups_share_one_budget_even_with_a_frozen_clock() -> Result<(), E
   assert_eq!(regressed.sample(72), Err(Error::Timeout));
   Ok(())
 }
+
+#[path = "../src/virtio_network/accounting.rs"]
+mod accounting;
+
+use accounting::{Accounting, Client, Total, Usage};
+use console_operating_system_consoleos::login::seat::{
+  State::{Active, Locked, Public, SignedOut},
+  User::{First, Second},
+};
+
+#[test]
+fn usage_gaps_and_overflow_are_local_to_the_client_and_session() -> Result<(), Never> {
+  let mut book = Accounting::default();
+  let sample = Usage {
+    submitted: 8,
+    completed: 6,
+    delivered: 5,
+    payload: 4,
+  };
+  book.record(Client::Files, Some(sample))?;
+  book.record(Client::Files, Some(sample))?;
+  book.record(
+    Client::Diagnostics,
+    Some(Usage {
+      delivered: u64::MAX,
+      ..sample
+    }),
+  )?;
+  book.record(Client::Diagnostics, Some(sample))?;
+  book.record(Client::Panel, None)?;
+  book.record(Client::Panel, Some(sample))?;
+  assert_eq!(
+    book.totals()?,
+    [
+      (
+        Client::Files,
+        Total::Measured(Usage {
+          submitted: 16,
+          completed: 12,
+          delivered: 10,
+          payload: 8
+        })
+      ),
+      (Client::Panel, Total::Gap),
+      (Client::Diagnostics, Total::Gap),
+      (Client::Reconnect, Total::Empty),
+    ]
+  );
+  let fresh = Accounting::default();
+  assert!(
+    fresh
+      .totals()?
+      .iter()
+      .all(|(_, total)| *total == Total::Empty)
+  );
+  Ok(())
+}
+
+#[test]
+fn only_a_previously_connected_seat_can_reconnect_once_after_sleep() -> Result<(), Never> {
+  let mut book = Accounting::default();
+  book.suspend(Locked(First))?;
+  assert_eq!(book.resume(Active(First))?, None);
+  for other in [Active(Second), Public, SignedOut, Locked(First)] {
+    book.connected()?;
+    book.suspend(Locked(First))?;
+    assert_eq!(book.resume(other)?, None);
+    assert_eq!(book.resume(Active(First))?, None);
+  }
+  book.connected()?;
+  book.suspend(Locked(First))?;
+  assert_eq!(book.resume(Active(First))?, Some(()));
+  assert_eq!(book.resume(Active(First))?, None);
+  Ok(())
+}

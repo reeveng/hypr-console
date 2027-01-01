@@ -6,9 +6,9 @@
 //! powering an adapter that Steam turned off is the better part of two seconds
 //! and none of it is anything someone is waiting to see.
 
-use console_core_external_programs::Effect;
+use console_device_external_programs::Effect;
 use console_core_never::Never;
-use console_core_places::LocalPlaces;
+use console_device_locations::LocalPlaces;
 use console_session::{
   LocalSessionCommands, radio, run_each, startup_commands, switching_compositor,
 };
@@ -46,6 +46,9 @@ fn named(first: &OsString, rest: &[OsString], arguments: &[OsString]) -> Result<
 
 fn dispatch(name: &str, rest: &[OsString], arguments: &[OsString]) -> Result<ExitCode, Never> {
   match (name, rest) {
+    ("--export-setup", options) => report(portable::Setup::Export.run(options)),
+    ("--check-setup", options) => report(portable::Setup::Check.run(options)),
+    ("--import-setup", options) => report(portable::Setup::Import.run(options)),
     ("--import-os", [file]) => report(portable::stage(std::path::Path::new(file))),
     ("--export-os", [file]) => report(portable::export(std::path::Path::new(file))),
     ("--migrate-defaults", []) => migrate_defaults(),
@@ -75,14 +78,14 @@ fn report(result: Result<(), Box<dyn std::error::Error>>) -> Result<ExitCode, Ne
 
 #[must_use]
 fn migrate_defaults() -> Result<ExitCode, Never> {
-  let Ok(folder) = LocalPlaces::run(console_core_places::Base::Configuration.ours());
+  let Ok(folder) = LocalPlaces::run(console_device_locations::Base::Configuration.ours());
   let directory = match folder {
     Some(directory) => directory,
     None => return Ok(ExitCode::SUCCESS),
   };
-  let migration = console_defaults::input::DESKTOP.migrate(&directory);
+  let migration = console_device_preferences::input::DESKTOP.migrate(&directory);
 
-  Ok(match console_defaults::LocalDefaults::run(migration) {
+  Ok(match console_device_preferences::LocalDefaults::run(migration) {
     Ok(_) => ExitCode::SUCCESS,
     Err(fault) => {
       console_core_logging::warn!("session-start: importing preferences: {fault}");
@@ -110,7 +113,7 @@ fn legacy_startup() -> Result<ExitCode, Never> {
 }
 
 fn putting_back() -> Result<(), Never> {
-  let Ok(runtime) = LocalPlaces::run(console_core_places::application_runtime());
+  let Ok(runtime) = LocalPlaces::run(console_device_locations::application_runtime());
 
   match runtime {
     Some(path) => restore_radio(path),

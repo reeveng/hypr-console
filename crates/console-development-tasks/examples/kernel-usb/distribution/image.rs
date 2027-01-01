@@ -1,6 +1,7 @@
 //! Build and independently read back the FAT16 ESP and its AMD64 EFI application.
 use super::*;
-use console_core_external_programs::{Program, command_for};
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::{Program, command_for};
 use console_core_number_conversion::{checked_index, fixed_index, index};
 use console_repository::distribution::{CONSOLE_OS, FIRMWARE};
 
@@ -14,13 +15,6 @@ const KERNEL: u32 = BOOT + CLUSTER;
 const FILE_LENGTH: u32 = BOOT + 64 + 28;
 const TARGET: &str = CONSOLE_OS.target;
 
-#[cfg_attr(
-  dylint_lib = "explicit026_env_read_once",
-  expect(
-    explicit026_env_read_once,
-    reason = "the ConsoleOS build driver selects the output directory shared by its nested Cargo build and audit"
-  )
-)]
 fn build_directory() -> std::result::Result<PathBuf, Never> {
   Ok(
     std::env::var_os("CARGO_TARGET_DIR")
@@ -441,7 +435,7 @@ pub(super) fn compile(system: &Path, features: &str, target: &Path) -> Result<Ve
 
 fn check_dependencies(mut tree: Command) -> Result<()> {
   tree.args(["-e", "normal", "--prefix", "none", "--format", "{p}"]);
-  let graph = console_core_processes::Effect::run(capture_command(COMMAND_BUDGET), &mut tree)?;
+  let graph = console_operating_system_processes::Effect::run(capture_command(COMMAND_BUDGET), &mut tree)?;
 
   match graph.status.code() {
     Some(0) => guest_packages(&graph.stdout),

@@ -27,6 +27,7 @@
 //! <https://www.unicode.org/reports/tr9/>
 
 #![no_std]
+#![forbid(unsafe_code)]
 
 use console_core_arithmetic::WithinLimitsAdd;
 extern crate alloc;

@@ -19,7 +19,8 @@ use console_operating_system_file_watching::{
 use console_operating_system_linux_interprocess_communication::{latch, unix_stream};
 use console_operating_system_unix::file_paths;
 use rustix::fs::inotify::{self, CreateFlags, ReadFlags, WatchFlags};
-use rustix::io::{self, Errno};
+use rustix::io::Errno;
+use std::io;
 
 pub use console_operating_system_file_watching::Effect;
 mod tree;
@@ -39,11 +40,11 @@ const MASK: WatchFlags = WatchFlags::CLOSE_WRITE
 struct Watcher(OwnedFd);
 
 impl Watcher {
-  fn open() -> io::Result<Self> {
+  fn open() -> rustix::io::Result<Self> {
     inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK).map(Self)
   }
 
-  fn add(&self, directory: &Path, flags: WatchFlags) -> io::Result<i32> {
+  fn add(&self, directory: &Path, flags: WatchFlags) -> rustix::io::Result<i32> {
     inotify::add_watch(&self.0, directory, MASK | flags)
   }
 
@@ -79,7 +80,7 @@ impl From<bool> for NoticeBuffer {
   }
 }
 
-fn next(reader: &mut inotify::Reader<'_, &OwnedFd>) -> io::Result<Notice> {
+fn next(reader: &mut inotify::Reader<'_, &OwnedFd>) -> rustix::io::Result<Notice> {
   let record = reader.next()?;
   let flags = record.events();
 
@@ -101,13 +102,6 @@ fn next(reader: &mut inotify::Reader<'_, &OwnedFd>) -> io::Result<Notice> {
   )
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit086_no_climbing_join",
-  expect(
-    explicit086_no_climbing_join,
-    reason = "the inotify record supplies one directory entry name relative to the watched directory"
-  )
-)]
 fn changed_path(directory: &Path, name: Option<&OsStr>) -> Result<PathBuf, Never> {
   Ok(match name {
     Some(entry) => directory.join(entry),
@@ -143,7 +137,7 @@ impl Directories {
 
 impl DirectoryWatch for Directories {
   type Path = PathBuf;
-  type Error = Errno;
+  type Error = io::Error;
 
   fn refresh(&self, folders: &[PathBuf]) -> Result<(), Never> {
     let mut watched = match self.watched.try_borrow_mut() {
@@ -193,7 +187,7 @@ impl DirectoryWatch for Directories {
           let Ok(()) = scope.changed(directories, name.as_deref(), &mut change);
         }
         Err(Errno::AGAIN) => break,
-        Err(fault) => return Err(fault),
+        Err(fault) => return Err(io::Error::from(fault)),
       }
 
       match NoticeBuffer::from(reader.is_buffer_empty()) {

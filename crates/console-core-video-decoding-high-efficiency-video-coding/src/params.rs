@@ -110,13 +110,6 @@ impl From<Bit> for IntraPrediction {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  expect(
-    explicit048_no_unreal_state,
-    reason = "the public profile record preserves independent constraint bits from profile_tier_level syntax"
-  )
-)]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ProfileTierLevel {
   pub profile_space: u8,
@@ -370,13 +363,6 @@ impl Vps {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  expect(
-    explicit048_no_unreal_state,
-    reason = "the public VUI record exposes independent range, field sequence and optional timing syntax"
-  )
-)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Vui {
   pub sar: (u16, u16),
@@ -551,28 +537,18 @@ impl ScalingList {
     Ok(scaling)
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "the public scaling matrix selector retains its two native ordinals; expansion below receives a validated scaling size and coefficient table"
-    )
-  )]
-  pub fn factor(
-    &self,
-    size_id: ::console_core_application_programming_interface_compatibility::NativeSize,
-    matrix_id: ::console_core_application_programming_interface_compatibility::NativeSize,
-  ) -> core::result::Result<Vec<u8>, Never> {
+  pub fn factor(&self, size_id: u64, matrix_id: u64) -> core::result::Result<Vec<u8>, Never> {
     let [size4, size8, size16, size32] = &self.lists;
     let [dc16, dc32] = &self.dc;
+    let Ok(matrix) = index(matrix_id);
     let (size, row, dc) = match size_id {
       0 => (ScalingSize::Four, size4, None),
       1 => (ScalingSize::Eight, size8, None),
-      2 => (ScalingSize::Sixteen, size16, dc16.get(matrix_id).copied()),
-      3 => (ScalingSize::ThirtyTwo, size32, dc32.get(matrix_id).copied()),
+      2 => (ScalingSize::Sixteen, size16, dc16.get(matrix).copied()),
+      3 => (ScalingSize::ThirtyTwo, size32, dc32.get(matrix).copied()),
       _ => return Ok(Vec::new()),
     };
-    let coefficients = match row.get(matrix_id) {
+    let coefficients = match row.get(matrix) {
       Some(coefficients) => coefficients,
       None => return Ok(Vec::new()),
     };
@@ -745,30 +721,11 @@ pub struct StRps {
 }
 
 impl StRps {
-  pub fn num_delta_pocs(
-    &self,
-  ) -> core::result::Result<
-    ::console_core_application_programming_interface_compatibility::NativeSize,
-    console_core_never::Never,
-  > {
-    Ok(self.s0.len().wrapping_add(self.s1.len()))
+  pub fn num_delta_pocs(&self) -> core::result::Result<u64, console_core_never::Never> {
+    fixed_index(self.s0.len().wrapping_add(self.s1.len()))
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "the public short-term reference set parser retains its legacy position and set count arguments"
-    )
-  )]
-  pub fn parse(
-    r: &mut BitReader,
-    idx: ::console_core_application_programming_interface_compatibility::NativeSize,
-    sets: &[StRps],
-    num_sets: ::console_core_application_programming_interface_compatibility::NativeSize,
-  ) -> Result<StRps> {
-    let Ok(position) = fixed_index(idx);
-
+  pub fn parse(r: &mut BitReader, position: u64, sets: &[StRps], num_sets: u64) -> Result<StRps> {
     match position {
       0 => return parse_absolute_rps(r),
       _ => {}
@@ -779,8 +736,7 @@ impl StRps {
     match prediction {
       Bit::Zero => parse_absolute_rps(r),
       Bit::One => {
-        let Ok(set_count) = fixed_index(num_sets);
-        let delta = match Equality::from(position == set_count) {
+        let delta = match Equality::from(position == num_sets) {
           Equality::Equal => {
             let encoded = r.read_ue()?;
             u64::from(encoded).wrapping_add(1)
@@ -921,13 +877,6 @@ fn read_shifted_pic(r: &mut BitReader, shifted_poc: i32) -> Result<Option<(i32, 
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  expect(
-    explicit048_no_unreal_state,
-    reason = "the public SPS syntax record preserves parsed flags and optional payloads for decoder clients"
-  )
-)]
 #[derive(Clone, Debug)]
 pub struct Sps {
   pub vps_id: u8,
@@ -1253,7 +1202,7 @@ fn read_sps_references(r: &mut BitReader, format: &SpsFormat) -> Result<SpsRefer
     ..
   } = *format;
   let checked_value_4 = r.read_ue()?;
-  let Ok(num_st) = console_core_number_conversion::wrapped_index(checked_value_4);
+  let num_st = u64::from(checked_value_4);
   ensure(num_st <= 64, || "num_short_term_ref_pic_sets out of range")?;
   let mut st_rps = Vec::new();
 
@@ -1484,13 +1433,6 @@ impl Sps {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  expect(
-    explicit048_no_unreal_state,
-    reason = "the public PPS syntax record preserves parsed flags and optional payloads for decoder clients"
-  )
-)]
 #[derive(Clone, Debug)]
 pub struct Pps {
   pub id: u32,
@@ -1939,13 +1881,6 @@ impl Pps {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit065_checked_constructors",
-  expect(
-    explicit065_checked_constructors,
-    reason = "the public layout tables retain their established construction and inspection API; indexing by the decoder uses bounds-checked access"
-  )
-)]
 #[derive(Clone, Debug)]
 pub struct Layout {
   pub width_ctbs: u32,

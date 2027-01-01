@@ -27,7 +27,7 @@ use crate::xkb::rmlvo::resolver::create_item;
 use crate::xkb::span::SpanExt;
 use crate::xkb::span::Spanned;
 use crate::xkb::string_cooker::StringCooker;
-use console_core_atomic_writes::{Effect, filesystem::FileSystem};
+use console_operating_system_atomic_writes::{Effect, filesystem::FileSystem};
 use console_core_never::Never;
 use console_input_keymaps_derive::ad_hoc_display;
 use std::path::Path;

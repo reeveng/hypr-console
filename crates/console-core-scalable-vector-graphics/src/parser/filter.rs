@@ -30,20 +30,6 @@ impl<'a, 'input: 'a> FromValue<'a, 'input> for filter::ColorInterpolation {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Filter references are resolved under the element guard, and feImage targets enter it again"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "Groups and the definition table reuse immutable compiled filter primitives"
-  )
-)]
 pub(crate) fn convert(
   node: SvgNode,
   state: &converter::State,
@@ -66,20 +52,6 @@ struct FilterBuild<'a, 'input, 'state> {
   object_bbox: Option<NonZeroRect>,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Filter references are resolved under the element guard, and feImage targets enter it again"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "Groups and the definition table reuse immutable compiled filter primitives"
-  )
-)]
 fn convert_filter_source(
   node: SvgNode,
   source: &str,
@@ -114,20 +86,6 @@ fn convert_filter_source(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Filter references are resolved under the element guard, and feImage targets enter it again"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "Groups and the definition table reuse immutable compiled filter primitives"
-  )
-)]
 fn apply_parsed_filter(
   build: FilterBuild<'_, '_, '_>,
   parsed: Result<
@@ -151,20 +109,6 @@ fn apply_parsed_filter(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Filter references are resolved under the element guard, and feImage targets enter it again"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "Groups and the definition table reuse immutable compiled filter primitives"
-  )
-)]
 fn apply_filter_value(
   build: FilterBuild<'_, '_, '_>,
   value: console_core_scalable_vector_graphics_values::FilterValue<'_>,
@@ -182,20 +126,6 @@ fn apply_filter_value(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Filter references are resolved under the element guard, and feImage targets enter it again"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "Groups and the definition table reuse immutable compiled filter primitives"
-  )
-)]
 fn apply_filter_reference(
   build: FilterBuild<'_, '_, '_>,
   id: &str,
@@ -213,13 +143,6 @@ fn apply_filter_reference(
   Ok(crate::Presence::Present)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "Groups and the definition table reuse immutable compiled filter primitives"
-  )
-)]
 fn apply_filter_primitive(
   build: FilterBuild<'_, '_, '_>,
   kind: Kind,
@@ -249,13 +172,6 @@ enum FilterOperation<'a> {
   Primitive(Kind),
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "CSS filter amounts are dimensionless factors after percentage normalization"
-  )
-)]
 struct FilterAmount(f64);
 
 fn filter_operation<'a>(
@@ -320,13 +236,6 @@ fn color_matrix(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "The assembled filter definition is immutable once published to groups and writer tables"
-  )
-)]
 fn filter_for_function(
   node: SvgNode,
   kind: Kind,
@@ -344,13 +253,6 @@ fn filter_for_function(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "The assembled filter definition is immutable once published to groups and writer tables"
-  )
-)]
 fn function_filter_in_bounds(
   kind: Kind,
   bounds: NonZeroRect,
@@ -385,13 +287,6 @@ fn function_filter_region(kind: &Kind) -> Result<Option<NonZeroRect>, Never> {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "The assembled filter definition is immutable once published to groups and writer tables"
-  )
-)]
 fn mapped_function_filter(
   kind: Kind,
   region: NonZeroRect,
@@ -406,13 +301,6 @@ fn mapped_function_filter(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "The assembled filter definition is immutable once published to groups and writer tables"
-  )
-)]
 fn published_function_filter(
   kind: Kind,
   rect: NonZeroRect,
@@ -432,20 +320,6 @@ fn published_function_filter(
   })))
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "A filter image target goes through the same guard as other SVG drawing nodes"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "The same immutable filter definition can belong to more than one drawing group"
-  )
-)]
 fn resolve_filter_reference(
   node: SvgNode,
   id: &str,
@@ -498,20 +372,6 @@ fn filter_definition_region(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Filter child references can reenter the converter only through a guarded feImage target"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "The resolved filter cache preserves the identity of each immutable filter definition"
-  )
-)]
 fn convert_url(
   node: SvgNode,
   state: &converter::State,
@@ -560,20 +420,6 @@ struct FilterUrl<'a, 'input, 'state> {
   reuse: converter::DefinitionReuse,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "The resolved filter cache preserves the identity of each immutable filter definition"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "The feImage target that can reference this filter enters the conversion depth guard in convert_element"
-  )
-)]
 fn shared_filter_url(
   query: FilterUrl<'_, '_, '_>,
   cache: &mut converter::Cache,
@@ -586,20 +432,6 @@ fn shared_filter_url(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Filter child references can reenter the converter only through a guarded feImage target"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "The resolved filter cache preserves the identity of each immutable filter definition"
-  )
-)]
 fn compiled_filter_url(
   query: FilterUrl<'_, '_, '_>,
   cache: &mut converter::Cache,
@@ -613,20 +445,6 @@ fn compiled_filter_url(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Filter child references can reenter the converter only through a guarded feImage target"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "The published filter is shared by the definition cache and every group referencing its URL"
-  )
-)]
 fn collected_filter_url(
   query: FilterUrl<'_, '_, '_>,
   node_with_primitives: SvgNode,
@@ -650,13 +468,6 @@ fn collected_filter_url(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "The resolved filter cache preserves the identity of each immutable filter definition"
-  )
-)]
 fn stored_filter_url(
   query: FilterUrl<'_, '_, '_>,
   rect: NonZeroRect,
@@ -749,13 +560,6 @@ enum ChildStep {
   Stopped,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "A filter image target enters the depth guard in convert_element"
-  )
-)]
 fn collect_children(
   walk: FilterCollect<'_, '_, '_>,
   cache: &mut converter::Cache,
@@ -792,13 +596,6 @@ fn unit_scale() -> Result<Option<Size>, Never> {
   Ok(size)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "A filter image target enters the depth guard in convert_element"
-  )
-)]
 fn collect_scaled_children(
   walk: FilterCollect<'_, '_, '_>,
   scale: Size,
@@ -832,13 +629,6 @@ struct PrimitiveDraw<'a, 'input, 'state, 'cache, 'data> {
   cache: &'cache mut converter::Cache<'data>,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "A filter image target enters the depth guard in convert_element"
-  )
-)]
 #[doc = "An invalid region ends the chain. Unsupported children leave both the input history and result numbering unchanged."]
 fn collect_one_child(
   walk: FilterCollect<'_, '_, '_>,
@@ -986,20 +776,6 @@ const PRIMITIVE_CONVERTERS: &[(EId, ConvertPrimitive)] = &[
   }),
 ];
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "A filter image target enters the depth guard in convert_element"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit016_no_wildcard_arm",
-  expect(
-    explicit016_no_wildcard_arm,
-    reason = "All tags outside the supported SVG filter primitive subset follow the same diagnostic path"
-  )
-)]
 fn primitive_kind(
   draw: PrimitiveDraw<'_, '_, '_, '_, '_>,
   tag_name: EId,
@@ -1185,13 +961,6 @@ fn parse_in(s: &str) -> core::result::Result<Input, console_core_never::Never> {
   })
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit053_no_while",
-  expect(
-    explicit053_no_while,
-    reason = "The result counter advances through a finite set of names already authored by filter primitives"
-  )
-)]
 fn gen_result(
   node: SvgNode,
   results: &mut FilterResults,
@@ -1794,13 +1563,6 @@ fn filter_number(
   })
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Linked image targets enter the depth guard in convert_element"
-  )
-)]
 fn convert_image(
   fe: SvgNode,
   filter_subregion: NonZeroRect,
@@ -1849,13 +1611,6 @@ fn clear_node_id(child: &mut Node) -> Result<(), Never> {
   Ok(())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Every referenced image element starts another guarded conversion step"
-  )
-)]
 fn convert_image_inner(
   fe: SvgNode,
   filter_subregion: NonZeroRect,
@@ -1883,13 +1638,6 @@ fn image_rendering_mode(
   })
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Every referenced image element starts another guarded conversion step"
-  )
-)]
 fn linked_filter_image(
   node: SvgNode,
   state: &converter::State,

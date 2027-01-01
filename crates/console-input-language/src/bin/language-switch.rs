@@ -40,10 +40,10 @@ use console_compositor::{
   Devices, DispatchResult, Effect, Keyboard, Layouts, Leading, LocalCompositor, ask, set_layouts,
   switch_layout,
 };
-use console_core_atomic_writes::LocalFiles;
+use console_operating_system_atomic_writes::LocalFiles;
 use console_core_never::Never;
-use console_core_places::LocalPlaces;
-use console_defaults::LocalDefaults;
+use console_device_locations::LocalPlaces;
+use console_device_preferences::LocalDefaults;
 use console_input_alphabets::Alphabet;
 use console_input_alphabets::wearing;
 use console_input_language::{COMMAND, LocalLanguage, Switch, along, at, layouts, reload_screen};
@@ -78,7 +78,7 @@ fn main() -> ExitCode {
 fn switch_all(switch: Switch, keyboards: &[Keyboard]) -> Result<ExitCode, Never> {
   let Ok(walk) = LocalDefaults::run(console_input_alphabets::current());
   let Ok(said) = layouts(&walk);
-  let Ok(found_home) = LocalPlaces::run(console_core_places::home());
+  let Ok(found_home) = LocalPlaces::run(console_device_locations::home());
 
   let home = match found_home {
     Some(directory) => directory,

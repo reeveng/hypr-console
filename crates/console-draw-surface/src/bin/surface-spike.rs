@@ -192,7 +192,7 @@ fn parse_anchor(said: &str) -> Result<Option<Anchor>, Never> {
 
 fn describe_screen() -> Result<String, Never> {
   Ok(
-    match console_screen::LocalCompositor::run(console_screen::here()) {
+    match console_device_screen::LocalCompositor::run(console_device_screen::here()) {
       Ok(Some(screen)) => {
         let Ok(logical) = screen.logical();
 
@@ -237,13 +237,6 @@ fn paint(pixels: &mut [u8], device: Size<u32>, _scale: Scale) -> Result<(), Neve
     _ => {}
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit056_no_hidden_panic_api",
-    expect(
-      explicit056_no_hidden_panic_api,
-      reason = "the zero-stride case returned before making the row iterator"
-    )
-  )]
   let rows = pixels.chunks_exact_mut(stride);
 
   for (down, row) in rows.enumerate() {

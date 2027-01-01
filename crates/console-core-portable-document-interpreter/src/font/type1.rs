@@ -354,10 +354,9 @@ impl Type1Kind {
       let widths = widths_entry?;
 
       let Ok(table) = font.table();
-      let name_to_gid: HashMap<String, GlyphId> = table
-        .glyph_names()
-        .map(|(gid, name)| (name.to_string(), gid))
-        .collect();
+      let Ok(names) = table.glyph_names();
+      let name_to_gid: HashMap<String, GlyphId> =
+        names.map(|(gid, name)| (name.to_string(), gid)).collect();
 
       Some(Self {
         font,
@@ -400,7 +399,11 @@ impl Type1Kind {
       Encoding::BuiltIn => {
         let Ok(table) = self.font.table();
 
-        table.encoding().and_then(|e| e.map(code))
+        let Ok(encoding) = table.encoding();
+        encoding.and_then(|entry| {
+          let Ok(glyph) = entry.map(code);
+          glyph
+        })
       }
       Encoding::Standard | Encoding::MacRoman | Encoding::WinAnsi | Encoding::MacExpert => {
         let Ok(map_code) = self.encoding.map_code(code);
@@ -436,7 +439,11 @@ impl Type1Kind {
           Encoding::BuiltIn => {
             let Ok(table) = self.font.table();
 
-            table.encoding().and_then(|e| e.glyph_name(code))
+            let Ok(encoding) = table.encoding();
+            encoding.and_then(|entry| {
+              let Ok(name) = entry.glyph_name(code);
+              name
+            })
           }
           Encoding::Standard | Encoding::MacRoman | Encoding::WinAnsi | Encoding::MacExpert => {
             let Ok(map_code) = self.encoding.map_code(code);

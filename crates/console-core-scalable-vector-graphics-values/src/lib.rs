@@ -58,13 +58,6 @@ extern crate alloc;
 extern crate std;
 
 #[cfg(test)]
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "one test per named SVG parser fixture keeps each input independently runnable and reports the failing case by name"
-  )
-)]
 macro_rules! parse_case {
   ($name:ident, $parser:ident; $text:expr, $($segment:expr),*) => {
     #[test]

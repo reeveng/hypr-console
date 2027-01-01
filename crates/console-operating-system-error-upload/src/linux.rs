@@ -7,9 +7,10 @@ use std::{
   process::{Command, Output, Stdio},
 };
 
-use console_core_external_programs::Program;
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::Program;
 use console_core_logging::orbit::{Destination, LocalOrbit};
-use console_core_places::LocalPlaces;
+use console_device_locations::LocalPlaces;
 use console_program_lifetime::Effect;
 
 pub(super) fn upload() -> io::Result<()> {

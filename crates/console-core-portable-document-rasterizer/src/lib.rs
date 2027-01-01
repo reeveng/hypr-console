@@ -64,24 +64,10 @@ impl<'a> RenderCache<'a> {
 
 #[doc = "Device pixels per PDF point."]
 #[derive(Debug, Clone, Copy, PartialEq)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the wrapped float represents a ratio of device pixels to PDF points"
-  )
-)]
 pub struct ScaleFactor(#[doc = "The scale ratio."] pub f32);
 
 #[doc = "A coordinate offset in device pixels."]
 #[derive(Debug, Clone, Copy, PartialEq)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the wrapped float is an offset measured in device pixels"
-  )
-)]
 pub struct ViewOffset(#[doc = "The offset."] pub f32);
 
 #[doc = "Settings to apply during rendering."]

@@ -70,7 +70,7 @@ The exact sequence of editing, saving and losing connectivity is synthetic.
 | Same log, session and playback events | 262 saved layout-change checkpoints, 33 restore timing records, 79 music `sounding` records | Check window placement, duplicate restoration and audio continuity. |
 | Kernel USB product records and package manager log | Repeated phone enumeration and eight completed package transactions | Exercise hotplug and installation. Enumeration alone does not establish a file transfer. |
 
-Use the [timing schema](../crates/console-response-times/src/lib.rs) to
+Use the [timing schema](../crates/console-program-response-times/src/lib.rs) to
 interpret `~/.local/state/console/waited.jsonl`. Benchmarks and automated
 checks share this log. Counts refer to records, never guaranteed human
 actions or successful interactions. The two Legion Go regressions below
@@ -92,6 +92,7 @@ Run A1 and A2 at P0. Record unsupported features separately from passes.
 | P0-06 | On a portrait panel in landscape mode, tap the center and edges of Wi-Fi, sound, battery and clock. Dismiss each panel quickly, reopen and operate a control. Repeat after wake. | Each tap selects only its matching panel or tab. The first control responds, the underlying app receives no tap and dismissal restores focus. [Legion Go touch regression](issues/2026-12-21-settings-top-bar.md) |
 | P0-07 | Install an update on a disposable image. Interrupt staging and activation separately. Try damaged system data. Boot a known good generation again. | Start a complete generation or enter explicit recovery. Never launch a mixture. Refuse damaged media without modifying it. Saved user data survives rollback. |
 | P0-08 | Start a child that reports progress through a pipe. Cancel while blocked, repeat with a child fault, then start another child. | The parent gets one exit or cancellation per child, reads end-of-stream, releases resources and can launch again. A late exit cannot kill the replacement. |
+| P0-09 | [Back up both users](document-recovery.md), remove the original disk, install on a fresh disk and restore before first boot. | Compare every private document, settings, application and journal region. Preserve the fresh boot image. Both account owners reopen their own drafts. |
 | P1-01 | Download a known archive from a local server. Drop the link midway, retry, extract, rename, copy, move and delete. Reboot. | No partial file is presented as complete. Compare names and bytes with the fixture, including Unicode. Files and directory listings agree after reboot. |
 | P1-02 | Move a window to another workspace while typing. Paste multiline text into the other app, take a screenshot and dismiss a notification. | Input goes only to the focused field. Exact text arrives on explicit paste. The screenshot matches the visible workspace and the notification disappears once. |
 | P1-03 | Start local audio. Change volume, mute, route to a paired headset, disconnect it and press Sleep. Wake and reopen the player. | Verify actual output on the selected sink, silence on mute and release of the sleep inhibitor on pause. Explicit sleep pauses playback. Reopen paused on the same item. |
@@ -105,7 +106,7 @@ Run A1 and A2 at P0. Record unsupported features separately from passes.
 
 Run `just consoleos-acceptance --long --require-all` to build the
 [installed image](../crates/console-operating-system-consoleos/README.md)
-and enforce all 18 cases. The command should currently exit unsuccessfully
+and enforce all 19 cases. The command should currently exit unsuccessfully
 because some cases still need unsupported devices. Without `--require-all`,
 a failed suite still fails the command. Without `--long`, P0-02 remains
 blocked even if the short account checks pass.
@@ -129,6 +130,7 @@ results and Linux comparisons must be recorded independently.
 | `just consoleos-checkpoint` | A2 saves the suspended machine, exits QEMU and restores in a new process. Verify locked input, form focus, scroll, both fields and positions, one child exit without replay and fresh server bytes. | QEMU stores and restores the VM. Native whole-session hibernation remains open. |
 | `just consoleos-awake`, `just consoleos-long-run` | P0-02 authenticates and waits ten times for 187 seconds each. The latter also suspends each cycle. Both sign out, switch users and reboot. | The ThinkPad and Legion Go still need independent runs. |
 | `just consoleos-devices-check` | P0-06 tab boundaries before and after wake, P1-04 two-block USB copy, PCM at two amplitudes and mute, keyboard navigation, tablet drag, external display removal under focus, persisted text size and intensity. | P1-03 lacks paired Bluetooth and music playback. P1-05 needs the handheld controller and touchpad. P1-06 needs a physical backlight, AC and battery. |
+| `just consoleos-recovery-check` | P0-09 uses a verified external archive, a new installation and a cold boot with two sign-ins. | Host-assisted, stopped QEMU disks with the same account identities. |
 | `just consoleos-update-check` | P0-07 interrupts staging and activation, boots two kernels, refuses damaged media and prevents a downgrade that would discard saved layout data. Both account owners reopen their own drafts after upgrade and rollback. | Trusted offline host installer. No signed rollouts. |
 
 The [kernel recipes](../justfile) isolate individual mechanisms. Use

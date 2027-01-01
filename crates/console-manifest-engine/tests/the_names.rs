@@ -36,7 +36,7 @@ mod reading;
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use console_manifest_engine::machines;
+use console_manifest_records::machines;
 use reading::{Failure, Section, read, root, section};
 
 fn crates() -> Result<BTreeSet<String>, Failure> {
@@ -58,8 +58,8 @@ fn entries() -> Result<Vec<String>, Failure> {
   let Ok(root) = root();
   let mut found = Vec::new();
 
-  let entries = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_directory(
+  let entries = console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_directory(
       root.join("files/usr/share/applications"),
     ),
   )?;

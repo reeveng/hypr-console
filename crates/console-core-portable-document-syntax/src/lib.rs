@@ -52,11 +52,8 @@ fn main() -> Result<(), Failure> {
 ```
 
 # Safety
-When the `unsafe` feature is disabled, there is only use of `unsafe` in `console_core_portable_document_rasterizer-syntax`.
-
-
-For better performance, it is strongly recommended to enable the `unsafe` feature,
-which does result in slightly more unsafe code being, but does give better performance:
+This crate forbids unsafe code. The historical `unsafe` feature selects
+accelerated decoding and search implementations in dependencies.
 - Flate streams use the shared bounded DEFLATE decoder before damaged-stream recovery.
 - SIMD will be enabled to accelerate decoding of images.
 - `memchr` will be used to accelerate some of the fallback parsing code.
@@ -79,6 +76,7 @@ The supported features include:
 */
 
 #![cfg_attr(not(feature = "std"), no_std)]
+#![forbid(unsafe_code)]
 
 extern crate alloc;
 

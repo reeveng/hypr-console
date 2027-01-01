@@ -11,7 +11,7 @@ that were are ports now, and each went the same way and for the same reason: a
 program on this device that no one here can read is a program no one here can
 answer for.
 
-## hyprsession, as crates/console-resume
+## hyprsession, as crates/console-session-restore
 
 Restores the windows that were open, and keeps saving them. Upstream is
 <https://github.com/joshurtree/hyprsession>, and what this was taken from is six
@@ -36,7 +36,7 @@ came under the EXPLICIT rules, which is what turned `no arguments` from the mode
 that sweeps the desktop into the mode the unit wants.
 
 To build the public copy: clone upstream at `7fd57fc`, and the port is this
-repository's history for `crates/console-resume`.
+repository's history for `crates/console-session-restore`.
 
 ## kew, which used to be on this list
 

@@ -63,20 +63,12 @@ impl<'a> Loca<'a> {
     Self::read_with_args(data, &format)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Loca::len` method returns `u64` directly in the existing parser interface"
-    )
-  )]
   #[allow(
     clippy::len_without_is_empty,
     reason = "is_empty returns the typed Emptiness state required by the interface"
   )]
-  pub fn len(&self) -> u64 {
-    match self {
+  pub fn len(&self) -> Result<u64, console_core_never::Never> {
+    Ok(match self {
       Loca::Short(data) => {
         let Ok(value_10) =
           console_core_number_conversion::fitted::<_, u64>(data.len().within_limits_subtract(1));
@@ -89,50 +81,26 @@ impl<'a> Loca<'a> {
 
         value_12
       }
-    }
+    })
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Loca::is_empty` method returns `Emptiness` directly in the existing parser interface"
-    )
-  )]
-  pub fn is_empty(&self) -> Emptiness {
-    match self.len() {
-      0 => Emptiness::Empty,
-      _ => Emptiness::NonEmpty,
-    }
+  pub fn is_empty(&self) -> Result<Emptiness, console_core_never::Never> {
+    Ok(match self.len() {
+      Ok(0) => Emptiness::Empty,
+      Ok(_) => Emptiness::NonEmpty,
+    })
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Loca::offset_order` method returns `OffsetOrder` directly in the existing parser interface"
-    )
-  )]
-  pub fn offset_order(&self) -> OffsetOrder {
+  pub fn offset_order(&self) -> Result<OffsetOrder, console_core_never::Never> {
     let Ok(order) = match self {
       Loca::Short(data) => OffsetOrder::of(data),
       Loca::Long(data) => OffsetOrder::of(data),
     };
-    order
+    Ok(order)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Loca::get_raw` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn get_raw(&self, idx: u64) -> Option<u32> {
-    match self {
+  pub fn get_raw(&self, idx: u64) -> Result<Option<u32>, console_core_never::Never> {
+    Ok(match self {
       Loca::Short(data) => {
         let Ok(value_8) = console_core_number_conversion::index(idx);
 
@@ -157,7 +125,7 @@ impl<'a> Loca<'a> {
           value_14
         })
       }
-    }
+    })
   }
 
   pub fn get_glyf(
@@ -171,10 +139,10 @@ impl<'a> Loca<'a> {
       let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(value_2);
       migrated_value
     };
-    let start = self.get_raw(idx).ok_or(ReadError::OutOfBounds)?;
-    let end = self
-      .get_raw(::core::primitive::u64::wrapping_add(idx, 1))
-      .ok_or(ReadError::OutOfBounds)?;
+    let Ok(parsed_get_raw) = self.get_raw(idx);
+    let start = parsed_get_raw.ok_or(ReadError::OutOfBounds)?;
+    let Ok(parsed_get_raw_2) = self.get_raw(::core::primitive::u64::wrapping_add(idx, 1));
+    let end = parsed_get_raw_2.ok_or(ReadError::OutOfBounds)?;
 
     match ::core::cmp::Ord::cmp(
       &::core::convert::identity(start),
@@ -246,11 +214,13 @@ impl<'a> traversal::SomeTable<'a> for Loca<'a> {
 #[cfg(feature = "experimental_traverse")]
 impl<'a> traversal::SomeArray<'a> for Loca<'a> {
   fn len(&self) -> Result<u64, Never> {
-    Ok(self.len())
+    let Ok(parsed_len) = self.len();
+    Ok(parsed_len)
   }
 
   fn get(&self, idx: u64) -> Result<Option<traversal::FieldType<'a>>, Never> {
-    Ok(self.get_raw(idx).map(|off| {
+    let Ok(parsed_get_raw_3) = self.get_raw(idx);
+    Ok(parsed_get_raw_3.map(|off| {
       <crate::traversal::FieldType<'_> as ::core::convert::From<::core::primitive::u32>>::from(
         off,
       )
@@ -292,13 +262,13 @@ mod tests {
     let Ok(short_offsets) = to_loca_bytes(values);
     let Ok(short_data) = crate::FontData::new(&short_offsets);
     let short_table = Loca::read(short_data, OffsetFormat::Short)?;
-    assert_eq!(short_table.offset_order(), order);
+    assert_eq!(short_table.offset_order(), Ok(order));
 
     let wide_values: Vec<u32> = values.iter().copied().map(u32::from).collect();
     let Ok(long_offsets) = to_loca_bytes(&wide_values);
     let Ok(long_data) = crate::FontData::new(&long_offsets);
     let long_table = Loca::read(long_data, OffsetFormat::Long)?;
-    assert_eq!(long_table.offset_order(), order);
+    assert_eq!(long_table.offset_order(), Ok(order));
     Ok(())
   }
 

@@ -33,8 +33,8 @@ const APART: f64 = 35.0;
 
 #[cfg(test)]
 fn spent() -> Result<BTreeMap<String, String>, Failure> {
-  let held = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_text(Path::new(ROOT).join("files").join(SPENT)),
+  let held = console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_text(Path::new(ROOT).join("files").join(SPENT)),
   )?;
   let Ok(palette) = read(&held);
 

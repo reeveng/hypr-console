@@ -47,13 +47,6 @@ pub const DEFAULT_SHAPER: hb_ot_shaper_t = hb_ot_shaper_t {
 
 type CreateData = fn(&ShapePlan) -> Box<dyn Any + Send + Sync>;
 
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  expect(
-    explicit048_no_unreal_state,
-    reason = "Script shapers independently select their callbacks, positioning tag and fallback positioning policy"
-  )
-)]
 pub struct hb_ot_shaper_t {
   #[doc = " Called during `shape_plan()`."]
   #[doc = " Shapers should use plan.map to add their features and callbacks."]

@@ -11,7 +11,7 @@
 //! words for it. There used to be one profile for the desktop and another for
 //! while a picker was up, and swapping them destroyed the pad and built a new
 //! one on every menu open and close. What a button means with a picker up is
-//! this daemon's to say -- `console_input_controller::means` -- so there is one
+//! decided by `console_input_actions::actions::Table`, so there is one
 //! profile and nothing to swap.
 //!
 //! Two more words went the same way and for a better reason. `keyboard` and
@@ -49,6 +49,8 @@ use console_core_time::Duration;
 
 use console_core_never::Never;
 use console_core_words::Words;
+pub use console_device_preferences::haptics::Buzz;
+use console_device_preferences::{Store, haptics};
 use console_input_gamepad::devices::Has;
 use console_input_gamepad::front;
 use console_input_gamepad::router::{self, PROFILES};
@@ -113,8 +115,8 @@ impl Subcommand for ProfileName {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProfileState {
-  Router,
-  Game,
+  Router(Buzz),
+  Game(Buzz),
   Attempt,
 }
 
@@ -125,48 +127,56 @@ pub struct Switch {
 }
 
 impl Switch {
-  pub fn of(line: &CommandLine<ProfileName>, pad: Has) -> Result<Switch, Never> {
-    let Ok(named) = line.subcommand();
-    let Ok(profile) = ProfileState::of(named);
+  #[must_use = "read touchpad feedback once when switching a connected pad"]
+  pub fn of<S: Store>(
+    line: &CommandLine<ProfileName>,
+    pad: Has,
+  ) -> impl console_operating_system_atomic_writes::Effect<Switch, Never, S> {
+    use console_operating_system_atomic_writes::Effect;
 
-    Ok(Switch { profile, pad })
+    let Ok(named) = line.subcommand();
+    move |store: &mut S| {
+      let settings = match (pad, named) {
+        (Has::Yes, Some(_)) => {
+          let Ok(snapshot) = console_device_preferences::snapshot().run(store);
+          snapshot
+        }
+        (Has::No, Some(_) | None) | (Has::Yes, None) => {
+          console_device_preferences::Profile::default()
+        }
+      };
+      let Ok(profile) = ProfileState::of(named, &settings);
+
+      Ok(Switch { profile, pad })
+    }
   }
 }
 
 impl ProfileState {
-  pub fn of(named: Option<ProfileName>) -> Result<Self, Never> {
+  pub fn of(
+    named: Option<ProfileName>,
+    settings: &console_device_preferences::Profile,
+  ) -> Result<Self, Never> {
     Ok(match named {
       None => ProfileState::Attempt,
       Some(ProfileName::Router | ProfileName::Desktop | ProfileName::Tabs) => {
-        ProfileState::Router
+        let Ok(buzz) = haptics::ROUTER.resolve(settings);
+        ProfileState::Router(buzz)
       }
-      Some(ProfileName::Game) => ProfileState::Game,
+      Some(ProfileName::Game) => {
+        let Ok(buzz) = haptics::GAME.resolve(settings);
+        ProfileState::Game(buzz)
+      }
     })
   }
 
   pub fn file(&self) -> Result<Option<String>, Never> {
     Ok(match self {
-      ProfileState::Router => Some(format!("{PROFILES}{}", router::FILE)),
-      ProfileState::Game => Some(format!("{PROFILES}{GAME}")),
+      ProfileState::Router(_) => Some(format!("{PROFILES}{}", router::FILE)),
+      ProfileState::Game(_) => Some(format!("{PROFILES}{GAME}")),
       ProfileState::Attempt => None,
     })
   }
-
-  pub fn buzz(&self) -> Result<Option<Buzz>, Never> {
-    Ok(match self {
-      ProfileState::Router => Some(Buzz::Off),
-      ProfileState::Game => Some(Buzz::On),
-      ProfileState::Attempt => None,
-    })
-  }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Words)]
-pub enum Buzz {
-  #[words(written = "true")]
-  On,
-  #[words(written = "false")]
-  Off,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -254,7 +264,7 @@ fn decide(
   let Ok(turn) = match (state.pad, &state.subscriptions, event) {
     (
       Has::No,
-      ProfileState::Attempt | ProfileState::Router | ProfileState::Game,
+      ProfileState::Attempt | ProfileState::Router(_) | ProfileState::Game(_),
       Event::Opened,
     ) => Transition::new(
       state.clone(),
@@ -276,16 +286,18 @@ fn decide(
       )
     }
 
-    (Has::Yes, ProfileState::Router | ProfileState::Game, Event::Opened) => {
+    (Has::Yes, ProfileState::Router(buzz) | ProfileState::Game(buzz), Event::Opened) => {
       let Ok(reading) = reading();
-      let Ok(buzzing) = buzzing(&state.subscriptions);
 
       Transition::new(
         Attempt {
           step: Step::Waiting,
           ..state.clone()
         },
-        buzzing.into_iter().chain([Effect::Run(reading)]).collect(),
+        vec![
+          Effect::Custom(ProfileEffect::Buzzing(*buzz)),
+          Effect::Run(reading),
+        ],
       )
     }
 
@@ -465,17 +477,6 @@ fn tried(state: &Attempt) -> Result<Transition<Attempt, Effect<ProfileEffect>>, 
   }
 }
 
-fn buzzing(subscriptions: &ProfileState) -> Result<Vec<Effect<ProfileEffect>>, Never> {
-  let Ok(buzz) = subscriptions.buzz();
-
-  Ok(
-    buzz
-      .map(|buzz_2| Effect::Custom(ProfileEffect::Buzzing(buzz_2)))
-      .into_iter()
-      .collect(),
-  )
-}
-
 fn reading() -> Result<Command, Never> {
   front::profile_name()
 }
@@ -492,16 +493,52 @@ pub fn parse_profile_name(said: &str) -> Result<Option<String>, Never> {
 
 #[cfg(test)]
 mod tests {
+  use std::path::{Path, PathBuf};
+
   use console_core_state_machine::run;
+  use console_device_preferences::{Setting, Unread};
   use console_program_contract::Answer;
 
   use super::*;
   use console_core_arguments::{Reason, ValidationError, read_with};
 
+  #[derive(Default)]
+  struct Defaults {
+    text: String,
+    reads: u32,
+  }
+
+  impl Store for Defaults {
+    fn path(&mut self) -> Result<Option<PathBuf>, Never> {
+      Ok(Some(PathBuf::from("defaults")))
+    }
+
+    fn read(&mut self, _: &Path) -> Result<String, Unread> {
+      self.reads = self.reads.within_limits_add(1);
+      Ok(self.text.clone())
+    }
+
+    fn set(&mut self, _: &Path, setting: Setting<'_>) -> Result<(), Never> {
+      let Ok(updated) = console_device_preferences::with_setting(&self.text, setting);
+      self.text = updated;
+      Ok(())
+    }
+  }
+
   fn switch(words: &[&str], pad: Has) -> Result<Switch, ValidationError> {
+    switch_with(words, pad, &mut Defaults::default())
+  }
+
+  fn switch_with(
+    words: &[&str],
+    pad: Has,
+    defaults: &mut Defaults,
+  ) -> Result<Switch, ValidationError> {
+    use console_operating_system_atomic_writes::Effect;
+
     let read = read_with::<ProfileName, &str>(&COMMAND, words);
     let line = read?;
-    let Ok(switched) = Switch::of(&line, pad);
+    let Ok(switched) = Switch::of(&line, pad).run(defaults);
 
     Ok(switched)
   }
@@ -524,10 +561,59 @@ mod tests {
     let tabs = switch(&["tabs"], Has::Yes)?;
     let router = switch(&["router"], Has::Yes)?;
 
-    assert_eq!(desktop.profile, ProfileState::Router);
-    assert_eq!(tabs.profile, ProfileState::Router);
-    assert_eq!(router.profile, ProfileState::Router);
+    assert_eq!(desktop.profile, ProfileState::Router(Buzz::Off));
+    assert_eq!(tabs.profile, desktop.profile);
+    assert_eq!(router.profile, desktop.profile);
 
+    Ok(())
+  }
+
+  #[test]
+  fn switching_reads_the_selected_preference_once_and_honours_router_aliases()
+  -> Result<(), ValidationError> {
+    use console_operating_system_atomic_writes::Effect;
+
+    let mut defaults = Defaults::default();
+    let _query = switch_with(&[], Has::Yes, &mut defaults)?;
+    let _absent = switch_with(&["game"], Has::No, &mut defaults)?;
+    assert_eq!(defaults.reads, 0);
+    let Ok(()) = haptics::ROUTER.choose(Buzz::On).run(&mut defaults);
+    let Ok(()) = haptics::GAME.choose(Buzz::Off).run(&mut defaults);
+
+    for (word, expected) in [
+      ("router", Buzz::On),
+      ("desktop", Buzz::On),
+      ("tabs", Buzz::On),
+      ("game", Buzz::Off),
+    ] {
+      let switch = switch_with(&[word], Has::Yes, &mut defaults)?;
+      let Ok(turn) = run::<Profile>(&switch, &[Event::Opened]);
+      let Ok(effects) = turn.on(0);
+      assert_eq!(
+        effects.and_then(|all| all.first()),
+        Some(&console_program_contract::Effect::Custom(
+          ProfileEffect::Buzzing(expected)
+        ))
+      );
+    }
+
+    assert_eq!(defaults.reads, 4);
+    let Ok(()) = haptics::GAME.choose(Buzz::On).run(&mut defaults);
+    let game = switch_with(&["game"], Has::Yes, &mut defaults)?;
+    assert_eq!(game.profile, ProfileState::Game(Buzz::On));
+    Ok(())
+  }
+
+  #[test]
+  fn malformed_feedback_falls_back_per_profile() -> Result<(), ValidationError> {
+    let mut defaults = Defaults {
+      text: "controller-router-haptics=true\ncontroller-game-haptics=false".to_owned(),
+      ..Defaults::default()
+    };
+    let desktop = switch_with(&["router"], Has::Yes, &mut defaults)?;
+    let game = switch_with(&["game"], Has::Yes, &mut defaults)?;
+    assert_eq!(desktop.profile, ProfileState::Router(Buzz::Off));
+    assert_eq!(game.profile, ProfileState::Game(Buzz::On));
     Ok(())
   }
 
@@ -631,7 +717,7 @@ mod tests {
     let router = switch(&["router"], Has::Yes)?;
 
     assert_eq!(nothing.profile, ProfileState::Attempt);
-    assert_eq!(router.profile, ProfileState::Router);
+    assert_eq!(router.profile, ProfileState::Router(Buzz::Off));
 
     Ok(())
   }

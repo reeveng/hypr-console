@@ -2,8 +2,8 @@
 
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, TrySendError, sync_channel};
 
-use console_actor::Actor;
-use console_concurrency::{Failed, HostWorkers, Worker};
+use console_core_concurrency_actors::Actor;
+use console_operating_system_workers::{Failed, HostWorkers, Worker};
 use console_core_effect::portable::Effect;
 use console_core_effect::{Step, iterate_effect};
 use console_core_iteration::Endless;
@@ -79,8 +79,8 @@ impl Task {
 
 impl Searches {
   #[must_use = "this effect does nothing until it is run"]
-  pub(crate) fn open<Dependency: console_concurrency::Workers<StartError = std::io::Error>>()
-  -> impl console_concurrency::Effect<(Self, SearchOwner), std::io::Error, Dependency> {
+  pub(crate) fn open<Dependency: console_operating_system_workers::Workers<StartError = std::io::Error>>()
+  -> impl console_operating_system_workers::Effect<(Self, SearchOwner), std::io::Error, Dependency> {
     |executor: &mut Dependency| {
       let (sending, requests) = sync_channel(16);
       let wake = sending.clone();
@@ -122,13 +122,13 @@ impl Searches {
 
 impl SearchOwner {
   #[must_use = "this effect does nothing until it is run"]
-  pub(crate) fn close<Executor: console_concurrency::Workers>(
+  pub(crate) fn close<Executor: console_operating_system_workers::Workers>(
     mut self,
-  ) -> impl console_concurrency::Effect<(), Never, Executor> {
+  ) -> impl console_operating_system_workers::Effect<(), Never, Executor> {
     move |workers: &mut Executor| self.stop_worker(workers)
   }
 
-  fn stop_worker(&mut self, workers: &impl console_concurrency::Workers) -> Result<(), Never> {
+  fn stop_worker(&mut self, workers: &impl console_operating_system_workers::Workers) -> Result<(), Never> {
     match std::mem::take(&mut self.0) {
       Supervisor::Running { sending, worker } => {
         let Ok(()) = requested(&sending, Request::Close);
@@ -356,10 +356,10 @@ impl Workers {
     let (completed, received) = sync_channel(1);
     let wake_2 = wake.clone();
     let worker = HostWorkers::run(move |executor: &mut HostWorkers| {
-      console_concurrency::Workers::start(executor, "downloads finder".to_owned(), move || {
+      console_operating_system_workers::Workers::start(executor, "downloads finder".to_owned(), move || {
         let completion = commands::finished(child, None);
         let result = reviewed(completion, &word);
-        let Ok(()) = console_core_atomic_writes::LocalFiles::run(scratch.cleanup());
+        let Ok(()) = console_operating_system_atomic_writes::LocalFiles::run(scratch.cleanup());
 
         match completed.send(result) {
           Ok(()) => {
@@ -438,7 +438,7 @@ fn ready(wake: &SyncSender<Request>) -> Result<(), Never> {
   Ok(())
 }
 
-fn joined(worker: Worker, workers: &impl console_concurrency::Workers) -> Result<(), Never> {
+fn joined(worker: Worker, workers: &impl console_operating_system_workers::Workers) -> Result<(), Never> {
   match workers.join(worker) {
     Ok(()) => {}
     Err(Failed) => {
@@ -571,7 +571,7 @@ fn keep_result(kind: Kind, looked: &Looked) -> Result<(), Never> {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use console_core_external_programs::Program;
+  use console_device_external_programs::{ExternalCommand as _, Program};
   use console_core_time::Duration;
   use console_operating_system::program_lifetime::forked;
 
@@ -639,7 +639,7 @@ mod tests {
     let Ok(identity) = child.identity();
     let (send, receive) = sync_channel(1);
     let (_unused, received) = sync_channel(1);
-    let worker = console_concurrency::Workers::start(
+    let worker = console_operating_system_workers::Workers::start(
       &HostWorkers::default(),
       "downloads cancellation fixture".to_owned(),
       move || match commands::finished(child, None) {
@@ -665,13 +665,13 @@ mod tests {
   #[test]
   fn cancellation_is_exact_and_closing_reaps_the_other_searches()
   -> Result<(), Box<dyn std::error::Error>> {
-    let booted = console_actor::HostWorkers::run(console_actor::boot::<Downloads, _>(()))?;
+    let booted = console_operating_system_workers::HostWorkers::run(console_core_concurrency_actors::boot::<Downloads, _>(()))?;
     check_search_cancellation(&booted)
   }
 
   #[cfg(test)]
   fn check_search_cancellation(
-    booted: &console_actor::Booted<Downloads>,
+    booted: &console_core_concurrency_actors::Booted<Downloads>,
   ) -> Result<(), Box<dyn std::error::Error>> {
     let first_key = Key {
       tab: 0,
@@ -756,7 +756,7 @@ mod tests {
   #[test]
   fn a_launch_requires_the_requested_identity_and_a_running_job()
   -> Result<(), Box<dyn std::error::Error>> {
-    let booted = console_actor::HostWorkers::run(console_actor::boot::<Downloads, _>(()))?;
+    let booted = console_operating_system_workers::HostWorkers::run(console_core_concurrency_actors::boot::<Downloads, _>(()))?;
     let key = Key {
       tab: 0,
       id: SearchId(2),
@@ -811,7 +811,7 @@ mod tests {
 
   #[test]
   fn only_the_pending_search_id_can_publish_a_result() -> Result<(), Box<dyn std::error::Error>> {
-    let booted = console_actor::HostWorkers::run(console_actor::boot::<Downloads, _>(()))?;
+    let booted = console_operating_system_workers::HostWorkers::run(console_core_concurrency_actors::boot::<Downloads, _>(()))?;
     let key = Key {
       tab: 0,
       id: SearchId(2),

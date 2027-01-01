@@ -99,13 +99,6 @@ impl OutlinePen for OutlinePath {
 }
 
 #[derive(Debug, Clone)]
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "font pointers are retained by existing glyph identifiers and deferred device drawing"
-  )
-)]
 pub(crate) struct OutlineFont(Rc<OutlineKind>);
 
 #[derive(Debug)]
@@ -126,13 +119,6 @@ impl CacheKey for OutlineFont {
 }
 
 impl OutlineFont {
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "the parsed outline is allocated once when its glyph identifiers start retaining it"
-    )
-  )]
   pub(crate) fn new(kind: OutlineKind) -> Result<Self, console_core_never::Never> {
     Ok(Self(Rc::new(kind)))
   }

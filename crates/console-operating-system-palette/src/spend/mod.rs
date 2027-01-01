@@ -23,7 +23,7 @@ pub mod shell;
 use console_core_color::Short;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
-use console_core_places::Base;
+use console_device_locations::Base;
 use std::path::{Path, PathBuf};
 
 use crate::palette::Palette;
@@ -325,7 +325,7 @@ pub mod tests {
       .map(|file| file.path.display().to_string())
       .collect();
     let Ok(ours) =
-      console_core_places::Base::Configuration.application_under(std::path::Path::new(""));
+      console_device_locations::Base::Configuration.application_under(std::path::Path::new(""));
 
     for wanted in [
       ours.join("palette.css").display().to_string(),

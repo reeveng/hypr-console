@@ -1,34 +1,13 @@
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  allow(
-    explicit080_macro_budget,
-    reason = "this wraps the logging macros so a packet path can name a trace without repeating the logger crate at every site"
-  )
-)]
 #[collapse_debuginfo(yes)]
 macro_rules! net_trace {
     ($($message:tt)+) => { console_core_logging::trace!($($message)+) };
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  allow(
-    explicit080_macro_budget,
-    reason = "this wraps the logging macros so a packet path can name a debug line without repeating the logger crate at every site"
-  )
-)]
 #[collapse_debuginfo(yes)]
 macro_rules! net_debug {
     ($($message:tt)+) => { console_core_logging::debug!($($message)+) };
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  allow(
-    explicit080_macro_budget,
-    reason = "one macro writes the known variants, the unknown fallback, and both conversions for every wire enum that carries an unrecognised discriminant"
-  )
-)]
 macro_rules! enum_with_unknown {
     (
         $( #[$enum_attr:meta] )*
@@ -70,13 +49,6 @@ macro_rules! enum_with_unknown {
     }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  allow(
-    explicit080_macro_budget,
-    reason = "one macro writes the flag constants, the truncated constructor, and the membership test for every wire flags type"
-  )
-)]
 macro_rules! wire_flags {
     (pub struct $name:ident { $(const $flag:ident = $value:expr;)+ }) => {
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

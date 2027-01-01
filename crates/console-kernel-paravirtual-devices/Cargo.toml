@@ -5,9 +5,11 @@ edition.workspace = true
 rust-version.workspace = true
 license = "AGPL-3.0-or-later AND MIT"
 
+[package.metadata.console]
+freestanding = "core"
+
 [dependencies]
 console-core-arithmetic.workspace = true
-console-concurrency = { path = "../console-concurrency", default-features = false }
 console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
 
 [lints]

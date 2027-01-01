@@ -15,8 +15,8 @@ clippy_utils = { workspace = true }
 dylint_linting = { workspace = true }
 
 [dev-dependencies]
-console-core-atomic-writes = { path = "../../../crates/console-core-atomic-writes" }
-console-core-parallel-execution = { path = "../../../crates/console-core-parallel-execution" }
+console-operating-system-atomic-writes = { path = "../../../crates/console-operating-system-atomic-writes" }
+console-core-concurrency = { path = "../../../crates/console-core-concurrency" }
 console-core-synchronization = { path = "../../../crates/console-core-synchronization" }
 console-core-state-machine = { path = "../../../crates/console-core-state-machine", default-features = false }
 dylint_testing = { workspace = true }

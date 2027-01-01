@@ -1,5 +1,5 @@
 use console_core_never::Never;
-use console_status_bar::{applets, preferences::Preferences};
+use console_device_status_bar_configuration::{applets, preferences::Preferences};
 use std::path::{Path, PathBuf};
 
 pub trait StatusBar: 'static {

@@ -10,11 +10,12 @@ description = "Read Linux process identity from procfs."
 host-services = ["Process", "System"]
 
 [target.'cfg(target_os = "linux")'.dependencies]
-console-core-external-programs.workspace = true
-console-core-atomic-writes.workspace = true
+console-device-external-programs.workspace = true
+console-operating-system-atomic-writes.workspace = true
 console-core-effect.workspace = true
 console-core-never.workspace = true
-console-core-places.workspace = true
+console-device-locations.workspace = true
+console-operating-system-linux-process-execution.workspace = true
 rustix = { workspace = true, features = ["system"] }
 
 [lints]

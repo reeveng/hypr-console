@@ -12,6 +12,7 @@
 
 use std::process::ExitCode;
 
+use console_application_settings_controls::Linux;
 use console_application_settings_theme::Themes;
 use console_core_arguments::{Operand, Operands, Reason, Subcommand, ValidationError, read_with};
 use console_core_color::Rgba;
@@ -167,7 +168,7 @@ fn carried(lines: Result<Vec<String>, Never>) -> Result<Vec<String>, ThemeFault>
 }
 
 fn show() -> Result<Vec<String>, Never> {
-  let Ok(settings) = console_application_settings_controls::Linux::theme();
+  let Ok(settings) = Linux.theme();
 
   describe(&settings)
 }
@@ -175,12 +176,19 @@ fn show() -> Result<Vec<String>, Never> {
 fn change(
   edit: impl FnOnce(&mut ThemeSettings) -> Result<(), Never>,
 ) -> Result<Vec<String>, ThemeFault> {
-  let Ok(mut settings) = console_application_settings_controls::Linux::theme();
+  let Ok(mut settings) = Linux.theme();
   let Ok(()) = edit(&mut settings);
 
-  console_application_settings_controls::Linux::save(&settings)?;
-  console_operating_system_palette::wear::here().map_err(ThemeFault::Unapplied)?;
-  let Ok(()) = console_application_settings_controls::Linux::apply_borders("Theme saved");
+  Linux.save(&settings)?;
+  Linux.wear().map_err(ThemeFault::Unapplied)?;
+  let Ok(borders) = Linux.borders();
+  let Ok(body) = borders.warning();
+  let Ok(()) =
+    console_notifications_client::LocalNotifications::run(console_notifications_client::notify(
+      console_notifications_client::Application("Settings"),
+      "Theme saved",
+      body,
+    ));
 
   carried(describe(&settings))
 }

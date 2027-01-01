@@ -5,7 +5,7 @@
 //! Only sample the guest during a scripted run. Ignore local viewer input.
 use console_core_arithmetic::WithinLimitsAdd;
 use console_core_time::ElapsedTime;
-use console_waiting::until_some_handed_result;
+use console_operating_system_waiting::until_some_handed_result;
 
 use super::*;
 
@@ -298,7 +298,7 @@ fn wait_for_frame<Subject>(
 ) -> Result<()> {
   let Ok(now) = SystemMonotonicClock::observe();
   let Ok(patience) =
-    console_waiting::Schedule::asking_every(deadline.time_since_or_zero(now), interval);
+    console_operating_system_waiting::Schedule::asking_every(deadline.time_since_or_zero(now), interval);
   let ready = LiveClock::run(until_some_handed_result(patience, subject, |driver| {
     let frame = sample(driver)?;
     Ok::<_, Failure>(match frame {

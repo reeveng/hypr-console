@@ -2,10 +2,10 @@
 
 use super::{Client, Failure, Result, Server, desktop_shell, host};
 use console_compositor_core::input::Press;
-use console_core_atomic_writes::{LocalFiles, filesystem};
+use console_operating_system_atomic_writes::{LocalFiles, filesystem};
 use console_core_computer_concepts::Equality;
 use console_core_never::Never;
-use console_core_temporary_directories::{LocalTemporaryDirectories, private};
+use console_operating_system_temporary_directories::{LocalTemporaryDirectories, private};
 use console_input_event_devices::keys::KeyCode;
 use console_operating_system::wayland::client::protocol::{
   wl_data_device, wl_data_device_manager, wl_data_offer, wl_data_source, wl_surface,

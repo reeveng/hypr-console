@@ -19,7 +19,7 @@ use crate::units::UnixSeconds;
 use console_core_never::Never;
 use console_core_number_conversion::toward_zero_u32;
 use console_core_words::Words;
-use console_location::{Coordinates, sun};
+use console_device_geolocation::{Coordinates, sun};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Words)]
 pub enum Sky {
@@ -161,7 +161,7 @@ mod tests {
   const MIDWINTER: f64 = 1_797_681_600.0;
   const EQUINOX: f64 = 1_774_008_000.0;
 
-  use console_location::{Latitude, Longitude};
+  use console_device_geolocation::{Latitude, Longitude};
 
   const POLE: Coordinates = Coordinates {
     latitude: Latitude(90.0),

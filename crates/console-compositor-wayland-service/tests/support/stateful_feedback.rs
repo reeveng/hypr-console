@@ -2,10 +2,10 @@
 
 use super::super::{Failure, LocalTemporaryDirectories, Result, host, private};
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
-use console_core_atomic_writes::{LocalFiles, filesystem};
+use console_operating_system_atomic_writes::{LocalFiles, filesystem};
 use console_core_color::Oklch;
 use console_core_computer_concepts::Equality;
-use console_core_effect::budget::WorkerBudget;
+use console_core_effect_hosted::budget::WorkerBudget;
 use console_core_geometry::{Point, Size};
 use console_core_interaction_measurements::list::{
   INDICATOR_HEIGHT, INDICATOR_WIDTH, INDICATOR_X, INDICATOR_Y_OFFSET, ListState, ROW_HEIGHT,
@@ -22,7 +22,7 @@ use console_core_time::DurationArithmetic;
 use console_draw_painting::{Frame, onto, over};
 use console_operating_system::wayland::surface::retained::{Area, Areas};
 use console_operating_system::wayland::surface::{PointerEvent, Surface, Window};
-use console_waiting::clock::{Instant, SystemMonotonicClock};
+use console_operating_system_waiting::clock::{Instant, SystemMonotonicClock};
 use std::path::Path;
 
 const SURFACE_SIZE: Size<u32> = Size {
@@ -561,13 +561,6 @@ fn benchmark_contended_stateful_ui_feedback() -> Result<()> {
   started.recv_timeout(Duration::from_secs(5))?;
   let result = compare_paint_modes();
   drop(stop);
-  #[cfg_attr(
-    dylint_lib = "explicit057_no_unbounded_wait",
-    expect(
-      explicit057_no_unbounded_wait,
-      reason = "The worker checks cancellation every 4096 arithmetic operations and independently expires after 60 seconds."
-    )
-  )]
   let elapsed = worker.join().map_err(|_| "load worker failed")?;
 
   match elapsed.as_secs() {
@@ -578,7 +571,7 @@ fn benchmark_contended_stateful_ui_feedback() -> Result<()> {
 
 fn compete(
   ending: std::sync::mpsc::Receiver<()>,
-  began: console_waiting::clock::Instant,
+  began: console_operating_system_waiting::clock::Instant,
 ) -> std::result::Result<Duration, Never> {
   use std::sync::mpsc::TryRecvError;
 

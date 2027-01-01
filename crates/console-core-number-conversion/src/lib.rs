@@ -15,8 +15,7 @@
 //! apart with `f64::to_bits`, which is safe and total, and what follows is
 //! integer arithmetic. So the questions above are answered in one place where
 //! someone can disagree with the answer, and the answer is checked rather
-//! than asserted -- the tests hold every family against `as` itself. Those
-//! oracle tests carry narrowly scoped exceptions for the comparisons.
+//! than asserted -- the tests hold every family against `as` itself.
 //!
 //! # What these do with a value that does not fit
 //!
@@ -67,13 +66,6 @@
 //! error when a position or signed offset exceeds the machine's range.
 //! [`fixed_index`] and [`fixed_offset`] take a platform index or offset back
 //! into a fixed-width value for storage between library calls.
-#![cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  allow(
-    explicit051_no_machine_width,
-    reason = "this crate is the one place a quantity meets the width the standard library measures a list in"
-  )
-)]
 #![no_std]
 #![forbid(unsafe_code)]
 
@@ -107,6 +99,7 @@ pub use ranges::{indices, indices_from, indices_inclusive, indices_to, indices_t
 pub use bytes::FromBytes;
 
 use console_core_never::Never;
+use core::cmp::Ordering;
 use core::num::FpCategory;
 
 #[derive(Clone, Copy)]
@@ -115,26 +108,12 @@ enum Sign {
   Nonnegative,
 }
 
-impl From<bool> for Sign {
-  fn from(negative: bool) -> Self {
-    match negative {
-      true => Self::Negative,
-      false => Self::Nonnegative,
-    }
-  }
-}
-
-enum RangeLimit {
-  Upper,
-  Lower,
-}
-
-impl From<bool> for RangeLimit {
-  fn from(above_zero: bool) -> Self {
-    match above_zero {
-      true => Self::Upper,
-      false => Self::Lower,
-    }
+impl Sign {
+  fn from_bits(bits: u64) -> Result<Self, Never> {
+    Ok(match bits & SIGN {
+      0 => Self::Nonnegative,
+      1.. => Self::Negative,
+    })
   }
 }
 
@@ -149,41 +128,24 @@ enum Rounding {
   Nearest,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "this decodes a numeric IEEE-754 representation into sign and magnitude; any physical unit belongs to the caller, not to the representation being decoded"
-  )
-)]
-fn apart(value: f64, rounding: Rounding) -> Result<Split, Never> {
-  let bits = value.to_bits();
-  let sign = Sign::from(bits & SIGN != 0);
+fn apart(bits: u64, rounding: Rounding) -> Result<Split, Never> {
+  let Ok(sign) = Sign::from_bits(bits);
   let raw = bits.wrapping_shr(52) & EXPONENT;
   let mantissa = bits & MANTISSA;
   const HALF_EXPONENT: u64 = BIAS - 1;
 
-  match raw {
-    EXPONENT => {
-      return apart_for_exponent(sign, mantissa);
+  match (raw, rounding) {
+    (EXPONENT, _) => apart_for_exponent(sign, mantissa),
+    (0..HALF_EXPONENT, _) | (HALF_EXPONENT, Rounding::TowardZero) => {
+      Ok(Split::Whole { magnitude: 0, sign })
     }
-    0..HALF_EXPONENT => {
-      return Ok(Split::Whole { magnitude: 0, sign });
-    }
-    HALF_EXPONENT => {
-      let magnitude = match rounding {
-        Rounding::TowardZero => 0,
-        Rounding::Nearest => 1,
-      };
+    (HALF_EXPONENT, Rounding::Nearest) => Ok(Split::Whole { magnitude: 1, sign }),
+    (BIAS.., mode) => {
+      let Ok(shift) = fitted::<u64, u32>(raw.within_limits_subtract(BIAS));
 
-      return Ok(Split::Whole { magnitude, sign });
+      apart_with_shift(mode, sign, mantissa, shift)
     }
-    _whole_exponent => {}
   }
-
-  let Ok(shift) = fitted::<u64, u32>(raw.within_limits_subtract(BIAS));
-
-  apart_with_shift(rounding, sign, mantissa, shift)
 }
 
 fn apart_for_exponent(sign: Sign, mantissa: u64) -> Result<Split, Never> {
@@ -272,34 +234,25 @@ fn check_whole<T: TryFrom<i128> + Ends>(sign: Sign, held: i128) -> Result<T, Nev
   })
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "one definition generates the two rounding policies for seven integer widths, keeping each pair's decoding, saturation and documentation consistent"
-  )
-)]
 macro_rules! both {
-    ($whole:ident, $toward:ident, $kind:ty, $ends:literal, $held:ident) => {
-        #[doc = concat!("The nearest `", stringify!($kind), "` to `value`, half away from zero.")]
-        #[doc = concat!("Stops at ", $ends, ", and zero for NaN.")]
-        #[doc = concat!("and [`", stringify!($toward), "`] is the right one.")]
-        #[cfg_attr(dylint_lib = "explicit067_no_unit_less_quantity", expect(explicit067_no_unit_less_quantity, reason = "this is a numeric rounding and width-conversion boundary shared by quantities of different units; the caller owns the unit"))]
-        pub fn $whole(value: f64) -> Result<$kind, Never> {
-            let Ok(taken) = apart(value, Rounding::Nearest);
+  ($whole:ident, $toward:ident, $kind:ty, $ends:literal, $held:ident) => {
+    #[doc = concat!("The nearest `", stringify!($kind), "` to `value`, half away from zero.")]
+    #[doc = concat!("Stops at ", $ends, ", and zero for NaN.")]
+    #[doc = concat!("and [`", stringify!($toward), "`] is the right one.")]
+    pub fn $whole(value: f64) -> Result<$kind, Never> {
+      let Ok(taken) = apart(value.to_bits(), Rounding::Nearest);
 
-            $held(taken)
-        }
+      $held(taken)
+    }
 
-        #[doc = concat!("`value` as a `", stringify!($kind), "`, rounded toward zero.")]
-        #[doc = concat!("Stops at ", $ends, ", and zero for NaN.")]
-        #[cfg_attr(dylint_lib = "explicit067_no_unit_less_quantity", expect(explicit067_no_unit_less_quantity, reason = "this is a numeric rounding and width-conversion boundary shared by quantities of different units; the caller owns the unit"))]
-        pub fn $toward(value: f64) -> Result<$kind, Never> {
-            let Ok(taken) = apart(value, Rounding::TowardZero);
+    #[doc = concat!("`value` as a `", stringify!($kind), "`, rounded toward zero.")]
+    #[doc = concat!("Stops at ", $ends, ", and zero for NaN.")]
+    pub fn $toward(value: f64) -> Result<$kind, Never> {
+      let Ok(taken) = apart(value.to_bits(), Rounding::TowardZero);
 
-            $held(taken)
-        }
-    };
+      $held(taken)
+    }
+  };
 }
 
 both!(whole_u8, toward_zero_u8, u8, "0 and 255", without_sign);
@@ -355,43 +308,15 @@ both!(
   with_sign
 );
 
-#[cfg_attr(
-  dylint_lib = "explicit011_no_as_cast",
-  allow(
-    explicit011_no_as_cast,
-    reason = "Rust provides no checked float narrowing; this named conversion bounds the value before rounding to f32"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "this changes a number's representation from f64 to f32 while bounding overflow and nonfinite inputs; its physical unit remains the caller's"
-  )
-)]
 pub fn narrow_f32(value: f64) -> Result<f32, Never> {
-  Ok(match value.classify() {
-    FpCategory::Nan => 0.0,
+  match value.classify() {
+    FpCategory::Nan => Ok(0.0),
     FpCategory::Infinite | FpCategory::Zero | FpCategory::Subnormal | FpCategory::Normal => {
-      value.clamp(-f64::from(f32::MAX), f64::from(f32::MAX)) as f32
+      nearest_f32_from_f64(value.clamp(-f64::from(f32::MAX), f64::from(f32::MAX)))
     }
-  })
+  }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit011_no_as_cast",
-  expect(
-    explicit011_no_as_cast,
-    reason = "the primitive cast implements the named IEEE-754 narrowing policy at the shared conversion boundary"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the conversion changes the floating-point representation and leaves its unit to the caller"
-  )
-)]
 pub fn nearest_f32_from_f64(value: f64) -> Result<f32, Never> {
   Ok(value as f32)
 }
@@ -402,13 +327,6 @@ pub trait Ends {
   const ZERO: Self;
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "one definition implements the same three integer bounds for twelve primitive widths directly from their associated constants, avoiding twelve copies of the saturation contract"
-  )
-)]
 macro_rules! ends {
     ($($kind:ty),*) => {
         $(impl Ends for $kind {
@@ -430,9 +348,9 @@ where
 {
   Ok(match T::try_from(value) {
     Ok(converted) => converted,
-    Err(_out_of_range) => match RangeLimit::from(value > F::ZERO) {
-      RangeLimit::Upper => T::HIGH,
-      RangeLimit::Lower => T::LOW,
+    Err(_out_of_range) => match value.partial_cmp(&F::ZERO) {
+      Some(Ordering::Greater) => T::HIGH,
+      Some(Ordering::Less | Ordering::Equal) | None => T::LOW,
     },
   })
 }
@@ -442,7 +360,7 @@ where
   usize: TryFrom<F>,
   F: Ends + PartialOrd + Copy,
 {
-  fitted::<F, usize>(value)
+  fitted(value)
 }
 
 pub const fn const_u8_index(value: u8) -> Result<usize, Never> {
@@ -467,7 +385,7 @@ where
   isize::try_from(value)
 }
 
-const _: () = assert!(usize::BITS <= u64::BITS);
+const _: () = assert!(matches!(usize::BITS, 0..=u64::BITS));
 
 #[inline]
 pub fn fixed_index(value: usize) -> Result<u64, Never> {
@@ -494,7 +412,7 @@ impl Float for u64 {
 
 impl Float for usize {
   fn float(self) -> Result<f64, Never> {
-    let Ok(held) = fitted::<usize, u64>(self);
+    let Ok(held) = fixed_index(self);
 
     held.float()
   }
@@ -504,16 +422,16 @@ impl Float for i64 {
   fn float(self) -> Result<f64, Never> {
     let Ok(magnitude) = self.unsigned_abs().float();
 
-    Ok(match Sign::from(self < 0) {
-      Sign::Negative => -magnitude,
-      Sign::Nonnegative => magnitude,
+    Ok(match self {
+      ..=-1 => -magnitude,
+      0.. => magnitude,
     })
   }
 }
 
 impl Float for isize {
   fn float(self) -> Result<f64, Never> {
-    let Ok(held) = fitted::<isize, i64>(self);
+    let Ok(held) = fixed_offset(self);
 
     held.float()
   }
@@ -587,8 +505,8 @@ mod tests {
 
   #[test]
   fn a_number_that_fits_another_width_arrives_unchanged() {
-    assert_eq!(fitted::<u32, usize>(7), Ok(7));
-    assert_eq!(fitted::<usize, u32>(7), Ok(7));
+    assert_eq!(index(7_u32), Ok(7));
+    assert_eq!(fitted::<_, u32>(7_usize), Ok(7));
     assert_eq!(fitted::<i32, i64>(-7), Ok(-7));
   }
 
@@ -611,28 +529,26 @@ mod tests {
     );
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit011_no_as_cast",
-    allow(
-      explicit011_no_as_cast,
-      reason = "`as` is what every answer here is held against, so it is the one place it is written"
-    )
-  )]
   fn spread(state: &mut u64) -> Result<f64, Never> {
     *state = state
       .wrapping_mul(6364136223846793005)
       .wrapping_add(1442695040888963407);
     let raw = *state;
-    let unit = raw.wrapping_shr(11) as f64 / 9_007_199_254_740_992.0;
+    let Ok(sample) = raw.wrapping_shr(11).float();
+    let unit = sample / 9_007_199_254_740_992.0;
 
-    let reach = match raw.wrapping_rem(7) {
-      0 => 1.0,
-      1 => 255.0,
-      2 => 65535.0,
-      3 => 4_294_967_295.0,
-      4 => 2_147_483_647.0,
-      5 => 9.223372036854776e18,
-      _ => 1.8446744073709552e19,
+    let reaches = [
+      1.0,
+      255.0,
+      65535.0,
+      4_294_967_295.0,
+      2_147_483_647.0,
+      9.223372036854776e18,
+    ];
+    let Ok(position) = index(raw.wrapping_rem(7));
+    let reach = match reaches.get(position) {
+      Some(limit) => *limit,
+      None => 1.8446744073709552e19,
     };
 
     Ok((unit * 2.5 - 1.25) * reach)
@@ -708,13 +624,6 @@ mod tests {
   }
 
   #[test]
-  #[cfg_attr(
-    dylint_lib = "explicit011_no_as_cast",
-    allow(
-      explicit011_no_as_cast,
-      reason = "`as` is what every answer here is held against, so it is the one place it is written"
-    )
-  )]
   fn every_family_answers_exactly_what_as_answered() {
     let Ok(tried) = conversion_samples();
 
@@ -788,13 +697,6 @@ mod tests {
   }
 
   #[test]
-  #[cfg_attr(
-    dylint_lib = "explicit011_no_as_cast",
-    allow(
-      explicit011_no_as_cast,
-      reason = "`as` is what every answer here is held against, so it is the one place it is written"
-    )
-  )]
   fn a_count_becomes_exactly_the_float_as_made() {
     const EXACT_FLOAT_LIMIT: u64 = 1_u64 << 53;
     let mut state = 0x2545_F491_4F6C_DD1D_u64;
@@ -821,7 +723,7 @@ mod tests {
     }
 
     for held in tried {
-      let signed = held as i64;
+      let signed = held.cast_signed();
 
       assert_eq!(
         held.float().map(f64::to_bits),
@@ -867,7 +769,7 @@ mod narrowing_tests {
   fn ieee_narrowing_keeps_overflow_and_signed_zero() {
     let Ok(nan) = nearest_f32_from_f64(f64::NAN);
 
-    assert!(nan.is_nan());
+    assert_eq!(nan.classify(), FpCategory::Nan);
     assert_eq!(nearest_f32_from_f64(f64::INFINITY), Ok(f32::INFINITY));
     assert_eq!(
       nearest_f32_from_f64(f64::NEG_INFINITY),

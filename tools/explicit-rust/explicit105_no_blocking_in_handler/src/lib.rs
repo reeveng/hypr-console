@@ -22,6 +22,8 @@ use std::collections::HashSet;
 use clippy_utils::diagnostics::span_lint_hir_and_then;
 #[path = "../../shared/blocking.rs"]
 mod blocking;
+#[path = "../../shared/machine_contract.rs"]
+mod machine_contract;
 use blocking::{calls, operation, Call};
 use rustc_hir::def_id::LocalDefId;
 use rustc_hir::intravisit::FnKind;
@@ -66,7 +68,7 @@ fn migration(path: &str) -> Option<&'static str> {
 fn machine_method(cx: &LateContext<'_>, item: LocalDefId) -> Option<&'static str> {
     let implementation = cx.tcx.trait_impl_of_assoc(item.to_def_id())?;
     let machine = cx.tcx.impl_trait_ref(implementation).skip_binder().def_id;
-    if cx.tcx.crate_name(machine.krate).as_str() != "console_core_state_machine"
+    if !machine_contract::is_owner(cx.tcx.crate_name(machine.krate).as_str())
         || !matches!(
             cx.tcx.item_name(machine).as_str(),
             "MultiEffectMachine" | "SingleEffectMachine"

@@ -221,7 +221,7 @@ fn console_put_away(stage: &mut Device) -> Result<(), Never> {
 }
 
 fn asked_for(stage: &mut Device, tab: &str) -> Result<Outcome, Never> {
-  let Ok(console) = console_core_internal_programs::InternalProgram::Console.path();
+  let Ok(console) = console_device_internal_programs::InternalProgram::Console.path();
 
   match stage.in_session(&[console, "device-runtime-file", "remove", TOLD]) {
     Ok(_) => {}

@@ -53,7 +53,8 @@ impl<'a> CffFontRef<'a> {
     let cff = cff::Cff::read(<crate::font_data::FontData<'_> as ::core::convert::From<
       &[::core::primitive::u8],
     >>::from(data))?;
-    let top_dict_data = cff.top_dicts().get({
+    let Ok(parsed_top_dicts) = cff.top_dicts();
+    let top_dict_data = parsed_top_dicts.get({
       let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(top_dict_index);
       migrated_value
     })?;
@@ -68,10 +69,16 @@ impl<'a> CffFontRef<'a> {
       top_dict_index_2,
       <crate::ps::cff::index::Index<'_> as ::core::convert::From<
         crate::ps::cff::v1::Index<'_>,
-      >>::from(cff.strings()),
+      >>::from({
+        let Ok(parsed) = cff.strings();
+        parsed
+      }),
       <crate::ps::cff::index::Index<'_> as ::core::convert::From<
         crate::ps::cff::v1::Index<'_>,
-      >>::from(cff.global_subrs()),
+      >>::from({
+        let Ok(parsed) = cff.global_subrs();
+        parsed
+      }),
     )
   }
 
@@ -83,12 +90,18 @@ impl<'a> CffFontRef<'a> {
       data,
       CffVersion::Cff2,
       upem,
-      cff.top_dict_data(),
+      {
+        let Ok(parsed) = cff.top_dict_data();
+        parsed
+      },
       0,
       Index::Empty,
       <crate::ps::cff::index::Index<'_> as ::core::convert::From<
         crate::ps::cff::v2::Index<'_>,
-      >>::from(cff.global_subrs()),
+      >>::from({
+        let Ok(parsed) = cff.global_subrs();
+        parsed
+      }),
     )
   }
 
@@ -119,251 +132,135 @@ impl<'a> CffFontRef<'a> {
     })
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `CffFontRef::data` method returns a borrow tied to the source lifetime directly"
-    )
-  )]
-  pub fn data(&self) -> &'a [u8] {
-    self.data
+  pub fn data(&self) -> Result<&'a [u8], console_core_never::Never> {
+    Ok(self.data)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `CffFontRef::version` method returns `u16` directly in the existing parser interface"
-    )
-  )]
-  pub fn version(&self) -> u16 {
-    match self.version {
+  pub fn version(&self) -> Result<u16, console_core_never::Never> {
+    Ok(match self.version {
       CffVersion::Cff2 => 2,
       CffVersion::Cff1 => 1,
-    }
+    })
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `CffFontRef::metadata` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn metadata(&self) -> Option<Metadata<'a>> {
+  pub fn metadata(&self) -> Result<Option<Metadata<'a>>, console_core_never::Never> {
     let Ok(metadata) = Metadata::new(self.data, self.top_dict_index);
 
-    metadata
+    Ok(metadata)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `CffFontRef::glyph_indexing` method returns `GlyphIndexing` directly in the existing parser interface"
-    )
-  )]
-  pub fn glyph_indexing(&self) -> GlyphIndexing {
-    match &self.top_dict.kind {
+  pub fn glyph_indexing(&self) -> Result<GlyphIndexing, console_core_never::Never> {
+    Ok(match &self.top_dict.kind {
       CffFontKind::Sid { .. } => GlyphIndexing::NameKeyed,
       CffFontKind::Cid { .. } => GlyphIndexing::CidKeyed,
       CffFontKind::Cff2 { .. } => GlyphIndexing::GlyphId,
-    }
+    })
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `CffFontRef::global_subrs` method returns a borrow tied to the source lifetime directly"
-    )
-  )]
-  pub fn global_subrs(&self) -> &Index<'a> {
-    &self.global_subrs
+  pub fn global_subrs(&self) -> Result<&Index<'a>, console_core_never::Never> {
+    Ok(&self.global_subrs)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `CffFontRef::num_glyphs` method returns `u32` directly in the existing parser interface"
-    )
-  )]
-  pub fn num_glyphs(&self) -> u32 {
+  pub fn num_glyphs(&self) -> Result<u32, console_core_never::Never> {
     self.top_dict.charstrings.count()
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `CffFontRef::charstrings` method returns a borrow tied to the source lifetime directly"
-    )
-  )]
-  pub fn charstrings(&self) -> &Index<'a> {
-    &self.top_dict.charstrings
+  pub fn charstrings(&self) -> Result<&Index<'a>, console_core_never::Never> {
+    Ok(&self.top_dict.charstrings)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `CffFontRef::strings` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn strings(&self) -> Option<&Index<'a>> {
-    match &self.top_dict.kind {
+  pub fn strings(&self) -> Result<Option<&Index<'a>>, console_core_never::Never> {
+    Ok(match &self.top_dict.kind {
       CffFontKind::Sid { strings, .. } => Some(strings),
       CffFontKind::Cid { .. } | CffFontKind::Cff2 { .. } => None,
-    }
+    })
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `CffFontRef::string` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn string(&self, sid: Sid) -> Option<&'a [u8]> {
-    match sid.resolve_standard() {
+  pub fn string(&self, sid: Sid) -> Result<Option<&'a [u8]>, console_core_never::Never> {
+    Ok(match sid.resolve_standard() {
       Ok(s) => Some(s),
       Err(idx) => {
-        let strings = self.strings()?;
-
-        match strings.get(idx) {
+        let Ok(strings) = self.strings();
+        strings.and_then(|table| match table.get(idx) {
           Ok(value) => Some(value),
           Err(_invalid_string_index) => None,
-        }
+        })
       }
-    }
+    })
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `CffFontRef::charset` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn charset(&self) -> Option<Charset<'a>> {
+  pub fn charset(&self) -> Result<Option<Charset<'a>>, console_core_never::Never> {
     let Ok(value_30) = self.top_dict.charset_offset.get();
 
-    let offset = value_30?;
+    let offset = match value_30 {
+      Some(present) => present,
+      None => return Ok(None),
+    };
 
-    match Charset::new(
-      <crate::font_data::FontData<'_> as ::core::convert::From<&[::core::primitive::u8]>>::from(
-        self.data,
-      ),
-      offset,
-      self.top_dict.charstrings.count(),
-    ) {
-      ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-      ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-    }
+    Ok(
+      match Charset::new(
+        <crate::font_data::FontData<'_> as ::core::convert::From<&[::core::primitive::u8]>>::from(
+          self.data,
+        ),
+        offset,
+        {
+          let Ok(parsed) = self.top_dict.charstrings.count();
+          parsed
+        },
+      ) {
+        ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
+        ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
+      },
+    )
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `CffFontRef::encoding` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn encoding(&self) -> Option<Encoding<'a>> {
-    let charset = self.charset()?;
-    let Ok(value_31) = self.top_dict.encoding_offset.get();
+  pub fn encoding(&self) -> Result<Option<Encoding<'a>>, console_core_never::Never> {
+    let Ok(available_charset) = self.charset();
+    let Ok(encoding_offset) = self.top_dict.encoding_offset.get();
+    let (charset, offset) = match available_charset.zip(encoding_offset) {
+      Some(pair) => pair,
+      None => return Ok(None),
+    };
 
-    let operand = value_31?;
-    let encoding = match super::encoding::Encoding::new(self.data, operand) {
-      ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-      ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-    }?;
-    Some(Encoding { encoding, charset })
+    Ok(match super::encoding::Encoding::new(self.data, offset) {
+      Ok(encoding) => Some(Encoding { encoding, charset }),
+      Err(_unreadable_encoding) => None,
+    })
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `CffFontRef::matrix` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn matrix(&self) -> Option<&ScaledFontMatrix> {
-    self.top_dict.matrix.as_ref()
+  pub fn matrix(&self) -> Result<Option<&ScaledFontMatrix>, console_core_never::Never> {
+    Ok(self.top_dict.matrix.as_ref())
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `CffFontRef::upem` method returns `i32` directly in the existing parser interface"
-    )
-  )]
-  pub fn upem(&self) -> i32 {
-    self.upem
+  pub fn upem(&self) -> Result<i32, console_core_never::Never> {
+    Ok(self.upem)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `CffFontRef::var_store` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn var_store(&self) -> Option<&ItemVariationStore<'a>> {
-    self.top_dict.var_store.as_ref()
+  pub fn var_store(&self) -> Result<Option<&ItemVariationStore<'a>>, console_core_never::Never> {
+    Ok(self.top_dict.var_store.as_ref())
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `CffFontRef::num_subfonts` method returns `u16` directly in the existing parser interface"
-    )
-  )]
-  pub fn num_subfonts(&self) -> u16 {
-    match &self.top_dict.kind {
+  pub fn num_subfonts(&self) -> Result<u16, console_core_never::Never> {
+    Ok(match &self.top_dict.kind {
       CffFontKind::Sid { .. } => 1,
       CffFontKind::Cid { fd_array, .. } | CffFontKind::Cff2 { fd_array, .. } => {
-        let Ok(migrated_value) =
-          console_core_number_conversion::wrapped::<_, u16>(fd_array.count());
+        let Ok(parsed_count) = fd_array.count();
+        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u16>(parsed_count);
         migrated_value
       }
-    }
+    })
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `CffFontRef::subfont_index` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn subfont_index(&self, gid: GlyphId) -> Option<u16> {
-    match &self.top_dict.kind {
+  pub fn subfont_index(&self, gid: GlyphId) -> Result<Option<u16>, console_core_never::Never> {
+    Ok(match &self.top_dict.kind {
       CffFontKind::Sid { .. } => Some(0),
-      CffFontKind::Cid { fd_select, .. } | CffFontKind::Cff2 { fd_select, .. } => fd_select
-        .as_ref()
-        .map_or(Some(0), |fds| fds.font_index(gid)),
-    }
+      CffFontKind::Cid { fd_select, .. } | CffFontKind::Cff2 { fd_select, .. } => {
+        fd_select.as_ref().map_or(Some(0), |fds| {
+          let Ok(parsed) = fds.font_index(gid);
+          parsed
+        })
+      }
+    })
   }
 
   pub fn subfont(&self, index: u16, coords: &[F2Dot14]) -> Result<Subfont, Error> {
@@ -438,16 +335,15 @@ impl<'a> CffFontRef<'a> {
     }
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `CffFontRef::transform` method returns `Transform` directly in the existing parser interface"
-    )
-  )]
-  pub fn transform(&self, subfont: &Subfont, ppem: Option<f32>) -> Transform {
-    let mut scale = ppem.map(|ppem_2| Transform::compute_scale(ppem_2, self.upem));
+  pub fn transform(
+    &self,
+    subfont: &Subfont,
+    ppem: Option<f32>,
+  ) -> Result<Transform, console_core_never::Never> {
+    let mut scale = ppem.map(|ppem_2| {
+      let Ok(parsed) = Transform::compute_scale(ppem_2, self.upem);
+      parsed
+    });
 
     let Ok(scaled_matrix) = self.transform_scaled_matrix(subfont);
 
@@ -470,13 +366,13 @@ impl<'a> CffFontRef<'a> {
       None => {}
     }
 
-    Transform {
+    Ok(Transform {
       matrix: {
         let Ok(selected_scaled_matrix) = Self::transform_for_scaled_matrix(scaled_matrix);
         selected_scaled_matrix
       },
       scale,
-    }
+    })
   }
 
   fn transform_scaled_matrix(
@@ -488,7 +384,8 @@ impl<'a> CffFontRef<'a> {
         Some(sub_matrix) => {
           let Ok(scaling) = Self::transform_for_sub_matrix(top_matrix, sub_matrix);
 
-          let matrix = transform::combine_scaled(&top_matrix.matrix, &sub_matrix.matrix, scaling);
+          let Ok(matrix) =
+            transform::combine_scaled(&top_matrix.matrix, &sub_matrix.matrix, scaling);
           let Ok(value_2) = Fixed::from_bits(sub_matrix.scale);
 
           let Ok(value_14) = Fixed::from_bits(top_matrix.scale);
@@ -498,17 +395,19 @@ impl<'a> CffFontRef<'a> {
 
           let Ok(value_16) = scaled_upem.to_bits();
 
-          Some(
-            ScaledFontMatrix {
-              matrix,
-              scale: value_16,
-            }
-            .normalize(),
-          )
+          let Ok(parsed_normalize) = ScaledFontMatrix {
+            matrix,
+            scale: value_16,
+          }
+          .normalize();
+          Some(parsed_normalize)
         }
         None => Some(top_matrix),
       },
-      None => subfont.matrix.map(|matrix| matrix.normalize()),
+      None => subfont.matrix.map(|matrix| {
+        let Ok(parsed) = matrix.normalize();
+        parsed
+      }),
     })
   }
 
@@ -594,12 +493,13 @@ impl<'a> CffFontRef<'a> {
     ppem: Option<f32>,
     pen: &mut impl OutlinePen,
   ) -> Result<Option<f32>, Error> {
-    let mut nop_filter = NopFilterSink::new(pen);
-    let transform = self.transform(subfont, ppem);
-    let mut transformer = TransformSink::new(&mut nop_filter, transform);
+    let Ok(mut nop_filter) = NopFilterSink::new(pen);
+    let Ok(transform) = self.transform(subfont, ppem);
+    let Ok(mut transformer) = TransformSink::new(&mut nop_filter, transform);
     let width = self.evaluate_charstring(subfont, gid, coords, &mut transformer)?;
     Ok(width.map(|w| {
-      let Ok(value_6) = transform.transform_h_metric(w).to_f32();
+      let Ok(parsed_transform_h_metric) = transform.transform_h_metric(w);
+      let Ok(value_6) = parsed_transform_h_metric.to_f32();
 
       value_6.max(0.0)
     }))
@@ -627,42 +527,18 @@ pub struct Encoding<'a> {
 }
 
 impl<'a> Encoding<'a> {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Encoding::predefined` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn predefined(&self) -> Option<PredefinedEncoding> {
-    match &self.encoding {
+  pub fn predefined(&self) -> Result<Option<PredefinedEncoding>, console_core_never::Never> {
+    Ok(match &self.encoding {
       super::encoding::Encoding::Predefined(encoding) => Some(*encoding),
       super::encoding::Encoding::Custom(_) => None,
-    }
+    })
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Encoding::charset` method returns a borrow tied to the source lifetime directly"
-    )
-  )]
-  pub fn charset(&self) -> &Charset<'a> {
-    &self.charset
+  pub fn charset(&self) -> Result<&Charset<'a>, console_core_never::Never> {
+    Ok(&self.charset)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Encoding::map` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn map(&self, code: u8) -> Option<GlyphId> {
+  pub fn map(&self, code: u8) -> Result<Option<GlyphId>, console_core_never::Never> {
     self.encoding.map(&self.charset, code)
   }
 }
@@ -683,14 +559,7 @@ enum CffFontKind<'a> {
   },
 }
 
-#[derive(Copy, Clone, Default, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit065_checked_constructors",
-  expect(
-    explicit065_checked_constructors,
-    reason = "the published Subfont default represents empty local subroutines, widths, and matrix, with the default variation store index"
-  )
-)]
+#[derive(Copy, Clone, Debug)]
 pub struct Subfont {
   subrs_offset: u32,
   default_width: Option<Fixed>,
@@ -700,22 +569,31 @@ pub struct Subfont {
 }
 
 impl Subfont {
+  fn initial(matrix: Option<ScaledFontMatrix>) -> Result<Self, console_core_never::Never> {
+    Ok(Self {
+      subrs_offset: 0,
+      default_width: None,
+      nominal_width: Fixed::ZERO,
+      matrix,
+      vs_index: 0,
+    })
+  }
+
   fn new(
     data: &[u8],
     range: Range<u64>,
     blend: Option<BlendState>,
     matrix: Option<ScaledFontMatrix>,
   ) -> Result<Self, Error> {
-    let mut subfont = Self {
-      matrix,
-      ..Default::default()
-    };
+    let Ok(mut subfont) = Self::initial(matrix);
     let Ok(value_20) = console_core_number_conversion::indices(range.clone());
 
     let data_2 = data.get(value_20).ok_or(ReadError::OutOfBounds)?;
 
-    for entry in dict::entries(data_2, blend)
-      .flat_map(|e| e.map_or_else(|_unreadable_cff_dict_entry| None, Some))
+    let Ok(parsed_entries) = dict::entries(data_2, blend);
+
+    for entry in
+      parsed_entries.flat_map(|e| e.map_or_else(|_unreadable_cff_dict_entry| None, Some))
     {
       match entry {
         dict::Entry::SubrsOffset(offset) => {
@@ -803,17 +681,16 @@ impl Subfont {
     blend: Option<BlendState>,
     matrix: Option<ScaledFontMatrix>,
   ) -> Result<(Self, HintingParams), Error> {
-    let mut subfont = Self {
-      matrix,
-      ..Default::default()
-    };
+    let Ok(mut subfont) = Self::initial(matrix);
     let mut params = HintingParams::default();
     let Ok(value_21) = console_core_number_conversion::indices(range.clone());
 
     let data_2 = data.get(value_21).ok_or(ReadError::OutOfBounds)?;
 
-    for entry in dict::entries(data_2, blend)
-      .flat_map(|e| e.map_or_else(|_unreadable_cff_dict_entry| None, Some))
+    let Ok(parsed_entries_2) = dict::entries(data_2, blend);
+
+    for entry in
+      parsed_entries_2.flat_map(|e| e.map_or_else(|_unreadable_cff_dict_entry| None, Some))
     {
       match entry {
         dict::Entry::SubrsOffset(offset) => {
@@ -895,64 +772,24 @@ impl Subfont {
     Ok((subfont, params))
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Subfont::subrs_offset` method returns `u32` directly in the existing parser interface"
-    )
-  )]
-  pub fn subrs_offset(&self) -> u32 {
-    self.subrs_offset
+  pub fn subrs_offset(&self) -> Result<u32, console_core_never::Never> {
+    Ok(self.subrs_offset)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Subfont::default_width` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn default_width(&self) -> Option<Fixed> {
-    self.default_width
+  pub fn default_width(&self) -> Result<Option<Fixed>, console_core_never::Never> {
+    Ok(self.default_width)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Subfont::nominal_width` method returns `Fixed` directly in the existing parser interface"
-    )
-  )]
-  pub fn nominal_width(&self) -> Fixed {
-    self.nominal_width
+  pub fn nominal_width(&self) -> Result<Fixed, console_core_never::Never> {
+    Ok(self.nominal_width)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Subfont::matrix` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn matrix(&self) -> Option<&ScaledFontMatrix> {
-    self.matrix.as_ref()
+  pub fn matrix(&self) -> Result<Option<&ScaledFontMatrix>, console_core_never::Never> {
+    Ok(self.matrix.as_ref())
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Subfont::vs_index` method returns `u16` directly in the existing parser interface"
-    )
-  )]
-  pub fn vs_index(&self) -> u16 {
-    self.vs_index
+  pub fn vs_index(&self) -> Result<u16, console_core_never::Never> {
+    Ok(self.vs_index)
   }
 }
 
@@ -1003,8 +840,10 @@ impl<'a> TopDict<'a> {
     let mut matrix = None;
     let mut var_store = None;
 
-    for entry in dict::entries(top_dict_data, None)
-      .flat_map(|e| e.map_or_else(|_unreadable_cff_dict_entry| None, Some))
+    let Ok(parsed_entries_3) = dict::entries(top_dict_data, None);
+
+    for entry in
+      parsed_entries_3.flat_map(|e| e.map_or_else(|_unreadable_cff_dict_entry| None, Some))
     {
       match entry {
         dict::Entry::Ros { .. } => ros = crate::Presence::Present,
@@ -1047,7 +886,10 @@ impl<'a> TopDict<'a> {
           private_dict_range = range;
         }
         dict::Entry::FontMatrix(font_matrix) => {
-          matrix = Some(font_matrix.normalize());
+          matrix = Some({
+            let Ok(parsed) = font_matrix.normalize();
+            parsed
+          });
         }
         dict::Entry::VariationStoreOffset(offset) => match version {
           CffVersion::Cff2 => {
@@ -1200,7 +1042,9 @@ impl FontDict {
     range: &mut Option<Range<u64>>,
     matrix: &mut Option<ScaledFontMatrix>,
   ) -> Result<(), Error> {
-    for entry in dict::entries(dict_data, None) {
+    let Ok(parsed_entries_4) = dict::entries(dict_data, None);
+
+    for entry in parsed_entries_4 {
       {
         let match_value = { entry? };
 
@@ -1296,7 +1140,7 @@ impl<'a> Metadata<'a> {
       ::core::result::Result::Ok(value__) => value__,
       ::core::result::Result::Err(_unreadable_font_data) => return Ok(None),
     };
-    let strings = cff.strings();
+    let Ok(strings) = cff.strings();
     let get_str = |sid: Sid| {
       let bytes = match sid.resolve_standard() {
         Ok(bytes) => bytes,
@@ -1309,27 +1153,33 @@ impl<'a> Metadata<'a> {
 
       core::str::from_utf8(bytes).map_or_else(|_invalid_utf8| None, Some)
     };
-    let top_dict_data = match cff.top_dicts().get({
+    let Ok(parsed_top_dicts_2) = cff.top_dicts();
+
+    let top_dict_data = match parsed_top_dicts_2.get({
       let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(top_dict_index);
       migrated_value
     }) {
       Ok(value) => value,
       Err(_invalid_top_dictionary_index) => return Ok(None),
     };
-    let name = cff
-      .name({
+    let name = {
+      let Ok(parsed) = cff.name({
         let Ok(migrated_value) =
           console_core_number_conversion::wrapped::<_, u64>(top_dict_index);
         migrated_value
-      })
-      .and_then(|bytes| core::str::from_utf8(bytes).map_or_else(|_invalid_utf8| None, Some));
+      });
+      parsed
+    }
+    .and_then(|bytes| core::str::from_utf8(bytes).map_or_else(|_invalid_utf8| None, Some));
     let mut meta = Metadata {
       name,
       ..Default::default()
     };
 
-    for entry in dict::entries(top_dict_data, None)
-      .flat_map(|e| e.map_or_else(|_unreadable_cff_dict_entry| None, Some))
+    let Ok(parsed_entries_5) = dict::entries(top_dict_data, None);
+
+    for entry in
+      parsed_entries_5.flat_map(|e| e.map_or_else(|_unreadable_cff_dict_entry| None, Some))
     {
       match entry {
         dict::Entry::FullName(sid) => meta.full_name = get_str(sid),
@@ -1399,112 +1249,40 @@ impl<'a> Metadata<'a> {
     Ok(Some(meta))
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Metadata::name` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn name(&self) -> Option<&'a str> {
-    self.name
+  pub fn name(&self) -> Result<Option<&'a str>, console_core_never::Never> {
+    Ok(self.name)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Metadata::full_name` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn full_name(&self) -> Option<&'a str> {
-    self.full_name
+  pub fn full_name(&self) -> Result<Option<&'a str>, console_core_never::Never> {
+    Ok(self.full_name)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Metadata::family_name` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn family_name(&self) -> Option<&'a str> {
-    self.family_name
+  pub fn family_name(&self) -> Result<Option<&'a str>, console_core_never::Never> {
+    Ok(self.family_name)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Metadata::weight` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn weight(&self) -> Option<&'a str> {
-    self.weight
+  pub fn weight(&self) -> Result<Option<&'a str>, console_core_never::Never> {
+    Ok(self.weight)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Metadata::italic_angle` method returns `Fixed` directly in the existing parser interface"
-    )
-  )]
-  pub fn italic_angle(&self) -> Fixed {
-    self.italic_angle
+  pub fn italic_angle(&self) -> Result<Fixed, console_core_never::Never> {
+    Ok(self.italic_angle)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Metadata::pitch` method returns `Pitch` directly in the existing parser interface"
-    )
-  )]
-  pub fn pitch(&self) -> Pitch {
-    self.pitch
+  pub fn pitch(&self) -> Result<Pitch, console_core_never::Never> {
+    Ok(self.pitch)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Metadata::underline_position` method returns `Fixed` directly in the existing parser interface"
-    )
-  )]
-  pub fn underline_position(&self) -> Fixed {
-    self.underline_position
+  pub fn underline_position(&self) -> Result<Fixed, console_core_never::Never> {
+    Ok(self.underline_position)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Metadata::underline_thickness` method returns `Fixed` directly in the existing parser interface"
-    )
-  )]
-  pub fn underline_thickness(&self) -> Fixed {
-    self.underline_thickness
+  pub fn underline_thickness(&self) -> Result<Fixed, console_core_never::Never> {
+    Ok(self.underline_thickness)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Metadata::bbox` method returns `BoundingBox` directly in the existing parser interface"
-    )
-  )]
-  pub fn bbox(&self) -> BoundingBox<Fixed> {
-    self.bbox
+  pub fn bbox(&self) -> Result<BoundingBox<Fixed>, console_core_never::Never> {
+    Ok(self.bbox)
   }
 }
 
@@ -1542,13 +1320,18 @@ mod tests {
     let cff = crate::test_support::fixture_value(
       CffFontRef::new_cff(
         {
-          let Ok(explicit_value) = match font.cff() {
-            ::core::result::Result::Ok(read_value) => read_value,
-            ::core::result::Result::Err(read_error) => {
-              return ::core::result::Result::Err(crate::test_support::Failure::from(read_error));
+          let Ok(explicit_value) = {
+            let Ok(parsed) = match font.cff() {
+              ::core::result::Result::Ok(read_value) => read_value,
+              ::core::result::Result::Err(read_error) => {
+                return ::core::result::Result::Err(crate::test_support::Failure::from(
+                  read_error,
+                ));
+              }
             }
+            .offset_data();
+            parsed
           }
-          .offset_data()
           .as_bytes();
           explicit_value
         },
@@ -1557,8 +1340,14 @@ mod tests {
       ),
       "fixture value",
     )?;
-    assert_eq!(cff.version(), 1);
-    assert!(cff.var_store().is_none());
+    assert_eq!(cff.version(), Ok(1));
+    assert!(
+      {
+        let Ok(parsed) = cff.var_store();
+        parsed
+      }
+      .is_none()
+    );
 
     let private_dict = match &cff.top_dict.kind {
       CffFontKind::Sid {
@@ -1572,16 +1361,16 @@ mod tests {
     };
 
     assert!(!private_dict.is_empty());
-    assert_eq!((cff.num_glyphs()), 5);
-    assert_eq!(cff.num_subfonts(), 1);
+    assert_eq!(cff.num_glyphs(), Ok(5));
+    assert_eq!(cff.num_subfonts(), Ok(1));
     assert_eq!(
       cff.subfont_index({
         let Ok(explicit_value) = GlyphId::new(1);
         explicit_value
       }),
-      Some(0)
+      Ok(Some(0))
     );
-    assert_eq!(cff.global_subrs.count(), 17);
+    assert_eq!(cff.global_subrs.count(), Ok(17));
     ::core::result::Result::Ok(())
   }
 
@@ -1609,31 +1398,32 @@ mod tests {
     for (bytes, name, full_name, family_name, bounds) in cases {
       let font = FontRef::new(bytes)?;
       let table = font.cff()?;
-      let table_data = table.offset_data();
+      let Ok(table_data) = table.offset_data();
       let Ok(cff_bytes) = table_data.as_bytes();
       let cff = CffFontRef::new(cff_bytes, 0, None)?;
-      let metadata = crate::test_support::fixture_value(cff.metadata(), "CFF metadata")?;
+      let Ok(parsed_metadata) = cff.metadata();
+      let metadata = crate::test_support::fixture_value(parsed_metadata, "CFF metadata")?;
       let [x_min, y_min, x_max, y_max] = bounds.map(|coordinate| {
         let Ok(value) = Fixed::from_i32(coordinate);
         value
       });
-      assert_eq!(metadata.name(), Some(name));
-      assert_eq!(metadata.full_name(), Some(full_name));
-      assert_eq!(metadata.family_name(), family_name);
-      assert_eq!(metadata.weight(), None);
+      assert_eq!(metadata.name(), Ok(Some(name)));
+      assert_eq!(metadata.full_name(), Ok(Some(full_name)));
+      assert_eq!(metadata.family_name(), Ok(family_name));
+      assert_eq!(metadata.weight(), Ok(None));
       assert_eq!(
         metadata.bbox(),
-        BoundingBox {
+        Ok(BoundingBox {
           x_min,
           y_min,
           x_max,
           y_max
-        }
+        })
       );
-      assert_eq!(metadata.italic_angle(), Fixed::ZERO);
-      assert_eq!(metadata.pitch(), Pitch::Proportional);
-      assert_eq!(metadata.underline_position(), underline_position);
-      assert_eq!(metadata.underline_thickness(), underline_thickness);
+      assert_eq!(metadata.italic_angle(), Ok(Fixed::ZERO));
+      assert_eq!(metadata.pitch(), Ok(Pitch::Proportional));
+      assert_eq!(metadata.underline_position(), Ok(underline_position));
+      assert_eq!(metadata.underline_thickness(), Ok(underline_thickness));
     }
 
     Ok(())
@@ -1645,13 +1435,18 @@ mod tests {
     let cff = crate::test_support::fixture_value(
       CffFontRef::new_cff2(
         {
-          let Ok(explicit_value) = match font.cff2() {
-            ::core::result::Result::Ok(read_value) => read_value,
-            ::core::result::Result::Err(read_error) => {
-              return ::core::result::Result::Err(crate::test_support::Failure::from(read_error));
+          let Ok(explicit_value) = {
+            let Ok(parsed) = match font.cff2() {
+              ::core::result::Result::Ok(read_value) => read_value,
+              ::core::result::Result::Err(read_error) => {
+                return ::core::result::Result::Err(crate::test_support::Failure::from(
+                  read_error,
+                ));
+              }
             }
+            .offset_data();
+            parsed
           }
-          .offset_data()
           .as_bytes();
           explicit_value
         },
@@ -1659,8 +1454,14 @@ mod tests {
       ),
       "fixture value",
     )?;
-    assert_eq!(cff.version(), 2);
-    assert!(cff.var_store().is_some());
+    assert_eq!(cff.version(), Ok(2));
+    assert!(
+      {
+        let Ok(parsed) = cff.var_store();
+        parsed
+      }
+      .is_some()
+    );
 
     let fd_array = match &cff.top_dict.kind {
       CffFontKind::Cff2 {
@@ -1673,25 +1474,31 @@ mod tests {
       }
     };
 
-    assert_eq!(fd_array.count(), 1);
-    assert_eq!((cff.num_glyphs()), 6);
-    assert_eq!(cff.num_subfonts(), 1);
+    assert_eq!(fd_array.count(), Ok(1));
+    assert_eq!(cff.num_glyphs(), Ok(6));
+    assert_eq!(cff.num_subfonts(), Ok(1));
     assert_eq!(
       cff.subfont_index({
         let Ok(explicit_value) = GlyphId::new(1);
         explicit_value
       }),
-      Some(0)
+      Ok(Some(0))
     );
-    assert_eq!(cff.global_subrs.count(), 0);
+    assert_eq!(cff.global_subrs.count(), Ok(0));
     ::core::result::Result::Ok(())
   }
 
   #[test]
   fn read_example_cff2_table() -> ::core::result::Result<(), crate::test_support::Failure> {
     let cff = CffFontRef::new_cff2(console_core_font_fixtures::cff2::EXAMPLE, None)?;
-    assert_eq!(cff.version(), 2);
-    assert!(cff.var_store().is_some());
+    assert_eq!(cff.version(), Ok(2));
+    assert!(
+      {
+        let Ok(parsed) = cff.var_store();
+        parsed
+      }
+      .is_some()
+    );
 
     let fd_array = match &cff.top_dict.kind {
       CffFontKind::Cff2 {
@@ -1704,17 +1511,17 @@ mod tests {
       }
     };
 
-    assert_eq!(fd_array.count(), 1);
-    assert_eq!((cff.num_glyphs()), 2);
-    assert_eq!(cff.num_subfonts(), 1);
+    assert_eq!(fd_array.count(), Ok(1));
+    assert_eq!(cff.num_glyphs(), Ok(2));
+    assert_eq!(cff.num_subfonts(), Ok(1));
     assert_eq!(
       cff.subfont_index({
         let Ok(explicit_value) = GlyphId::new(1);
         explicit_value
       }),
-      Some(0)
+      Ok(Some(0))
     );
-    assert_eq!(cff.global_subrs.count(), 0);
+    assert_eq!(cff.global_subrs.count(), Ok(0));
     ::core::result::Result::Ok(())
   }
 
@@ -1728,7 +1535,8 @@ mod tests {
       CffFontRef::new_cff(
         {
           let fixture_value = crate::test_support::fixture_value(font.cff(), "fixture value")?;
-          let Ok(explicit_value) = fixture_value.offset_data().as_bytes();
+          let Ok(parsed_offset_data) = fixture_value.offset_data();
+          let Ok(explicit_value) = parsed_offset_data.as_bytes();
           explicit_value
         },
         0,
@@ -1736,9 +1544,10 @@ mod tests {
       ),
       "fixture value",
     )?;
-    let charset = crate::test_support::fixture_value(cff.charset(), "fixture value")?;
-    let glyph_names = charset
-      .iter()
+    let Ok(parsed_charset) = cff.charset();
+    let charset = crate::test_support::fixture_value(parsed_charset, "fixture value")?;
+    let Ok(parsed_iter) = charset.iter();
+    let glyph_names = parsed_iter
       .map(|(glyph, sid)| -> Result<_, crate::test_support::Failure> {
         let Ok(id) = glyph.to_u32();
         let bytes =
@@ -1793,13 +1602,18 @@ mod tests {
     let cff = crate::test_support::fixture_value(
       CffFontRef::new_cff(
         {
-          let Ok(explicit_value) = match font.cff() {
-            ::core::result::Result::Ok(read_value) => read_value,
-            ::core::result::Result::Err(read_error) => {
-              return ::core::result::Result::Err(crate::test_support::Failure::from(read_error));
+          let Ok(explicit_value) = {
+            let Ok(parsed) = match font.cff() {
+              ::core::result::Result::Ok(read_value) => read_value,
+              ::core::result::Result::Err(read_error) => {
+                return ::core::result::Result::Err(crate::test_support::Failure::from(
+                  read_error,
+                ));
+              }
             }
+            .offset_data();
+            parsed
           }
-          .offset_data()
           .as_bytes();
           explicit_value
         },
@@ -1864,7 +1678,7 @@ mod tests {
     )?;
 
     assert_eq!(
-      hint_params.family_other_blues,
+      Ok(hint_params.family_other_blues),
       Blues::new(
         [-249.0, -239.0]
           .map(|argument| {
@@ -1872,7 +1686,7 @@ mod tests {
 
             value_22
           })
-          .into_iter()
+          .into_iter(),
       )
     );
     Ok(())
@@ -1884,13 +1698,18 @@ mod tests {
     let cff = crate::test_support::fixture_value(
       CffFontRef::new_cff(
         {
-          let Ok(explicit_value) = match font.cff() {
-            ::core::result::Result::Ok(read_value) => read_value,
-            ::core::result::Result::Err(read_error) => {
-              return ::core::result::Result::Err(crate::test_support::Failure::from(read_error));
+          let Ok(explicit_value) = {
+            let Ok(parsed) = match font.cff() {
+              ::core::result::Result::Ok(read_value) => read_value,
+              ::core::result::Result::Err(read_error) => {
+                return ::core::result::Result::Err(crate::test_support::Failure::from(
+                  read_error,
+                ));
+              }
             }
+            .offset_data();
+            parsed
           }
-          .offset_data()
           .as_bytes();
           explicit_value
         },
@@ -1917,15 +1736,18 @@ mod tests {
   fn make_blues<const N: usize>(
     values: [i32; N],
   ) -> core::result::Result<Blues, console_core_never::Never> {
-    Ok(Blues::new(
-      values
-        .map(|argument| {
-          let Ok(value_23) = Fixed::from_i32(argument);
+    Ok({
+      let Ok(parsed) = Blues::new(
+        values
+          .map(|argument| {
+            let Ok(value_23) = Fixed::from_i32(argument);
 
-          value_23
-        })
-        .into_iter(),
-    ))
+            value_23
+          })
+          .into_iter(),
+      );
+      parsed
+    })
   }
 
   #[test]
@@ -1934,13 +1756,18 @@ mod tests {
     let cff = crate::test_support::fixture_value(
       CffFontRef::new_cff(
         {
-          let Ok(explicit_value) = match font.cff() {
-            ::core::result::Result::Ok(read_value) => read_value,
-            ::core::result::Result::Err(read_error) => {
-              return ::core::result::Result::Err(crate::test_support::Failure::from(read_error));
+          let Ok(explicit_value) = {
+            let Ok(parsed) = match font.cff() {
+              ::core::result::Result::Ok(read_value) => read_value,
+              ::core::result::Result::Err(read_error) => {
+                return ::core::result::Result::Err(crate::test_support::Failure::from(
+                  read_error,
+                ));
+              }
             }
+            .offset_data();
+            parsed
           }
-          .offset_data()
           .as_bytes();
           explicit_value
         },
@@ -1991,13 +1818,18 @@ mod tests {
     let cff = crate::test_support::fixture_value(
       CffFontRef::new_cff2(
         {
-          let Ok(explicit_value) = match font.cff2() {
-            ::core::result::Result::Ok(read_value) => read_value,
-            ::core::result::Result::Err(read_error) => {
-              return ::core::result::Result::Err(crate::test_support::Failure::from(read_error));
+          let Ok(explicit_value) = {
+            let Ok(parsed) = match font.cff2() {
+              ::core::result::Result::Ok(read_value) => read_value,
+              ::core::result::Result::Err(read_error) => {
+                return ::core::result::Result::Err(crate::test_support::Failure::from(
+                  read_error,
+                ));
+              }
             }
+            .offset_data();
+            parsed
           }
-          .offset_data()
           .as_bytes();
           explicit_value
         },
@@ -2019,13 +1851,18 @@ mod tests {
     let cff = crate::test_support::fixture_value(
       CffFontRef::new_cff2(
         {
-          let Ok(explicit_value) = match font.cff2() {
-            ::core::result::Result::Ok(read_value) => read_value,
-            ::core::result::Result::Err(read_error) => {
-              return ::core::result::Result::Err(crate::test_support::Failure::from(read_error));
+          let Ok(explicit_value) = {
+            let Ok(parsed) = match font.cff2() {
+              ::core::result::Result::Ok(read_value) => read_value,
+              ::core::result::Result::Err(read_error) => {
+                return ::core::result::Result::Err(crate::test_support::Failure::from(
+                  read_error,
+                ));
+              }
             }
+            .offset_data();
+            parsed
           }
-          .offset_data()
           .as_bytes();
           explicit_value
         },
@@ -2069,13 +1906,18 @@ mod tests {
     let cff = crate::test_support::fixture_value(
       CffFontRef::new_cff(
         {
-          let Ok(explicit_value) = match font.cff() {
-            ::core::result::Result::Ok(read_value) => read_value,
-            ::core::result::Result::Err(read_error) => {
-              return ::core::result::Result::Err(crate::test_support::Failure::from(read_error));
+          let Ok(explicit_value) = {
+            let Ok(parsed) = match font.cff() {
+              ::core::result::Result::Ok(read_value) => read_value,
+              ::core::result::Result::Err(read_error) => {
+                return ::core::result::Result::Err(crate::test_support::Failure::from(
+                  read_error,
+                ));
+              }
             }
+            .offset_data();
+            parsed
           }
-          .offset_data()
           .as_bytes();
           explicit_value
         },
@@ -2119,13 +1961,18 @@ mod tests {
     let cff = crate::test_support::fixture_value(
       CffFontRef::new_cff(
         {
-          let Ok(explicit_value) = match font.cff() {
-            ::core::result::Result::Ok(read_value) => read_value,
-            ::core::result::Result::Err(read_error) => {
-              return ::core::result::Result::Err(crate::test_support::Failure::from(read_error));
+          let Ok(explicit_value) = {
+            let Ok(parsed) = match font.cff() {
+              ::core::result::Result::Ok(read_value) => read_value,
+              ::core::result::Result::Err(read_error) => {
+                return ::core::result::Result::Err(crate::test_support::Failure::from(
+                  read_error,
+                ));
+              }
             }
+            .offset_data();
+            parsed
           }
-          .offset_data()
           .as_bytes();
           explicit_value
         },
@@ -2167,13 +2014,18 @@ mod tests {
     let cff = crate::test_support::fixture_value(
       CffFontRef::new_cff2(
         {
-          let Ok(explicit_value) = match font.cff2() {
-            ::core::result::Result::Ok(read_value) => read_value,
-            ::core::result::Result::Err(read_error) => {
-              return ::core::result::Result::Err(crate::test_support::Failure::from(read_error));
+          let Ok(explicit_value) = {
+            let Ok(parsed) = match font.cff2() {
+              ::core::result::Result::Ok(read_value) => read_value,
+              ::core::result::Result::Err(read_error) => {
+                return ::core::result::Result::Err(crate::test_support::Failure::from(
+                  read_error,
+                ));
+              }
             }
+            .offset_data();
+            parsed
           }
-          .offset_data()
           .as_bytes();
           explicit_value
         },
@@ -2189,75 +2041,19 @@ mod tests {
 
   #[test]
   fn select_version() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let fixture_value = crate::test_support::fixture_value(
-      CffFontRef::new(
-        {
-          let Ok(explicit_value) =
-            match match FontRef::new(console_core_font_fixtures::CANTARELL_VF_TRIMMED) {
-              ::core::result::Result::Ok(read_value) => read_value,
-              ::core::result::Result::Err(read_error) => {
-                return ::core::result::Result::Err(crate::test_support::Failure::from(
-                  read_error,
-                ));
-              }
-            }
-            .cff2()
-            {
-              ::core::result::Result::Ok(read_value) => read_value,
-              ::core::result::Result::Err(read_error) => {
-                return ::core::result::Result::Err(crate::test_support::Failure::from(
-                  read_error,
-                ));
-              }
-            }
-            .offset_data()
-            .as_bytes();
-          explicit_value
-        },
-        0,
-        None,
-      ),
-      "fixture value",
-    )?;
-    assert_eq!(fixture_value.version(), 2);
+    let variable = FontRef::new(console_core_font_fixtures::CANTARELL_VF_TRIMMED)?;
+    let cff2 = variable.cff2()?;
+    let Ok(data) = cff2.offset_data();
+    let Ok(bytes) = data.as_bytes();
+    let font = CffFontRef::new(bytes, 0, None)?;
+    assert_eq!(font.version(), Ok(2));
 
-    assert_eq!(
-      {
-        crate::test_support::fixture_value(
-          CffFontRef::new(
-            {
-              let Ok(explicit_value) = match match FontRef::new(
-                console_core_font_fixtures::MATERIAL_ICONS_SUBSET_MATRIX,
-              ) {
-                ::core::result::Result::Ok(read_value) => read_value,
-                ::core::result::Result::Err(read_error) => {
-                  return ::core::result::Result::Err(crate::test_support::Failure::from(
-                    read_error,
-                  ));
-                }
-              }
-              .cff()
-              {
-                ::core::result::Result::Ok(read_value) => read_value,
-                ::core::result::Result::Err(read_error) => {
-                  return ::core::result::Result::Err(crate::test_support::Failure::from(
-                    read_error,
-                  ));
-                }
-              }
-              .offset_data()
-              .as_bytes();
-              explicit_value
-            },
-            0,
-            None,
-          ),
-          "fixture value",
-        )?
-      }
-      .version(),
-      1
-    );
+    let icons = FontRef::new(console_core_font_fixtures::MATERIAL_ICONS_SUBSET_MATRIX)?;
+    let cff = icons.cff()?;
+    let Ok(icon_data) = cff.offset_data();
+    let Ok(icon_bytes) = icon_data.as_bytes();
+    let icon_font = CffFontRef::new(icon_bytes, 0, None)?;
+    assert_eq!(icon_font.version(), Ok(1));
 
     assert!(
       (match &(CffFontRef::new(&[0, 1, 4, 5], 0, None)) {
@@ -2289,13 +2085,18 @@ mod tests {
     let cff = crate::test_support::fixture_value(
       CffFontRef::new(
         {
-          let Ok(explicit_value) = match font.cff() {
-            ::core::result::Result::Ok(read_value) => read_value,
-            ::core::result::Result::Err(read_error) => {
-              return ::core::result::Result::Err(crate::test_support::Failure::from(read_error));
+          let Ok(explicit_value) = {
+            let Ok(parsed) = match font.cff() {
+              ::core::result::Result::Ok(read_value) => read_value,
+              ::core::result::Result::Err(read_error) => {
+                return ::core::result::Result::Err(crate::test_support::Failure::from(
+                  read_error,
+                ));
+              }
             }
+            .offset_data();
+            parsed
           }
-          .offset_data()
           .as_bytes();
           explicit_value
         },
@@ -2312,7 +2113,7 @@ mod tests {
       value_24
     });
 
-    let transform = cff.transform(&subfont, None);
+    let Ok(transform) = cff.transform(&subfont, None);
     assert_eq!(
       ({
         let Ok(value) = transform.matrix.elements();
@@ -2328,7 +2129,7 @@ mod tests {
       })
     );
 
-    let transform_2 = cff.transform(&subfont, Some(16.0));
+    let Ok(transform_2) = cff.transform(&subfont, Some(16.0));
     assert_eq!(
       ({
         let Ok(value) = transform_2.matrix.elements();
@@ -2352,13 +2153,18 @@ mod tests {
     let cff = crate::test_support::fixture_value(
       CffFontRef::new(
         {
-          let Ok(explicit_value) = match font.cff() {
-            ::core::result::Result::Ok(read_value) => read_value,
-            ::core::result::Result::Err(read_error) => {
-              return ::core::result::Result::Err(crate::test_support::Failure::from(read_error));
+          let Ok(explicit_value) = {
+            let Ok(parsed) = match font.cff() {
+              ::core::result::Result::Ok(read_value) => read_value,
+              ::core::result::Result::Err(read_error) => {
+                return ::core::result::Result::Err(crate::test_support::Failure::from(
+                  read_error,
+                ));
+              }
             }
+            .offset_data();
+            parsed
           }
-          .offset_data()
           .as_bytes();
           explicit_value
         },
@@ -2367,8 +2173,12 @@ mod tests {
       ),
       "fixture value",
     )?;
-    let encoding = crate::test_support::fixture_value(cff.encoding(), "fixture value")?;
-    assert_eq!(encoding.predefined(), Some(PredefinedEncoding::Standard));
+    let Ok(parsed_encoding) = cff.encoding();
+    let encoding = crate::test_support::fixture_value(parsed_encoding, "fixture value")?;
+    assert_eq!(
+      encoding.predefined(),
+      Ok(Some(PredefinedEncoding::Standard))
+    );
     ::core::result::Result::Ok(())
   }
 
@@ -2378,13 +2188,18 @@ mod tests {
     let cff = crate::test_support::fixture_value(
       CffFontRef::new(
         {
-          let Ok(explicit_value) = match font.cff2() {
-            ::core::result::Result::Ok(read_value) => read_value,
-            ::core::result::Result::Err(read_error) => {
-              return ::core::result::Result::Err(crate::test_support::Failure::from(read_error));
+          let Ok(explicit_value) = {
+            let Ok(parsed) = match font.cff2() {
+              ::core::result::Result::Ok(read_value) => read_value,
+              ::core::result::Result::Err(read_error) => {
+                return ::core::result::Result::Err(crate::test_support::Failure::from(
+                  read_error,
+                ));
+              }
             }
+            .offset_data();
+            parsed
           }
-          .offset_data()
           .as_bytes();
           explicit_value
         },
@@ -2393,7 +2208,13 @@ mod tests {
       ),
       "fixture value",
     )?;
-    assert!(cff.encoding().is_none());
+    assert!(
+      {
+        let Ok(parsed) = cff.encoding();
+        parsed
+      }
+      .is_none()
+    );
     ::core::result::Result::Ok(())
   }
 }

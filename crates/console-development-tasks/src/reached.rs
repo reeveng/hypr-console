@@ -751,19 +751,19 @@ debug = \"line-tables-only\"
   fn a_change_outside_the_crates_reaches_the_readers_and_what_depends_on_them_and_no_further() {
     let Ok(packages) = [
       package(REPOSITORY, &[]),
-      package("console-palette", &[]),
-      package("console-bar", &[("console-palette", Kind::Normal)]),
+      package("console-device-palette", &[]),
+      package("console-bar", &[("console-device-palette", Kind::Normal)]),
       package("console-lonely", &[]),
     ]
     .into_iter()
     .collect::<Result<Vec<Package>, Never>>();
-    let Ok(walking) = named(&["crates/console-palette"]);
+    let Ok(walking) = named(&["crates/console-device-palette"]);
     let Ok(readers) = readers(&packages, &walking);
     let Ok(paths) = changed(&["docs/architecture/map.dot", "theme/palette.toml"]);
     let Ok(none) = Affected::none();
     let Ok(scope) = reached(&paths, &packages, &readers, &none);
 
-    let Ok(wanted) = named(&["console-bar", "console-palette", REPOSITORY]);
+    let Ok(wanted) = named(&["console-bar", "console-device-palette", REPOSITORY]);
 
     assert_eq!(scope, Scope::Packages(wanted));
   }

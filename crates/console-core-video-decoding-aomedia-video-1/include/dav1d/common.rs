@@ -2,8 +2,6 @@ use crate::src::c_arc::CArc;
 #[cfg(feature = "c-ffi")]
 use crate::src::c_arc::RawCArc;
 #[cfg(feature = "c-ffi")]
-use console_core_application_programming_interface_compatibility::NativeSize;
-#[cfg(feature = "c-ffi")]
 use console_core_number_conversion::{fixed_index, index};
 #[cfg(feature = "c-ffi")]
 use std::ptr::NonNull;
@@ -62,7 +60,7 @@ pub struct Dav1dDataProps {
   pub timestamp: i64,
   pub duration: i64,
   pub offset: i64,
-  pub size: NativeSize,
+  pub size: usize,
   pub user_data: Dav1dUserData,
 }
 
@@ -120,28 +118,20 @@ impl Rav1dDataProps {
 }
 
 #[cfg(feature = "c-ffi")]
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "the C packet layout follows the target pointer width and the C ABI alignment for its 64-bit timestamps"
-  )
-)]
 mod data_abi {
   use super::super::data::Dav1dData;
-  use super::{Dav1dDataProps, Dav1dUserData, NativeSize};
+  use super::{Dav1dDataProps, Dav1dUserData};
   use core::mem::{align_of, offset_of, size_of};
 
-  const POINTER_BYTES: NativeSize = size_of::<*const u8>();
-  const PROPS_ALIGN: NativeSize = align_of::<i64>();
-  const USER_DATA_OFFSET: NativeSize = 24usize.wrapping_add(POINTER_BYTES);
-  const PROPS_BYTES: NativeSize = USER_DATA_OFFSET
+  const POINTER_BYTES: usize = size_of::<*const u8>();
+  const PROPS_ALIGN: usize = align_of::<i64>();
+  const USER_DATA_OFFSET: usize = 24usize.wrapping_add(POINTER_BYTES);
+  const PROPS_BYTES: usize = USER_DATA_OFFSET
     .wrapping_add(POINTER_BYTES.wrapping_mul(2))
     .next_multiple_of(PROPS_ALIGN);
-  const PACKET_REF: NativeSize = POINTER_BYTES.wrapping_mul(2);
-  const PACKET_PROPERTIES: NativeSize =
-    POINTER_BYTES.wrapping_mul(3).next_multiple_of(PROPS_ALIGN);
-  const PACKET_BYTES: NativeSize = PACKET_PROPERTIES.wrapping_add(PROPS_BYTES);
+  const PACKET_REF: usize = POINTER_BYTES.wrapping_mul(2);
+  const PACKET_PROPERTIES: usize = POINTER_BYTES.wrapping_mul(3).next_multiple_of(PROPS_ALIGN);
+  const PACKET_BYTES: usize = PACKET_PROPERTIES.wrapping_add(PROPS_BYTES);
 
   const _: () = {
     assert!(size_of::<Dav1dUserData>() == POINTER_BYTES.wrapping_mul(2));

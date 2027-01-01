@@ -1,13 +1,6 @@
 use console_core_never::Never;
 use super::*;
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  allow(
-    explicit080_macro_budget,
-    reason = "One row per XKB keyword keeps both spellings and the enum in sync."
-  )
-)]
 macro_rules! meanings {
     ($($variant:ident => ($name:literal, $lowercase:literal)),+ $(,)?) => {
         #[derive(Copy, Clone, Eq, PartialEq, Debug)]

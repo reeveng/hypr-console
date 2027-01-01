@@ -2,7 +2,7 @@
 
 use console_core_iteration::{Step, iterate};
 use console_core_time::{Duration, DurationArithmetic};
-use console_waiting::clock::{Clock, LiveClock};
+use console_operating_system_waiting::clock::{Clock, LiveClock};
 use std::io;
 use std::num::NonZeroI32;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
@@ -11,8 +11,8 @@ use console_core_never::Never;
 use console_operating_system_descriptors::{
   Conditions, IoCondition, Readiness, WatchSource, classify_io, wait_sources,
 };
-use console_operating_system_linux_processes::when_present;
-use rustix::process::{Pid, PidfdFlags, Signal, kill_process, pidfd_open, pidfd_send_signal};
+use console_operating_system_linux_processes::{observe_exit, when_present};
+use rustix::process::{Signal, kill_process, pidfd_send_signal};
 
 use crate::Effect;
 use console_program_lifetime::{Insistence, Reached};
@@ -111,23 +111,13 @@ impl LocalSignals {
   pub fn run<Value, Failure>(
     effect: impl Effect<Value, Failure, Self>,
   ) -> Result<Value, Failure> {
-    effect.provide_service(Self).run(&mut ())
+    effect.provide(Self).run(&mut ())
   }
-}
-
-fn native_pid(process: NonZeroI32) -> io::Result<Pid> {
-  process
-    .get()
-    .is_positive()
-    .then(|| Pid::from_raw(process.get()))
-    .flatten()
-    .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))
 }
 
 impl ProcessSignals for LocalSignals {
   fn descriptor(&mut self, process: NonZeroI32) -> io::Result<OwnedFd> {
-    let checked_value = native_pid(process)?;
-    pidfd_open(checked_value, PidfdFlags::empty()).map_err(io::Error::from)
+    observe_exit(process)
   }
 
   fn inode(&mut self, process: BorrowedFd<'_>) -> io::Result<u64> {
@@ -246,7 +236,7 @@ pub(super) fn termination_timeout<Value>() -> io::Result<Value> {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use console_waiting::clock::TestClock;
+  use console_operating_system_waiting::clock::TestClock;
 
   #[test]
   fn an_interrupted_poll_only_retries_for_the_remaining_time() -> io::Result<()> {

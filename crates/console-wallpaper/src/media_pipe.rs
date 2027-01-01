@@ -7,17 +7,17 @@ use console_core_time::DurationArithmetic;
 use console_core_time::ElapsedTime;
 use std::io::{self, ErrorKind};
 use std::os::fd::OwnedFd;
-use console_waiting::clock::Instant;
+use console_operating_system_waiting::clock::Instant;
 
 use console_core_iteration::{Step, iterate};
 use console_core_number_conversion::index;
-use console_core_processes::pipe::{
+use console_operating_system_processes::pipe::{
   LocalPipes, PipeReady, PipeService, TimedPipe, TimedReadPipe,
 };
 use console_core_time::{MonotonicClock, monotonic_time};
 use console_operating_system::program_lifetime::BoundToParent;
 use console_operating_system::{Effect, run_shared};
-use console_waiting::clock::SystemMonotonicClock;
+use console_operating_system_waiting::clock::SystemMonotonicClock;
 
 const WAIT: Duration = Duration::from_secs(30);
 const DIAGNOSTIC_BYTES: u32 = 16_384;
@@ -423,7 +423,7 @@ fn advance_write<'a, S: PipeService>(
 mod tests {
   use std::process::Stdio;
 
-  use console_core_external_programs::Program;
+  use console_device_external_programs::{ExternalCommand as _, Program};
   use console_operating_system::program_lifetime::alongside;
 
   use super::*;
@@ -450,7 +450,7 @@ mod tests {
       u32::try_from(output.diagnostics.len()),
       Ok(DIAGNOSTIC_BYTES)
     );
-    let status = console_waiting::clock::LiveClock::run(child.wait())?;
+    let status = console_operating_system_waiting::clock::LiveClock::run(child.wait())?;
     assert!(status.success());
 
     Ok(())

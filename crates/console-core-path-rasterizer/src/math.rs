@@ -5,13 +5,6 @@ use console_core_paths::NoStdFloat;
 
 pub const LENGTH_U32_ONE: LengthU32 = LengthU32::MIN;
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the wrapped float is the dimensionless exponent of a transfer curve"
-  )
-)]
 pub struct GammaExponent(pub f32);
 
 pub fn approx_powf(

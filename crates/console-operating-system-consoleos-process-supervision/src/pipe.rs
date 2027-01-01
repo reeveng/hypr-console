@@ -2,7 +2,7 @@
 //! The parent can drain buffered packets after the writer exits. A join
 //! consumes the result only after the final packet and end of stream.
 use console_core_state_machine::{
-  Never, SingleEffectMachine, SingleTransition, portable::Effect,
+  EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition, portable::Effect,
 };
 use console_kernel::handles::{
   ChannelPacket, CreatedProcess, HandleError, HandleValue, Kernel, ProcessId,
@@ -38,11 +38,13 @@ enum Work {
   Refused(HandleError),
 }
 
-console_core_state_machine::effect_services! {
-  Work {
-    Self::Exit(_) | Self::Kill(_) | Self::CloseProcess(..) => [Process],
-    Self::CloseChannel(_) => [Channels],
-    Self::Refused(_) => [],
+impl EffectDependencies for Work {
+  fn services(&self) -> Result<&'static [Service], Never> {
+    Ok(match self {
+      Self::Exit(_) | Self::Kill(_) | Self::CloseProcess(..) => &[Service::Process],
+      Self::CloseChannel(_) => &[Service::Channels],
+      Self::Refused(_) => &[],
+    })
   }
 }
 

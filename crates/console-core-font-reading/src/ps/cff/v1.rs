@@ -18,120 +18,59 @@ pub struct Cff<'a> {
 }
 
 impl<'a> Cff<'a> {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Cff::offset_data` method returns `FontData` directly in the existing parser interface"
-    )
-  )]
-  pub fn offset_data(&self) -> FontData<'a> {
+  pub fn offset_data(&self) -> Result<FontData<'a>, console_core_never::Never> {
     let Ok(value_1) = self.header.offset_data();
 
-    value_1
+    Ok(value_1)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Cff::header` method returns `CffHeader` directly in the existing parser interface"
-    )
-  )]
-  pub fn header(&self) -> CffHeader<'a> {
-    self.header.clone()
+  pub fn header(&self) -> Result<CffHeader<'a>, console_core_never::Never> {
+    Ok(self.header.clone())
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Cff::names` method returns `Index` directly in the existing parser interface"
-    )
-  )]
-  pub fn names(&self) -> Index<'a> {
-    self.names.clone()
+  pub fn names(&self) -> Result<Index<'a>, console_core_never::Never> {
+    Ok(self.names.clone())
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Cff::name` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn name(&self, index: u64) -> Option<&'a [u8]> {
-    match self.names.get(index) {
+  pub fn name(&self, index: u64) -> Result<Option<&'a [u8]>, console_core_never::Never> {
+    Ok(match self.names.get(index) {
       Ok(value) => Some(value),
       Err(_invalid_name_index) => None,
-    }
+    })
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Cff::top_dicts` method returns `Index` directly in the existing parser interface"
-    )
-  )]
-  pub fn top_dicts(&self) -> Index<'a> {
-    self.top_dicts.clone()
+  pub fn top_dicts(&self) -> Result<Index<'a>, console_core_never::Never> {
+    Ok(self.top_dicts.clone())
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Cff::strings` method returns `Index` directly in the existing parser interface"
-    )
-  )]
-  pub fn strings(&self) -> Index<'a> {
-    self.strings.clone()
+  pub fn strings(&self) -> Result<Index<'a>, console_core_never::Never> {
+    Ok(self.strings.clone())
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Cff::string` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn string(&self, id: Sid) -> Option<&'a [u8]> {
-    match id.resolve_standard() {
+  pub fn string(&self, id: Sid) -> Result<Option<&'a [u8]>, console_core_never::Never> {
+    Ok(match id.resolve_standard() {
       Ok(name) => Some(name),
       Err(ix) => match self.strings.get(ix) {
         Ok(value) => Some(value),
         Err(_invalid_string_index) => None,
       },
-    }
+    })
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Cff::global_subrs` method returns `Index` directly in the existing parser interface"
-    )
-  )]
-  pub fn global_subrs(&self) -> Index<'a> {
-    self.global_subrs.clone()
+  pub fn global_subrs(&self) -> Result<Index<'a>, console_core_never::Never> {
+    Ok(self.global_subrs.clone())
   }
 
   pub fn charset(&self, top_dict_index: u64) -> Result<Option<Charset<'a>>, Error> {
-    let top_dict = self.top_dicts().get(top_dict_index)?;
-    let offset_data = self.offset_data();
+    let Ok(parsed_top_dicts) = self.top_dicts();
+    let top_dict = parsed_top_dicts.get(top_dict_index)?;
+    let Ok(offset_data) = self.offset_data();
     let mut charset_offset: Option<u64> = None;
     let mut num_glyphs: Option<u32> = None;
 
-    for entry in dict::entries(top_dict, None) {
+    let Ok(parsed_entries) = dict::entries(top_dict, None);
+
+    for entry in parsed_entries {
       match entry {
         Ok(dict::Entry::Charset(offset)) => {
           charset_offset = Some(offset);
@@ -213,38 +152,33 @@ mod tests {
   fn read_noto_serif_display_cff() -> ::core::result::Result<(), crate::test_support::Failure> {
     let font = FontRef::new(console_core_font_fixtures::NOTO_SERIF_DISPLAY_TRIMMED)?;
     let cff = font.cff()?;
-    assert_eq!(cff.header().major(), Ok(1));
-    assert_eq!(cff.header().minor(), Ok(0));
-    assert_eq!(cff.top_dicts().count(), Ok(1));
-    assert_eq!(cff.names().count(), Ok(1));
+    let Ok(header) = cff.header();
+    assert_eq!(header.major(), Ok(1));
+    assert_eq!(header.minor(), Ok(0));
+    let Ok(top_dicts) = cff.top_dicts();
+    let Ok(names) = cff.names();
+    let Ok(strings) = cff.strings();
+    assert_eq!(top_dicts.count(), Ok(1));
+    assert_eq!(names.count(), Ok(1));
     assert_eq!(cff.global_subrs.count(), Ok(17));
-    let name = crate::test_support::fixture_value(cff.names().get(0), "fixture value")?;
+    let name = crate::test_support::fixture_value(names.get(0), "font name")?;
     assert_eq!(name, b"NotoSerifDisplay-Regular");
-    assert_eq!(cff.strings().count(), Ok(5));
+    assert_eq!(strings.count(), Ok(5));
 
-    let fixture_value =
-      crate::test_support::fixture_value(cff.string(Sid::new(391)), "fixture value")?;
-    assert_eq!(fixture_value, b"2.9");
+    for (id, expected) in [
+      (391, "2.9"),
+      (392, "Noto is a trademark of Google LLC."),
+      (
+        393,
+        "Copyright 2022 The Noto Project Authors https:github.comnotofontslatin-greek-cyrillic",
+      ),
+      (394, "Noto Serif Display Regular"),
+      (395, "Noto Serif Display"),
+    ] {
+      let Ok(sid) = Sid::new(id);
+      assert_eq!(cff.string(sid), Ok(Some(expected.as_bytes())));
+    }
 
-    assert_eq!(
-      { crate::test_support::fixture_value(cff.string(Sid::new(392)), "fixture value")? },
-      b"Noto is a trademark of Google LLC."
-    );
-
-    assert_eq!(
-      { crate::test_support::fixture_value(cff.string(Sid::new(393)), "fixture value")? },
-      b"Copyright 2022 The Noto Project Authors https:github.comnotofontslatin-greek-cyrillic"
-    );
-
-    assert_eq!(
-      { crate::test_support::fixture_value(cff.string(Sid::new(394)), "fixture value")? },
-      b"Noto Serif Display Regular"
-    );
-
-    assert_eq!(
-      { crate::test_support::fixture_value(cff.string(Sid::new(395)), "fixture value")? },
-      b"Noto Serif Display"
-    );
     ::core::result::Result::Ok(())
   }
 
@@ -281,11 +215,15 @@ mod tests {
     charset: Charset<'_>,
   ) -> Result<(), crate::test_support::Failure> {
     let name_for_sid = |sid| -> Result<&str, crate::test_support::Failure> {
-      let bytes = crate::test_support::fixture_value(cff.string(sid), "CFF string ID")?;
+      let Ok(parsed_string) = cff.string(sid);
+      let bytes = crate::test_support::fixture_value(parsed_string, "CFF string ID")?;
       let name = core::str::from_utf8(bytes)?;
       Ok(name)
     };
-    let names_by_lookup = (0..charset.num_glyphs())
+    let names_by_lookup = (0..{
+      let Ok(parsed) = charset.num_glyphs();
+      parsed
+    })
       .map(|id| {
         let Ok(glyph) = GlyphId::new(id);
         let sid = charset.string_id(glyph)?;
@@ -293,8 +231,8 @@ mod tests {
       })
       .collect::<Result<Vec<_>, _>>()?;
     assert_eq!(names_by_lookup, expected_names);
-    let names_by_iter = charset
-      .iter()
+    let Ok(parsed_iter) = charset.iter();
+    let names_by_iter = parsed_iter
       .map(|(_glyph, sid)| name_for_sid(sid))
       .collect::<Result<Vec<_>, _>>()?;
     assert_eq!(names_by_iter, expected_names);

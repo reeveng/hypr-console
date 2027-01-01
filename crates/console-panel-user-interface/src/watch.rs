@@ -3,7 +3,7 @@
 use std::io;
 use std::path::PathBuf;
 
-use console_concurrency::{LatestValue, WorkerStopped};
+use console_operating_system_workers::{LatestValue, WorkerStopped};
 use console_core_never::Never;
 use console_operating_system::program_lifetime::BoundToParent;
 use console_operating_system::program_runtime::commands::{Linux, Timing, alongside_process};

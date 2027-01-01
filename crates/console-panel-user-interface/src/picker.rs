@@ -69,17 +69,17 @@
 //! for anything else the one up stands down for it. `alone_as` is that, and it
 //! is `choosing` over a different file.
 
-use console_core_atomic_writes::filesystem::{self, LockRecord};
-use console_core_atomic_writes::{Effect, LocalFiles};
+use console_operating_system_atomic_writes::filesystem::{self, LockRecord};
+use console_operating_system_atomic_writes::{Effect, LocalFiles};
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
-use console_core_places::LocalPlaces;
+use console_device_locations::LocalPlaces;
 use console_core_time::Duration;
 use console_operating_system::program_lifetime::{LocalSignals, ProcessHandle};
 use console_program_lifetime::{Insistence, Reached};
-use console_waiting::clock::Instant;
-use console_waiting::clock::SystemMonotonicClock;
-use console_waiting::{Outcome, Ready, Schedule, until, until_some_handed};
+use console_operating_system_waiting::clock::Instant;
+use console_operating_system_waiting::clock::SystemMonotonicClock;
+use console_operating_system_waiting::{Outcome, Ready, Schedule, until, until_some_handed};
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -93,20 +93,6 @@ pub const PATIENCE: Duration = Duration::from_secs(10);
 
 pub const COMING: Duration = Duration::from_secs(2);
 
-#[cfg_attr(
-  dylint_lib = "explicit044_no_ambient_value",
-  allow(
-    explicit044_no_ambient_value,
-    reason = "the process is what holds the screen: the lock is open for exactly as long as this program lives and the kernel drops it however the program ends, so a handle someone could drop early is a lock released while the picker is still up"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit068_no_global_mutable_state",
-  expect(
-    explicit068_no_global_mutable_state,
-    reason = "picker processes each hold one current session lease, which all picker entry points share to release on close"
-  )
-)]
 static HELD: Mutex<Option<Holding>> = Mutex::new(None);
 
 struct Holding {
@@ -139,20 +125,6 @@ enum Handover {
   OnceDrawn,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit044_no_ambient_value",
-  allow(
-    explicit044_no_ambient_value,
-    reason = "the screen is taken before there is a panel or a stopwatch to hold the measurement, and it is read when the panel goes up; `opening`'s own head makes this argument for the four marks after it"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit068_no_global_mutable_state",
-  expect(
-    explicit068_no_global_mutable_state,
-    reason = "the picker records the one process-local handoff latency for the process response report"
-  )
-)]
 static WAITED: AtomicU64 = AtomicU64::new(0);
 
 pub fn waited_for_screen() -> Result<Duration, Never> {
@@ -170,7 +142,7 @@ impl Drop for Stopwatch {
 }
 
 pub fn register(pid: i32) -> Result<(), Never> {
-  match console_signals::forward_stops_to(pid) {
+  match console_operating_system_signals::forward_stops_to(pid) {
     Ok(()) => {}
     Err(fault) => console_core_logging::warn!("console-panel: {fault}"),
   }
@@ -179,7 +151,7 @@ pub fn register(pid: i32) -> Result<(), Never> {
 }
 
 pub fn showing_nothing() -> Result<(), Never> {
-  console_signals::clear_stop_receiver()
+  console_operating_system_signals::clear_stop_receiver()
 }
 
 pub fn where_() -> Result<PathBuf, Never> {
@@ -203,8 +175,8 @@ pub fn where_for(app: &str) -> Result<PathBuf, Never> {
 }
 
 fn locked(stem: &str) -> Result<PathBuf, Never> {
-  let Ok(runtime) = LocalPlaces::run(console_core_places::runtime_or_user());
-  let Ok(display) = LocalPlaces::run(console_core_places::wayland_display());
+  let Ok(runtime) = LocalPlaces::run(console_device_locations::runtime_or_user());
+  let Ok(display) = LocalPlaces::run(console_device_locations::wayland_display());
   let screen = display.as_deref().and_then(std::ffi::OsStr::to_str);
 
   under(&runtime, screen, stem)
@@ -243,8 +215,8 @@ pub enum Took {
 
 pub fn take(handle: &File) -> Result<Took, Never> {
   Ok(
-    match console_core_atomic_writes::run_shared(
-      console_core_atomic_writes::filesystem::try_lock(),
+    match console_operating_system_atomic_writes::run_shared(
+      console_operating_system_atomic_writes::filesystem::try_lock(),
       handle,
     ) {
       Ok(()) => Took::It,
@@ -289,7 +261,7 @@ fn meanwhile(handle: &mut File) -> Result<Meanwhile, Never> {
 fn meanwhile_asking_every(handle: &mut File) -> Result<Option<Meanwhile>, Never> {
   let Ok(patience) = Schedule::asking_every(COMING, BREATH);
 
-  console_waiting::clock::LiveClock::run(until_some_handed(patience, handle, |handle_2| {
+  console_operating_system_waiting::clock::LiveClock::run(until_some_handed(patience, handle, |handle_2| {
     let Ok(took) = take(handle_2);
 
     match took {
@@ -474,13 +446,6 @@ fn dismiss_resident() -> Result<Away, Never> {
 }
 
 fn lock() -> Result<std::sync::MutexGuard<'static, Option<Holding>>, Never> {
-  #[cfg_attr(
-    dylint_lib = "explicit057_no_unbounded_wait",
-    expect(
-      explicit057_no_unbounded_wait,
-      reason = "the lock guards the single process-owned picker descriptor; taking the underlying flock uses nonblocking attempts and each handover has a finite deadline"
-    )
-  )]
   let acquired = HELD.lock();
 
   Ok(console_core_synchronization::nonpoison::unpoison(acquired))
@@ -800,7 +765,7 @@ fn notify_if_current(
   expected: i32,
   notify: impl Effect<Reached, Never, LocalSignals>,
 ) -> Result<Contact, Never> {
-  match console_core_atomic_writes::run_shared(filesystem::try_lock(), handle) {
+  match console_operating_system_atomic_writes::run_shared(filesystem::try_lock(), handle) {
     Ok(()) => Ok(Contact::Free),
     Err(std::fs::TryLockError::Error(_)) => Ok(Contact::Unavailable),
     Err(std::fs::TryLockError::WouldBlock) => notify_holder(handle, expected, notify),
@@ -891,7 +856,7 @@ fn taken_over_with_freed(holding: &mut Holding, freed: Outcome) -> Result<(), Ne
 fn given_up(handle: &File, patience: Duration) -> Result<Outcome, Never> {
   let Ok(patience_2) = Schedule::asking_every(patience, BREATH);
 
-  console_waiting::clock::LiveClock::run(until(patience_2, || {
+  console_operating_system_waiting::clock::LiveClock::run(until(patience_2, || {
     let Ok(got) = take(handle);
 
     Ok(match got {
@@ -1036,8 +1001,8 @@ mod tests {
   #[test]
   fn an_existing_picker_survives_host_restart_but_a_stale_record_does_not_block_restore()
   -> Result<(), Box<dyn std::error::Error>> {
-    let fresh = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("picker-restore"),
+    let fresh = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("picker-restore"),
     )?;
     let path = fresh.join("picker.lock");
     let mut held = open_picker(&path)?;
@@ -1053,8 +1018,8 @@ mod tests {
 
   #[test]
   fn a_handoff_never_signals_a_former_owner() -> Result<(), Box<dyn std::error::Error>> {
-    let fresh = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("picker-handover"),
+    let fresh = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("picker-handover"),
     )?;
     let path = fresh.join("picker.lock");
     let held = open_picker(&path)?;
@@ -1092,8 +1057,8 @@ mod tests {
   #[test]
   fn reopening_requires_a_live_lock_for_the_same_invocation()
   -> Result<(), Box<dyn std::error::Error>> {
-    let fresh = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("reopen-window"),
+    let fresh = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("reopen-window"),
     )?;
     let path = fresh.join("files.lock");
     assert_eq!(existing_owner(&path, "files"), Ok(WindowOwner::Absent));
@@ -1103,7 +1068,7 @@ mod tests {
     assert_eq!(existing_owner(&path, "files"), Ok(WindowOwner::Absent));
     write_lock_record(&mut handle, "files")?;
     assert_eq!(existing_owner(&path, "files"), Ok(WindowOwner::Live));
-    console_core_atomic_writes::run_shared(filesystem::unlock(), &handle)?;
+    console_operating_system_atomic_writes::run_shared(filesystem::unlock(), &handle)?;
     assert_eq!(existing_owner(&path, "files"), Ok(WindowOwner::Absent));
     Ok(())
   }

@@ -42,7 +42,7 @@ pub trait ThreadService {
   ) -> io::Result<JoinHandle<Value>>;
 }
 
-pub type LocalThreads = console_concurrency::HostWorkers;
+pub type LocalThreads = console_operating_system_workers::HostWorkers;
 
 impl ThreadService for LocalThreads {
   fn fiber_id(&self) -> io::Result<FiberId> {

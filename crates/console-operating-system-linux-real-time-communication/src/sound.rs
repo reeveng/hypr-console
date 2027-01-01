@@ -4,12 +4,13 @@
 use crate::Linux;
 use console_core_arithmetic::WithinLimitsAdd;
 use console_core_effect::portable::Effect;
-use console_core_external_programs::Program;
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::Program;
 use console_core_number_conversion::index;
-use console_core_processes::pipe::{LocalPipes, TimedPipe, TimedReadPipe};
+use console_operating_system_processes::pipe::{LocalPipes, TimedPipe, TimedReadPipe};
 use console_core_time::Duration;
 use console_operating_system_process_supervision_local::{BoundToParent, alongside};
-pub use console_real_time_communication::sound::{Listen, Speak};
+pub use console_network_real_time_communication::sound::{Listen, Speak};
 use std::io;
 use std::os::fd::OwnedFd;
 use std::path::Path;

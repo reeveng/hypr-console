@@ -6,17 +6,17 @@ use console_core_iteration::reject::*;
 use std::io;
 
 use console_application_settings_controls::rows::{Offered, one_of_with};
-use console_battery::PowerSource;
-use console_core_atomic_writes::filesystem::FileSystem;
-use console_core_atomic_writes::{Effect, LocalFiles, filesystem};
-use console_core_external_programs::{LocalPrograms, Program};
+use console_core_battery::PowerSource;
+use console_operating_system_atomic_writes::filesystem::FileSystem;
+use console_operating_system_atomic_writes::{Effect, LocalFiles, filesystem};
+use console_device_external_programs::{LocalPrograms, Program};
 use console_core_never::Never;
 use console_core_words::Words;
 use console_operating_system::resource_usage::{self, LocalResources};
 use console_panel_user_interface::page::{Aside, Row};
 use console_panel_user_interface::tasks::Task;
 use console_program_contract::{Command, ExitStatus, Notification};
-use console_resource_usage::Sleep;
+use console_core_resource_usage::Sleep;
 
 const DEFAULT: &str = "/etc/systemd/sleep.conf.d/60-console.conf";
 const CHOICE: &str = "/etc/systemd/sleep.conf.d/70-console-choice.conf";
@@ -199,7 +199,7 @@ fn zram_number(device: &std::path::Path) -> Result<Option<&str>, Never> {
 }
 
 fn probe(method: &str) -> Result<Capability, Never> {
-  match LocalPrograms::run(console_bus::cli::capture(&[
+  match LocalPrograms::run(console_bus_freedesktop::cli::capture(&[
     "--system",
     "--timeout=2s",
     "call",
@@ -322,7 +322,7 @@ pub(super) fn rows(source: PowerSource) -> Result<Vec<Row>, Never> {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use console_resource_usage::{Seconds, WattHours};
+  use console_core_resource_usage::{Seconds, WattHours};
 
   #[test]
   fn every_choice_round_trips_through_its_packaged_preset() {

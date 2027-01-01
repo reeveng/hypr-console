@@ -14,6 +14,6 @@
 # installs stays the failure it should be everywhere else.
 #
 # There were two. The session keeper was the other, and it stopped being a
-# binary: its source is `crates/console-resume` and the copy carries it like any
+# binary: its source is `crates/console-session-restore` and the copy carries it like any
 # other crate, which is what a fork ported into this workspace ought to be.
 /usr/local/bin/kew

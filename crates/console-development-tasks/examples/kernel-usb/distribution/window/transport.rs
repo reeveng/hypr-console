@@ -3,7 +3,9 @@
 //! Pin the transport after the first stable frame. A withdrawn queue stops
 //! input instead of replaying a possibly committed event over USB.
 use super::{Clock, Duration, Effect, Failure, File, LiveClock, Never, Result, filesystem};
-use console_core_state_machine::{SingleEffectMachine, SingleTransition, effect_services};
+use console_core_state_machine::{
+  EffectDependencies, Service, SingleEffectMachine, SingleTransition,
+};
 use console_program_contract::services::desktop::viewer_input::{
   Admission, Cursor, Event, Page, VERSION, Word,
 };
@@ -44,7 +46,11 @@ pub(super) enum Request {
 
 pub(super) struct Withdrawn;
 
-effect_services! { Withdrawn { Self => [] } }
+impl EffectDependencies for Withdrawn {
+  fn services(&self) -> core::result::Result<&'static [Service], Never> {
+    Ok(&[])
+  }
+}
 
 #[doc = "Owner = the preview transport owns its negotiated cursor"]
 #[doc = "Lifetime = 1 turn per incoming frame"]
@@ -124,12 +130,12 @@ fn enqueue<C: Clock>(
   event: Event,
 ) -> impl Effect<(), Failure, C> {
   move |clock: &mut C| -> Result<()> {
-    let Ok(schedule) = console_waiting::Schedule::asking_every(
+    let Ok(schedule) = console_operating_system_waiting::Schedule::asking_every(
       Duration::from_millis(250),
       Duration::from_micros(500),
     );
     let mut queue = (cursor, page, 0..500);
-    let send = console_waiting::until_some_handed_result(
+    let send = console_operating_system_waiting::until_some_handed_result(
       schedule,
       &mut queue,
       |(writer, memory, attempts)| -> Result<Option<()>> {
@@ -228,7 +234,7 @@ mod tests {
   fn a_full_queue_waits_without_overwriting_or_replaying_a_key() -> Result<()> {
     use console_operating_system_descriptors::memory::{anonymous, fixed_size};
     use console_program_contract::services::desktop::viewer_input::KeyShift;
-    use console_waiting::clock::TestClock;
+    use console_operating_system_waiting::clock::TestClock;
 
     let memory = anonymous("input queue")?;
     let unreadable = File::from(memory);

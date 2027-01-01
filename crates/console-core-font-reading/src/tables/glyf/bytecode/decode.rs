@@ -20,38 +20,18 @@ pub struct Decoder<'a> {
 }
 
 impl<'a> Decoder<'a> {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Decoder::new` method supports direct construction or chaining with its existing Self return"
-    )
-  )]
-  pub fn new(bytecode: &'a [u8], pc: u64) -> Self {
-    Self { bytecode, pc }
+  pub fn new(bytecode: &'a [u8], pc: u64) -> Result<Self, console_core_never::Never> {
+    Ok(Self { bytecode, pc })
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit048_no_unreal_state",
-    expect(
-      explicit048_no_unreal_state,
-      reason = "the public decoder uses the same end-of-stream and per-instruction error contract as its Iterator implementation"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Decoder::decode` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn decode(&mut self) -> Option<Result<Instruction<'a>, DecodeError>> {
-    let Ok(value_1) = console_core_number_conversion::index(self.pc);
-
-    let bytecode = self.bytecode.get(value_1)?;
-    let opcode = Opcode::from_byte(*bytecode);
-    Some(self.decode_inner(opcode))
+  pub fn decode(&mut self) -> Result<Option<Instruction<'a>>, DecodeError> {
+    let Ok(position) = console_core_number_conversion::index(self.pc);
+    let byte = match self.bytecode.get(position) {
+      Some(byte) => *byte,
+      None => return Ok(None),
+    };
+    let Ok(opcode) = Opcode::from_byte(byte);
+    self.decode_inner(opcode).map(Some)
   }
 
   fn decode_inner(&mut self, opcode: Opcode) -> Result<Instruction<'a>, DecodeError> {
@@ -83,7 +63,8 @@ impl<'a> Decoder<'a> {
 
         let bytecode = self.bytecode.get(value_3).ok_or(DecodeError)?;
         inline_operands.bytes = bytecode;
-        inline_operands.encoding = opcode.operand_encoding();
+        let Ok(encoding) = opcode.operand_encoding();
+        inline_operands.encoding = encoding;
       }
       ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {}
     }
@@ -137,28 +118,42 @@ impl<'a> Iterator for Decoder<'a> {
   type Item = Result<Instruction<'a>, DecodeError>;
 
   fn next(&mut self) -> Option<Self::Item> {
-    self.decode()
+    self.decode().transpose()
   }
 }
 
 #[must_use = "iterators are lazy and must be consumed"]
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "the published `decode_all` function returns its iterator or trait value directly for existing callers to compose"
-  )
-)]
 pub fn decode_all(
   bytecode: &[u8],
   pc: u64,
-) -> impl Iterator<Item = Result<Instruction<'_>, DecodeError>> + '_ + Clone {
+) -> Result<
+  impl Iterator<Item = Result<Instruction<'_>, DecodeError>> + '_ + Clone,
+  console_core_never::Never,
+> {
   Decoder::new(bytecode, pc)
 }
 
 #[cfg(test)]
 mod tests {
   use super::{Opcode, OperandEncoding};
+
+  #[test]
+  fn end_and_truncated_operands_leave_the_cursor_at_the_next_opcode()
+  -> Result<(), super::DecodeError> {
+    let Ok(mut decoder) = super::Decoder::new(&[0x30, 0xB0], 0);
+    let first = decoder.decode()?;
+    assert_eq!(first.map(|instruction| instruction.pc), Some(0));
+    assert!(matches!(decoder.decode(), Err(super::DecodeError)));
+    assert_eq!(decoder.pc, 1);
+    assert!(matches!(decoder.next(), Some(Err(super::DecodeError))));
+    let Ok(mut empty) = super::Decoder::new(&[], 0);
+    let end = empty.decode()?;
+    assert_eq!(end.map(|instruction| instruction.pc), None);
+    let next = empty.next().transpose()?;
+    assert_eq!(next.map(|instruction| instruction.pc), None);
+    assert_eq!(empty.pc, 0);
+    Ok(())
+  }
 
   #[test]
   fn mixed_ops() -> Result<(), crate::test_support::Failure> {
@@ -195,15 +190,15 @@ mod tests {
       }
     }
 
-    let instructions = super::decode_all(&enc.0, 0).collect::<Result<Vec<_>, _>>();
+    let Ok(parsed_decode_all) = super::decode_all(&enc.0, 0);
+    let instructions = parsed_decode_all.collect::<Result<Vec<_>, _>>();
     let all_ins =
       crate::test_support::fixture_value(instructions, "encoded bytecode instructions")?;
 
     for (ins, (expected_opcode, expected_values)) in all_ins.iter().zip(cases) {
       assert_eq!(ins.opcode, *expected_opcode);
-      let values = ins
-        .inline_operands
-        .values()
+      let Ok(parsed_values) = ins.inline_operands.values();
+      let values = parsed_values
         .map(|v| {
           let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i16>(v);
           migrated_value
@@ -218,12 +213,20 @@ mod tests {
   #[test]
   fn non_push_ops() -> Result<(), super::DecodeError> {
     let non_push_ops: Vec<_> = (0..=255)
-      .flat_map(|byte| match Opcode::from_byte(byte).operand_encoding() {
-        OperandEncoding::NoInlineOperands => Some(byte),
-        OperandEncoding::Bytes | OperandEncoding::WordArray => None,
+      .flat_map(|byte| {
+        match {
+          let Ok(parsed) = Opcode::from_byte(byte);
+          parsed
+        }
+        .operand_encoding()
+        {
+          Ok(OperandEncoding::NoInlineOperands) => Some(byte),
+          Ok(OperandEncoding::Bytes | OperandEncoding::WordArray) => None,
+        }
       })
       .collect();
-    let decoded: Vec<_> = super::decode_all(&non_push_ops, 0)
+    let Ok(parsed_decode_all_2) = super::decode_all(&non_push_ops, 0);
+    let decoded: Vec<_> = parsed_decode_all_2
       .map(|instruction| {
         instruction.map(|ins| {
           let Ok(byte) = ins.opcode.to_byte();
@@ -258,7 +261,8 @@ mod tests {
       "NPUSHB 37 36 1 0 40 38 36 44 37 44 34 32 27 25 24 23 22 20 17 16 12 10 9 8 0 35 1 35 12 13 22",
       "CALL",
     ];
-    let decoded_asm: Vec<_> = super::decode_all(&bytecode, 0)
+    let Ok(parsed_decode_all_3) = super::decode_all(&bytecode, 0);
+    let decoded_asm: Vec<_> = parsed_decode_all_3
       .map(|instruction| instruction.map(|ins| ins.to_string()))
       .collect::<Result<_, _>>()?;
     assert_eq!(decoded_asm, expected);
@@ -272,7 +276,7 @@ mod tests {
     fn encode(&mut self, opcode: Opcode) -> Result<(), console_core_never::Never> {
       assert_eq!(
         opcode.operand_encoding(),
-        OperandEncoding::NoInlineOperands,
+        Ok(OperandEncoding::NoInlineOperands),
         "use the encode_push method instead"
       );
       let Ok(raw) = opcode.to_byte();

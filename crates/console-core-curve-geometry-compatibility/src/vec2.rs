@@ -19,13 +19,6 @@ use crate::{Axis, Point, Size};
 )]
 use crate::common::FloatFuncs;
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  allow(
-    explicit067_no_unit_less_quantity,
-    reason = "Kurbo clients supply Vec2 coordinates and curve parameters as f64"
-  )
-)]
 #[derive(Clone, Copy, Default, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Vec2 {
@@ -33,34 +26,6 @@ pub struct Vec2 {
   pub y: f64,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  allow(
-    explicit002_infallible_result,
-    reason = "Vec2 preserves its signature because Kurbo clients use its return values directly"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit007_no_bool_return",
-  allow(
-    explicit007_no_bool_return,
-    reason = "Vec2 preserves its signature because Kurbo callers use these predicates directly in iterator adapters and geometric tests"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit024_no_swappable_params",
-  allow(
-    explicit024_no_swappable_params,
-    reason = "Kurbo clients call Vec2 with the upstream positional argument order"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  allow(
-    explicit067_no_unit_less_quantity,
-    reason = "Kurbo clients supply Vec2 coordinates and curve parameters as f64"
-  )
-)]
 impl Vec2 {
   pub const ZERO: Vec2 = Vec2::new(0., 0.);
 

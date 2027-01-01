@@ -165,9 +165,9 @@ fn collection_index_is_used_for_measurement_and_export_face_selection() {
         .iter()
         .flat_map(|span| &span.positioned_glyphs)
     {
-        let face = tree.console_core_font_database().face(glyph.font).unwrap();
+        let face = tree.console_operating_system_font_database().face(glyph.font).unwrap();
         assert_eq!(face.index, 1);
-        assert_eq!(face.style, usvg::console_core_font_database::Style::Italic);
+        assert_eq!(face.style, usvg::console_operating_system_font_database::Style::Italic);
     }
     assert!((advance(&context, "AV", &style) - svg_advance(&tree)).abs() < 0.001);
     assert!(

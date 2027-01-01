@@ -4,7 +4,8 @@ use console_core_iteration::reject::*;
 use std::io;
 use std::process::{Command, Stdio};
 
-use console_core_external_programs::{Effect, Installed, Program, Programs, installed};
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::{Effect, Installed, Program, Programs, installed};
 use console_core_never::Never;
 
 use crate::ToolService;
@@ -36,7 +37,7 @@ fn invoke(arguments: &[&str], tools: &mut impl ToolService) -> io::Result<String
   let mut mise = standalone(tools)?;
   let output = tools.programs().capture(mise.args(arguments))?;
 
-  console_core_external_programs::checked_text("mise", output)
+  console_device_external_programs::checked_text("mise", output)
 }
 
 #[must_use = "this effect does nothing until it is run"]

@@ -22,10 +22,11 @@
 use std::cmp::Ordering;
 use std::fmt;
 
-use console_core_external_programs::Program;
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::Program;
 use console_core_never::Never;
 use console_core_words::Words;
-use console_location::Coordinates;
+use console_device_geolocation::Coordinates;
 use serde::de::{DeserializeOwned, IgnoredAny};
 
 use crate::{Effect, Local};
@@ -323,7 +324,7 @@ fn complain(told: &mut Notified, said: &str) -> Result<Option<Weather>, Never> {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use console_location::{Latitude, Longitude};
+  use console_device_geolocation::{Latitude, Longitude};
 
   #[test]
   fn a_clear_sky_and_an_overcast_one_are_told_apart() {

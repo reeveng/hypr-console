@@ -2,7 +2,7 @@
 
 #![cfg(target_os = "linux")]
 
-pub use console_core_effect::portable::{Effect, run_shared};
+pub use console_core_effect_hosted::portable::{Effect, run_shared};
 pub use console_operating_system_compute::{compute_kernel, compute_map};
 pub use console_operating_system_linux_interprocess_communication::{
   latch, shared_memory, sockets, unix_datagram, unix_stream,
@@ -94,7 +94,7 @@ pub mod processes {
 }
 
 pub mod program_lifetime {
-  pub use console_core_processes::pipe::{
+  pub use console_operating_system_linux_processes::pipe::{
     LocalPipes, PipeReady, PipeService, TimedPipe, TimedReadPipe, TimedReader,
   };
   pub use console_operating_system_process_supervision_local::{
@@ -104,7 +104,7 @@ pub mod program_lifetime {
     terminate_and_wait,
   };
   pub use console_program_lifetime::{Children, LocalChildren};
-  pub use console_waiting::clock::{LiveClock, SystemMonotonicClock};
+  pub use console_operating_system_waiting::clock::{LiveClock, SystemMonotonicClock};
 }
 
 pub mod program_runtime {
@@ -133,7 +133,7 @@ pub mod timer {
 
 #[cfg(feature = "wayland")]
 pub mod wayland {
-  pub use console_wayland::*;
+  pub use console_operating_system_linux_wayland::*;
 }
 
 #[cfg(feature = "login")]
@@ -145,3 +145,5 @@ pub mod login {
 pub mod real_time_communication {
   pub use console_operating_system_linux_real_time_communication::*;
 }
+
+pub use console_operating_system_linux_processor_boost as processor_boost;

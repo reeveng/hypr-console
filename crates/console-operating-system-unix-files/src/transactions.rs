@@ -1,45 +1,85 @@
 //! Descriptor operations with the same contract across Unix hosts.
 use console_core_never::Never;
-use rustix::fd::OwnedFd;
 use rustix::fs::{Mode, OFlags};
-use rustix::io::{self, Errno};
+use rustix::io::Errno;
 use std::fs::File;
+use std::io;
 use std::os::fd::{AsFd, AsRawFd};
 use std::path::Path;
 
-pub fn descriptor_metadata(descriptor: &impl AsFd) -> io::Result<rustix::fs::Stat> {
-  rustix::fs::fstat(descriptor)
+pub use console_operating_system_files::{DescriptorMetadata, EntryKind};
+
+fn describe(stat: rustix::fs::Stat) -> Result<DescriptorMetadata, Never> {
+  use rustix::fs::FileType;
+  let kind = match FileType::from_raw_mode(stat.st_mode) {
+    FileType::RegularFile => EntryKind::Regular,
+    FileType::Directory
+    | FileType::Symlink
+    | FileType::Fifo
+    | FileType::Socket
+    | FileType::CharacterDevice
+    | FileType::BlockDevice
+    | FileType::Unknown => EntryKind::Other,
+  };
+  Ok(DescriptorMetadata {
+    kind,
+    inode: stat.st_ino,
+    size: stat.st_size,
+  })
 }
 
-pub fn metadata_at(directory: impl AsFd, at: &Path) -> io::Result<rustix::fs::Stat> {
-  rustix::fs::statat(directory, at, rustix::fs::AtFlags::empty())
+pub fn descriptor_metadata(descriptor: &impl AsFd) -> io::Result<DescriptorMetadata> {
+  let stat = rustix::fs::fstat(descriptor)?;
+  let Ok(metadata) = describe(stat);
+  Ok(metadata)
 }
 
-pub fn open_readable_directory(at: &Path) -> io::Result<OwnedFd> {
+pub fn metadata_at(directory: &File, at: &Path) -> io::Result<DescriptorMetadata> {
+  let stat = rustix::fs::statat(directory, at, rustix::fs::AtFlags::empty())?;
+  let Ok(metadata) = describe(stat);
+  Ok(metadata)
+}
+
+pub fn open_readable_directory(at: &Path) -> io::Result<File> {
   let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
 
   rustix::fs::open(at, flags, Mode::empty())
+    .map(File::from)
+    .map_err(io::Error::from)
 }
 
 const DIRECTORY_NOFOLLOW: OFlags = OFlags::RDONLY
   .union(OFlags::DIRECTORY)
   .union(OFlags::NOFOLLOW);
 
-pub fn open_directory_no_follow(at: &Path) -> io::Result<OwnedFd> {
+pub fn open_directory_no_follow(at: &Path) -> io::Result<File> {
   rustix::fs::open(at, DIRECTORY_NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
+    .map(File::from)
+    .map_err(io::Error::from)
 }
 
-pub fn open_directory_at_no_follow(parent: impl AsFd, at: &Path) -> io::Result<OwnedFd> {
+pub fn open_directory_at_no_follow(parent: &File, at: &Path) -> io::Result<File> {
   rustix::fs::openat(
     parent,
     at,
     DIRECTORY_NOFOLLOW | OFlags::CLOEXEC,
     Mode::empty(),
   )
+  .map(File::from)
+  .map_err(io::Error::from)
 }
 
-pub fn read_directory_descriptor(directory: impl AsFd) -> io::Result<rustix::fs::Dir> {
-  rustix::fs::Dir::read_from(directory)
+pub fn read_directory_descriptor(
+  directory: &File,
+) -> io::Result<impl Iterator<Item = io::Result<std::ffi::OsString>>> {
+  use std::ffi::OsStr;
+  use std::os::unix::ffi::OsStrExt;
+
+  let entries = rustix::fs::Dir::read_from(directory)?;
+  Ok(entries.map(|entry| {
+    let entry = entry?;
+    Ok(OsStr::from_bytes(entry.file_name().to_bytes()).to_owned())
+  }))
 }
 
 pub fn open_nonblocking_read_write(at: &Path) -> io::Result<File> {
@@ -62,16 +102,25 @@ pub fn open_nonblocking_read(at: &Path) -> io::Result<File> {
   Ok(File::from(descriptor))
 }
 
-pub fn open_nonblocking_read_at(parent: impl AsFd, at: &Path) -> io::Result<File> {
-  let flags = NONBLOCKING_READ | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-  let descriptor = rustix::fs::openat(parent, at, flags, Mode::empty())?;
-  Ok(File::from(descriptor))
+pub fn open_nonblocking_read_no_follow(at: &Path) -> io::Result<File> {
+  open_no_follow(rustix::fs::CWD, at, NONBLOCKING_READ)
 }
 
-pub fn open_read_write_at_no_follow(parent: impl AsFd, at: &Path) -> io::Result<File> {
-  let flags = OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-  let descriptor = rustix::fs::openat(parent, at, flags, Mode::empty())?;
+pub fn open_nonblocking_read_at(parent: &File, at: &Path) -> io::Result<File> {
+  open_no_follow(parent, at, NONBLOCKING_READ)
+}
 
+pub fn open_read_write_no_follow(at: &Path) -> io::Result<File> {
+  open_no_follow(rustix::fs::CWD, at, OFlags::RDWR)
+}
+
+pub fn open_read_write_at_no_follow(parent: &File, at: &Path) -> io::Result<File> {
+  open_no_follow(parent, at, OFlags::RDWR)
+}
+
+fn open_no_follow(parent: impl AsFd, at: &Path, access: OFlags) -> io::Result<File> {
+  let flags = access | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+  let descriptor = rustix::fs::openat(parent, at, flags, Mode::empty())?;
   Ok(File::from(descriptor))
 }
 
@@ -93,70 +142,23 @@ pub struct Ownership {
   pub group: u32,
 }
 
-pub fn open_append(
-  access: PathAccess,
-  path: &Path,
-  flags: OFlags,
-  mode: Mode,
-  scoped: impl FnOnce(&Path, OFlags, Mode) -> std::io::Result<OwnedFd>,
-) -> std::io::Result<File> {
-  let creation = flags | OFlags::CLOEXEC;
-  let descriptor = match access {
-    PathAccess::Scoped => scoped(path, creation, mode)?,
-    PathAccess::Ordinary => rustix::fs::open(path, creation, mode)?,
-  };
+#[doc = "Use metadata from the opened directory or inspect the entry without following a symlink."]
+pub fn require_private_directory(metadata: &std::fs::Metadata) -> io::Result<()> {
+  use std::os::unix::fs::MetadataExt;
 
-  Ok(File::from(descriptor))
-}
-
-pub fn open_pipe_writer(
-  path: &Path,
-  open_scoped: impl FnOnce(&Path, OFlags, Mode) -> std::io::Result<OwnedFd>,
-) -> std::io::Result<File> {
-  use rustix::fs::{FileType, fstat};
-
-  let descriptor = open_scoped(path, OFlags::WRONLY, Mode::empty())?;
-  let info = fstat(&descriptor)?;
-
-  match FileType::from_raw_mode(info.st_mode) {
-    FileType::Fifo => Ok(File::from(descriptor)),
-    FileType::RegularFile
-    | FileType::Directory
-    | FileType::Symlink
-    | FileType::Socket
-    | FileType::CharacterDevice
-    | FileType::BlockDevice
-    | FileType::Unknown => Err(std::io::Error::new(
-      std::io::ErrorKind::InvalidInput,
-      "expected a named pipe",
-    )),
+  let user = rustix::process::geteuid().as_raw();
+  match (
+    metadata.is_dir(),
+    metadata.mode() & 0o077,
+    metadata.uid() == user,
+  ) {
+    (true, 0, true) => Ok(()),
+    _ => Err(io::Error::from(io::ErrorKind::PermissionDenied)),
   }
 }
 
 pub fn real_user_id() -> Result<u32, Never> {
   Ok(rustix::process::getuid().as_raw())
-}
-
-pub enum EntryKind {
-  Regular,
-  Other,
-}
-
-impl From<rustix::fs::RawMode> for EntryKind {
-  fn from(mode: rustix::fs::RawMode) -> Self {
-    use rustix::fs::FileType;
-
-    match FileType::from_raw_mode(mode) {
-      FileType::RegularFile => Self::Regular,
-      FileType::Directory
-      | FileType::Symlink
-      | FileType::Fifo
-      | FileType::Socket
-      | FileType::CharacterDevice
-      | FileType::BlockDevice
-      | FileType::Unknown => Self::Other,
-    }
-  }
 }
 
 pub enum PathFailure {
@@ -178,19 +180,15 @@ impl From<&std::io::Error> for PathFailure {
 }
 
 pub fn sync_file(file: &File) -> io::Result<()> {
-  rustix::fs::fsync(file)
+  let synced = cfg_select! {
+    target_vendor = "apple" => { rustix::fs::fcntl_fullfsync(file) }
+    _ => { rustix::fs::fsync(file) }
+  };
+  synced.map_err(io::Error::from)
 }
 
 pub mod portable {
   use super::*;
-
-  pub fn open_directory(
-    path: &Path,
-    _directory_flags: OFlags,
-    walk_directory: impl FnOnce(&Path, OFlags) -> Result<OwnedFd, Errno>,
-  ) -> Result<OwnedFd, Errno> {
-    walk_directory(path, OFlags::empty())
-  }
 
   #[cfg(not(target_os = "linux"))]
   pub fn stage_thread() -> Result<u64, Never> {
@@ -199,10 +197,6 @@ pub mod portable {
 
   pub fn path_access() -> Result<PathAccess, Never> {
     Ok(PathAccess::Ordinary)
-  }
-
-  pub fn path_descriptor_flags() -> std::io::Result<OFlags> {
-    Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
   }
 
   pub fn descriptor_path(_descriptor: &impl AsRawFd) -> std::io::Result<std::path::PathBuf> {

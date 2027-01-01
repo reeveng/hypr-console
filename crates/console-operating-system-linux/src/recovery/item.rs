@@ -10,7 +10,7 @@ use console_core_time::{Duration, DurationArithmetic};
 use console_program_contract::recovery::{
   Action, Change, Coverage, Event, Policy, ProgramCheckpoint, ResultOfWrite,
 };
-use console_waiting::clock::{Instant, SystemMonotonicClock};
+use console_operating_system_waiting::clock::{Instant, SystemMonotonicClock};
 use std::io;
 use std::path::Path;
 use std::time::SystemTime;

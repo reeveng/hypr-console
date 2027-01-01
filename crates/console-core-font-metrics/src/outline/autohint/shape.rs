@@ -145,8 +145,13 @@ impl<'a> Shaper<'a> {
             let script_list = gsub
               .script_list()
               .map_or_else(|_unreadable_font_data_| None, Some)?;
-            let selected_script =
-              script_list.select(&ScriptTags::from_unicode(style.script.tag))?;
+            let selected_script = {
+              let Ok(parsed) = script_list.select(&{
+                let Ok(parsed) = ScriptTags::from_unicode(style.script.tag);
+                parsed
+              });
+              parsed
+            }?;
             let script = script_list
               .get(selected_script.index)
               .map_or_else(|_unreadable_font_data_| None, Some)?;
@@ -157,7 +162,9 @@ impl<'a> Shaper<'a> {
             let feature_list = gsub
               .feature_list()
               .map_or_else(|_unreadable_font_data_| None, Some)?;
-            let feature_ix = lang_sys.feature_index_for_tag(&feature_list, feature_tag)?;
+            let Ok(parsed_feature_index_for_tag) =
+              lang_sys.feature_index_for_tag(&feature_list, feature_tag);
+            let feature_ix = parsed_feature_index_for_tag?;
             let feature_record = feature_list
               .get(feature_ix)
               .map_or_else(|_unreadable_font_data_| None, Some)?;
@@ -240,7 +247,10 @@ impl<'a> Shaper<'a> {
 
     for script in script_tags.iter().flat_map(|tag| {
       tag
-        .and_then(|tag_2| script_list.index_for_tag(tag_2))
+        .and_then(|tag_2| {
+          let Ok(parsed) = script_list.index_for_tag(tag_2);
+          parsed
+        })
         .and_then(|ix| {
           let Ok(script_records) = script_list.script_records();
 
@@ -434,7 +444,10 @@ impl ClusterShaper<'_> {
 
     match subtables {
       SubstitutionSubtables::Single(tables) => {
-        return apply_single_substitution(glyph, tables.iter());
+        return apply_single_substitution(glyph, {
+          let Ok(parsed) = tables.iter();
+          parsed
+        });
       }
       SubstitutionSubtables::Multiple(_tables) => {}
       SubstitutionSubtables::Ligature(_tables) => {}
@@ -512,13 +525,6 @@ impl<'a, 'b> GsubHandler<'a, 'b> {
     })
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit049_no_recursion",
-    expect(
-      explicit049_no_recursion,
-      reason = "Each nested lookup enters through this depth check and the counter is restored even on errors"
-    )
-  )]
   fn process_lookup(&mut self, lookup_index: u16) -> Result<(), ProcessLookupError> {
     match Equality::from(self.lookup_depth == u64::from(MAX_NESTING_DEPTH)) {
       Equality::Equal => {
@@ -543,13 +549,6 @@ impl<'a, 'b> GsubHandler<'a, 'b> {
   }
 
   #[inline(always)]
-  #[cfg_attr(
-    dylint_lib = "explicit049_no_recursion",
-    expect(
-      explicit049_no_recursion,
-      reason = "Nested contextual lookups enter process_lookup which rejects MAX_NESTING_DEPTH before dispatch"
-    )
-  )]
   fn process_lookup_inner(&mut self, lookup_index: u16) -> Result<(), ProcessLookupError> {
     let Ok(lookups) = self.lookup_list.lookups();
     let subtables = match lookups
@@ -565,25 +564,46 @@ impl<'a, 'b> GsubHandler<'a, 'b> {
 
     match subtables {
       SubstitutionSubtables::Single(tables) => {
-        let Ok(()) = self.process_single(tables.iter());
+        let Ok(()) = self.process_single({
+          let Ok(parsed) = tables.iter();
+          parsed
+        });
       }
       SubstitutionSubtables::Multiple(tables) => {
-        let Ok(()) = self.process_multiple(tables.iter());
+        let Ok(()) = self.process_multiple({
+          let Ok(parsed) = tables.iter();
+          parsed
+        });
       }
       SubstitutionSubtables::Ligature(tables) => {
-        let Ok(()) = self.process_ligature(tables.iter());
+        let Ok(()) = self.process_ligature({
+          let Ok(parsed) = tables.iter();
+          parsed
+        });
       }
       SubstitutionSubtables::Alternate(tables) => {
-        let Ok(()) = self.process_alternate(tables.iter());
+        let Ok(()) = self.process_alternate({
+          let Ok(parsed) = tables.iter();
+          parsed
+        });
       }
       SubstitutionSubtables::Contextual(tables) => {
-        self.process_context(tables.iter())?;
+        self.process_context({
+          let Ok(parsed) = tables.iter();
+          parsed
+        })?;
       }
       SubstitutionSubtables::ChainContextual(tables) => {
-        self.process_chain_context(tables.iter())?;
+        self.process_chain_context({
+          let Ok(parsed) = tables.iter();
+          parsed
+        })?;
       }
       SubstitutionSubtables::Reverse(tables) => {
-        let Ok(()) = self.process_reverse(tables.iter());
+        let Ok(()) = self.process_reverse({
+          let Ok(parsed) = tables.iter();
+          parsed
+        });
       }
       SubstitutionSubtables::EmptyExtension => (),
     }
@@ -640,7 +660,10 @@ impl<'a, 'b> GsubHandler<'a, 'b> {
             let Ok(explicit_value) = self.charmap.map(ch);
             explicit_value
           })
-          .flat_map(|gid| coverage_3.get(gid))
+          .flat_map(|gid| {
+            let Ok(parsed) = coverage_3.get(gid);
+            parsed
+          })
           .next()
           .is_some(),
       ) {
@@ -783,7 +806,9 @@ fn apply_single_substitution<'a>(
           Err(_invalid_coverage) => continue,
         };
 
-        match Presence::from(coverage.get(glyph.id).is_some()) {
+        let Ok(parsed_get) = coverage.get(glyph.id);
+
+        match Presence::from(parsed_get.is_some()) {
           Presence::Present => {}
           Presence::Absent => continue,
         }
@@ -813,8 +838,10 @@ fn apply_single_substitution<'a>(
         let cov_ix = match table_3
           .coverage()
           .map_or_else(|_invalid_coverage| None, Some)
-          .and_then(|cov| cov.get(glyph.id))
-        {
+          .and_then(|cov| {
+            let Ok(parsed) = cov.get(glyph.id);
+            parsed
+          }) {
           Some(cov_ix) => cov_ix,
           None => continue,
         };
@@ -856,7 +883,9 @@ impl<'a> GsubHandler<'a, '_> {
             migrated_value
           };
 
-          for gid in coverage.iter() {
+          let Ok(parsed_iter) = coverage.iter();
+
+          for gid in parsed_iter {
             let Ok(input) = gid.to_u32();
             let Ok(base) = console_core_number_conversion::wrapped::<_, i32>(input);
             let Ok(output) =
@@ -1006,13 +1035,6 @@ impl GsubHandler<'_, '_> {
 }
 
 impl GsubHandler<'_, '_> {
-  #[cfg_attr(
-    dylint_lib = "explicit049_no_recursion",
-    expect(
-      explicit049_no_recursion,
-      reason = "Nested contextual lookups enter process_lookup which rejects MAX_NESTING_DEPTH before dispatch"
-    )
-  )]
   fn process_context<'a>(
     &mut self,
     tables: impl Iterator<
@@ -1076,13 +1098,6 @@ impl GsubHandler<'_, '_> {
 }
 
 impl GsubHandler<'_, '_> {
-  #[cfg_attr(
-    dylint_lib = "explicit049_no_recursion",
-    expect(
-      explicit049_no_recursion,
-      reason = "Nested contextual lookups enter process_lookup which rejects MAX_NESTING_DEPTH before dispatch"
-    )
-  )]
   fn process_chain_context<'a>(
     &mut self,
     tables: impl Iterator<
@@ -1186,10 +1201,13 @@ fn coverage_tags(
 ) -> Result<Option<[Option<Tag>; 3]>, Never> {
   let mut script_tags: [Option<Tag>; 3] = [None; 3];
 
-  for (a, b) in script_tags
-    .iter_mut()
-    .zip(ScriptTags::from_unicode(style.script.tag).iter())
-  {
+  for (a, b) in script_tags.iter_mut().zip(
+    {
+      let Ok(parsed) = ScriptTags::from_unicode(style.script.tag);
+      parsed
+    }
+    .iter(),
+  ) {
     *a = Some(*b);
   }
 
@@ -1242,13 +1260,6 @@ fn coverage_tags(
 }
 
 impl GsubHandler<'_, '_> {
-  #[cfg_attr(
-    dylint_lib = "explicit049_no_recursion",
-    expect(
-      explicit049_no_recursion,
-      reason = "Each sequence record enters process_lookup which checks MAX_NESTING_DEPTH before dispatch"
-    )
-  )]
   fn process_records(
     &mut self,
     records: &[console_core_font_reading::tables::layout::SequenceLookupRecord],

@@ -14,7 +14,7 @@ use std::vec::Vec;
 use console_core_never::Never;
 use console_core_synchronization::nonpoison::{Mutex, unpoison};
 
-use console_waiting::clock::LiveClock;
+use console_operating_system_waiting::clock::LiveClock;
 
 struct Timer {
   deadline: Duration,
@@ -120,7 +120,7 @@ impl Clock {
 
   pub fn elapsed(&self) -> Result<Duration, Never> {
     match self {
-      Self::Live(clock, _) => console_waiting::clock::Clock::elapsed(clock),
+      Self::Live(clock, _) => console_operating_system_waiting::clock::Clock::elapsed(clock),
       Self::Test(clock) => clock.elapsed(),
     }
   }
@@ -148,7 +148,7 @@ impl Clock {
 
   fn now_locked(&self, timers: &Timers) -> Result<Duration, Never> {
     match self {
-      Self::Live(clock, _) => console_waiting::clock::Clock::elapsed(clock),
+      Self::Live(clock, _) => console_operating_system_waiting::clock::Clock::elapsed(clock),
       Self::Test(_) => Ok(timers.now),
     }
   }

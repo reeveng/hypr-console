@@ -10,6 +10,18 @@ use console_operating_system_consoleos::interprocess_communication::block::{
 use console_program_contract::services::storage::Block;
 use core::task::Poll;
 
+#[derive(Clone, Copy)]
+pub(crate) enum Location {
+  Primary,
+  #[cfg(feature = "native-network")]
+  Copy,
+}
+
+#[cfg(feature = "native-network")]
+pub(super) const COPY_BODY: u64 = 10;
+#[cfg(feature = "native-network")]
+pub(super) const COPY_SELECTOR: u64 = 11;
+
 pub(crate) struct Pending<'a> {
   queue: &'a mut queue::Queue,
   port: LocalPort<'a>,
@@ -19,11 +31,23 @@ pub(crate) struct Pending<'a> {
 impl Disk {
   pub(crate) fn post(
     &mut self,
+    location: Location,
     operation: Operation,
     request: &Request,
   ) -> Result<Pending<'_>, Error> {
     let Ok(payload) = request.payload();
-    let Ok(pair) = self.primary();
+    let pair = match location {
+      Location::Primary => {
+        let Ok(pair) = self.primary();
+        pair
+      }
+      #[cfg(feature = "native-network")]
+      Location::Copy => super::Pair {
+        disk: self,
+        first: COPY_BODY,
+        second: COPY_SELECTOR,
+      },
+    };
     let (transfer, bytes) = match (operation, payload) {
       (Operation::Read(at), None) => {
         let sector = pair.sector(Block(at))?;

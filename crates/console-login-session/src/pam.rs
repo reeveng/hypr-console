@@ -1,7 +1,6 @@
 //! The ten functions and three structs of libpam this tree calls, as the
 //! headers under `/usr/include/security` declare them, and nothing else.
 
-use console_core_application_programming_interface_compatibility::NativeSize;
 use std::ffi::{c_char, c_int, c_void};
 
 pub const SUCCESS: c_int = 0;
@@ -123,7 +122,7 @@ unsafe extern "C" {
 }
 
 unsafe extern "C" {
-  pub fn calloc(count: NativeSize, size: NativeSize) -> *mut c_void;
+  pub fn calloc(count: usize, size: usize) -> *mut c_void;
 
   pub fn strdup(text: *const c_char) -> *mut c_char;
 

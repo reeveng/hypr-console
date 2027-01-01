@@ -25,7 +25,7 @@ pub enum RepeatMode {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use console_waiting::clock::Instant;
+  use console_operating_system_waiting::clock::Instant;
 
   type Failure = Box<dyn std::error::Error>;
 
@@ -61,7 +61,7 @@ mod tests {
   fn deletion_speeds_up_after_ten_presses_and_resets_on_release_or_interruption()
   -> Result<(), Failure> {
     let Ok(start) =
-      console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
+      console_operating_system_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
     let mut repeat = KeyRepeat::default();
     let fast = Duration::from_millis(45);
     let mut now = start;
@@ -134,7 +134,7 @@ mod tests {
   #[test]
   fn a_held_key_waits_the_delay_then_repeats_at_the_interval() -> Result<(), Failure> {
     let Ok(start) =
-      console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
+      console_operating_system_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
     let mut repeat: KeyRepeat<u8, char> = KeyRepeat::default();
     let first = after(start, TYPING.delay)?;
     let second = after(first, TYPING.interval)?;
@@ -159,7 +159,7 @@ mod tests {
   #[test]
   fn a_turn_that_woke_late_does_not_make_every_repeat_after_it_late() -> Result<(), Failure> {
     let Ok(start) =
-      console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
+      console_operating_system_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
     let mut repeat: KeyRepeat<u8, char> = KeyRepeat::default();
     let first = after(start, TYPING.delay)?;
     let woke = after(first, LATE)?;
@@ -189,7 +189,7 @@ mod tests {
   fn a_turn_that_fell_behind_types_once_rather_than_everything_it_missed() -> Result<(), Failure>
   {
     let Ok(start) =
-      console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
+      console_operating_system_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
     let mut repeat: KeyRepeat<u8, char> = KeyRepeat::default();
     let first = after(start, TYPING.delay)?;
     let missed = times(TYPING.interval, 10)?;
@@ -216,7 +216,7 @@ mod tests {
   #[test]
   fn letting_go_stops_the_repeat() -> Result<(), Failure> {
     let Ok(start) =
-      console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
+      console_operating_system_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
     let mut repeat: KeyRepeat<u8, char> = KeyRepeat::default();
     let long = times(TYPING.delay, 4)?;
     let much_later = after(start, long)?;
@@ -232,7 +232,7 @@ mod tests {
   #[test]
   fn letting_go_of_something_else_stops_nothing() -> Result<(), Failure> {
     let Ok(start) =
-      console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
+      console_operating_system_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
     let mut repeat: KeyRepeat<u8, char> = KeyRepeat::default();
     let first = after(start, TYPING.delay)?;
     let Ok(_) = repeat.pressed(0, 'a', TYPING, start);
@@ -251,7 +251,7 @@ mod tests {
   fn the_same_press_again_is_not_a_new_one_and_does_not_start_the_wait_over()
   -> Result<(), Failure> {
     let Ok(start) =
-      console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
+      console_operating_system_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
     let mut repeat: KeyRepeat<u8, char> = KeyRepeat::default();
     let again = after(start, LATE)?;
     let first = after(start, MOVING.delay)?;
@@ -273,7 +273,7 @@ mod tests {
   #[test]
   fn a_second_key_takes_the_repeat_from_the_first() -> Result<(), Failure> {
     let Ok(start) =
-      console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
+      console_operating_system_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
     let mut repeat: KeyRepeat<u8, char> = KeyRepeat::default();
     let later = after(start, LATE)?;
     let firsts = after(start, TYPING.delay)?;

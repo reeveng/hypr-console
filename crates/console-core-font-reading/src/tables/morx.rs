@@ -27,20 +27,6 @@ impl VarSize for Subtable<'_> {
 impl<'a> Subtable<'a> {
   #[inline]
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Subtable::is_logical` method returns `bool` directly in the existing parser interface"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit007_no_bool_return",
-    expect(
-      explicit007_no_bool_return,
-      reason = "the published `Subtable::is_logical` method retains the Boolean result used by existing predicate callers and implementations"
-    )
-  )]
   pub fn is_logical(&self) -> bool {
     let Ok(coverage) = self.coverage();
 
@@ -49,20 +35,6 @@ impl<'a> Subtable<'a> {
 
   #[inline]
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Subtable::is_all_directions` method returns `bool` directly in the existing parser interface"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit007_no_bool_return",
-    expect(
-      explicit007_no_bool_return,
-      reason = "the published `Subtable::is_all_directions` method retains the Boolean result used by existing predicate callers and implementations"
-    )
-  )]
   pub fn is_all_directions(&self) -> bool {
     let Ok(coverage) = self.coverage();
 
@@ -71,20 +43,6 @@ impl<'a> Subtable<'a> {
 
   #[inline]
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Subtable::is_backwards` method returns `bool` directly in the existing parser interface"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit007_no_bool_return",
-    expect(
-      explicit007_no_bool_return,
-      reason = "the published `Subtable::is_backwards` method retains the Boolean result used by existing predicate callers and implementations"
-    )
-  )]
   pub fn is_backwards(&self) -> bool {
     let Ok(coverage) = self.coverage();
 
@@ -93,20 +51,6 @@ impl<'a> Subtable<'a> {
 
   #[inline]
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Subtable::is_vertical` method returns `bool` directly in the existing parser interface"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit007_no_bool_return",
-    expect(
-      explicit007_no_bool_return,
-      reason = "the published `Subtable::is_vertical` method retains the Boolean result used by existing predicate callers and implementations"
-    )
-  )]
   pub fn is_vertical(&self) -> bool {
     let Ok(coverage) = self.coverage();
 

@@ -34,7 +34,8 @@ use crate::up_to_date::UpToDate;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 
-use console_core_external_programs::Program;
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::Program;
 use console_core_never::Never;
 use console_core_words::Words;
 use console_manifest_migrations::history::EVERY;
@@ -227,8 +228,8 @@ fn status_with_versions(
   user: User<'_>,
   versions: &[Vec<u8>],
 ) -> Result<Standing, Never> {
-  let held = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read(on),
+  let held = match console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read(on),
   ) {
     Ok(held) => held,
     Err(_unreadable) => return Ok(Standing::Invalid),
@@ -247,8 +248,8 @@ fn status_with_versions(
 }
 
 fn entry_status(on: &Path) -> Result<Standing, Never> {
-  let there = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::link_metadata(on),
+  let there = match console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::link_metadata(on),
   ) {
     Ok(_there) => Standing::Left,
     Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
@@ -303,8 +304,8 @@ pub fn take(on: &Path, attic: &Path) -> Result<PathBuf, Unapplied> {
   let under = attic.join(inside);
 
   match under.parent() {
-    Some(holding) => console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::create_folders(holding),
+    Some(holding) => console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::create_folders(holding),
     )
     .map_err(|fault| Unapplied::Making(holding.to_path_buf(), fault))?,
     None => {}
@@ -369,8 +370,8 @@ fn pending_answered(root: &Path) -> Result<BTreeSet<String>, Unapplied> {
   let Ok(under) = sweeping::beside(root);
   let Ok(mut answered) = sweeping::all_claimed(EVERY);
 
-  match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_text(under.join(sweeping::ON_PURPOSE)),
+  match console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_text(under.join(sweeping::ON_PURPOSE)),
   ) {
     Ok(said) => {
       let Ok(on_purpose) = sweeping::on_purpose(&said);
@@ -546,17 +547,10 @@ fn shown(
 ) -> Result<Option<Vec<u8>>, Never> {
   let Ok(git) = Program::Git.name();
 
-  #[cfg_attr(
-    dylint_lib = "explicit029_no_asking_per_item",
-    allow(
-      explicit029_no_asking_per_item,
-      reason = "each generation is its own commit and each file its own blob; the handful a machine has recorded is the whole of the loop, and a batch reader would be a second git protocol to hold for it"
-    )
-  )]
   let said = console_program_lifetime::Effect::run(
     console_program_lifetime::capture_output(),
     {
-      let Ok(prepared_command) = console_core_external_programs::command_for(git);
+      let Ok(prepared_command) = console_device_external_programs::command_for(git);
       prepared_command
     }
     .arg("-C")
@@ -595,15 +589,15 @@ pub(crate) mod tests {
   }
 
   pub(crate) fn a_machine(named: &str) -> Result<PathBuf, Failure> {
-    let at = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh(&format!("pruning-{named}")),
+    let at = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh(&format!("pruning-{named}")),
     )?;
 
     Ok(at)
   }
 
   pub(crate) fn place_file(at: &Path, held: &[u8]) -> Result<(), Failure> {
-    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole_with_folders(
+    console_operating_system_atomic_writes::LocalFiles::run(console_operating_system_atomic_writes::whole_with_folders(
       at, held,
     ))?;
 
@@ -762,18 +756,18 @@ pub(crate) mod tests {
     let under = take(&on, &attic)?;
 
     assert!(
-      matches!(console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::filesystem::link_metadata(&on)), Err(fault) if fault.kind() == std::io::ErrorKind::NotFound),
+      matches!(console_operating_system_atomic_writes::LocalFiles::run(console_operating_system_atomic_writes::filesystem::link_metadata(&on)), Err(fault) if fault.kind() == std::io::ErrorKind::NotFound),
       "{} is still where the manifest stopped naming it",
       on.display()
     );
-    let held = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read(&under),
+    let held = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read(&under),
     )?;
 
     assert_eq!(held, b"hello ada\n".to_vec());
 
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::remove_folder_tree(&machine),
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::remove_folder_tree(&machine),
     )?;
 
     Ok(())
@@ -791,17 +785,17 @@ pub(crate) mod tests {
     let taken = take(&invalid, &attic);
 
     assert!(matches!(taken, Err(Unapplied::Pruning(at, _)) if at == invalid));
-    let live_metadata = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::metadata(&live),
+    let live_metadata = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::metadata(&live),
     )?;
 
     assert!(live_metadata.is_file());
     assert!(
-      matches!(console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::filesystem::link_metadata(&attic)), Err(fault) if fault.kind() == std::io::ErrorKind::NotFound)
+      matches!(console_operating_system_atomic_writes::LocalFiles::run(console_operating_system_atomic_writes::filesystem::link_metadata(&attic)), Err(fault) if fault.kind() == std::io::ErrorKind::NotFound)
     );
 
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::remove_folder_tree(machine),
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::remove_folder_tree(machine),
     )?;
 
     Ok(())
@@ -814,23 +808,23 @@ pub(crate) mod tests {
     let attic = machine.join("attic");
     let archived = prepare_archived(&live)?;
     let destination = attic.join(archived);
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::create_folders(&destination),
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::create_folders(&destination),
     )?;
     let taken = take(&live, &attic);
 
     assert!(matches!(taken, Err(Unapplied::Pruning(at, _)) if at == live));
-    let live_metadata = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::metadata(&live),
+    let live_metadata = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::metadata(&live),
     )?;
 
     assert!(live_metadata.is_file());
     assert!(
-      matches!(console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::filesystem::link_metadata(destination.join("old.conf"))), Err(fault) if fault.kind() == std::io::ErrorKind::NotFound)
+      matches!(console_operating_system_atomic_writes::LocalFiles::run(console_operating_system_atomic_writes::filesystem::link_metadata(destination.join("old.conf"))), Err(fault) if fault.kind() == std::io::ErrorKind::NotFound)
     );
 
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::remove_folder_tree(machine),
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::remove_folder_tree(machine),
     )?;
 
     Ok(())
@@ -859,8 +853,8 @@ pub(crate) mod tests {
 
     assert_eq!(stands, Standing::Edited);
 
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::remove_folder_tree(&machine),
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::remove_folder_tree(&machine),
     )?;
 
     Ok(())
@@ -878,8 +872,8 @@ pub(crate) mod tests {
       Ok(Standing::Edited)
     );
 
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::remove_folder_tree(&machine),
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::remove_folder_tree(&machine),
     )?;
 
     Ok(())
@@ -902,8 +896,8 @@ pub(crate) mod tests {
       Ok(Standing::WrittenOnce)
     );
 
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::remove_folder_tree(&machine),
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::remove_folder_tree(&machine),
     )?;
 
     Ok(())
@@ -932,8 +926,8 @@ pub(crate) mod tests {
 
     assert_eq!(program, Standing::OwnerUnknown);
 
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::remove_folder_tree(&machine),
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::remove_folder_tree(&machine),
     )?;
 
     Ok(())
@@ -953,8 +947,8 @@ pub(crate) mod tests {
       Ok(Standing::Gone)
     );
 
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::remove_folder_tree(&machine),
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::remove_folder_tree(&machine),
     )?;
 
     Ok(())
@@ -977,8 +971,8 @@ pub(crate) mod tests {
 
     assert_eq!(stands, Standing::Left);
 
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::remove_folder_tree(&machine),
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::remove_folder_tree(&machine),
     )?;
 
     Ok(())

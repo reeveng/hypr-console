@@ -74,13 +74,6 @@ fn reserve<T>(buffer: &mut Vec<T>, additional: u64) -> Result<(), ResizeError> {
   }
 
   let Ok(count) = index(additional);
-  #[cfg_attr(
-    dylint_lib = "explicit088_no_arriving_length",
-    expect(
-      explicit088_no_arriving_length,
-      reason = "the resulting element count in bytes was checked against MAX_WORK_BYTES above"
-    )
-  )]
   buffer
     .try_reserve(count)
     .map_err(|_| ResizeError::Allocation)
@@ -307,13 +300,6 @@ pub fn catmull_rom(
   let Ok(samples_per_row) = index(stride);
   let mut row = Vec::new();
   reserve(&mut row, stride)?;
-  #[cfg_attr(
-    dylint_lib = "explicit088_no_arriving_length",
-    expect(
-      explicit088_no_arriving_length,
-      reason = "reserve checked the row in bytes against MAX_WORK_BYTES and obtained its capacity"
-    )
-  )]
   row.resize(samples_per_row, 0.0);
 
   let mut output = Vec::new();

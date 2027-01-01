@@ -10,11 +10,9 @@ host-services = ["Process", "System"]
 
 [dependencies]
 console-core-never.workspace = true
-rustix.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+console-operating-system-unix-signals.workspace = true
 
 [lints]
 workspace = true
-
-[dev-dependencies]
-console-core-internal-programs = { workspace = true, features = ["std"] }
-console-program-lifetime.workspace = true

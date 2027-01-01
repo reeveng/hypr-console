@@ -256,13 +256,6 @@ pub enum CompositeOperator {
 }
 
 #[derive(Clone, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "The convolution bias is a dimensionless additive offset to normalized channels"
-  )
-)]
 pub struct ConvolveMatrix {
   pub(crate) input: Input,
   pub(crate) matrix: ConvolveMatrixData,
@@ -372,13 +365,6 @@ impl ConvolveMatrixData {
     }
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "The public kernel lookup takes column and row in established x, y order"
-    )
-  )]
   pub fn get(&self, x: u32, y: u32) -> Result<Option<f32>, Never> {
     use core::cmp::Ordering;
 
@@ -479,13 +465,6 @@ pub enum EdgeMode {
 }
 
 #[derive(Clone, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "The displacement scale is in the resolved filter user coordinate system"
-  )
-)]
 pub struct DisplacementMap {
   pub(crate) input1: Input,
   pub(crate) input2: Input,
@@ -617,13 +596,6 @@ impl Image {
 }
 
 #[derive(Clone, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "Surface scale converts normalized alpha into filter user units and the diffuse coefficient is dimensionless"
-  )
-)]
 pub struct DiffuseLighting {
   pub(crate) input: Input,
   pub(crate) surface_scale: f32,
@@ -655,13 +627,6 @@ impl DiffuseLighting {
 }
 
 #[derive(Clone, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "Surface scale converts alpha into filter user units and both specular coefficients are dimensionless"
-  )
-)]
 pub struct SpecularLighting {
   pub(crate) input: Input,
   pub(crate) surface_scale: f32,
@@ -705,13 +670,6 @@ pub enum LightSource {
 }
 
 #[derive(Clone, Copy, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "The public azimuth and elevation are angles in SVG degrees"
-  )
-)]
 pub struct DistantLight {
   pub azimuth: f32,
 
@@ -719,13 +677,6 @@ pub struct DistantLight {
 }
 
 #[derive(Clone, Copy, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "The public x, y and z light coordinates are in resolved filter user units"
-  )
-)]
 pub struct PointLight {
   pub x: f32,
 
@@ -735,13 +686,6 @@ pub struct PointLight {
 }
 
 #[derive(Clone, Copy, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "The public source and target coordinates are in resolved filter user units"
-  )
-)]
 pub struct SpotLight {
   pub x: f32,
 

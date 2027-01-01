@@ -23,7 +23,7 @@ impl LocalChildren {
   pub fn run<Value, Failure>(
     effect: impl Effect<Value, Failure, Self>,
   ) -> Result<Value, Failure> {
-    effect.provide_service(Self).run(&mut ())
+    effect.provide(Self).run(&mut ())
   }
 }
 
@@ -33,11 +33,11 @@ impl Children for LocalChildren {
   }
 
   fn wait(&mut self, child: &mut Child) -> io::Result<ExitStatus> {
-    console_core_processes::wait_child(child)
+    console_operating_system_processes::wait_child(child)
   }
 
   fn collect(&mut self, child: Child) -> io::Result<Output> {
-    console_core_processes::collect_child(child)
+    console_operating_system_processes::collect_child(child)
   }
 
   fn kill(&mut self, child: &mut Child) -> io::Result<()> {

@@ -31,13 +31,6 @@ use crate::Error;
 pub const PATCH: PatchWidth = PatchWidth(0.02);
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the inner value is the sampled patch width as a fraction of image width"
-  )
-)]
 pub struct PatchWidth(pub f64);
 
 pub(crate) enum Capture {
@@ -53,8 +46,8 @@ pub struct Picture {
 
 impl Picture {
   pub fn read(path: &Path) -> Result<Self, Error> {
-    let bytes = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read(path),
+    let bytes = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read(path),
     )
     .map_err(|fault| Error::Read(path.to_path_buf(), fault))?;
     let picture = console_core_portable_network_graphics_files::decoded(&bytes)
@@ -265,8 +258,8 @@ mod tests {
   }
 
   fn stored(named: &str, size: Size<u32>, rgba: Vec<u8>) -> Result<Picture, Failure> {
-    let fresh = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh(&format!("picture-{named}")),
+    let fresh = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh(&format!("picture-{named}")),
     )?;
     let at = fresh.join("picture.png");
     let png = console_core_portable_network_graphics_files::encoded(
@@ -277,10 +270,10 @@ mod tests {
   }
 
   fn written_picture(at: &std::path::Path, png: &[u8]) -> Result<Picture, Failure> {
-    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(at, png))?;
+    console_operating_system_atomic_writes::LocalFiles::run(console_operating_system_atomic_writes::whole(at, png))?;
     let picture = Picture::read(at)?;
-    crate::missing_is_removed(console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::remove_file(at),
+    crate::missing_is_removed(console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::remove_file(at),
     ))?;
 
     Ok(picture)

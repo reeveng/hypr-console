@@ -1,7 +1,7 @@
 //! Wire formats and payloads shared by selection transfers and history.
 
 use console_clipboard_client::MAX_TEXT_BYTES;
-use console_content_types::MimeType;
+use console_core_content_types::MimeType;
 use console_core_bytes::Bytes;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;

@@ -18,7 +18,7 @@
 //! was written down once for the one way up this device stood -- so the first
 //! turn left every press being read at the mounting while the picture stood
 //! somewhere else, which is a desktop where a thumb on the bar opens whatever
-//! is a quarter turn away from what it is on. [`crate::size::lua`] says both in
+//! is a quarter turn away from what it is on. [`crate::size::configuration`] says both in
 //! one eval, because they are one answer.
 //!
 //! Which way is left is the one thing here that cannot be settled without the
@@ -32,13 +32,15 @@
 //! upside down it is the only way up that reads at all.
 
 use console_core_never::Never;
+use console_core_schema::{Effect, Identity, Schema, Unknown};
 use console_core_screen_orientation::{Mounted, Transform};
 use console_core_words::Words;
-use console_screen::Screen;
+use console_device_screen::Screen;
 
 use crate::screens::{Output, Unnamed};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Words)]
+#[schema(written)]
 pub enum Turn {
   #[words(written = "left")]
   Left,
@@ -50,7 +52,7 @@ pub enum Turn {
   Over,
 }
 
-pub const EVERY: [Turn; 4] = [Turn::Left, Turn::Upright, Turn::Right, Turn::Over];
+pub const EVERY: &[Turn] = Turn::VARIANTS;
 
 impl Turn {
   pub fn from_the_mounting(self) -> Result<Transform, Never> {
@@ -71,20 +73,21 @@ impl Turn {
   }
 
   pub fn of(said: &str) -> Result<Option<Self>, Never> {
-    Ok(EVERY.into_iter().find(|turn| {
-      let Ok(written) = turn.written();
-
-      written == said.trim()
-    }))
+    Ok(match Self::SCHEMA.decode_trimmed(said) {
+      Ok(turn) => Some(turn),
+      Err(Unknown::Encoding | Unknown::Value) => None,
+    })
   }
 }
 
 pub fn current_turn(screen: &Screen) -> Result<Option<Turn>, Never> {
-  Ok(EVERY.into_iter().find(|turn| {
-    let Ok(transform) = turn.transform(screen.mode);
-
-    transform == screen.transform
-  }))
+  let Ok(turn) = Identity::<Transform>::SCHEMA
+    .unique_by_key(Turn::VARIANTS, &screen.transform, |turn| {
+      let Ok(transform) = turn.transform(screen.mode);
+      transform
+    })
+    .run(&mut ());
+  Ok(turn.copied())
 }
 
 pub fn rotate(screen: &Screen, turn: Turn) -> Result<Screen, Never> {
@@ -96,10 +99,10 @@ pub fn rotate(screen: &Screen, turn: Turn) -> Result<Screen, Never> {
   })
 }
 
-pub const NAMED: &str = "turn";
+pub const NAMED: &str = crate::screens::TURN.name;
 
 pub fn at(home: &std::path::Path, panel: Output<'_>) -> Result<std::path::PathBuf, Unnamed> {
-  panel.path_for(home, NAMED)
+  crate::screens::TURN.at(home, panel)
 }
 
 #[cfg(test)]
@@ -147,7 +150,7 @@ mod tests {
   #[test]
   fn the_four_a_panel_can_stand_at_are_four_transforms_and_no_two_the_same() {
     let every: Vec<Transform> = EVERY
-      .into_iter()
+      .iter()
       .map(|turn| {
         let Ok(transform) = turn.transform(PANEL.mode);
 
@@ -176,7 +179,7 @@ mod tests {
 
   #[test]
   fn what_a_screen_is_standing_at_is_the_turn_that_would_put_it_there() {
-    for turn in EVERY {
+    for &turn in EVERY {
       let Ok(screen) = rotate(&PANEL, turn);
       let Ok(standing) = current_turn(&screen);
 

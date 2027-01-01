@@ -8,13 +8,6 @@ use std::hint::black_box;
 
 use kurbo::{CubicBez, ParamCurveArclen};
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  allow(
-    explicit002_infallible_result,
-    reason = "bench_cubic_arclen preserves its signature because Criterion invokes this benchmark callback for its side effects and requires a unit return type"
-  )
-)]
 fn bench_cubic_arclen(cc: &mut Criterion) {
   {
     let mut group = cc.benchmark_group("cubic_arclen");

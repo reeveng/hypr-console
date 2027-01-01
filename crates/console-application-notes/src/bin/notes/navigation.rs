@@ -5,7 +5,9 @@
 use super::{Activation, ListPosition, Meaning, Visible};
 use console_core_arithmetic::{SignedChange, WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_iteration::RejectSome;
-use console_core_state_machine::{Never, SingleEffectMachine, SingleTransition, effect_services};
+use console_core_state_machine::{
+  EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
+};
 use std::cmp::Ordering;
 
 #[derive(Clone, Copy)]
@@ -37,12 +39,18 @@ pub(super) enum ListAction {
   Redraw,
 }
 
-effect_services! {
-  ListAction {
-    Self::Open(_) => [FileSystem, Notifications, Input],
-    Self::Trash(_) => [FileSystem, Process, Notifications],
-    Self::Redraw => [Display],
-    Self::Exit => [],
+impl EffectDependencies for ListAction {
+  fn services(&self) -> Result<&'static [Service], Never> {
+    Ok(match self {
+      Self::Open(_) => &[Service::FileSystem, Service::Notifications, Service::Input],
+      Self::Trash(_) => &[
+        Service::FileSystem,
+        Service::Process,
+        Service::Notifications,
+      ],
+      Self::Redraw => &[Service::Display],
+      Self::Exit => &[],
+    })
   }
 }
 
@@ -60,8 +68,10 @@ pub(super) enum Movement {
 
 pub(super) struct RedrawList;
 
-effect_services! {
-  RedrawList { Self => [Display] }
+impl EffectDependencies for RedrawList {
+  fn services(&self) -> Result<&'static [Service], Never> {
+    Ok(&[Service::Display])
+  }
 }
 
 #[doc = "Owner = Notes list"]

@@ -64,7 +64,7 @@ pub(crate) struct Tables<'a, 'b, 'c> {
   pub(crate) map: &'a mut CodeMap,
   pub(crate) interner: &'a mut Interner,
   pub(crate) loader: &'a mut CodeLoader,
-  pub(crate) files: &'a mut dyn console_core_atomic_writes::filesystem::FileSystem,
+  pub(crate) files: &'a mut dyn console_operating_system_atomic_writes::filesystem::FileSystem,
   pub(crate) diagnostics: &'a mut DiagnosticSink<'b, 'c>,
   pub(crate) meaning_cache: &'a mut MeaningCache,
   pub(crate) remaining_runtime: &'a mut u64,

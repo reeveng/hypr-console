@@ -38,13 +38,6 @@ use console_kernel::interrupts::scheduled::{
 
 const RENDERED: u64 = 42;
 const READ: u64 = 43;
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "the frame width is a Rust array length used by the display and the built-in assembly test"
-  )
-)]
 pub const FRAME_WIDTH: usize = 32;
 const PIXELS_PER_COLOR: u32 = 256;
 const COLORS: [u32; 4] = [0x0020_2020, 0x0060_6060, 0x00a0_a0a0, 0x00e0_e0e0];
@@ -77,7 +70,7 @@ impl BootstrapProcessor {
   pub(super) fn run<Value, Failure>(
     effect: impl Effect<Value, Failure, Self>,
   ) -> Result<Value, Failure> {
-    effect.provide_service(Self).run(&mut ())
+    effect.provide(Self).run(&mut ())
   }
 }
 
@@ -526,13 +519,6 @@ global_asm!(
 );
 
 impl Program {
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "the linker-delimited program extent is a Rust slice length"
-    )
-  )]
   #[cfg_attr(
     dylint_lib = "explicit058_contain_unsafe",
     expect(

@@ -140,13 +140,6 @@ fn estimate_7(q: QuadBez, Accuracy(accuracy): Accuracy<f64>) -> Result<Estimate<
 
 const ACCURACY: f64 = 1e-6;
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  allow(
-    explicit002_infallible_result,
-    reason = "bench_quad_arclen preserves its signature because Criterion invokes this benchmark callback for its side effects and requires a unit return type"
-  )
-)]
 fn bench_quad_arclen(cc: &mut Criterion) {
   let q = QuadBez::new((0.0, 0.0), (1.0, 0.0), (1.0, 1.0));
 

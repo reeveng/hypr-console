@@ -62,7 +62,7 @@
 //! The line on the terminal driving the run is free by comparison -- it is a
 //! local write to a local screen -- and riding it on the ssh made it move in
 //! steps, because that is what the ssh does. So it is drawn on a clock instead,
-//! by a thread that asks `console_waiting::until` whether the run has ended and
+//! by a thread that asks `console_operating_system_waiting::until` whether the run has ended and
 //! redraws every time the answer is no. Two hundred milliseconds, which is
 //! pacman's own `UPDATE_SPEED_SEC`: fast enough that a person reads it as
 //! movement rather than as steps, slow enough that it is not a program
@@ -75,7 +75,7 @@
 //! tick draw it again. Without the lock the line would come back between the
 //! wipe and the print and the two would land on the same row.
 //!
-//! It is the same line `console-terminal-progress` draws for an apply. When
+//! It is the same line `console-program-terminal-progress` draws for an apply. When
 //! the check ends, the run wipes the progress bar and prints its result.
 //!
 //! The strip is two pixels of fill with its tooltip turned off, so it can say
@@ -113,25 +113,25 @@ use monitor::{Event, Monitor, Output, Run, Source};
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, sync_channel};
 use std::sync::{Mutex, MutexGuard, TryLockError};
 use std::thread::{Builder, ScopedJoinHandle};
-use console_waiting::clock::Instant;
+use console_operating_system_waiting::clock::Instant;
 
-use console_concurrency::Effect;
+use console_operating_system_workers::Effect;
 use console_core_never::Never;
 use console_core_number_conversion::toward_zero_u16;
 use console_core_time::monotonic_time;
 use console_notifications_client::saying::{Content, Notification};
 use console_notifications_client::updating::Progress;
-use console_terminal_progress::Bar;
-use console_waiting::clock::SystemMonotonicClock;
-use console_waiting::{Ready, Schedule, until, until_some};
+use console_program_terminal_progress::Bar;
+use console_operating_system_waiting::clock::SystemMonotonicClock;
+use console_operating_system_waiting::{Ready, Schedule, until, until_some};
 
 use crate::device::Device;
 use crate::lasting::{Ahead, WHOLE, about, crept, over};
 
 pub fn writing(far: &Progress) -> Result<String, Never> {
-  let Ok(console) = console_core_internal_programs::InternalProgram::Console.path();
+  let Ok(console) = console_device_internal_programs::InternalProgram::Console.path();
 
-  console_core_external_programs::shell::join([
+  console_device_external_programs::shell::join([
     console,
     "device-progress",
     "write",
@@ -142,7 +142,7 @@ pub fn writing(far: &Progress) -> Result<String, Never> {
 
 pub fn show_progress(device: &mut Device, ahead: &Ahead, doing: &str) -> Result<(), Never> {
   let Ok(permille) = ahead.far();
-  let Ok(console) = console_core_internal_programs::InternalProgram::Console.path();
+  let Ok(console) = console_device_internal_programs::InternalProgram::Console.path();
 
   match device.ssh_args(&[
     console,
@@ -193,7 +193,7 @@ pub fn reached(reaching: Reaching) -> Result<Reached, Never> {
     expecting,
   } = reaching;
   let Ok(part) = crept(elapsed, expecting);
-  let Ok(into) = console_terminal_progress::percent(part);
+  let Ok(into) = console_program_terminal_progress::percent(part);
   let Ok(inside) = toward_zero_u16(f64::from(span) * part);
 
   Ok(Reached {
@@ -232,7 +232,7 @@ pub struct Watching {
 
 impl Watching {
   pub fn of(many: u32, _now: Instant) -> Result<Self, Never> {
-    let Ok(watched) = console_terminal_progress::detect_terminal();
+    let Ok(watched) = console_program_terminal_progress::detect_terminal();
     let Ok(initial) = Monitor::initialize(&(watched, many), None);
     Ok(initial.state)
   }
@@ -292,7 +292,7 @@ fn try_lock(watching: &Mutex<Watching>) -> Result<Option<MutexGuard<'_, Watching
 pub fn lock(watching: &Mutex<Watching>) -> Result<Option<MutexGuard<'_, Watching>>, Never> {
   let Ok(patience) = Schedule::asking_every(LOCK_BUDGET, LOCK_RETRY);
 
-  console_waiting::clock::LiveClock::run(until_some(patience, || try_lock(watching)))
+  console_operating_system_waiting::clock::LiveClock::run(until_some(patience, || try_lock(watching)))
 }
 
 pub fn on(watching: &Mutex<Watching>, ahead: &Ahead, doing: &str) -> Result<(), Never> {
@@ -392,7 +392,7 @@ pub struct LocalDrawing;
 
 impl LocalDrawing {
   pub fn run<Value, Fault>(effect: impl Effect<Value, Fault, Self>) -> Result<Value, Fault> {
-    effect.provide_service(Self).run(&mut ())
+    effect.provide(Self).run(&mut ())
   }
 }
 
@@ -427,7 +427,7 @@ pub fn while_drawing<Context, Value>(
 
 fn draw_until_ended(watching: &Mutex<Watching>, stop: &Receiver<()>) -> Result<(), Never> {
   let Ok(patience) = Schedule::asking_every(OUTSIDE, BETWEEN);
-  let Ok(_) = console_waiting::clock::LiveClock::run(until(patience, || match stop.try_recv() {
+  let Ok(_) = console_operating_system_waiting::clock::LiveClock::run(until(patience, || match stop.try_recv() {
     Ok(()) | Err(TryRecvError::Disconnected) => Ok(Ready::Yes),
     Err(TryRecvError::Empty) => redraw_while_running(watching),
   }));
@@ -455,7 +455,7 @@ fn redraw_while_running(watching: &Mutex<Watching>) -> Result<Ready, Never> {
 }
 
 pub fn done_showing(device: &mut Device) -> Result<(), Never> {
-  let Ok(console) = console_core_internal_programs::InternalProgram::Console.path();
+  let Ok(console) = console_device_internal_programs::InternalProgram::Console.path();
 
   match device.ssh_args(&[console, "device-progress", "clear"]) {
     Ok(_) => {}
@@ -597,10 +597,10 @@ mod tests {
       assert_eq!(percent_of(permille), Ok(permille.div_euclid(10)));
     }
 
-    assert_eq!(percent_of(u16::MAX), Ok(console_terminal_progress::WHOLE));
+    assert_eq!(percent_of(u16::MAX), Ok(console_program_terminal_progress::WHOLE));
     assert_eq!(percent_of(WHOLE.div_euclid(2)), Ok(50));
     assert_eq!(percent_of(WHOLE.div_euclid(10)), Ok(10));
-    assert_eq!(percent_of(WHOLE), Ok(console_terminal_progress::WHOLE));
+    assert_eq!(percent_of(WHOLE), Ok(console_program_terminal_progress::WHOLE));
   }
 
   const ANY: Check = Check {
@@ -675,7 +675,7 @@ mod tests {
 
   #[test]
   fn a_new_check_resets_reporting_and_ending_stops_both_readers() -> Result<(), ClockOverflow> {
-    use console_terminal_progress::{Ending, Watched};
+    use console_program_terminal_progress::{Ending, Watched};
 
     let Ok(now) = SystemMonotonicClock::run(monotonic_time());
     let later = half_second_later(now)?;

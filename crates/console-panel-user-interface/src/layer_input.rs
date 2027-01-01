@@ -1,8 +1,8 @@
 //! Resolve input for layers that temporarily take keyboard focus.
 
-use console_core_atomic_writes::{Effect, LocalFiles};
+use console_operating_system_atomic_writes::{Effect, LocalFiles};
 use console_core_never::Never;
-use console_core_places::LocalPlaces;
+use console_device_locations::LocalPlaces;
 use console_draw_surface::{KeyPress, KeyPressKind, PhysicalKeyPress, layer_focus::Command};
 use console_input_configuration::{
   application::Registry,

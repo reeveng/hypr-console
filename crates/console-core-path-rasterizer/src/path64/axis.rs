@@ -8,13 +8,6 @@ pub enum SearchAxis {
 }
 
 #[derive(Copy, Clone)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the clip location is in path coordinate units along axis"
-  )
-)]
 pub struct AxisIntercept {
   pub axis: SearchAxis,
   pub position: f64,

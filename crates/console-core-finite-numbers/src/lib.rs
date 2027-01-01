@@ -37,13 +37,6 @@
 //! `console-core-paths`, so their code still reads the way it was written.
 #![no_std]
 #![forbid(unsafe_code)]
-#![cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  allow(
-    explicit067_no_unit_less_quantity,
-    reason = "this crate is where a bare float becomes a type, so the float is in every signature and every field it has"
-  )
-)]
 
 #[cfg(test)]
 extern crate std;
@@ -165,13 +158,6 @@ impl core::ops::Mul for NormalizedF32 {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  allow(
-    explicit080_macro_budget,
-    reason = "five kinds each hold one float and read every trait a number has off it the same way, so the seven impls are written once here rather than five times over; a reader holds one pattern, the kind and its float"
-  )
-)]
 macro_rules! a_number {
   ($kind:ident, $float:ty) => {
     impl PartialEq for $kind {

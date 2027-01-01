@@ -11,20 +11,6 @@ mod connection;
 mod diagnostics;
 
 #[cfg(feature = "installed-generation")]
-#[cfg_attr(
-  dylint_lib = "explicit044_no_ambient_value",
-  expect(
-    explicit044_no_ambient_value,
-    reason = "Synchronous serial callbacks have no frame handle. The display writer alone begins and publishes a frame."
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit068_no_global_mutable_state",
-  expect(
-    explicit068_no_global_mutable_state,
-    reason = "One firmware display owns one bounded log. Its spin lock protects only the state transition and is released before serial I/O."
-  )
-)]
 pub(super) static FRAME_LOG: diagnostics::Diagnostics = match diagnostics::Diagnostics::new() {
   Ok(log) => log,
 };

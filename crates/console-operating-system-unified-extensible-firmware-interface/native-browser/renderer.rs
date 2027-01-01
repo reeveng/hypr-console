@@ -28,13 +28,6 @@ extern "sysv64" fn efi_main() -> ! {
     reason = "The kernel maps the input page read-only and lends one writable frame. The fault request exercises the protection on the input page."
   )
 )]
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "The two fixed virtual addresses must fit the native pointer width before the mappings can be borrowed."
-  )
-)]
 extern "sysv64" fn start(scroll: u64) -> ! {
   match scroll {
     wire::FAULT_REQUEST => {
@@ -206,13 +199,6 @@ impl Page<'_> {
     Ok(())
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "The masked character code is converted to the native index required by the font slice."
-    )
-  )]
   fn draw(&mut self, row: u64, byte: u8) -> Result<(), Infallible> {
     let index = u16::from(byte & 0x7f);
     let mut offset = row
@@ -232,13 +218,6 @@ impl Page<'_> {
     Ok(())
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "A checked conversion produces the native index required by the frame slice."
-    )
-  )]
   fn scanline(&mut self, offset: u64, bits: u8) -> Result<(), Infallible> {
     match usize::try_from(offset) {
       Ok(index) => match self.pixels.get_mut(index) {

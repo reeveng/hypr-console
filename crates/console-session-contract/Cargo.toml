@@ -6,8 +6,14 @@ rust-version.workspace = true
 license.workspace = true
 description = "Define the login session selected at sign-in."
 
+[package.metadata.console]
+freestanding = "alloc"
+
 [lints]
 workspace = true
 
 [dependencies]
+console-core-arguments = { path = "../console-core-arguments", default-features = false }
+console-core-schema.workspace = true
+console-core-words.workspace = true
 console-core-never.workspace = true

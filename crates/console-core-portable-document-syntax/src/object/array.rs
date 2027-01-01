@@ -11,13 +11,6 @@ use alloc::vec::Vec;
 use core::fmt::{Debug, Formatter};
 use core::marker::PhantomData;
 
-#[cfg_attr(
-  dylint_lib = "explicit065_checked_constructors",
-  expect(
-    explicit065_checked_constructors,
-    reason = "An empty PDF array is valid by default; TryFrom checks the source object's variant"
-  )
-)]
 #[derive(Clone)]
 pub struct Array<'a> {
   data: &'a [u8],
@@ -190,13 +183,6 @@ where
 {
   type Item = T;
 
-  #[cfg_attr(
-    dylint_lib = "explicit049_no_recursion",
-    expect(
-      explicit049_no_recursion,
-      reason = "Resolved array entries follow the existing depth and cycle limit on indirect references"
-    )
-  )]
   fn next(&mut self) -> Option<Self::Item> {
     let Ok(next) = self.flex_iter.next::<T>();
 
@@ -229,13 +215,6 @@ impl<'a> FlexArrayIter<'a> {
   #[allow(
     clippy::should_implement_trait,
     reason = "next answers a Result as every infallible function here does, which is not the signature Iterator asks for"
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit049_no_recursion",
-    expect(
-      explicit049_no_recursion,
-      reason = "An indirect array element appends its object ID to the same bounded read context"
-    )
   )]
   pub fn next<T: ObjectLike<'a>>(
     &mut self,

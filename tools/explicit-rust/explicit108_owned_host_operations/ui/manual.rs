@@ -1,7 +1,7 @@
 // edition:2024
-// aux-build:console_waiting.rs
+// aux-build:console_operating_system_waiting.rs
 // aux-build:console_core_time.rs
-extern crate console_waiting;
+extern crate console_operating_system_waiting;
 extern crate console_core_time;
 
 use console_core_time::MonotonicClock;

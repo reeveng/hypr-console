@@ -8,13 +8,6 @@ use std::hint::black_box;
 
 use kurbo::common::solve_quartic;
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  allow(
-    explicit002_infallible_result,
-    reason = "bench_quartic preserves its signature because Criterion invokes this benchmark callback for its side effects and requires a unit return type"
-  )
-)]
 fn bench_quartic(cc: &mut Criterion) {
   let (x1, x2, x3, x4) = (1.0, 2.0, 3.0, 4.0);
   let a = -(x1 + x2 + x3 + x4);

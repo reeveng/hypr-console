@@ -5,7 +5,8 @@
 
 use std::process::Command;
 
-use console_core_external_programs::Program;
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::Program;
 use console_core_never::Never;
 use console_program_contract::Executable;
 

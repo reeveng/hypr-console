@@ -15,8 +15,8 @@ pub fn palette() -> Result<BTreeMap<String, String>, console_core_never::Never> 
   let Ok(root) = crate::root();
   let at = root.join(SPENT);
 
-  let said = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_text(&at),
+  let said = match console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_text(&at),
   ) {
     Ok(said) => said,
     Err(fault) => {
@@ -27,7 +27,7 @@ pub fn palette() -> Result<BTreeMap<String, String>, console_core_never::Never> 
   };
 
   let Ok(settings) =
-    console_operating_system_palette::LocalPalette::run(console_palette::current_settings());
+    console_operating_system_palette::LocalPalette::run(console_device_palette::current_settings());
 
   match console_core_color::palette::with_theme(&said, &settings) {
     Ok(colors) => Ok(colors),

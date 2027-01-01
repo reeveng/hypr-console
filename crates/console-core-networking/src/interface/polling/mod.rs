@@ -26,13 +26,6 @@ use crate::time::{Duration, Instant};
 
 use crate::wire::*;
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  allow(
-    explicit080_macro_budget,
-    reason = "Packet decoding shares one early return that logs malformed input and discards the frame across all protocol handlers."
-  )
-)]
 macro_rules! check {
   ($e:expr) => {
     match $e {

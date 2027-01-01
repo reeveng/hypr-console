@@ -30,7 +30,7 @@ dylint_linting::declare_late_lint! {
 
 fn check(cx: &LateContext<'_>, span: Span, id: DefId, import: Option<&Item<'_>>) {
   if !cx.tcx.is_diagnostic_item(sym::Instant, id)
-    || cx.tcx.crate_name(LOCAL_CRATE).as_str() == "console_waiting"
+    || cx.tcx.crate_name(LOCAL_CRATE).as_str() == "console_operating_system_waiting"
     || span.in_external_macro(cx.sess().source_map())
   {
     return;
@@ -39,15 +39,15 @@ fn check(cx: &LateContext<'_>, span: Span, id: DefId, import: Option<&Item<'_>>)
   let message = "name the instant through the clock that supplies it";
   if !span.from_expansion()
     && let Ok(source) = cx.sess().source_map().span_to_snippet(span)
-    && let Some(root) = provider::dependency(cx, "console_waiting")
+    && let Some(root) = provider::dependency(cx, "console_operating_system_waiting")
     && let Some(clock) = provider::exported(cx, root, "clock", DefKind::Mod)
     && provider::exported(cx, clock, "Instant", DefKind::TyAlias).is_some()
     && let Some((replacement_span, replacement)) = (match source.as_str() {
       "std::time::Instant" | "::std::time::Instant" => {
-        Some((span, "::console_waiting::clock::Instant".to_owned()))
+        Some((span, "::console_operating_system_waiting::clock::Instant".to_owned()))
       }
       "Instant" => import.and_then(|item| {
-        time_import::grouped_import(cx, item, "Instant", "::console_waiting::clock")
+        time_import::grouped_import(cx, item, "Instant", "::console_operating_system_waiting::clock")
       }),
       _ => None,
     })
@@ -69,7 +69,7 @@ fn check(cx: &LateContext<'_>, span: Span, id: DefId, import: Option<&Item<'_>>)
     span,
     message,
     None,
-    "use `C::Instant` for `C: console_core_time::MonotonicClock` or `console_waiting::clock::Instant` for the hosted clock",
+    "use `C::Instant` for `C: console_core_time::MonotonicClock` or `console_operating_system_waiting::clock::Instant` for the hosted clock",
   );
 }
 

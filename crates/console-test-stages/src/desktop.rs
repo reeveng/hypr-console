@@ -60,23 +60,24 @@
 //! take away what it found, and a bus name is the largest thing on this machine
 //! that could be taken.
 
-use console_core_atomic_writes::LocalFiles;
-use console_core_internal_programs::LocalInternalPrograms;
-use console_core_places::LocalPlaces;
+use console_operating_system_atomic_writes::LocalFiles;
+use console_device_internal_programs::LocalInternalPrograms;
+use console_device_locations::LocalPlaces;
 use console_core_time::Duration;
 use std::os::unix::fs::FileTypeExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use console_compositor::{Window, Workspace};
-use console_core_external_programs::LocalPrograms;
-use console_core_external_programs::Program;
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::LocalPrograms;
+use console_device_external_programs::Program;
 use console_core_geometry::{Point, Size};
 use console_core_never::Never;
 use console_notifications_client::requests;
 use console_notifications_client::updating::{self, Progress};
 use console_operating_system::program_lifetime::{BoundToParent, alongside};
-use console_waiting::{Outcome, Ready, Schedule, until};
+use console_operating_system_waiting::{Outcome, Ready, Schedule, until};
 
 use crate::picture::{Capture, Picture, where_};
 use crate::{Error, RuntimeName, missing_is_removed, remove_scratch};
@@ -97,8 +98,8 @@ fn write_press_argv(
   arguments: &[String],
   here: &Path,
 ) -> Result<(), Error> {
-  missing_is_removed(console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::remove_file(here.join(TIMINGS)),
+  missing_is_removed(console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::remove_file(here.join(TIMINGS)),
   ))
   .map_err(Error::Machine)?;
   let encoded = serde_json::to_string(arguments)
@@ -117,10 +118,10 @@ fn press_failed(stderr: &[u8]) -> Result<(), Error> {
 
 fn pressing_hand() -> Result<(), Error> {
   let Ok(at) =
-    LocalInternalPrograms::run(console_core_internal_programs::beside_this_program(POINTER));
+    LocalInternalPrograms::run(console_device_internal_programs::beside_this_program(POINTER));
 
-  let built = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::metadata(&at),
+  let built = console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::metadata(&at),
   )
   .is_ok_and(|metadata| metadata.is_file());
 
@@ -206,7 +207,7 @@ enum Listen {
 
 impl Desktop {
   pub fn new() -> Result<Self, Never> {
-    let Ok(runtime) = LocalPlaces::run(console_core_places::runtime_or_user());
+    let Ok(runtime) = LocalPlaces::run(console_device_locations::runtime_or_user());
     let name = RuntimeName::desktop(std::process::id())?;
     let here = runtime.join(name);
 
@@ -265,20 +266,20 @@ impl Desktop {
   }
 
   fn prepared_socket(&self) -> Result<PathBuf, Error> {
-    LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+    LocalFiles::run(console_operating_system_atomic_writes::filesystem::create_folders(
       &self.here,
     ))
     .map_err(Error::Machine)?;
     let socket = self.here.join(BUS);
 
-    missing_is_removed(console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::remove_file(&socket),
+    missing_is_removed(console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::remove_file(&socket),
     ))
     .map_err(Error::Machine)?;
     let address = format!("unix:path={}", socket.display());
     let at = self.here.join(SESSION);
 
-    LocalFiles::run(console_core_atomic_writes::whole(
+    LocalFiles::run(console_operating_system_atomic_writes::whole(
       &at,
       CONFIGURATION.replace("@address@", &address).as_bytes(),
     ))
@@ -301,9 +302,9 @@ impl Desktop {
 
   fn heard_bus(&mut self, socket: PathBuf, talking: BoundToParent) -> Result<(), Error> {
     let Ok(patience) = Schedule::of(LISTENING);
-    let Ok(listening) = console_waiting::clock::LiveClock::run(until(patience, || {
-      let listening = console_core_atomic_writes::LocalFiles::run(
-        console_core_atomic_writes::filesystem::link_metadata(&socket),
+    let Ok(listening) = console_operating_system_waiting::clock::LiveClock::run(until(patience, || {
+      let listening = console_operating_system_atomic_writes::LocalFiles::run(
+        console_operating_system_atomic_writes::filesystem::link_metadata(&socket),
       )
       .is_ok_and(|entry| entry.file_type().is_socket());
 
@@ -363,7 +364,7 @@ impl Desktop {
     arguments: &[&str],
   ) -> Result<(), Error> {
     let Ok(driver) =
-      LocalInternalPrograms::run(console_core_internal_programs::beside_this_program(NESTING));
+      LocalInternalPrograms::run(console_device_internal_programs::beside_this_program(NESTING));
     let saved = self.here.join(TIMINGS);
     let count_2 = count.to_string();
 
@@ -394,19 +395,19 @@ impl Desktop {
     ))
   }
 
-  pub fn timings(&mut self) -> Result<Vec<console_response_times::line::Entry>, Error> {
+  pub fn timings(&mut self) -> Result<Vec<console_program_response_times::line::Entry>, Error> {
     self.picture()?;
 
     let at = self.here.join(TIMINGS);
-    let said = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(&at),
+    let said = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read_text(&at),
     )
     .map_err(|fault| Error::Read(at.clone(), fault))?;
 
     Ok(
       said
         .lines()
-        .flat_map(|line| match console_response_times::line::read(line) {
+        .flat_map(|line| match console_program_response_times::line::read(line) {
           Ok(entry) => entry,
           Err(never) => match never {},
         })
@@ -513,16 +514,16 @@ impl Desktop {
   }
 
   fn prepare_shot(&self) -> Result<(), Error> {
-    LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+    LocalFiles::run(console_operating_system_atomic_writes::filesystem::create_folders(
       &self.here,
     ))
     .map_err(Error::Machine)?;
-    missing_is_removed(console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::remove_file(self.here.join(SEEN)),
+    missing_is_removed(console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::remove_file(self.here.join(SEEN)),
     ))
     .map_err(Error::Machine)?;
-    missing_is_removed(console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::remove_file(self.here.join(SCREEN)),
+    missing_is_removed(console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::remove_file(self.here.join(SCREEN)),
     ))
     .map_err(Error::Machine)?;
 
@@ -531,8 +532,8 @@ impl Desktop {
 
   fn shot_command(&self, shot: &Path) -> Result<std::process::Command, Error> {
     let Ok(program) =
-      LocalInternalPrograms::run(console_core_internal_programs::beside_this_program(NESTING));
-    let Ok(mut nesting) = console_core_external_programs::command_for(program);
+      LocalInternalPrograms::run(console_device_internal_programs::beside_this_program(NESTING));
+    let Ok(mut nesting) = console_device_external_programs::command_for(program);
     nesting.arg("shot").arg(shot);
     nesting.arg("--clients").arg(self.here.join(SEEN));
     nesting.arg("--monitors").arg(self.here.join(SCREEN));
@@ -561,7 +562,7 @@ impl Desktop {
     let at = self.here.join(FILLING);
     let Ok(written) = updating::serialize(far);
 
-    LocalFiles::run(console_core_atomic_writes::whole(&at, written.as_bytes()))
+    LocalFiles::run(console_operating_system_atomic_writes::whole(&at, written.as_bytes()))
       .map_err(Error::Unwritten)?;
     nesting.env(updating::WHERE, &at);
 
@@ -642,11 +643,11 @@ impl Desktop {
   }
 
   pub fn installed(&self, program: &str) -> Result<Installed, Never> {
-    let Ok(found) = LocalPrograms::run(console_core_external_programs::installed(program));
+    let Ok(found) = LocalPrograms::run(console_device_external_programs::installed(program));
 
     Ok(match found {
-      console_core_external_programs::Installed::Yes => Installed::Yes,
-      console_core_external_programs::Installed::No => Installed::No,
+      console_device_external_programs::Installed::Yes => Installed::Yes,
+      console_device_external_programs::Installed::No => Installed::No,
     })
   }
 
@@ -661,8 +662,8 @@ impl Desktop {
     self.picture()?;
 
     let at = self.here.join(SCREEN);
-    let said = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(&at),
+    let said = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read_text(&at),
     )
     .map_err(|fault| Error::NoScreenSaid(at.clone(), fault))?;
     let read = console_compositor::read_value(&said)?;
@@ -680,8 +681,8 @@ impl Desktop {
     self.picture()?;
 
     let at = self.here.join(SCREEN);
-    let said = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(&at),
+    let said = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read_text(&at),
     )
     .map_err(|fault| Error::NoScreenSaid(at.clone(), fault))?;
     let read = console_compositor::read_value(&said)?;
@@ -713,8 +714,8 @@ impl Desktop {
 
     let at = self.here.join(SEEN);
 
-    let said = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(&at),
+    let said = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read_text(&at),
     )
     .map_err(|fault| Error::NoWindowsSaid(at.clone(), fault))?;
 

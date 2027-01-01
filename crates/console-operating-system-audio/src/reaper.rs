@@ -5,7 +5,9 @@ use console_program_lifetime::Detached;
 
 use console_program_lifetime::LocalChildren;
 
-pub fn reap_cue_background(child: Detached) -> Result<(), Never> {
+pub fn reap_cue_background(
+  mut child: Detached,
+) -> Result<Option<std::process::ChildStdin>, Never> {
   use console_core_time::Duration;
   use std::sync::OnceLock;
   use std::sync::mpsc::{RecvTimeoutError, SyncSender, sync_channel};
@@ -47,17 +49,20 @@ pub fn reap_cue_background(child: Detached) -> Result<(), Never> {
       }
     }
   });
+  let Ok(input) = child.take_stdin();
   let mut remaining = match worker {
     Some(worker) => match worker.send(child) {
-      Ok(()) => return Ok(()),
+      Ok(()) => return Ok(input),
       Err(stopped) => stopped.0,
     },
     None => child,
   };
+  // The player needs EOF before a local wait can finish.
+  drop(input);
   match LocalChildren::run(remaining.wait()) {
     Ok(_) => {}
     Err(fault) => console_core_logging::warn!("could not reap cue playback: {fault}"),
   }
 
-  Ok(())
+  Ok(None)
 }

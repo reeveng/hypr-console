@@ -74,13 +74,6 @@ pub enum PacketIntegrity {
   Guaranteed,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  allow(
-    explicit048_no_unreal_state,
-    reason = "each field is a fact a container may or may not state about a track, and every demuxer and decoder in the family reads and sets them by name"
-  )
-)]
 #[derive(Clone, Debug, Default)]
 pub struct CodecParameters {
   pub codec: CodecType,
@@ -359,13 +352,6 @@ impl CodecRegistry {
 }
 
 #[macro_export]
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "every decoder in the family declares the codecs it reads with this one definition, which builds the instantiate function from its own `try_new`"
-  )
-)]
 macro_rules! support_codec {
   ($type:expr, $short_name:expr, $long_name:expr) => {
     CodecDescriptor {

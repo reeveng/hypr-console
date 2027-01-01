@@ -6,8 +6,9 @@ use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process::Stdio;
 
-use console_core_atomic_writes::{LocalFiles, filesystem};
-use console_core_external_programs::Program;
+use console_operating_system_atomic_writes::{LocalFiles, filesystem};
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::Program;
 use console_core_never::Never;
 use console_operating_system_linux::program_runtime::commands::{
   CaptureBudget, Invocation, Linux, Timing, capture_command,
@@ -15,7 +16,7 @@ use console_operating_system_linux::program_runtime::commands::{
 use console_program_contract::{Command, ExitStatus};
 use console_program_runtime::Effect;
 use console_program_runtime::commands::{self, Launch, Reporter, Streams};
-use console_waiting::{Outcome, Ready, Schedule, until};
+use console_operating_system_waiting::{Outcome, Ready, Schedule, until};
 
 type Failure = Box<dyn std::error::Error>;
 
@@ -31,13 +32,6 @@ fn a_registered_external_command_is_provided_as_an_absolute_executable() -> Resu
   Ok(())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit082_no_built_shell_line",
-  expect(
-    explicit082_no_built_shell_line,
-    reason = "the integration fixtures run explicitly chosen shell programs and pass the inputs as separate arguments"
-  )
-)]
 fn shell(script: &str, arguments: &[String]) -> Result<Invocation, Never> {
   Ok(Invocation {
     program: PathBuf::from("/bin/sh"),
@@ -151,8 +145,8 @@ impl Reporter for Progress {
 
 #[test]
 fn live_output_arrives_before_exit_and_stderr_is_drained_concurrently() -> Result<(), Failure> {
-  let directory = console_core_temporary_directories::LocalTemporaryDirectories::run(
-    console_core_temporary_directories::fresh("command-progress"),
+  let directory = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+    console_operating_system_temporary_directories::fresh("command-progress"),
   )?;
   let gate = directory.join("gate");
   let gate_text = gate.to_str().ok_or("the fixture path is not UTF-8")?;
@@ -174,8 +168,8 @@ fn live_output_arrives_before_exit_and_stderr_is_drained_concurrently() -> Resul
   assert_eq!(completion.output, "first\nlast");
   assert_eq!(completion.error_output.len(), 1_048_576);
   assert_eq!(completion.status, ExitStatus::Success);
-  console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::remove_folder_tree(directory),
+  console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::remove_folder_tree(directory),
   )?;
 
   Ok(())
@@ -183,14 +177,14 @@ fn live_output_arrives_before_exit_and_stderr_is_drained_concurrently() -> Resul
 
 #[test]
 fn a_background_launch_is_reaped_without_another_launch() -> Result<(), Failure> {
-  let directory = console_core_temporary_directories::LocalTemporaryDirectories::run(
-    console_core_temporary_directories::fresh("command-reaping"),
+  let directory = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+    console_operating_system_temporary_directories::fresh("command-reaping"),
   )?;
   let pid_file = directory.join("pid");
   let schedule = prepare_schedule(&pid_file)?;
-  let gone = console_waiting::clock::LiveClock::run(until(schedule, || {
-    let pid = match console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(&pid_file),
+  let gone = console_operating_system_waiting::clock::LiveClock::run(until(schedule, || {
+    let pid = match console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read_text(&pid_file),
     ) {
       Ok(pid) => match pid.parse::<i32>() {
         Ok(pid_2) => rustix::process::Pid::from_raw(pid_2),
@@ -214,8 +208,8 @@ fn a_background_launch_is_reaped_without_another_launch() -> Result<(), Failure>
   }));
 
   assert_eq!(gone, Ok(Outcome::Happened));
-  console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::remove_folder_tree(directory),
+  console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::remove_folder_tree(directory),
   )?;
 
   Ok(())

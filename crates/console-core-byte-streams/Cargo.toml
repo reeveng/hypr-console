@@ -11,7 +11,6 @@ host-services = ["FileSystem"]
 
 [dependencies]
 console-core-arithmetic.workspace = true
-console-core-application-programming-interface-compatibility.workspace = true
 console-core-bytes.workspace = true
 console-core-checksums.workspace = true
 console-core-computer-concepts.workspace = true

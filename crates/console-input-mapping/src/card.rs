@@ -38,17 +38,17 @@
 use crate::rows::{Choice, PUT_BACK_SURE, PUT_BACK_YES, Part, choices, every, parts, row, rows};
 use crate::table::{self, LocalMappings};
 use crate::update::{Empty, MappingEffect, MappingEvent, Setting, Setup};
-use console_button_guide::guide::{Section, in_front, reference};
+use console_input_button_guide::guide::{Section, in_front, reference};
 use console_compositor::LocalCompositor;
 use console_core_arguments::{Command, Operands, Presence, Takes, read};
-use console_core_atomic_writes::LocalFiles;
+use console_operating_system_atomic_writes::LocalFiles;
 use console_core_never::Never;
 use console_core_number_conversion::index;
-use console_core_places::LocalPlaces;
+use console_device_locations::LocalPlaces;
 use console_core_state_machine::{MultiEffectMachine, Transition};
 use console_input_bindings::bound::{Binding, EVERY, Input};
-use console_input_controller::actions::{MappedAction, Table};
-use console_input_controller::mode::{Focused, Mode, WakeState};
+use console_input_actions::actions::{MappedAction, Table};
+use console_input_actions::mode::{Focused, Mode, WakeState};
 use console_operating_system_unix::file_paths;
 use console_panel_user_interface::card::{Card, Door};
 use console_panel_user_interface::page::{
@@ -139,13 +139,6 @@ fn sure_put_back(setting: &Setting, showing: &dyn Showing) -> Result<(), Never> 
 
 fn ask_workspace_name(setting: &Setting, showing: &dyn Showing) -> Result<(), Never> {
   let waiting = setting.clone();
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "the panel retains its text-prompt callback"
-    )
-  )]
   let answer: Answer = std::sync::Arc::new(move |page, name| {
     let Ok(()) = press(
       &waiting,
@@ -197,7 +190,7 @@ fn run_task(
 }
 
 fn putting_back() -> Result<Setting, Never> {
-  let Ok(path) = console_core_places::LocalPlaces::run(table::at());
+  let Ok(path) = console_device_locations::LocalPlaces::run(table::at());
 
   Ok(match path {
     Some(file) => {
@@ -327,7 +320,7 @@ fn pages(application: Option<Section>) -> Result<Vec<Page>, Never> {
     let Ok(content) = Page::new(says, asked);
     let Ok(page) = content.with_subscription(
       console_program_contract::EventGroup::KeyboardShortcuts,
-      console_events_client::again::always,
+      console_device_events_client::again::always,
     );
 
     pages.push(page);
@@ -372,7 +365,7 @@ fn first_time(argv: &[String]) -> Result<Presence, Never> {
 }
 
 fn opening(argv: &[String]) -> Result<Setting, Never> {
-  let Ok(path) = console_core_places::LocalPlaces::run(table::at());
+  let Ok(path) = console_device_locations::LocalPlaces::run(table::at());
   let Ok(first) = first_time(argv);
 
   Ok(match path {
@@ -427,7 +420,7 @@ pub fn card(argv: &[String]) -> Result<Card, Never> {
 }
 
 fn opens_on() -> Result<String, Never> {
-  let Ok(home) = LocalPlaces::run(console_core_places::home());
+  let Ok(home) = LocalPlaces::run(console_device_locations::home());
 
   let Ok(on) = match home {
     Some(home_2) => LocalFiles::run(console_input_bindings::active::read(&home_2)),
@@ -445,7 +438,7 @@ fn opens_on() -> Result<String, Never> {
 }
 
 fn front() -> Result<Mode, Never> {
-  let screens = match LocalCompositor::run(console_onscreen::screens()) {
+  let screens = match LocalCompositor::run(console_device_visibility::screens()) {
     Ok(screens) => screens,
     Err(fault) => {
       console_core_logging::warn!("mapping-panel: {fault}");
@@ -454,7 +447,7 @@ fn front() -> Result<Mode, Never> {
     }
   };
   let Ok(awake) = WakeState::detect();
-  let focused = match LocalCompositor::run(console_onscreen::in_front()) {
+  let focused = match LocalCompositor::run(console_device_visibility::in_front()) {
     Ok(focused) => focused,
     Err(_the_compositor_would_not_say_which_window_is_in_front) => Focused::SomethingElse,
   };

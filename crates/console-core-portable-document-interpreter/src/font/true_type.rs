@@ -577,10 +577,9 @@ impl EmbeddedKind {
           Err(_invalid_mapping_subtable) => continue 'over_record_2,
         };
 
-        match subtable
-          .map_codepoint(codepoint)
-          .reject(|glyph| *glyph == GlyphId::NOTDEF)
-        {
+        let Ok(mapped) = subtable.map_codepoint(codepoint);
+
+        match mapped.reject(|glyph| *glyph == GlyphId::NOTDEF) {
           Some(glyph) => return Ok(Some(glyph)),
           None => {}
         }
@@ -615,10 +614,9 @@ impl EmbeddedKind {
       for offset in offsets {
         let point = u32::from(code).wrapping_add(*offset);
 
-        match subtable
-          .map_codepoint(point)
-          .reject(|glyph| *glyph == GlyphId::NOTDEF)
-        {
+        let Ok(mapped) = subtable.map_codepoint(point);
+
+        match mapped.reject(|glyph| *glyph == GlyphId::NOTDEF) {
           Some(glyph) => return Ok(Some(glyph)),
           None => {}
         }

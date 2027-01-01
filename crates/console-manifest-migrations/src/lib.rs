@@ -52,7 +52,7 @@ pub mod done;
 pub mod history;
 pub mod sweeping;
 
-use console_core_internal_programs::EXECUTABLE_DIRECTORY;
+use console_device_internal_programs::EXECUTABLE_DIRECTORY;
 use console_core_never::Never;
 use console_core_words::Words;
 use std::collections::{BTreeMap, BTreeSet};
@@ -63,7 +63,7 @@ use std::path::PathBuf;
 pub enum Undone {
   Listing(PathBuf, std::io::Error),
   Holding(PathBuf, std::io::Error),
-  Marking(console_core_atomic_writes::Unwritten),
+  Marking(console_operating_system_atomic_writes::Unwritten),
 }
 
 impl fmt::Display for Undone {

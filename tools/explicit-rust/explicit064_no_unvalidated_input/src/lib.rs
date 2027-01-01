@@ -13,7 +13,7 @@
 //!
 //! What the rule asks for is the decoder this tree already writes elsewhere:
 //! a format read in one place, by the crate that owns it (`console-core-ini`
-//! files for a heading and its lines, `console-applications` for what a
+//! files for a heading and its lines, `console-device-applications` for what a
 //! desktop file *means*), bounded in what it accepts and loud about what it
 //! refuses. A serde type that wants to be that door says so: every field
 //! known, unknown fields denied, and the lengths that can grow without end

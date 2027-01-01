@@ -46,15 +46,16 @@ use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, TrySendError, sync_cha
 
 use console_operating_system_descriptors::{Conditions, WatchSource};
 
-use console_central_processing_unit_boost::{Boost, HighPowerMode};
+use console_operating_system::processor_boost::{Boost, HighPowerMode};
 use console_compositor::{events::CompositorEvent, socket::Connection};
-use console_core_atomic_writes::{LocalFiles, Reader, Stored};
-use console_core_internal_programs::InternalProgram;
-use console_core_internal_programs::LocalInternalPrograms;
+use console_operating_system_atomic_writes::{LocalFiles, Reader, Stored};
+use console_device_internal_programs::InternalCommand as _;
+use console_device_internal_programs::InternalProgram;
+use console_device_internal_programs::LocalInternalPrograms;
 use console_core_iteration::Step;
 use console_core_never::Never;
-use console_events_client::again::{self, Worth};
-use console_events_client::subscription::{self, Delivery, Received, Subscriptions};
+use console_device_events_client::again::{self, Worth};
+use console_device_events_client::subscription::{self, Delivery, Received, Subscriptions};
 use console_input_bindings::moved::Rebound;
 use console_input_controller::actions::{self, Table};
 use console_input_controller::binds::{self, KeyBinding};
@@ -64,7 +65,7 @@ use console_input_controller::effect::{
 };
 use console_input_controller::finding::{DeviceInfo, describe};
 use console_input_controller::mode::{Focused, Mode, WakeState};
-use console_input_controller::reading::{From, POLL, Ranges, Wake};
+use console_input_controller::reading::{From, POLL, Ranges, Wake, path_from_environment};
 use console_input_controller::turning::{Closed, Plugged, READ, Took, Turning};
 use console_input_event_devices::{AbsoluteAxisCode, BusType, InputEvent, RelativeAxisCode};
 use console_input_gamepad::axis::Range;
@@ -75,7 +76,7 @@ use console_operating_system::{Effect, run_shared};
 use console_program_contract::{Change, EventGroup};
 use console_program_lifetime::threads::{Exit, Fiber, LocalThreads};
 use console_program_lifetime::{Detached, let_go};
-use console_response_times::{LocalTiming, Note, Wait};
+use console_program_response_times::{LocalTiming, Note, Wait};
 use host::{Host, LocalHost, Notifications};
 
 #[path = "desktop/host.rs"]
@@ -89,7 +90,7 @@ console_core_failures::failure! {
     Read(at: PathBuf, fault: std::io::Error) =>
       ("{}: asking when it was last written: {fault}", at.display()),
     Parse(at: PathBuf, fault: String) => ("{}: reading it: {fault}", at.display()),
-    Onscreen(fault: console_onscreen::Error) => "{fault}",
+    Onscreen(fault: console_device_visibility::Error) => "{fault}",
     Unbuilt(fault: Unmade) => "the device would not build: {fault}",
     Unrung(fault: io::Error) => "nothing to hear the compositor on between presses: {fault}",
     WakeCopy(fault: io::Error) => "duplicating the wake pipe: {fault}",
@@ -101,8 +102,8 @@ impl Unscrolled {}
 
 impl std::error::Error for Unscrolled {}
 
-impl std::convert::From<console_onscreen::Error> for Unscrolled {
-  fn from(fault: console_onscreen::Error) -> Self {
+impl std::convert::From<console_device_visibility::Error> for Unscrolled {
+  fn from(fault: console_device_visibility::Error) -> Self {
     Unscrolled::Onscreen(fault)
   }
 }
@@ -176,7 +177,7 @@ fn opened_rest(
 ) -> Result<Ready, Unscrolled> {
   let Ok(told) = device_paths(host.places());
   let Ok(mut turning) = Turning::pointed_at(told);
-  let Ok(home) = console_core_places::home().run(host.places());
+  let Ok(home) = console_device_locations::home().run(host.places());
   let Ok(mut bound) = Bound::of(home.as_deref());
   let Ok(saying) = Sender::of(home.as_deref());
   let Ok(()) = started_using(&mut turning, &saying, home.as_deref(), host.files());
@@ -239,7 +240,7 @@ fn desktop_of(
 ) -> Result<Desktop, Never> {
   let Ok(was_awake) = host.awake();
   let Ok(hurrying) =
-    HighPowerMode::of(Path::new(console_central_processing_unit_boost::CPUS)).run(host.power());
+    HighPowerMode::acquire().run(host.power());
 
   Ok(Desktop {
     out,
@@ -324,7 +325,7 @@ fn turned(
 
   let Ok(()) = reloaded_binds(&mut desktop, heard, host);
   let Ok(()) = pressed_shortcut(&mut desktop, heard, host);
-  let Ok(received) = LocalTiming::run(console_response_times::monotonic_now());
+  let Ok(received) = LocalTiming::run(console_program_response_times::monotonic_now());
   let Ok(()) = handle_turn(
     Turn {
       received,
@@ -750,7 +751,7 @@ struct Turn<'a> {
 }
 
 fn handle_turn(turn: Turn<'_>, host: &mut impl Host) -> Result<(), Never> {
-  let Ok(mut waiting) = LocalTiming::run(console_response_times::Waiting::here(Wait {
+  let Ok(mut waiting) = LocalTiming::run(console_program_response_times::Waiting::here(Wait {
     who: "controller",
     what: "press",
   }));
@@ -771,7 +772,7 @@ fn carried_out(
   decided: Vec<effect::Effect>,
   mut turn: Turn<'_>,
   host: &mut impl Host,
-  waiting: &mut console_response_times::Waiting,
+  waiting: &mut console_program_response_times::Waiting,
 ) -> Result<Decided, Never> {
   let mut what_for = Decided::None;
 
@@ -789,7 +790,7 @@ fn one_effect(
   what_for: Decided,
   turn: &mut Turn<'_>,
   host: &mut impl Host,
-  waiting: &mut console_response_times::Waiting,
+  waiting: &mut console_program_response_times::Waiting,
 ) -> Result<Decided, Never> {
   let Ok(next) = noted_effect(what, what_for, turn, host, waiting);
   let Ok(started) = perform(what, turn.out, turn.saying, host, turn.received);
@@ -804,7 +805,7 @@ fn noted_effect(
   what_for: Decided,
   turn: &mut Turn<'_>,
   host: &mut impl Host,
-  waiting: &mut console_response_times::Waiting,
+  waiting: &mut console_program_response_times::Waiting,
 ) -> Result<Decided, Never> {
   match what {
     effect::Effect::Run(arguments) => noted_run(arguments, what_for, turn, host, waiting),
@@ -825,7 +826,7 @@ fn noted_run(
   what_for: Decided,
   turn: &mut Turn<'_>,
   host: &mut impl Host,
-  waiting: &mut console_response_times::Waiting,
+  waiting: &mut console_program_response_times::Waiting,
 ) -> Result<Decided, Never> {
   let Ok(()) = hurried(turn, host);
 
@@ -855,7 +856,7 @@ fn felt(what_for: Decided) -> Result<Decided, Never> {
   })
 }
 
-fn timed_out(what_for: Decided, waiting: console_response_times::Waiting) -> Result<(), Never> {
+fn timed_out(what_for: Decided, waiting: console_program_response_times::Waiting) -> Result<(), Never> {
   match what_for {
     Decided::ToStart => LocalTiming::run(waiting.finish()),
     Decided::Some => LocalTiming::run(waiting.done_if_felt()),
@@ -1150,7 +1151,7 @@ enum FileLook {
 fn file_refresh(watch: &mut BindingWatch, host: &mut impl Host) -> Result<FileLook, Unscrolled> {
   match watch {
     BindingWatch::File { at, observed } => {
-      let metadata = console_core_atomic_writes::filesystem::metadata(at.as_path())
+      let metadata = console_operating_system_atomic_writes::filesystem::metadata(at.as_path())
         .run(host.files())
         .and_then(|held| held.modified());
       let Ok(refresh) = observed.observe(metadata);
@@ -1166,7 +1167,7 @@ fn file_refresh(watch: &mut BindingWatch, host: &mut impl Host) -> Result<FileLo
 }
 
 fn said_file(at: &Path, host: &mut impl Host) -> Result<String, Unscrolled> {
-  let Ok(held) = console_core_atomic_writes::read(at).run(host.files());
+  let Ok(held) = console_operating_system_atomic_writes::read(at).run(host.files());
 
   match held {
     Stored::Text(said) => Ok(said),
@@ -1260,13 +1261,6 @@ fn session_events() -> Result<Option<Fiber<Subscriptions, (), Never>>, Never> {
     let Ok(open) = open_now(&mut compositor);
     let Ok(mut placed) = console_input_controller::closing::workspaces_by_window(&open);
 
-    #[cfg_attr(
-      dylint_lib = "explicit055_no_unbounded_loop",
-      expect(
-        explicit055_no_unbounded_loop,
-        reason = "this worker listens until its compositor subscription closes"
-      )
-    )]
     for event in received.iter() {
       let Ok(()) = session_change(&event, &mut settings, &mut compositor, &mut placed);
     }
@@ -1408,14 +1402,14 @@ fn front_now(compositor: &mut impl Connection) -> Result<Option<i64>, Never> {
 }
 
 fn focused_now(compositor: &mut impl Connection) -> Result<Focused, Never> {
-  Ok(match console_onscreen::in_front().run(compositor) {
+  Ok(match console_device_visibility::in_front().run(compositor) {
     Ok(focused) => focused,
     Err(_the_compositor_would_not_say_which_window_is_in_front) => Focused::SomethingElse,
   })
 }
 
 fn look(turning: &mut Turning, host: &mut impl Host) -> Result<Vec<effect::Effect>, Unscrolled> {
-  let screens = console_onscreen::screens().run(host.compositor())?;
+  let screens = console_device_visibility::screens().run(host.compositor())?;
   let Ok(awake) = host.awake();
 
   let Ok(focused) = focused_now(host.compositor());
@@ -1598,12 +1592,12 @@ fn blocked_or_closed(fault: std::io::Error) -> Result<Vec<InputEvent>, Closed> {
 }
 
 fn device_paths(
-  places: &mut impl console_core_places::Locations,
+  places: &mut impl console_device_locations::Locations,
 ) -> Result<BTreeMap<From, String>, Never> {
   let mut out = BTreeMap::new();
 
   for which in READ {
-    let Ok(told) = which.path_from_environment().run(places);
+    let Ok(told) = path_from_environment(which).run(places);
 
     match told {
       Some(path) => {
@@ -1683,7 +1677,7 @@ fn perform(
     effect::Effect::Run(arguments) => {
       let Ok(stamp) = match received {
         Some(_) => Ok(received),
-        None => LocalTiming::run(console_response_times::monotonic_now()),
+        None => LocalTiming::run(console_program_response_times::monotonic_now()),
       };
       run(arguments, stamp)
     }
@@ -1728,8 +1722,8 @@ fn performed_frame(
   Ok(None)
 }
 
-fn performed_tell(said: console_onscreen::PadInput) -> Result<Option<Detached>, Never> {
-  match console_onscreen::send_to_home(said) {
+fn performed_tell(said: console_input_home_screen::PadInput) -> Result<Option<Detached>, Never> {
+  match console_input_home_screen::send_to_home(said) {
     Ok(()) => {}
     Err(fault) => eprintln!("controller-desktop: the home screen was not told: {fault}"),
   }
@@ -1758,7 +1752,7 @@ fn reconnected(back: Reconnected) -> Result<(), Never> {
     back.gone
   );
 
-  let Ok(mut waiting) = LocalTiming::run(console_response_times::Waiting::here(Wait {
+  let Ok(mut waiting) = LocalTiming::run(console_program_response_times::Waiting::here(Wait {
     who: "controller",
     what: "reconnected",
   }));
@@ -1915,12 +1909,12 @@ fn launched(
   received: Option<Duration>,
 ) -> Result<Option<Detached>, Never> {
   eprintln!("controller-desktop: {}", arguments.join(" "));
-  let Ok(mut starting) = console_core_external_programs::command_for(program);
+  let Ok(mut starting) = console_device_external_programs::command_for(program);
   starting
     .args(rest)
     .stdout(Stdio::null())
     .stderr(Stdio::inherit());
-  let Ok(()) = console_response_times::pressed_at(&mut starting, "pad", received);
+  let Ok(()) = console_program_response_times::pressed_at(&mut starting, "pad", received);
 
   Ok(
     match console_program_lifetime::Effect::run(let_go(), &mut starting) {

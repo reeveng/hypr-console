@@ -3,8 +3,8 @@
 //! runuser preserves the child's exit status. Device confirmation uses that
 //! status to distinguish a decline from a card that could not be displayed.
 
-use console_core_external_programs::{Program, shell};
-use console_core_internal_programs::InternalProgram;
+use console_device_external_programs::{Program, shell};
+use console_device_internal_programs::InternalProgram;
 use console_core_never::Never;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

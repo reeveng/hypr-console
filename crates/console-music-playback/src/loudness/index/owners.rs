@@ -7,7 +7,7 @@ use std::fs::File;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
-use console_core_atomic_writes::{Reader, filesystem, open_lock_file, read_prefix};
+use console_operating_system_atomic_writes::{Reader, filesystem, open_lock_file, read_prefix};
 use console_core_never::Never;
 use console_core_state_machine::portable::Effect;
 
@@ -44,7 +44,7 @@ pub(super) fn encode(
   audio: Option<&AudioKey>,
   measurement: &str,
 ) -> Result<String, Never> {
-  let Ok(url) = console_core_file_uniform_resource_locators::url(&source.path);
+  let Ok(url) = console_operating_system_file_uniform_resource_locators::url(&source.path);
   let Ok(file) = source.file.name();
   let word = match audio {
     Some(key) => {
@@ -84,7 +84,7 @@ fn owner_lines(record: &str) -> io::Result<(&str, &str, &str, &str)> {
 
 fn owner_path(url: &str) -> io::Result<PathBuf> {
   let invalid = || io::Error::new(ErrorKind::InvalidData, "invalid audio cache owner");
-  let Ok(decoded) = console_core_file_uniform_resource_locators::path(url);
+  let Ok(decoded) = console_operating_system_file_uniform_resource_locators::path(url);
 
   decoded.reject(|at| !at.is_absolute()).ok_or_else(invalid)
 }

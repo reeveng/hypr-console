@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use console_core_computer_concepts::Equality;
-use console_core_directory_listing::Descend;
+use console_operating_system_directory_listing::Descend;
 use console_core_never::Never;
 use console_core_number_conversion::{toward_zero_i32, toward_zero_u32};
 use console_input_controller::clock::Seconds;
@@ -91,7 +91,7 @@ fn l2_and_the_top_right_paddle_open_the_area_selector() -> Result<(), Failure> {
     .map(String::as_str);
   assert_eq!(
     flag,
-    Some(console_core_internal_programs::SELECT_SCREENSHOT_AREA.spelling)
+    Some(console_device_internal_programs::SELECT_SCREENSHOT_AREA.spelling)
   );
   Ok(())
 }
@@ -735,8 +735,8 @@ fn the_pad_is_picked_up_again_when_it_comes_back() -> Result<(), Failure> {
 }
 
 fn every_file(under: &Path, (skipping, only): (&str, &str)) -> Result<Vec<PathBuf>, Never> {
-  let Ok(listing) = console_core_directory_listing::LocalDirectories::run(
-    console_core_directory_listing::recursive(under, |at| {
+  let Ok(listing) = console_operating_system_directory_listing::LocalDirectories::run(
+    console_operating_system_directory_listing::recursive(under, |at| {
       match Equality::from(at.file_name() == Some(std::ffi::OsStr::new(skipping))) {
         Equality::Equal => Descend::Past,
         Equality::Unequal => Descend::Into,
@@ -750,8 +750,8 @@ fn every_file(under: &Path, (skipping, only): (&str, &str)) -> Result<Vec<PathBu
         Ok(path) => {
           let text = path.to_str()?;
           let _matched = text.find(only)?;
-          let metadata = console_core_atomic_writes::LocalFiles::run(
-            console_core_atomic_writes::filesystem::metadata(&path),
+          let metadata = console_operating_system_atomic_writes::LocalFiles::run(
+            console_operating_system_atomic_writes::filesystem::metadata(&path),
           );
 
           match metadata {
@@ -773,8 +773,8 @@ fn lines_saying(
   path: &Path,
   (comment, said): (&str, &[&str]),
 ) -> Result<Vec<String>, Never> {
-  let held = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_text(path),
+  let held = match console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_text(path),
   ) {
     Ok(held) => held,
     Err(_unreadable_file) => return Ok(Vec::new()),
@@ -868,8 +868,8 @@ fn no_program_here_stops_a_unit_with_a_signal() {
 #[test]
 fn the_keyboard_runs_no_hook_when_it_appears_or_goes() -> Result<(), Failure> {
   let Ok(root) = harness::root();
-  let held = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_text(
+  let held = console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_text(
       root.join("files/etc/systemd/user/console-input-keyboard.service"),
     ),
   )?;

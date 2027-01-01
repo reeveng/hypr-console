@@ -15,13 +15,6 @@ use crate::wire::{
 const MAX_ERROR_PACKET_LEN: u32 = IPV6_MIN_MTU - IPV6_HEADER_LEN;
 
 enum_with_unknown! {
-    #[cfg_attr(
-      dylint_lib = "explicit116_no_unscoped_completion",
-      expect(
-        explicit116_no_unscoped_completion,
-        reason = "this enum encodes only the one-byte ICMP type, with identifiers carried in packet fields"
-      )
-    )]
     pub enum InternetControlMessageProtocolVersion6Message(u8) {
         DstUnreachable  = 0x01,
         PktTooBig       = 0x02,

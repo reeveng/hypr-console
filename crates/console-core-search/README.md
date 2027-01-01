@@ -27,7 +27,7 @@ assert_eq!(hits, ["power"]);
   each name arrives. [Files](../console-application-files/src/looking.rs)
   skips empty input and searches beneath the current folder. Files and
   the launcher share a bounded breadth-first
-  [folder queue](../console-core-directory-listing/src/queue.rs). Each
+  [folder queue](../console-operating-system-directory-listing/src/queue.rs). Each
   caller controls the roots, visibility rules, read effects and limits.
 - To prioritize fields, pass them to `Query::first_field` in order.
   [Music](../console-application-music/src/looking.rs) takes the better
@@ -36,13 +36,13 @@ assert_eq!(hits, ["power"]);
   a match after a non-alphanumeric character, then any other substring.
   An empty query has no word rank.
 - For an existing index, keep its storage and use `Query::rank` on prepared
-  `Term` values. [File search](../console-launcher/src/search/paths.rs)
+  `Term` values. [File search](../console-application-device-launcher/src/search/paths.rs)
   keeps separate bounded heaps for files and folders.
 - For launcher integration, also implement
-  [`Provider`](../console-launcher-search/src/lib.rs). Declare sections,
+  [`Provider`](../console-device-launcher-search/src/lib.rs). Declare sections,
   services and a worker name. Supply a revision for changing data and
   return the revision actually searched with the entries. Register the
-  provider in [`ProviderId`](../console-launcher/src/search.rs) and its
+  provider in [`ProviderId`](../console-application-device-launcher/src/search.rs) and its
   `ALL` list. A fallible provider maps its error to the launcher's
   `SearchFault`. [Settings](../console-application-settings/src/search.rs)
   shows how to turn typed matches into commands without running them.
@@ -72,7 +72,7 @@ when the revision is unchanged and the retained set covers all possible
 matches. A search for “map” can miss “roadmap” if it only searches the
 first 12 results for “ma”. Keep complete candidates or query the index again.
 
-[Application search](../console-applications/src/narrow.rs) uses a rare byte
+[Application search](../console-device-applications/src/narrow.rs) uses a rare byte
 pair to narrow candidates, then verifies each full name. It preserves usage
 order inside its prefix and substring groups. Keep that ordering policy
 with applications.

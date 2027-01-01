@@ -1,4 +1,4 @@
-//! Resolve user directories through console-core-places.
+//! Resolve user directories through console-device-locations.
 #![feature(rustc_private)]
 
 extern crate rustc_hir;
@@ -15,10 +15,10 @@ use rustc_lint::{LateContext, LateLintPass, LintContext};
 use rustc_middle::ty::print::with_no_trimmed_paths;
 
 dylint_linting::declare_late_lint! {
-    /// EXPLICIT127: Resolve user directories through console-core-places.
+    /// EXPLICIT127: Resolve user directories through console-device-locations.
     pub EXPLICIT127_OWNED_LOCATIONS,
     Warn,
-    "Resolve user directories through console-core-places"
+    "Resolve user directories through console-device-locations"
 }
 
 fn home(expr: &Expr<'_>) -> bool {
@@ -60,7 +60,7 @@ fn directory(path: &str) -> Option<(&'static str, &'static str)> {
 impl<'tcx> LateLintPass<'tcx> for Explicit127OwnedLocations {
   fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
     if expr.span.in_external_macro(cx.sess().source_map())
-      || cx.tcx.crate_name(LOCAL_CRATE).as_str() == "console_core_places"
+      || cx.tcx.crate_name(LOCAL_CRATE).as_str() == "console_device_locations"
     {
       return;
     }
@@ -83,7 +83,7 @@ impl<'tcx> LateLintPass<'tcx> for Explicit127OwnedLocations {
         "a fixed directory under home bypasses the user's directory settings",
         None,
         format!(
-          "use `console_core_places::{kind}::{variant}.user()` or `.under(home)` for a supplied home, then append any remaining components"
+          "use `console_device_locations::{kind}::{variant}.user()` or `.under(home)` for a supplied home, then append any remaining components"
         ),
       );
     }

@@ -1,6 +1,6 @@
-// aux-build:console_core_state_machine.rs
-extern crate console_core_state_machine;
-use console_core_state_machine::{SingleEffectMachine, MultiEffectMachine};
+// aux-build:console_core_state_machine_contract.rs
+extern crate console_core_state_machine_contract;
+use console_core_state_machine_contract::{SingleEffectMachine, MultiEffectMachine};
 enum Request { Begin, Cancel }
 enum Work { Start, Refund }
 struct Owner;

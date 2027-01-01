@@ -22,7 +22,7 @@
 
 use std::process::ExitCode;
 
-use console_actor::{Actor, Booted};
+use console_core_concurrency_actors::{Actor, Booted};
 use console_core_arguments::{Command, read};
 use console_core_never::Never;
 use console_core_state_machine::MultiEffectMachine;
@@ -97,7 +97,7 @@ impl Card {
       actor,
       scope,
       effects: _,
-    } = match crate::background_work::PROCESS_JOBS.run(console_actor::boot::<M, _>(input)) {
+    } = match crate::background_work::PROCESS_JOBS.run(console_core_concurrency_actors::boot::<M, _>(input)) {
       Ok(booted) => booted,
       Err(fault) => return Card::unavailable(&fault),
     };

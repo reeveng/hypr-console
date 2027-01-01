@@ -9,9 +9,10 @@ use std::process::Stdio;
 
 use console_core_bytes::hex::{self, Case};
 use console_core_checksums::sha256::Sha256;
-use console_core_external_programs::Program;
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::Program;
 use console_core_never::Never;
-use console_core_processes::pipe::TimedReadPipe;
+use console_operating_system_processes::pipe::TimedReadPipe;
 use console_core_state_machine::portable::Effect;
 
 use super::super::{LoudnessServices, Request, read_pipe};

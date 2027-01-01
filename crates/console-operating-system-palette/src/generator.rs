@@ -1,6 +1,6 @@
 //! Write the checked repository palette into the Console manifest files.
 
-use console_core_atomic_writes::LocalFiles;
+use console_operating_system_atomic_writes::LocalFiles;
 use console_core_color::Short;
 use console_core_iteration::reject::*;
 use console_core_never::Never;
@@ -29,7 +29,7 @@ console_core_failures::failure! {
       ("{} has no single {}..{} to write into", at.display(), region::BEGIN, region::END),
     Holding(at: PathBuf, inner: std::io::Error) =>
       ("{} could not be made: {inner}", at.display()),
-    Writing(inner: console_core_atomic_writes::Unwritten) => "{inner}",
+    Writing(inner: console_operating_system_atomic_writes::Unwritten) => "{inner}",
   }
 }
 
@@ -55,7 +55,7 @@ pub(crate) fn run(doing: Generation) -> Result<ExitCode, Unspent> {
 
 fn declared_configuration() -> Result<(PathBuf, configuration::Configuration), Unspent> {
   let root = console_repository::LocalFiles::run(console_repository::root())?;
-  let declared = LocalFiles::run(console_core_atomic_writes::read_text(
+  let declared = LocalFiles::run(console_operating_system_atomic_writes::read_text(
     &root.join("theme/palette.toml"),
   ))
   .map_err(Unspent::Undeclared)?;
@@ -131,8 +131,8 @@ fn changed_paths(
   asked
     .into_iter()
     .reject(
-      |(written, body)| !match console_core_atomic_writes::LocalFiles::run(
-        console_core_atomic_writes::filesystem::read(&written.path),
+      |(written, body)| !match console_operating_system_atomic_writes::LocalFiles::run(
+        console_operating_system_atomic_writes::filesystem::read(&written.path),
       ) {
         Ok(held) => held != body.as_bytes(),
         Err(_unreadable) => true,
@@ -187,8 +187,8 @@ fn desired_contents(written: &Written) -> Result<String, Unspent> {
   match written.how {
     How::Whole => Ok(written.body.clone()),
     How::Region => {
-      let held = console_core_atomic_writes::LocalFiles::run(
-        console_core_atomic_writes::filesystem::read_text(&written.path),
+      let held = console_operating_system_atomic_writes::LocalFiles::run(
+        console_operating_system_atomic_writes::filesystem::read_text(&written.path),
       )
       .map_err(|fault| Unspent::Read(written.path.clone(), fault))?;
       let Ok(spliced) = region::spliced(&held, region::Body(&written.body));
@@ -200,14 +200,14 @@ fn desired_contents(written: &Written) -> Result<String, Unspent> {
 
 fn write_file(path: &Path, body: &str) -> Result<(), Unspent> {
   match path.parent() {
-    Some(holding) => LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+    Some(holding) => LocalFiles::run(console_operating_system_atomic_writes::filesystem::create_folders(
       holding,
     ))
     .map_err(|fault| Unspent::Holding(holding.to_path_buf(), fault))?,
     None => {}
   }
 
-  LocalFiles::run(console_core_atomic_writes::whole(path, body.as_bytes()))
+  LocalFiles::run(console_operating_system_atomic_writes::whole(path, body.as_bytes()))
     .map_err(Unspent::Writing)
 }
 

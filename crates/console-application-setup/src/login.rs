@@ -1,3 +1,4 @@
+use console_device_internal_programs::InternalCommand as _;
 use super::*;
 
 pub(super) const DM: &str = "systemd/system/display-manager.service";
@@ -133,7 +134,7 @@ fn console_session(entry: &str, config: &Path) -> Result<()> {
 }
 
 fn original_manager(etc: &Path) -> Result<()> {
-  let Ok(device) = menu::platform();
+  let device = menu::platform()?;
   (device == menu::Platform::Desktop).require("Use the handheld login profile")?;
   let installed = current(&etc.join(DM))?;
   let Ok(vendor) = file(Path::new(SDDM));
@@ -273,7 +274,7 @@ fn choose_pattern(user: &Account) -> Result<()> {
     Presence::Present => {}
     Presence::Absent => {
       println!("Save a private login pattern before switching.");
-      let Ok(mut chooser) = console_core_internal_programs::LocalInternalPrograms::run(
+      let Ok(mut chooser) = console_device_internal_programs::LocalInternalPrograms::run(
         InternalProgram::SettingsLoginPattern.command(),
       );
       checked(&mut chooser)?;

@@ -368,13 +368,6 @@ pub struct SamplerCtx {
 }
 
 #[derive(Copy, Clone, Default, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "each channel is a premultiplied color fraction in the pipeline color space"
-  )
-)]
 pub struct UniformColorCtx {
   pub r: f32,
   pub g: f32,
@@ -409,13 +402,6 @@ pub struct GradientBand {
 }
 
 #[derive(Copy, Clone, Default, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the stage stores dimensionless conical coefficients, or sweep scale and bias"
-  )
-)]
 pub struct TwoPointConicalGradientCtx {
   pub mask: u32x8,
   pub p0: f32,
@@ -423,13 +409,6 @@ pub struct TwoPointConicalGradientCtx {
 }
 
 #[derive(Copy, Clone, Default, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "scale is the tile length in source pixels and inv_scale is its reciprocal"
-  )
-)]
 pub struct TileCtx {
   pub scale: f32,
   pub inv_scale: f32,
@@ -720,13 +699,6 @@ mod blend_tests {
     use crate::geom::IntSizeExt;
     use crate::test_support::{Required, TestFailure};
 
-    #[cfg_attr(
-      dylint_lib = "explicit080_macro_budget",
-      expect(
-        explicit080_macro_budget,
-        reason = "more than fifty named blend fixtures share the same setup and differ in their pipeline precision and expected RGBA bytes"
-      )
-    )]
     macro_rules! test_blend {
         ($name:ident, $mode:expr, $precision:expr, $r:expr, $g:expr, $b:expr, $a:expr) => {
             #[test]
@@ -766,26 +738,12 @@ mod blend_tests {
         };
     }
 
-    #[cfg_attr(
-      dylint_lib = "explicit080_macro_budget",
-      expect(
-        explicit080_macro_budget,
-        reason = "the named low-precision fixtures select the automatic pipeline while keeping mode and expected output visible"
-      )
-    )]
     macro_rules! test_blend_lowp {
         ($name:ident, $mode:expr, $r:expr, $g:expr, $b:expr, $a:expr) => (
             test_blend!{$name, $mode, PipelinePrecision::Automatic, $r, $g, $b, $a}
         )
     }
 
-    #[cfg_attr(
-      dylint_lib = "explicit080_macro_budget",
-      expect(
-        explicit080_macro_budget,
-        reason = "the named high-precision fixtures select the float pipeline while keeping mode and expected output visible"
-      )
-    )]
     macro_rules! test_blend_highp {
         ($name:ident, $mode:expr, $r:expr, $g:expr, $b:expr, $a:expr) => (
             test_blend!{$name, $mode, PipelinePrecision::High, $r, $g, $b, $a}

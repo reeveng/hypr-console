@@ -5,17 +5,45 @@ use super::{
   App, CommandLine, Edits, Never, NoSubcommand, NoteNotifications, OpenNote, TextArea, View,
   notify, window,
 };
-use console_core_atomic_writes::{LocalFiles, filesystem, read_bounded_bytes};
 use console_core_checksums::sha256;
+use console_core_state_machine::{Decoder, Encoder, ParseError, RecoveryRecord, Serializable};
+use console_operating_system_atomic_writes::{LocalFiles, filesystem, read_bounded_bytes};
 use std::io;
 use std::path::{Path, PathBuf};
 
-console_core_state_machine::recovery_record! {
-  pub(super) struct Draft("notes", 1) {
-    leaf: Option<String>,
-    base: [u8; 32],
-    caret: u32,
-    text: String,
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct Draft {
+  pub leaf: Option<String>,
+  pub base: [u8; 32],
+  pub caret: u32,
+  pub text: String,
+}
+
+impl RecoveryRecord for Draft {
+  const APPLICATION: &'static str = "notes";
+  const VERSION: u8 = 1;
+}
+
+impl Serializable for Draft {
+  fn encode(&self, out: &mut Encoder) -> Result<(), Never> {
+    let Ok(()) = self.leaf.encode(out);
+    let Ok(()) = self.base.encode(out);
+    let Ok(()) = self.caret.encode(out);
+    let Ok(()) = self.text.encode(out);
+    Ok(())
+  }
+
+  fn decode(input: &mut Decoder<'_>) -> Result<Self, ParseError> {
+    let leaf = Serializable::decode(input)?;
+    let base = Serializable::decode(input)?;
+    let caret = Serializable::decode(input)?;
+    let text = Serializable::decode(input)?;
+    Ok(Self {
+      leaf,
+      base,
+      caret,
+      text,
+    })
   }
 }
 

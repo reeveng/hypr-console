@@ -22,7 +22,8 @@ impl<'a> GlyphNames<'a> {
         explicit_value
       }
       FontKind::FontInstance(instance, _) => {
-        let Ok(explicit_value) = Self::from_tables(&instance.tables());
+        let Ok(parsed_tables) = instance.tables();
+        let Ok(explicit_value) = Self::from_tables(&parsed_tables);
         explicit_value
       }
     })
@@ -69,8 +70,8 @@ impl<'a> GlyphNames<'a> {
         };
 
         core::str::from_utf8(match cff.string(sid) {
-          Some(explicit_value) => explicit_value,
-          None => return Ok(None),
+          Ok(Some(explicit_value)) => explicit_value,
+          Ok(None) => return Ok(None),
         })
         .map_or_else(|_invalid_utf8| None, Some)
       }
@@ -79,11 +80,8 @@ impl<'a> GlyphNames<'a> {
           ::core::result::Result::Ok(value) => value,
           ::core::result::Result::Err(_outside_integer_range) => return Ok(None),
         };
-        post.glyph_name(
-          <::console_core_font_reading::types::GlyphId16 as ::core::convert::From<
-            ::core::primitive::u16,
-          >>::from(gid),
-        )
+        let Ok(name) = post.glyph_name(console_core_font_reading::types::GlyphId16::from(gid));
+        name
       }
       Self::None => None,
     } {

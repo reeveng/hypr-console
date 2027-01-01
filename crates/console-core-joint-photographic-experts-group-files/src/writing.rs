@@ -255,13 +255,6 @@ fn planes(picture: &Image<'_>, strip: (u32, u32)) -> Result<Planes, Never> {
   let Ok(room) = index(wide.within_limits_multiply(SQUARE));
   let Ok(stretched) = index(wide);
   let first = down.within_limits_multiply(SQUARE);
-  #[cfg_attr(
-    dylint_lib = "explicit088_no_arriving_length",
-    expect(
-      explicit088_no_arriving_length,
-      reason = "encoded validates the image dimensions against LARGEST_SIDE; room is one padded strip of SQUARE rows from that image"
-    )
-  )]
   let [mut luma, mut blue, mut red] = [(); 3].map(|()| Vec::with_capacity(room));
 
   for row in first..first.within_limits_add(SQUARE) {

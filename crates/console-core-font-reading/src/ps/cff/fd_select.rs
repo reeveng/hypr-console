@@ -12,60 +12,34 @@ pub type Range3 = super::v1::FdSelectRange3;
 pub type Range4 = super::v1::FdSelectRange4;
 
 impl FdSelect<'_> {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `FdSelect::font_index` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn font_index(&self, glyph_id: GlyphId) -> Option<u16> {
-    match self {
+  pub fn font_index(&self, glyph_id: GlyphId) -> Result<Option<u16>, console_core_never::Never> {
+    let Ok(gid) = glyph_id.to_u32();
+
+    Ok(match self {
       Self::Format0(fds) => {
-        let Ok(value_1) = glyph_id.to_u32();
-
-        let Ok(value_4) = console_core_number_conversion::index({
-          let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(value_1);
-          migrated_value
-        });
-
-        let Ok(fds_fds) = fds.fds();
-
-        fds_fds.get(value_4).map(|fd| {
-          let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u16>(*fd);
-          migrated_value
-        })
+        let Ok(entries) = fds.fds();
+        let Ok(position) = console_core_number_conversion::index(gid);
+        entries.get(position).copied().map(u16::from)
       }
-
       Self::Format3(fds) => {
         let Ok(ranges) = fds.ranges();
-        let Ok(gid) = glyph_id.to_u32();
         let Ok(ix) = Self::font_index_on_format(ranges, gid);
-        Some({
-          let checked_value = ranges.get({
-            let Ok(native_position) = ::console_core_number_conversion::index(ix);
-            native_position
-          })?;
-          let Ok(ranges_fd) = checked_value.fd();
-          let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u16>(ranges_fd);
-          migrated_value
+        let Ok(position) = console_core_number_conversion::index(ix);
+        ranges.get(position).map(|range| {
+          let Ok(fd) = range.fd();
+          u16::from(fd)
         })
       }
-
       Self::Format4(fds) => {
         let Ok(ranges) = fds.ranges();
-        let Ok(gid) = glyph_id.to_u32();
         let Ok(ix) = Self::font_index_for_format(ranges, gid);
-        let checked_value_2 = ranges.get({
-          let Ok(native_position) = ::console_core_number_conversion::index(ix);
-          native_position
-        })?;
-        let Ok(ranges_fd) = checked_value_2.fd();
-
-        Some(ranges_fd)
+        let Ok(position) = console_core_number_conversion::index(ix);
+        ranges.get(position).map(|range| {
+          let Ok(fd) = range.fd();
+          fd
+        })
       }
-    }
+    })
   }
 
   fn font_index_on_format(
@@ -140,7 +114,10 @@ mod tests {
           assert_eq!(
             ({
               let fixture_value = crate::test_support::fixture_value(
-                fd_select.font_index(GlyphId::from(gid)),
+                {
+                  let Ok(parsed) = fd_select.font_index(GlyphId::from(gid));
+                  parsed
+                },
                 "fixture value",
               )?;
               let Ok(migrated_value) =

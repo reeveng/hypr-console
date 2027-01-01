@@ -7,10 +7,10 @@
 extern crate rustc_driver;
 extern crate rustc_lexer;
 
-#[path = "../crates/console-core-state-machine/src/portable.rs"]
+#[path = "../crates/console-core-state-machine-contract/src/portable.rs"]
 pub mod portable;
 
-#[path = "../crates/console-core-state-machine/src/scope.rs"]
+#[path = "../crates/console-core-state-machine-contract/src/scope.rs"]
 mod scope;
 
 #[path = "../crates/console-core-never/src/never.rs"]
@@ -264,11 +264,15 @@ fn renamed_sources(
   Ok(renamed)
 }
 
-// Match the old and new inventory anchors for calls whose match arms changed
-// from Option branches to named states without changing the unsafe operations.
+// Match reviewed changes to surrounding syntax that leave the unsafe operation intact.
 fn reviewed_anchor(file: &str, anchor: String) -> String {
   match file {
-    "crates/console-operating-system-signals/src/lib.rs" => anchor.replace(
+    "crates/console-operating-system-unified-extensible-firmware-interface/src/boot.rs"
+      if anchor == "# [ unsafe ( no_mangle ) ] | dylint_lib = \"explicit066_no_heap_after_init\" ," =>
+    {
+      "# [ unsafe ( no_mangle ) ] | pub extern \"efiapi\" fn efi_main ( image : * const c_void , system : * const SystemTable ) - > Status {".into()
+    }
+    "crates/console-operating-system-unix-signals/src/lib.rs" => anchor.replace(
       "signal ( which . as_raw ( ) , disposition )",
       "signal ( i32 : : from ( which ) , disposition )",
     ),

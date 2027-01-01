@@ -3,11 +3,11 @@
 use console_compositor::{
   DispatchResult, input_preferences, set_default_layout, socket::Connection,
 };
-use console_core_atomic_writes::LocalFiles;
+use console_operating_system_atomic_writes::LocalFiles;
 use console_core_computer_concepts::Equality;
 use console_core_never::Never;
-use console_core_places::{Base, LocalPlaces};
-use console_defaults::input::{self, Field, Pointer, Value};
+use console_device_locations::{Base, LocalPlaces};
+use console_device_preferences::input::{self, Field, Pointer, Value};
 use console_operating_system::{
   Effect,
   keyboard::{self, Keyboard},

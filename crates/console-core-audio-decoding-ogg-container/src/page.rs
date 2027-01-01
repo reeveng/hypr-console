@@ -45,13 +45,6 @@ pub enum StreamEnd {
 }
 
 #[derive(Copy, Clone, Default)]
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  allow(
-    explicit048_no_unreal_state,
-    reason = "the three flags are three bits of the header-type byte, and a page may carry any combination of them"
-  )
-)]
 pub struct PageHeader {
   pub absgp: u64,
   pub serial: u32,

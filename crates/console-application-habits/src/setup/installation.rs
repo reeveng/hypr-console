@@ -6,11 +6,11 @@ use std::num::NonZeroU32;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
-use console_concurrency::Cores;
-use console_core_atomic_writes::LocalFiles;
-use console_core_atomic_writes::filesystem;
-use console_core_atomic_writes::whole_with_folders_and_permissions;
 use console_operating_system::{Effect, systemd};
+use console_operating_system_atomic_writes::LocalFiles;
+use console_operating_system_atomic_writes::filesystem;
+use console_operating_system_atomic_writes::whole_with_folders_and_permissions;
+use console_operating_system_workers::Cores;
 
 use super::{LocalLauncher, executable, quoted};
 use crate::{APP_ID, Paths, Result, browser, xdg};
@@ -25,7 +25,9 @@ fn write(paths: &Paths) -> Result<()> {
     SuffixMatch::Found => &exe,
     SuffixMatch::NotFound => {
       local = paths.home.join(".local/bin").join(env!("CARGO_BIN_NAME"));
-      let read = LocalFiles::run(console_core_atomic_writes::filesystem::read(&exe))?;
+      let read = LocalFiles::run(console_operating_system_atomic_writes::filesystem::read(
+        &exe,
+      ))?;
       LocalFiles::run(whole_with_folders_and_permissions(
         &local,
         &read,
@@ -44,7 +46,7 @@ fn write_installed(
   installed: &std::path::PathBuf,
 ) -> Result<()> {
   let command = quoted(installed)?;
-  let Ok(data) = xdg(console_core_places::Base::Share, &paths.home);
+  let Ok(data) = xdg(console_device_locations::Base::Share, &paths.home);
   let desktop = format!(
     "[Desktop Entry]\nType=Application\nName=Console Habits\nComment=See foreground app and website usage\nExec={command} open\nIcon=utilities-system-monitor\nTerminal=false\nStartupWMClass={APP_ID}\nCategories=System;Monitor;\n"
   );
@@ -56,13 +58,16 @@ fn write_installed(
     (data.join("systemd/user").join(UNIT), unit),
   ];
   let Ok(cores) = Cores::limited(NonZeroU32::MIN.within_limits_add(1));
-  let written = console_concurrency::for_each(cores, &files, |(at, contents)| {
-    LocalFiles::run(whole_with_folders_and_permissions(
-      at,
-      contents.as_bytes(),
-      Permissions::from_mode(0o644),
-    ))
-  })?;
+  let written = cores.run(console_operating_system_workers::for_each(
+    &files,
+    |(at, contents)| {
+      LocalFiles::run(whole_with_folders_and_permissions(
+        at,
+        contents.as_bytes(),
+        Permissions::from_mode(0o644),
+      ))
+    },
+  ))?;
 
   for outcome in written {
     outcome?;

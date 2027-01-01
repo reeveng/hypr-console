@@ -11,13 +11,6 @@ pub(crate) struct Type2 {
   n: Exponent,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the N entry of a PDF exponential function is a dimensionless power"
-  )
-)]
 #[derive(Debug)]
 struct Exponent(f32);
 

@@ -175,7 +175,7 @@ impl<'a> Zone<'a> {
         value
       })
       .ok_or(InvalidPointIndex(index))?;
-    flag.set_marker({
+    let Ok(()) = flag.set_marker({
       let Ok(value) = axis.touched_marker();
       value
     });
@@ -190,7 +190,7 @@ impl<'a> Zone<'a> {
         value
       })
       .ok_or(InvalidPointIndex(index))?;
-    flag.clear_marker({
+    let Ok(()) = flag.clear_marker({
       let Ok(value) = axis.touched_marker();
       value
     });
@@ -208,8 +208,8 @@ impl<'a> Zone<'a> {
     let Ok(marker) = axis.touched_marker();
 
     Ok(match flag.marker_presence(marker) {
-      console_core_font_reading::Presence::Present => PointTouch::Touched,
-      console_core_font_reading::Presence::Absent => PointTouch::Untouched,
+      Ok(console_core_font_reading::Presence::Present) => PointTouch::Touched,
+      Ok(console_core_font_reading::Presence::Absent) => PointTouch::Untouched,
     })
   }
 
@@ -221,7 +221,7 @@ impl<'a> Zone<'a> {
         value
       })
       .ok_or(InvalidPointIndex(index))?;
-    flag.flip_on_curve();
+    let Ok(()) = flag.flip_on_curve();
     Ok(())
   }
 
@@ -242,12 +242,12 @@ impl<'a> Zone<'a> {
     match curve {
       crate::CurveKind::On => {
         for flag in flags {
-          flag.set_on_curve();
+          let Ok(()) = flag.set_on_curve();
         }
       }
       crate::CurveKind::Off => {
         for flag in flags {
-          flag.clear_on_curve();
+          let Ok(()) = flag.clear_on_curve();
         }
       }
     }
@@ -1037,8 +1037,8 @@ mod tests {
   fn flip_on_curve_point() -> Result<(), crate::TestFailure> {
     use crate::test_support::Required;
 
-    let on_curve = PointFlags::on_curve();
-    let off_curve = PointFlags::off_curve_quad();
+    let Ok(on_curve) = PointFlags::on_curve();
+    let Ok(off_curve) = PointFlags::off_curve_quad();
     let mut zone = Zone {
       unscaled: &mut [],
       original: &mut [],
@@ -1060,8 +1060,8 @@ mod tests {
   fn set_on_curve_regions() -> Result<(), crate::TestFailure> {
     use crate::test_support::Required;
 
-    let on_curve = PointFlags::on_curve();
-    let off_curve = PointFlags::off_curve_quad();
+    let Ok(on_curve) = PointFlags::on_curve();
+    let Ok(off_curve) = PointFlags::off_curve_quad();
     let mut zone = Zone {
       unscaled: &mut [],
       original: &mut [],
@@ -1571,7 +1571,7 @@ mod tests {
     Ok({
       let untouched = PointFlags::default();
       let mut touched = untouched;
-      touched.set_marker(PointMarker::TOUCHED);
+      let Ok(()) = touched.set_marker(PointMarker::TOUCHED);
       [untouched, touched]
     })
   }

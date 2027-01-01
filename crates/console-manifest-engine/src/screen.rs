@@ -15,12 +15,13 @@
 //! cannot edit and a directory the next thing cannot write into, which is the
 //! same fault `install` already answers for everything the manifest names.
 
-use console_core_atomic_writes::LocalFiles;
+use console_operating_system_atomic_writes::LocalFiles;
 use std::path::Path;
 
-use console_core_external_programs::Program;
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::Program;
 use console_core_never::Never;
-use console_screen::{DRAWN_AT, kernel};
+use console_device_screen::{DRAWN_AT, kernel};
 
 use crate::machine;
 
@@ -99,7 +100,7 @@ fn wrote_with_holding(
   block: &str,
   holding: &Path,
 ) -> Result<Option<String>, Never> {
-  match LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+  match LocalFiles::run(console_operating_system_atomic_writes::filesystem::create_folders(
     holding,
   )) {
     Ok(()) => {}
@@ -112,7 +113,7 @@ fn wrote_with_holding(
 
   let Ok(()) = handed_over(holding);
 
-  match LocalFiles::run(console_core_atomic_writes::write_and_sync(
+  match LocalFiles::run(console_operating_system_atomic_writes::write_and_sync(
     at,
     block.as_bytes(),
   )) {

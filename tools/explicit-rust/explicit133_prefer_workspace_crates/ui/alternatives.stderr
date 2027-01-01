@@ -21,7 +21,7 @@ warning: `walkdir` overlaps an existing workspace library
 LL | use walkdir as files;
    |     ^^^^^^^
    |
-   = help: prefer `console_core_directory_listing::recursive` for supported operations. Document any capability the workspace API lacks
+   = help: prefer `console_operating_system_directory_listing::recursive` for supported operations. Document any capability the workspace API lacks
 
 warning: `hex` overlaps an existing workspace library
   --> $DIR/alternatives.rs:20:13
@@ -45,7 +45,7 @@ warning: `walkdir` overlaps an existing workspace library
 LL |     files::walk();
    |     ^^^^^^^^^^^
    |
-   = help: prefer `console_core_directory_listing::recursive` for supported operations. Document any capability the workspace API lacks
+   = help: prefer `console_operating_system_directory_listing::recursive` for supported operations. Document any capability the workspace API lacks
 
 warning: 6 warnings emitted
 

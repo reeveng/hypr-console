@@ -66,14 +66,8 @@ use blend_rows::BlendLayoutError;
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 use blend_rows::BlendSize;
 
-type MidBuffer<
-  T,
-  const ROWS: console_core_application_programming_interface_compatibility::NativeSize,
-> = Box<[[T; MID_STRIDE]; ROWS]>;
-type MidPool<
-  T,
-  const ROWS: console_core_application_programming_interface_compatibility::NativeSize,
-> = std::thread::LocalKey<Cell<Option<MidBuffer<T, ROWS>>>>;
+type MidBuffer<T, const ROWS: usize> = Box<[[T; MID_STRIDE]; ROWS]>;
+type MidPool<T, const ROWS: usize> = std::thread::LocalKey<Cell<Option<MidBuffer<T, ROWS>>>>;
 
 thread_local! {
     static MID_I32_135: Cell<Option<MidBuffer<i32, 135>>> = const { Cell::new(None) };
@@ -82,10 +76,7 @@ thread_local! {
 }
 
 #[inline(always)]
-fn take_mid<
-  T: Copy + Default,
-  const ROWS: console_core_application_programming_interface_compatibility::NativeSize,
->(
+fn take_mid<T: Copy + Default, const ROWS: usize>(
   pool: &'static MidPool<T, ROWS>,
 ) -> Result<MidBuffer<T, ROWS>, console_core_never::Never> {
   Ok(match pool.with(Cell::take) {
@@ -95,10 +86,7 @@ fn take_mid<
 }
 
 #[inline(always)]
-fn put_mid<
-  T: 'static,
-  const ROWS: console_core_application_programming_interface_compatibility::NativeSize,
->(
+fn put_mid<T: 'static, const ROWS: usize>(
   pool: &'static MidPool<T, ROWS>,
   buffer: MidBuffer<T, ROWS>,
 ) -> Result<(), console_core_never::Never> {
@@ -1961,13 +1949,6 @@ fn blend_h_16bpc_avx2_safe(
   Ok(())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "the shared interpolation scratch width is used exclusively as a Rust array length"
-  )
-)]
 const MID_STRIDE: usize = 128;
 
 #[cfg(target_arch = "x86_64")]
@@ -2090,7 +2071,7 @@ fn prepare_eight_tap<Pixel, Intermediate: Copy + Default + 'static>(
     .ok_or(Rav1dError::EINVAL)?;
   let input = RowLayout::new(reference_extent, start, pitch).map_err(|_| Rav1dError::EINVAL)?;
   input
-    .validate_len(source.samples.len())
+    .validate_slice(source.samples)
     .map_err(|_| Rav1dError::EINVAL)?;
 
   match (horizontal_taps, vertical_taps) {
@@ -2157,13 +2138,6 @@ fn prepare_pitch<Pixel>(
 
 #[cfg(target_arch = "x86_64")]
 #[doc = "Connects each word SIMD backend to the shared eight-tap prediction loop."]
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "one four-callback definition covers both word eight-tap predictor backends while retaining their compile-time CPU tokens"
-  )
-)]
 macro_rules! word_eight_tap_prediction {
   ($token:ident, $shift:expr; $horizontal:path, $vertical:path, $horizontal_direct:path, $vertical_direct:path) => {
     MotionRowWriters {
@@ -4635,13 +4609,6 @@ struct EightTapOutput<'a, Pixel> {
 
 #[cfg(target_arch = "x86_64")]
 #[doc = "Connects the selected word SIMD backend to the shared eight-tap output loop."]
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "one four-callback definition covers both word eight-tap output backends while retaining their compile-time CPU tokens"
-  )
-)]
 macro_rules! word_tap_writer {
   ($token:ident, $simd:ident; $horizontal:path, $vertical:path) => {
     MotionRowWriters {
@@ -6010,7 +5977,7 @@ pub(super) fn write_weighted_mask<BD: BitDepth>(
     console_core_pixel_buffers::RowLayout::new(mask_extent, 0, mask_extent.width.cast_signed())
       .map_err(|_| Rav1dError::EINVAL)?;
   mask_layout
-    .validate_len(mask.len())
+    .validate_slice(mask)
     .map_err(|_| Rav1dError::EINVAL)?;
   let rows = shape
     .blend_rows::<BD::Pixel>(predictors, destination, stride)
@@ -7424,13 +7391,6 @@ const WORD_BILINEAR_BUFFERED_SHIFT: i32 = 8;
 
 #[cfg(target_arch = "x86_64")]
 #[doc = "Connects the selected word SIMD backend to the shared bilinear row traversal."]
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "one four-callback definition covers both word bilinear outputs and both word bilinear predictors with their original CPU tokens"
-  )
-)]
 macro_rules! word_bilinear_writer {
   ($token:ident, $output:ty, $scale:expr; $horizontal:path, $vertical:path, $horizontal_direct:path, $vertical_direct:path) => {
     MotionRowWriters {
@@ -7510,7 +7470,7 @@ fn write_bilinear<Pixel, Intermediate: Copy + Default + 'static, Output>(
   let input =
     RowLayout::new(reference_extent, source.origin, pitch).map_err(|_| Rav1dError::EINVAL)?;
   input
-    .validate_len(source.samples.len())
+    .validate_slice(source.samples)
     .map_err(|_| Rav1dError::EINVAL)?;
   let output = RowLayout::new(extent, 0, stride).map_err(|_| Rav1dError::EINVAL)?;
   let rows = output
@@ -7713,13 +7673,6 @@ fn prep_word_bilinear_dispatch(
 
 #[cfg(target_arch = "x86_64")]
 #[doc = "Connects the selected byte SIMD backend to the shared bilinear row traversal."]
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "one four-callback definition covers the four byte bilinear output and predictor backends with their original CPU tokens"
-  )
-)]
 macro_rules! byte_bilinear_writer {
   ($output:ty; $horizontal:expr, $vertical:expr, $horizontal_direct:expr, $vertical_direct:expr) => {
     MotionRowWriters {

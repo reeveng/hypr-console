@@ -85,7 +85,7 @@ use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_core_state_machine::{MultiEffectMachine, Queue};
 use console_core_time::Duration;
-use console_terminal_progress::{Progress, Watched};
+use console_program_terminal_progress::{Progress, Watched};
 
 use console_notifications_client::updating;
 
@@ -203,13 +203,6 @@ pub struct Going {
   took: Vec<(&'static str, Duration)>,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the inner value is a dimensionless fraction of one apply stage"
-  )
-)]
 pub struct StageFraction(pub f64);
 
 pub struct Moving<'a> {
@@ -222,8 +215,8 @@ impl Moving<'_> {
   }
 
   pub fn at(&mut self, far: Progress, now: &str) -> Result<(), Never> {
-    let Ok(part) = console_terminal_progress::fraction(far);
-    let Ok(counted) = console_terminal_progress::format_count(far);
+    let Ok(part) = console_program_terminal_progress::fraction(far);
+    let Ok(counted) = console_program_terminal_progress::format_count(far);
 
     self.far(StageFraction(part), &format!("{counted} {now}"))
   }
@@ -235,7 +228,7 @@ impl Moving<'_> {
 
 impl Going {
   pub fn starting() -> Result<Self, Never> {
-    let Ok(watched) = console_terminal_progress::detect_terminal();
+    let Ok(watched) = console_program_terminal_progress::detect_terminal();
     Self::new(watched, Audience::Bar)
   }
 

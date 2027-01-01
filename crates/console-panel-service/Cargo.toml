@@ -17,18 +17,14 @@ path = "src/lib.rs"
 name = "console-panels"
 path = "src/bin/console-panels.rs"
 
-[[bin]]
-name = "notifications-panel"
-path = "src/bin/notifications-panel.rs"
-
 [dependencies]
 console-core-arithmetic.workspace = true
 console-core-state-machine.workspace = true
-console-core-atomic-writes.workspace = true
+console-operating-system-atomic-writes.workspace = true
 console-core-time.workspace = true
 console-core-computer-concepts.workspace = true
-console-actor.workspace = true
-console-concurrency.workspace = true
+console-core-concurrency-actors.workspace = true
+console-operating-system-workers.workspace = true
 console-core-iteration.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }
 console-input-mapping.workspace = true
@@ -36,24 +32,22 @@ console-application-calculator.workspace = true
 console-application-calendar.workspace = true
 console-application-clipboard.workspace = true
 console-application-forecast.workspace = true
-console-launcher.workspace = true
+console-application-device-launcher.workspace = true
 console-application-music.workspace = true
-console-core-internal-programs.workspace = true
+console-application-notifications.workspace = true
+console-device-internal-programs.workspace = true
 console-core-arguments.workspace = true
 console-core-bounded-reads.workspace = true
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true
-console-core-places.workspace = true
-console-device.workspace = true
-console-events-client.workspace = true
-console-notifications-client.workspace = true
+console-device-locations.workspace = true
+console-deployment-device.workspace = true
 console-panel-user-interface.workspace = true
-console-program-contract.workspace = true
 console-application-settings.workspace = true
 console-operating-system.workspace = true
 console-application-task-manager.workspace = true
-console-response-times.workspace = true
-console-waiting.workspace = true
+console-program-response-times.workspace = true
+console-operating-system-waiting.workspace = true
 console-operating-system-descriptors.workspace = true
 
 [lints]
@@ -61,5 +55,5 @@ workspace = true
 
 [dev-dependencies]
 console-program-lifetime.workspace = true
-console-core-external-programs.workspace = true
-console-core-temporary-directories.workspace = true
+console-device-external-programs.workspace = true
+console-operating-system-temporary-directories.workspace = true

@@ -29,18 +29,19 @@
 //! a closed panel is meant to cost nothing in.
 
 use crate::handoff;
-use console_core_internal_programs::{InternalProgram, LocalInternalPrograms};
+use console_device_internal_programs::InternalCommand as _;
+use console_device_internal_programs::{InternalProgram, LocalInternalPrograms};
 use console_core_time::Duration;
 use std::{io, path::PathBuf};
 
-use console_core_external_programs::Program;
+use console_device_external_programs::Program;
 use console_core_never::Never;
 use console_operating_system::program_runtime::commands::{Linux, Timing};
 use console_program_contract::{Command, Executable};
 pub use console_program_runtime::Effect;
 use console_program_runtime::commands::{self, Launch, Platform, Streams};
 
-pub use console_operating_system::program_runtime::commands::reap_in_background;
+pub use console_operating_system::program_runtime::commands::spawn_in_background;
 
 fn window_id(program: &str, arguments: &[String]) -> Result<Option<&'static str>, Never> {
   match arguments {
@@ -221,7 +222,7 @@ impl LocalThreads {
   pub fn run<Value, Failure>(
     effect: impl Effect<Value, Failure, Self>,
   ) -> Result<Value, Failure> {
-    effect.provide_service(Self).run(&mut ())
+    effect.provide(Self).run(&mut ())
   }
 }
 
@@ -324,9 +325,9 @@ pub const SETTLING: Duration = Duration::from_millis(250);
 #[cfg(test)]
 mod tests {
   use super::*;
+  use console_device_external_programs::ExternalCommand as _;
 
-  use console_program_lifetime::let_go;
-  use console_waiting::{Outcome, Ready, Schedule, until};
+  use console_operating_system_waiting::{Outcome, Ready, Schedule, until};
 
   type Failure = Box<dyn std::error::Error>;
 
@@ -347,11 +348,8 @@ mod tests {
   fn a_program_let_go_is_reaped_when_it_ends_rather_than_at_the_next_press() -> Result<(), Failure>
   {
     let mut ending = Program::True.command()?;
-    let started = console_program_lifetime::Effect::run(let_go(), &mut ending)?;
-    let id = started.id()?;
-    let at = std::path::PathBuf::from(format!("/proc/{id}"));
-
-    reap_in_background(started)?;
+    let started = spawn_in_background().run(&mut ending)?;
+    let at = std::path::PathBuf::from(format!("/proc/{}", started.id));
 
     let gone = prepare_gone(&at)?;
 
@@ -369,11 +367,11 @@ mod tests {
   #[cfg(test)]
   fn prepare_gone(at: &PathBuf) -> Result<core::result::Result<Outcome, Never>, Failure> {
     let patience = Schedule::of(Duration::from_secs(5))?;
-    Ok(console_waiting::clock::LiveClock::run(until(
+    Ok(console_operating_system_waiting::clock::LiveClock::run(until(
       patience,
       || {
-        let state = match console_core_atomic_writes::LocalFiles::run(
-          console_core_atomic_writes::filesystem::metadata(at),
+        let state = match console_operating_system_atomic_writes::LocalFiles::run(
+          console_operating_system_atomic_writes::filesystem::metadata(at),
         ) {
           Ok(_still_in_proc) => Ready::NotYet,
           Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {

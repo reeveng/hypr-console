@@ -18,13 +18,6 @@ use core::{
 )]
 use crate::common::FloatFuncs;
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  allow(
-    explicit067_no_unit_less_quantity,
-    reason = "Kurbo clients supply Arc coordinates and curve parameters as f64"
-  )
-)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Arc {
@@ -35,27 +28,6 @@ pub struct Arc {
   pub x_rotation: f64,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  allow(
-    explicit002_infallible_result,
-    reason = "Arc preserves its signature because Kurbo clients use its return values directly"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit024_no_swappable_params",
-  allow(
-    explicit024_no_swappable_params,
-    reason = "Kurbo clients call Arc with the upstream positional argument order"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  allow(
-    explicit067_no_unit_less_quantity,
-    reason = "Kurbo clients supply Arc coordinates and curve parameters as f64"
-  )
-)]
 impl Arc {
   #[inline(always)]
   #[must_use]

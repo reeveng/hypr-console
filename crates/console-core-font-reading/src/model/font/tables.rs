@@ -8,13 +8,6 @@ use alloc::{boxed::Box, sync::Arc};
 use console_core_never::Never;
 use core::sync::atomic::{AtomicU8, Ordering};
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "the same OpenType tags define the cache, its lookups and the public raw accessors"
-  )
-)]
 macro_rules! font_tables {
   ($($tag:literal => $entry:ident, $accessor:ident;)*) => {
     #[derive(Clone, Default, Debug)]
@@ -42,10 +35,6 @@ macro_rules! font_tables {
       }
     }
 
-    #[cfg_attr(
-      dylint_lib = "explicit002_infallible_result",
-      expect(explicit002_infallible_result, reason = "the public raw table accessors retain their optional byte-slice contract and forward to a typed table lookup")
-    )]
     impl FontTables {
       $(
         #[must_use]
@@ -149,13 +138,6 @@ impl BlobTables {
 type TableFunctionEntry = Once<Option<(AtomicU8, FontBlob)>>;
 
 #[derive(Clone)]
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "cloned font sources share a provider callback and its once-initialized table bytes and validation flags"
-  )
-)]
 pub struct FontTableFunction {
   table_fn: Arc<dyn Fn(Tag) -> Option<FontBlob> + Send + Sync>,
   tables: Arc<PerTableData<TableFunctionEntry>>,
@@ -163,25 +145,13 @@ pub struct FontTableFunction {
 
 impl FontTableFunction {
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "the published constructor accepts an existing provider callback and initializes the table cache shared by clones"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `FontTableFunction::new` method supports direct construction or chaining with its existing Self return"
-    )
-  )]
-  pub fn new(table_fn: Arc<dyn Fn(Tag) -> Option<FontBlob> + Send + Sync>) -> Self {
-    Self {
+  pub fn new(
+    table_fn: Arc<dyn Fn(Tag) -> Option<FontBlob> + Send + Sync>,
+  ) -> Result<Self, console_core_never::Never> {
+    Ok(Self {
       table_fn,
       tables: Arc::new(PerTableData::default()),
-    }
+    })
   }
 }
 
@@ -222,13 +192,6 @@ impl<'a> TableState<'a> {
   const VALID: u8 = 1;
   const INVALID: u8 = 2;
 
-  #[cfg_attr(
-    dylint_lib = "explicit069_lock_discipline",
-    expect(
-      explicit069_lock_discipline,
-      reason = "the Release stores publish the validation decision and the Acquire load reads it before choosing the cached path for immutable table bytes"
-    )
-  )]
   fn try_load<T>(
     &self,
     sanitize_fn: impl Fn(&'a [u8]) -> Result<T, ReadError>,
@@ -652,13 +615,6 @@ mod tests {
   }
 
   #[test]
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "the fixture passes an external callback to the public FontTableFunction constructor"
-    )
-  )]
   fn table_function_matches_font_ref() -> ::core::result::Result<(), crate::test_support::Failure>
   {
     let font = crate::test_support::fixture_value(
@@ -666,7 +622,7 @@ mod tests {
       "fixture value",
     )?;
     let font_copy = font.clone();
-    let table_fn = FontTableFunction::new(Arc::new(move |tag| {
+    let Ok(table_fn) = FontTableFunction::new(Arc::new(move |tag| {
       let table = match font_copy.data_for_tag(tag) {
         Ok(table) => table,
         Err(_unreadable_table) => return None,

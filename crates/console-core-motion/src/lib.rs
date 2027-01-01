@@ -5,6 +5,7 @@
 //! The response is the reciprocal of the natural angular frequency. A zero
 //! response settles immediately.
 
+#![cfg_attr(not(feature = "std"), no_std)]
 #![forbid(unsafe_code)]
 
 use console_core_time::Duration;
@@ -12,23 +13,9 @@ use console_core_time::Duration;
 use console_core_never::Never;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "position has the caller's units"
-  )
-)]
 pub struct Position(pub f64);
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "velocity is in position units per second"
-  )
-)]
 pub struct Velocity(pub f64);
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -45,7 +32,17 @@ pub struct Spring {
 }
 
 impl Spring {
+  #[cfg(feature = "std")]
   pub fn sample(&self, elapsed: Duration) -> Result<Sample, Never> {
+    self.sample_with(elapsed, f64::exp)
+  }
+
+  #[doc = "Supply the natural exponential function on targets without std."]
+  pub fn sample_with(
+    &self,
+    elapsed: Duration,
+    exp: impl FnOnce(f64) -> f64,
+  ) -> Result<Sample, Never> {
     match (self.response, elapsed) {
       (Duration::ZERO, _) => {
         return Ok(Sample {
@@ -61,7 +58,7 @@ impl Spring {
     let age = elapsed.div_duration_f64(self.response);
     let displacement = self.initial.position.0 - self.target.0;
     let coefficient = self.initial.velocity.0 * seconds + displacement;
-    let attenuation = (-age).exp();
+    let attenuation = exp(-age);
 
     Ok(Sample {
       position: Position(self.target.0 + (displacement + coefficient * age) * attenuation),
@@ -70,7 +67,7 @@ impl Spring {
   }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "std"))]
 mod tests {
   use super::*;
 

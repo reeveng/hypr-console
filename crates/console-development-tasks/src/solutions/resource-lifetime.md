@@ -15,4 +15,4 @@ assert_eq!(program.run(&mut closed), Err(ScopeError::UseAndRelease("read", "clos
 assert_eq!(closed, 7);
 ```
 
-See crates/console-core-effect/tests/the_layers.rs.
+See crates/console-core-effect-hosted/tests/the_layers.rs.

@@ -5,17 +5,12 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[package.metadata.console]
+freestanding = "alloc"
+
 [lib]
 name = "console_program_contract"
 path = "src/lib.rs"
-
-[features]
-default = ["std"]
-std = [
-    "console-core-external-programs/std",
-    "console-core-internal-programs/std",
-    "console-events-wire/std",
-]
 
 [dependencies]
 console-core-arithmetic.workspace = true
@@ -26,10 +21,8 @@ console-core-fixed-capacity-vectors.workspace = true
 console-core-computer-concepts.workspace = true
 console-core-time.workspace = true
 console-core-bytes = { workspace = true, features = ["alloc"] }
-console-core-external-programs = { path = "../console-core-external-programs", default-features = false }
-console-core-internal-programs = { path = "../console-core-internal-programs", default-features = false }
+console-program-executables.workspace = true
 console-core-never.workspace = true
-console-events-wire = { path = "../console-events-wire", default-features = false }
 console-core-state-machine = { path = "../console-core-state-machine", features = ["alloc"], default-features = false }
 
 [dev-dependencies]

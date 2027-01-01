@@ -1,0 +1,39 @@
+[package]
+name = "console-core-effect-hosted"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+console-core-effect.workspace = true
+console-core-effect-filesystem = { path = "../console-core-effect-filesystem", features = ["host"] }
+console-core-effect-supervisor = { path = "../console-core-effect-supervisor" }
+console-program-lifetime.workspace = true
+console-core-effect-execution-plan = { path = "../console-core-effect-execution-plan" }
+console-core-effect-fiber-diagnostics = { path = "../console-core-effect-fiber-diagnostics" }
+console-core-effect-fiber-handle = { path = "../console-core-effect-fiber-handle" }
+console-core-effect-fiber-map = { path = "../console-core-effect-fiber-map" }
+console-core-effect-fiber-set = { path = "../console-core-effect-fiber-set" }
+console-core-effect-layer-memoization = { path = "../console-core-effect-layer-memoization" }
+console-core-effect-managed-runtime = { path = "../console-core-effect-managed-runtime" }
+console-core-effect-platform-runtime = { path = "../console-core-effect-platform-runtime" }
+console-core-effect-pool = { path = "../console-core-effect-pool" }
+console-core-effect-runtime = { path = "../console-core-effect-runtime" }
+console-core-effect-standard-input-output = { path = "../console-core-effect-standard-input-output" }
+console-core-effect-synchronized-reference = { path = "../console-core-effect-synchronized-reference" }
+console-operating-system-waiting.workspace = true
+
+[dev-dependencies]
+console-core-state-machine.workspace = true
+console-core-never.workspace = true
+console-core-arithmetic.workspace = true
+console-core-time.workspace = true
+console-core-iteration.workspace = true
+console-core-schema.workspace = true
+console-core-tracing.workspace = true
+console-core-synchronization.workspace = true
+console-core-number-conversion.workspace = true
+
+[lints]
+workspace = true

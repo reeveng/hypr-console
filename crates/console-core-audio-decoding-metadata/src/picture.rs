@@ -9,7 +9,7 @@
 //! comment also carries, written out in base64 -- is read here because both
 //! of them hold one.
 
-use console_content_types::MimeType;
+use console_core_content_types::MimeType;
 use console_core_never::Never;
 
 use crate::bytes::Cursor;

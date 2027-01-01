@@ -124,14 +124,7 @@ pub(crate) enum TableOrder {
 #[derive(Clone)]
 pub struct FontRef<'a> {
   data: FontData<'a>,
-  #[cfg_attr(
-    dylint_lib = "explicit065_checked_constructors",
-    expect(
-      explicit065_checked_constructors,
-      reason = "FontRef publishes the directory field for existing callers, and table offsets from that directory are checked at each read"
-    )
-  )]
-  pub table_directory: TableDirectory<'a>,
+  table_directory: TableDirectory<'a>,
   ttc_index: Option<u32>,
   order: TableOrder,
 }
@@ -245,9 +238,10 @@ impl<'a> FontRef<'a> {
   ) -> Result<Self, ReadError> {
     let Ok(version) = table_directory.sfnt_version();
 
-    ([TT_SFNT_VERSION, CFF_SFNT_VERSION, TRUE_SFNT_VERSION].contains(&version))
-      .then_some(())
-      .ok_or(ReadError::InvalidSfnt(version))?;
+    match version {
+      TT_SFNT_VERSION | CFF_SFNT_VERSION | TRUE_SFNT_VERSION => {}
+      other => return Err(ReadError::InvalidSfnt(other)),
+    }
 
     let Ok(order) = table_directory.order();
 

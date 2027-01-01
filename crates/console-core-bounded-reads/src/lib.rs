@@ -293,13 +293,6 @@ pub fn payload<Reader: Read + ?Sized>(limit: u32) -> impl Effect<Bytes, ReadErro
   move |reader: &mut Reader| read_payload(reader, limit)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit057_no_unbounded_wait",
-  allow(
-    explicit057_no_unbounded_wait,
-    reason = "the caller owns the reader and its deadline; a generic Read has no timeout setting, and this function bounds only its byte count"
-  )
-)]
 fn read_payload(reader: impl Read, limit: u32) -> Result<Bytes, ReadError> {
   let budget = u64::from(limit).min(MAX_READ_BYTES);
   let Ok(allowed) = fitted::<_, u32>(budget);
@@ -429,11 +422,7 @@ mod tests {
   struct Failing;
 
   impl Read for Failing {
-    fn read(
-      &mut self,
-      _into: &mut [u8],
-    ) -> io::Result<console_core_application_programming_interface_compatibility::NativeSize>
-    {
+    fn read(&mut self, _into: &mut [u8]) -> io::Result<usize> {
       Err(io::Error::from(io::ErrorKind::PermissionDenied))
     }
   }

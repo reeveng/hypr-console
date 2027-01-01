@@ -3,7 +3,8 @@
 use std::path::PathBuf;
 
 use console_core_color::palette::Appearance;
-use console_core_external_programs::{Effect, LocalPrograms, Program, Programs, capture_text};
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::{Effect, LocalPrograms, Program, Programs, capture_text};
 use console_core_never::Never;
 
 const SYSTEM_POWERSHELL: &str = "System32/WindowsPowerShell/v1.0";
@@ -32,13 +33,6 @@ try {
 "#;
 
 pub fn local() -> Result<Appearance, Never> {
-  #[cfg_attr(
-    dylint_lib = "explicit026_env_read_once",
-    expect(
-      explicit026_env_read_once,
-      reason = "the Windows provider owns SystemRoot when locating Windows PowerShell, and uses the bundled appearance when the system directory is unavailable"
-    )
-  )]
   let system_root = std::env::var_os("SystemRoot").map(PathBuf::from);
 
   LocalPrograms::run(preferred(system_root))

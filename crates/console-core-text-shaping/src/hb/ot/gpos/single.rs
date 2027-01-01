@@ -25,8 +25,8 @@ impl Apply for SinglePosFormat1<'_> {
     })
     .get(glyph)
     {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
+      Ok(Some(explicit_value)) => explicit_value,
+      Ok(None) => return Ok(None),
     });
     let Ok(format) = self.value_format();
     let Ok(value_record_byte_range) = self.value_record_byte_range();
@@ -71,15 +71,21 @@ impl Apply for SinglePosFormat2<'_> {
       })
       .get(glyph)
       {
-        Some(explicit_value) => explicit_value,
-        None => return Ok(None),
+        Ok(Some(explicit_value)) => explicit_value,
+        Ok(None) => return Ok(None),
       },
     );
     let Ok(format) = self.value_format();
     let Ok(value_records_byte_range) = self.value_records_byte_range();
     let offset = u64::wrapping_add(
       value_records_byte_range.start,
-      u64::wrapping_mul(format.record_byte_len(), index),
+      u64::wrapping_mul(
+        {
+          let Ok(parsed) = format.record_byte_len();
+          parsed
+        },
+        index,
+      ),
     );
     let Ok(_adjustment) = super::apply_value(
       ctx,

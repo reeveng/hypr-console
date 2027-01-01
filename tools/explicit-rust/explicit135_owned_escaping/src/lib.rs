@@ -28,8 +28,8 @@ fn advice(cx: &LateContext<'_>, method: &str, args: &[Expr<'_>]) -> Option<&'sta
         return None;
       };
       match text.as_str() {
-        "file://" if local.as_str() != "console_core_file_uniform_resource_locators" => Some(
-          "use `console_core_file_uniform_resource_locators::path` to percent-decode file path bytes. Validate any authority separately",
+        "file://" if local.as_str() != "console_operating_system_file_uniform_resource_locators" => Some(
+          "use `console_operating_system_file_uniform_resource_locators::path` to percent-decode file path bytes. Validate any authority separately",
         ),
         "data:" if local.as_str() != "console_core_uniform_resource_locators" => Some(
           "use `console_core_uniform_resource_locators::DataUrl::process` to parse a data URL before decoding its payload",

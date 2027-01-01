@@ -42,9 +42,9 @@ use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_media_access_control_addresses::Address;
 use console_core_never::Never;
 use console_core_state_machine::{
-  EffectDependencies, Service, SingleEffectMachine, SingleTransition, message_groups,
+  EffectDependencies, Service, SingleEffectMachine, SingleTransition,
 };
-use console_home_screen::shape::Shape;
+use console_application_home_screen::shape::Shape;
 
 pub const SEARCH: u32 = 0;
 
@@ -96,51 +96,129 @@ pub enum WallpaperView {
   Picture(Deeper),
 }
 
-message_groups! {
-  #[derive(Debug, Clone, PartialEq, Eq)]
-  pub enum Destination => pub enum Section<'a> {
-    Setup<'a> {
-      Settings,
-      Search,
-      Kind(at: u32),
-      QuickWorkspace,
-      QuickWorkspaceApps(workspace: Deeper),
-      Meeting(device: Meeting),
-    },
-    LanguagePage<'a> {
-      Dictation,
-      Languages,
-      Language(language: Deeper),
-      Alphabets(menu: KeyboardMenu),
-    },
-    TimePage<'a> {
-      Zones,
-      Zone(zone: Deeper),
-      Clock,
-    },
-    Background<'a> {
-      Wallpaper(view: WallpaperView),
-    },
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Destination {
+  Settings,
+  Search,
+  Kind(u32),
+  QuickWorkspace,
+  QuickWorkspaceApps(Deeper),
+  Meeting(Meeting),
+  Dictation,
+  Languages,
+  Language(Deeper),
+  Alphabets(KeyboardMenu),
+  Zones,
+  Zone(Deeper),
+  Clock,
+  Wallpaper(WallpaperView),
+}
+
+pub enum Section<'a> {
+  Setup(Setup<'a>),
+  LanguagePage(LanguagePage<'a>),
+  TimePage(TimePage<'a>),
+  Background(Background<'a>),
+}
+
+pub enum Setup<'a> {
+  Settings,
+  Search,
+  Kind(&'a u32),
+  QuickWorkspace,
+  QuickWorkspaceApps(&'a Deeper),
+  Meeting(&'a Meeting),
+}
+
+pub enum LanguagePage<'a> {
+  Dictation,
+  Languages,
+  Language(&'a Deeper),
+  Alphabets(&'a KeyboardMenu),
+}
+
+pub enum TimePage<'a> {
+  Zones,
+  Zone(&'a Deeper),
+  Clock,
+}
+
+pub enum Background<'a> {
+  Wallpaper(&'a WallpaperView),
+}
+
+impl<'a> From<&'a Destination> for Section<'a> {
+  fn from(message: &'a Destination) -> Self {
+    match message {
+      Destination::Settings => Self::Setup(Setup::Settings),
+      Destination::Search => Self::Setup(Setup::Search),
+      Destination::Kind(at) => Self::Setup(Setup::Kind(at)),
+      Destination::QuickWorkspace => Self::Setup(Setup::QuickWorkspace),
+      Destination::QuickWorkspaceApps(workspace) => {
+        Self::Setup(Setup::QuickWorkspaceApps(workspace))
+      }
+      Destination::Meeting(device) => Self::Setup(Setup::Meeting(device)),
+      Destination::Dictation => Self::LanguagePage(LanguagePage::Dictation),
+      Destination::Languages => Self::LanguagePage(LanguagePage::Languages),
+      Destination::Language(language) => Self::LanguagePage(LanguagePage::Language(language)),
+      Destination::Alphabets(menu) => Self::LanguagePage(LanguagePage::Alphabets(menu)),
+      Destination::Zones => Self::TimePage(TimePage::Zones),
+      Destination::Zone(zone) => Self::TimePage(TimePage::Zone(zone)),
+      Destination::Clock => Self::TimePage(TimePage::Clock),
+      Destination::Wallpaper(view) => Self::Background(Background::Wallpaper(view)),
+    }
   }
 }
 
-message_groups! {
-  #[derive(Debug, Clone, PartialEq, Eq)]
-  pub enum SettingsEvent => enum Change {
-    Page {
-      Opened(destination: Destination),
-      SetWorkspaceApp(assignment: console_compositor::quick_workspace::Assignment),
-      Back,
-    },
-    Selection {
-      SelectDisplay(connector: String),
-      ShowNetwork(network: crate::wifi::Network),
-      HideNetwork,
-    },
-    Grid {
-      Across { shape: Shape, step: i32 },
-      Down { shape: Shape, step: i32 },
-    },
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SettingsEvent {
+  Opened(Destination),
+  SetWorkspaceApp(console_compositor::quick_workspace::Assignment),
+  Back,
+  SelectDisplay(String),
+  ShowNetwork(crate::wifi::Network),
+  HideNetwork,
+  Across { shape: Shape, step: i32 },
+  Down { shape: Shape, step: i32 },
+}
+
+enum Change {
+  Page(Page),
+  Selection(Selection),
+  Grid(Grid),
+}
+
+enum Page {
+  Opened(Destination),
+  SetWorkspaceApp(console_compositor::quick_workspace::Assignment),
+  Back,
+}
+
+enum Selection {
+  SelectDisplay(String),
+  ShowNetwork(crate::wifi::Network),
+  HideNetwork,
+}
+
+enum Grid {
+  Across { shape: Shape, step: i32 },
+  Down { shape: Shape, step: i32 },
+}
+
+impl From<SettingsEvent> for Change {
+  fn from(message: SettingsEvent) -> Self {
+    match message {
+      SettingsEvent::Opened(destination) => Self::Page(Page::Opened(destination)),
+      SettingsEvent::SetWorkspaceApp(assignment) => Self::Page(Page::SetWorkspaceApp(assignment)),
+      SettingsEvent::Back => Self::Page(Page::Back),
+      SettingsEvent::SelectDisplay(connector) => {
+        Self::Selection(Selection::SelectDisplay(connector))
+      }
+      SettingsEvent::ShowNetwork(network) => Self::Selection(Selection::ShowNetwork(network)),
+      SettingsEvent::HideNetwork => Self::Selection(Selection::HideNetwork),
+      SettingsEvent::Across { shape, step } => Self::Grid(Grid::Across { shape, step }),
+      SettingsEvent::Down { shape, step } => Self::Grid(Grid::Down { shape, step }),
+    }
   }
 }
 

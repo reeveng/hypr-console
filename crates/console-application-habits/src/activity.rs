@@ -2,26 +2,26 @@
 
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_iteration::reject::*;
-use console_core_places::LocalPlaces;
+use console_device_locations::LocalPlaces;
 use console_core_time::Duration;
 use console_core_time::ElapsedTime;
-use console_waiting::clock::Instant;
+use console_operating_system_waiting::clock::Instant;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
 
-use console_applications::entry::{self, DesktopEntry, Worth};
+use console_device_applications::entry::{self, DesktopEntry, Worth};
 use console_compositor::socket;
-use console_core_atomic_writes::LocalFiles;
-use console_core_atomic_writes::filesystem::{self, FileSystem};
-use console_core_atomic_writes::{open_lock_file, whole};
+use console_operating_system_atomic_writes::LocalFiles;
+use console_operating_system_atomic_writes::filesystem::{self, FileSystem};
+use console_operating_system_atomic_writes::{open_lock_file, whole};
 use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
 use console_operating_system::unix_datagram::LocalDatagrams;
 use console_operating_system::wall_clock::SystemWallClock;
 use console_operating_system::{Effect, run_shared};
-use console_waiting::clock::SystemMonotonicClock;
+use console_operating_system_waiting::clock::SystemMonotonicClock;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -241,13 +241,13 @@ fn window(
 
 #[must_use]
 fn app_names() -> core::result::Result<BTreeMap<String, String>, console_core_never::Never> {
-  let Ok(roots) = LocalPlaces::run(console_core_places::applications());
-  let Ok(paths) = console_applications::LocalDesktopFiles::run(entry::files(&roots));
+  let Ok(roots) = LocalPlaces::run(console_device_locations::applications());
+  let Ok(paths) = console_device_applications::LocalDesktopFiles::run(entry::files(&roots));
   let mut names = BTreeMap::new();
 
   for path in paths {
-    let text = match console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(&path),
+    let text = match console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read_text(&path),
     ) {
       Ok(text) => text,
       Err(_unreadable_desktop_entry) => continue,

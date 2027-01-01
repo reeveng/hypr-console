@@ -4,8 +4,8 @@
 //! and the reason is the one the lua binds were written under: a chord has to
 //! be swallowed, or the key lands in whatever window has focus as well as doing
 //! what it was bound to. The compositor is what can swallow one -- it owns
-//! modifier state and it decides what reaches a window -- so what is here turns
-//! rows of the table into `hl.bind` and hands them over.
+//! modifier state and it decides what reaches a window. [`desired_binds`] turns
+//! rows of the shared table into bindings. The controller hands them over.
 //!
 //! NoOne writes a bind. The table is the whole of the answer, and this is a
 //! rendering of it, pushed at startup and again whenever `buttons.toml`
@@ -42,7 +42,7 @@
 //! handle for every argument, and a bind named by keycode comes back with no
 //! key on it at all. The modifiers and the description are what is left, so
 //! the description carries what the modifiers cannot -- which key -- and
-//! [`kept`] is how the daemon learns that a reload threw the binds away,
+//! [`holds`] is how the daemon learns that a reload threw the binds away,
 //! rather than being told by someone whose screen would not come back on.
 //!
 //! ## When it is asked again
@@ -99,178 +99,17 @@
 use console_core_arithmetic::WithinLimitsAdd;
 use std::collections::HashSet;
 
-use console_compositor::{BindingFlag, Script, TileChange, TileEdge};
+use console_compositor::Script;
 use console_compositor::{events::CompositorEvent, socket::Connection};
 use console_core_computer_concepts::Equality;
-use console_core_external_programs::shell;
 use console_core_never::Never;
 use console_input_bindings::keys;
-use console_input_bindings::{Binding, Shortcut};
 use console_operating_system::Effect;
 
-use crate::actions::{ButtonPress, LockBehavior, MappedTask, RepeatMode, Table};
-use crate::effect::{self, CompositorAction};
+pub use console_input_actions::binds::{BindingAction, KeyBinding, desired_binds};
+use console_input_actions::binds::{COLUMN, NATIVE, ON};
 
-const COLUMN: &str = " [column]";
-const NATIVE: &str = " [dispatcher]";
 const WORKSPACE_POSITION: &str = " [workspace position]";
-
-const ON: &str = "on";
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub enum BindingAction {
-  Run(String),
-  Dispatch(CompositorAction),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct KeyBinding {
-  pub shortcut: console_compositor::native::Shortcut,
-  pub pressed: effect::Effect,
-  pub keys: String,
-  pub held: u64,
-  pub action: BindingAction,
-  pub about: String,
-  pub locked: LockBehavior,
-  pub repeats: RepeatMode,
-}
-
-impl KeyBinding {
-  fn description(&self) -> Result<String, Never> {
-    Ok(match self.action {
-      BindingAction::Run(_) => self.about.clone(),
-      BindingAction::Dispatch(CompositorAction::Tile(TileChange::Place {
-        edge: TileEdge::Beside,
-        ..
-      })) => {
-        format!("{}{COLUMN}", self.about)
-      }
-      BindingAction::Dispatch(_) => format!("{}{NATIVE}", self.about),
-    })
-  }
-
-  pub fn bind_command(&self) -> Result<Script, Never> {
-    let Ok(description) = self.description();
-    let action = match &self.action {
-      BindingAction::Run(command) => console_compositor::BindingAction::Run(command),
-      BindingAction::Dispatch(action) => console_compositor::BindingAction::Dispatch(*action),
-    };
-    let Ok(flags) = bind_flags(self.locked, self.repeats);
-
-    console_compositor::Binding {
-      keys: &self.keys,
-      description: &description,
-      action,
-      flags: &flags,
-    }
-    .script()
-  }
-
-  pub fn unbind_command(&self) -> Result<Script, Never> {
-    console_compositor::unbind(&self.keys)
-  }
-}
-
-fn bind_flags(locked: LockBehavior, repeats: RepeatMode) -> Result<Vec<BindingFlag>, Never> {
-  let mut flags = Vec::new();
-
-  match locked {
-    LockBehavior::EvenThen => flags.push(BindingFlag::Locked),
-    LockBehavior::Unlocked => {}
-  }
-
-  match repeats {
-    RepeatMode::WhileHeld => flags.push(BindingFlag::Repeating),
-    RepeatMode::Once => {}
-  }
-
-  Ok(flags)
-}
-
-pub fn desired_binds(table: &Table) -> Result<Vec<KeyBinding>, Never> {
-  let Ok(every) = table.every();
-  let mut wanted: Vec<KeyBinding> = Vec::new();
-
-  for (job, bound) in every {
-    for one in bound {
-      let Ok(step) = one_bind(job, one);
-
-      match step {
-        BindStep::Skip => {}
-        BindStep::Keep(binding) => wanted.push(binding),
-      }
-    }
-  }
-
-  Ok(wanted)
-}
-
-enum BindStep {
-  Skip,
-  Keep(KeyBinding),
-}
-
-fn one_bind(job: &MappedTask, one: &Binding) -> Result<BindStep, Never> {
-  let chord = match Shortcut.keyboard(one) {
-    Ok(Some(chord)) => chord,
-    Ok(None) => return Ok(BindStep::Skip),
-    Err(_invalid_chord) => return Ok(BindStep::Skip),
-  };
-  let keys = match chord.compositor() {
-    Ok(keys) => keys,
-    Err(_unrecognized_modifier) => return Ok(BindStep::Skip),
-  };
-  let Ok(does) = job.action.does(ButtonPress::Down);
-
-  match does {
-    Some(action) => pressed_action(job, keys, chord.held, chord.code.0, action),
-    None => Ok(BindStep::Skip),
-  }
-}
-
-fn pressed_action(
-  job: &MappedTask,
-  keys: String,
-  held: u64,
-  code: u16,
-  pressed: effect::Effect,
-) -> Result<BindStep, Never> {
-  let action = match &pressed {
-    effect::Effect::Run(arguments) => {
-      let Ok(words) = shell::join(arguments);
-
-      BindingAction::Run(words)
-    }
-    effect::Effect::Dispatch(action) => BindingAction::Dispatch(*action),
-    effect::Effect::Frame(_) | effect::Effect::Tell(_) | effect::Effect::Input(_) => {
-      return Ok(BindStep::Skip);
-    }
-  };
-  let Ok(locked) = job.action.locked();
-  let Ok(repeats) = job.action.repeats();
-  let Ok(about) = bind_name(job, &keys);
-
-  Ok(BindStep::Keep(KeyBinding {
-    shortcut: console_compositor::native::Shortcut {
-      code,
-      held,
-      about: Box::from(about.as_str()),
-      locked,
-      repeating: repeats,
-    },
-    pressed,
-    keys,
-    held,
-    action,
-    about,
-    locked,
-    repeats,
-  }))
-}
-
-fn bind_name(job: &MappedTask, keys: &str) -> Result<String, Never> {
-  Ok(format!("{} {ON} {keys}", job.slug))
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Worth {
@@ -650,6 +489,8 @@ fn complained(said: console_compositor::DispatchResult, about: &Script) -> Resul
 mod tests {
   use super::*;
 
+  use crate::actions::{RepeatMode, Table};
+  use crate::effect::{self, CompositorAction};
   use console_core_number_conversion::fitted;
   use console_input_bindings::moved::Tasks;
 

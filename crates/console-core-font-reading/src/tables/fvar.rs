@@ -19,7 +19,8 @@ fn apply_avar2_delta(
   coord: Fixed,
   item_delta: super::variations::FloatItemDelta,
 ) -> Result<Fixed, console_core_never::Never> {
-  let fractional_bits = item_delta.to_f64() * 4.0;
+  let Ok(parsed_to_f64) = item_delta.to_f64();
+  let fractional_bits = parsed_to_f64 * 4.0;
   let biased_bits = match crate::Presence::from(fractional_bits >= 0.0) {
     crate::Presence::Present => fractional_bits + 0.5,
     crate::Presence::Absent => fractional_bits - 0.5,
@@ -38,8 +39,10 @@ fn normalize_user_coords<T>(
   for (tag, value) in user_coords {
     for (axis, coord) in axes.iter().zip(coords.iter_mut()) {
       let Ok(axis_tag) = axis.axis_tag();
-      let Ok(mapped) = Identity::<Tag>::SCHEMA
-        .when_equivalent(&axis_tag, &tag, || convert(axis.normalize(value)));
+      let Ok(mapped) = Identity::<Tag>::SCHEMA.when_equivalent(&axis_tag, &tag, || {
+        let Ok(parsed_normalize) = axis.normalize(value);
+        convert(parsed_normalize)
+      });
 
       match mapped {
         Some(normalized) => *coord = normalized,
@@ -78,7 +81,10 @@ fn apply_avar_mappings<T>(
         .flatten()
       {
         Some(mapping) => {
-          *coord = from_fixed(mapping.apply(to_fixed(coord)));
+          *coord = from_fixed({
+            let Ok(parsed) = mapping.apply(to_fixed(coord));
+            parsed
+          });
         }
         None => {}
       }
@@ -118,19 +124,12 @@ impl<'a> Fvar<'a> {
     Ok(explicit_value)
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Fvar::user_to_normalized` method is called through its existing unit-returning signature"
-    )
-  )]
   pub fn user_to_normalized(
     &self,
     avar: Option<&Avar>,
     user_coords: impl IntoIterator<Item = (Tag, Fixed)>,
     normalized_coords: &mut [F2Dot14],
-  ) {
+  ) -> Result<(), console_core_never::Never> {
     normalized_coords.fill(F2Dot14::ZERO);
     let axes = match self.axes() {
       Ok(axes) => axes,
@@ -159,7 +158,7 @@ impl<'a> Fvar<'a> {
       Some(avar_2) => avar_2,
       None => {
         let Ok(()) = to_normalized_coords(fixed_coords, normalized);
-        return;
+        return Ok(());
       }
     };
 
@@ -171,7 +170,7 @@ impl<'a> Fvar<'a> {
     ) {
       ::core::cmp::Ordering::Equal => {
         let Ok(()) = to_normalized_coords(fixed_coords, normalized);
-        return;
+        return Ok(());
       }
       ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {}
     }
@@ -200,7 +199,7 @@ impl<'a> Fvar<'a> {
       Some(store) => store,
       None => {
         let Ok(()) = to_normalized_coords(fixed_coords, normalized);
-        return;
+        return Ok(());
       }
     };
     let index_map = match var_index_map {
@@ -229,6 +228,8 @@ impl<'a> Fvar<'a> {
     }
 
     let Ok(()) = to_normalized_coords(fixed_coords, normalized);
+
+    Ok(())
   }
 
   fn user_to_normalized_usable_store(
@@ -243,15 +244,7 @@ impl<'a> Fvar<'a> {
 }
 
 impl VariationAxisRecord {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `VariationAxisRecord::normalize` method returns `Fixed` directly in the existing parser interface"
-    )
-  )]
-  pub fn normalize(&self, mut value: Fixed) -> Fixed {
+  pub fn normalize(&self, mut value: Fixed) -> Result<Fixed, console_core_never::Never> {
     use core::cmp::Ordering::*;
     let Ok(min_value) = self.min_value();
     let Ok(default_value) = self.default_value();
@@ -274,7 +267,7 @@ impl VariationAxisRecord {
       }
       Equal => Fixed::ZERO,
     };
-    value.clamp(Fixed::NEG_ONE, Fixed::ONE)
+    Ok(value.clamp(Fixed::NEG_ONE, Fixed::ONE))
   }
 }
 
@@ -395,10 +388,7 @@ mod tests {
           let Ok(explicit_value) = Fixed::from_f64(value);
           explicit_value
         }),
-        ({
-          let Ok(explicit_value) = Fixed::from_f64(expected_2);
-          explicit_value
-        })
+        Fixed::from_f64(expected_2)
       );
     }
 
@@ -434,10 +424,7 @@ mod tests {
         let Ok(explicit_value) = Fixed::from_f64(0.0);
         explicit_value
       }),
-      ({
-        let Ok(explicit_value) = Fixed::from_f64(-0.2509765625);
-        explicit_value
-      })
+      Fixed::from_f64(-0.2509765625)
     );
     ::core::result::Result::Ok(())
   }
@@ -488,7 +475,7 @@ mod tests {
             (1251.5, 1.0),
         ];
     for (user, normalized) in cases {
-      fvar.user_to_normalized(
+      let Ok(()) = fvar.user_to_normalized(
         avar.as_ref(),
         [(wght, {
           let Ok(value) = Fixed::from_f64(f64::from(user));
@@ -537,7 +524,7 @@ mod tests {
       ((0.0, 50.0), (0.0, 0.5)),
     ];
     for (user, expected) in cases {
-      fvar.user_to_normalized(
+      let Ok(()) = fvar.user_to_normalized(
         avar.as_ref(),
         [
           (avar_axis, {
@@ -585,10 +572,10 @@ mod tests {
     let fvar = font.fvar()?;
 
     let mut normalized_coords = [F2Dot14::default(); 1];
-    fvar.user_to_normalized(avar.as_ref(), [], &mut normalized_coords);
+    let Ok(()) = fvar.user_to_normalized(avar.as_ref(), [], &mut normalized_coords);
 
     let mut normalized_coords_2 = [F2Dot14::default(); 4];
-    fvar.user_to_normalized(avar.as_ref(), [], &mut normalized_coords_2);
+    let Ok(()) = fvar.user_to_normalized(avar.as_ref(), [], &mut normalized_coords_2);
     ::core::result::Result::Ok(())
   }
 
@@ -622,7 +609,7 @@ mod tests {
     let fvar = font.fvar()?;
     let mut normalized_coords = [F2Dot14::ZERO; 12];
 
-    fvar.user_to_normalized(
+    let Ok(()) = fvar.user_to_normalized(
       avar.as_ref(),
       [(
         {

@@ -8,14 +8,17 @@ use std::io::{self, Seek, Write};
 use std::os::unix::fs::MetadataExt;
 use std::process::Stdio;
 
-use console_core_atomic_writes::{LocalFiles, filesystem};
-use console_core_external_programs::Program;
+use console_operating_system_atomic_writes::{LocalFiles, filesystem};
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::Program;
 use console_core_never::Never;
-use console_core_places::{LocalPlaces, Locations};
-use console_core_processes::commands::{CaptureBudget, capture_command};
+use console_device_locations::{LocalPlaces, Locations};
+use console_operating_system_processes::commands::{CaptureBudget, capture_command};
 use console_core_state_machine::portable::Effect;
 use console_core_time::Duration;
 use console_operating_system_calendar::{Calendar, Date, Grid};
+use console_operating_system_wall_clock::{UnixTime, WallClock};
+use console_operating_system_wall_clock_local::SystemWallClock;
 
 mod grid;
 
@@ -61,13 +64,23 @@ impl Minute {
     }
   }
 
-  fn current() -> io::Result<Self> {
-    use rustix::time::{ClockId, clock_gettime};
+  fn index(time: UnixTime) -> io::Result<i64> {
+    let nanos = match time {
+      UnixTime::SinceEpoch(elapsed) => {
+        i128::try_from(elapsed.as_nanos()).map_err(io::Error::other)?
+      }
+      UnixTime::BeforeEpoch(remaining) => {
+        -i128::try_from(remaining.as_nanos()).map_err(io::Error::other)?
+      }
+    };
+    i64::try_from(nanos.div_euclid(60_000_000_000)).map_err(io::Error::other)
+  }
 
+  fn current() -> io::Result<Self> {
     let zone = LocalFiles::run(filesystem::metadata("/etc/localtime"))?;
-    let now = clock_gettime(ClockId::Realtime);
+    let Ok(now) = SystemWallClock.now();
     Ok(Self {
-      minute: now.tv_sec.div_euclid(60),
+      minute: Self::index(now)?,
       zone: (zone.dev(), zone.ino(), zone.ctime(), zone.ctime_nsec()),
     })
   }
@@ -151,7 +164,7 @@ impl Service for Local {
 fn in_order(dates: impl IntoIterator<Item = String>, format: &str) -> io::Result<String> {
   let Ok(mut command) = Program::Date.command();
   let descriptor =
-    rustix::fs::memfd_create("console-calendar-dates", rustix::fs::MemfdFlags::CLOEXEC)?;
+    console_operating_system_descriptors::memory::anonymous("console-calendar-dates")?;
   let mut input = std::fs::File::from(descriptor);
 
   for date in dates {
@@ -193,6 +206,20 @@ fn output(program: Program, arguments: &[&str]) -> io::Result<String> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn minute_boundaries_include_the_fraction_before_the_epoch() -> io::Result<()> {
+    for (time, expected) in [
+      (UnixTime::BeforeEpoch(Duration::from_millis(60_001)), -2),
+      (UnixTime::BeforeEpoch(Duration::from_secs(60)), -1),
+      (UnixTime::BeforeEpoch(Duration::from_nanos(1)), -1),
+      (UnixTime::SinceEpoch(Duration::ZERO), 0),
+      (UnixTime::SinceEpoch(Duration::from_secs(60)), 1),
+    ] {
+      assert_eq!(Minute::index(time)?, expected);
+    }
+    Ok(())
+  }
 
   #[test]
   fn batch_formatting_supplies_every_date_in_order() -> io::Result<()> {

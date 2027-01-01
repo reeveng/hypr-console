@@ -140,8 +140,7 @@ fn copy_backup_rows<BD: BitDepth>(copy: BackupCopy<'_>) -> Rav1dResult {
     rows,
   } = copy;
   let Ok(width) = index(samples);
-  let Ok(source_capacity) =
-    console_core_number_conversion::fixed_index(source.data.pixel_len::<BD>());
+  let source_capacity = source.data.pixel_len::<BD>();
   let Ok(buffer_bytes) = console_core_number_conversion::fixed_index(destination.len());
   let Ok(pixel_size) =
     console_core_number_conversion::fixed_index(core::mem::size_of::<BD::Pixel>());
@@ -679,7 +678,7 @@ fn filter_pixel_offset<BD: BitDepth>(
   };
   let Ok(base) = console_core_number_conversion::fixed_index(picture.offset);
   let position = base.checked_add_signed(delta).ok_or(EINVAL)?;
-  let Ok(length) = console_core_number_conversion::fixed_index(picture.data.pixel_len::<BD>());
+  let length = picture.data.pixel_len::<BD>();
 
   match position.cmp(&length) {
     cmp::Ordering::Greater => Err(EINVAL),

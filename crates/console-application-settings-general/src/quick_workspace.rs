@@ -2,7 +2,7 @@ use console_compositor::DispatchResult;
 use console_compositor::quick_workspace::{
   self, AppSelection, Applications, Assignment, WorkspaceServices,
 };
-use console_core_atomic_writes::{Effect, Writer, filesystem::FileSystem};
+use console_operating_system_atomic_writes::{Effect, Writer, filesystem::FileSystem};
 use console_core_controls::Switch;
 
 use console_core_never::Never;

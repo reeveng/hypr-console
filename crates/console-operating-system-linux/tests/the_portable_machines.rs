@@ -1,3 +1,4 @@
+use console_device_external_programs::ExternalCommand as _;
 use console_core_arithmetic::WithinLimits;
 use console_core_arithmetic::WithinLimitsAdd;
 use console_core_time::{Duration, DurationArithmetic};
@@ -7,8 +8,8 @@ use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::{Arc, mpsc};
 
-use console_core_effect::async_effect::TestClock;
-use console_core_effect::{AsyncLayer, Cause, Effect, Exit, Runtime};
+use console_core_effect_hosted::async_effect::TestClock;
+use console_core_effect_hosted::{AsyncLayer, Cause, Effect, Exit, Runtime};
 use console_core_never::Never;
 use console_core_synchronization::nonpoison::Mutex;
 use console_operating_system_linux::compute_map;
@@ -87,13 +88,6 @@ compute_map! {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "the compute projection retains the runtime's service for the lifetime of a queued dispatch"
-  )
-)]
 #[cfg(test)]
 fn staggered_decodes(
   layer: AsyncLayer<Compute, ComputeError>,
@@ -210,13 +204,6 @@ fn initial() -> Result<Vec<Continuation>, Never> {
   ])
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "the compute projection retains the runtime's service for the lifetime of a queued dispatch"
-  )
-)]
 fn test_machine(
   shader: Option<PathBuf>,
   reported: mpsc::SyncSender<()>,
@@ -239,8 +226,8 @@ fn test_machine(
           Effect::from_async(move |_| {
             let announce = done.clone();
             async move {
-              let _metadata = console_core_atomic_writes::LocalFiles::run(
-                console_core_atomic_writes::filesystem::metadata(env!("CARGO_MANIFEST_DIR")),
+              let _metadata = console_operating_system_atomic_writes::LocalFiles::run(
+                console_operating_system_atomic_writes::filesystem::metadata(env!("CARGO_MANIFEST_DIR")),
               )?;
               announce.try_send(()).map_err(io::Error::other)?;
               Ok(Continuation {
@@ -258,13 +245,6 @@ fn test_machine(
 }
 
 #[test]
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "the test exercises the runtime's shared service projection across an effect and a compute request"
-  )
-)]
 fn an_application_effect_keeps_its_services_and_typed_failure() {
   type Services = (Arc<Compute>, Arc<u32>);
   let Ok(program) = program(None);
@@ -389,16 +369,9 @@ fn cancellation_cannot_commit_a_transition_returned_late() -> io::Result<()> {
   Ok(())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "the compute projection retains the runtime's service for the lifetime of a queued dispatch"
-  )
-)]
 #[cfg(test)]
 fn run_table(
-  layer: console_core_effect::AsyncLayer<Compute, ComputeError>,
+  layer: console_core_effect_hosted::AsyncLayer<Compute, ComputeError>,
   shader: Option<PathBuf>,
 ) -> io::Result<()> {
   let two = NonZeroU32::MIN.within_limits_add(1);
@@ -449,13 +422,6 @@ enum WorkflowEvent {
   Published(u32),
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "the compute projection retains the runtime's service for the lifetime of a queued dispatch"
-  )
-)]
 #[cfg(test)]
 fn workflow(
   layer: AsyncLayer<Compute, ComputeError>,
@@ -478,8 +444,8 @@ fn workflow(
           Decision::Perform(Effect::from_async(move |_| {
             let notice = announce.clone();
             async move {
-              let manifest = console_core_atomic_writes::LocalFiles::run(
-                console_core_atomic_writes::filesystem::read(concat!(
+              let manifest = console_operating_system_atomic_writes::LocalFiles::run(
+                console_operating_system_atomic_writes::filesystem::read(concat!(
                   env!("CARGO_MANIFEST_DIR"),
                   "/Cargo.toml"
                 )),
@@ -576,13 +542,6 @@ fn a_workflow_reads_waits_and_publishes_in_order() -> io::Result<()> {
 
 #[test]
 #[ignore = "requires a Vulkan worker plus PORTABLE_MACHINE_WORKER and PORTABLE_MACHINE_SPIRV"]
-#[cfg_attr(
-  dylint_lib = "explicit026_env_read_once",
-  expect(
-    explicit026_env_read_once,
-    reason = "this test owns the PORTABLE_MACHINE_WORKER and PORTABLE_MACHINE_SPIRV development paths and reads them once before launching jobs"
-  )
-)]
 fn vulkan_and_cpu_resume_the_same_program() -> io::Result<()> {
   let path = |name| {
     std::env::var_os(name)
@@ -663,7 +622,7 @@ fn check_decode_source(
 
 #[cfg(test)]
 fn compile(shader: &std::path::Path, source: &str) -> io::Result<()> {
-  let Ok(mut command) = console_core_external_programs::Program::GlslangValidator.command();
+  let Ok(mut command) = console_device_external_programs::Program::GlslangValidator.command();
   let mut compiler = command
     .args([
       "--stdin",

@@ -5,8 +5,8 @@ use std::os::fd::OwnedFd;
 use console_core_never::Never;
 
 pub fn signal_pipe() -> Result<Option<OwnedFd>, Never> {
-  Ok(match console_signals::stop_pipe() {
-    Ok(reading) => Some(reading),
+  Ok(match console_operating_system_signals::stop_pipe() {
+    Ok(reading) => Some(OwnedFd::from(reading)),
     Err(fault) => {
       console_core_logging::warn!("console-panel: could not watch for stop signals: {fault}");
       None

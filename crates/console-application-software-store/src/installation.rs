@@ -2,7 +2,7 @@
 //! inventory before starting a transaction. Never replay a removal.
 use std::io;
 
-use console_core_external_programs::Installed;
+use console_device_external_programs::Installed;
 use console_core_schema::Codec;
 use console_operating_system::program_runtime::background_job::queue;
 use console_package_manager::catalogue::{InstallationKey, LocalPackages};

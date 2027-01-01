@@ -172,13 +172,6 @@ mod marker {
   }
 
   pub const STDOUT: Dav1dLoggerCallback = {
-    #[cfg_attr(
-      dylint_lib = "explicit004_no_panic",
-      expect(
-        explicit004_no_panic,
-        reason = "invoking the stdout selector violates its C ABI contract because the decoder recognizes its unique address and selects the stdout writer"
-      )
-    )]
     extern "C" fn stdout(_cookie: Option<Dav1dOpaquePointer>, _fmt: *const c_char) {
       unimplemented!(stringify!(stdout));
     }
@@ -190,13 +183,6 @@ mod marker {
   };
 
   pub const STDERR: Dav1dLoggerCallback = {
-    #[cfg_attr(
-      dylint_lib = "explicit004_no_panic",
-      expect(
-        explicit004_no_panic,
-        reason = "invoking the stderr selector violates its C ABI contract because the decoder recognizes its unique address and selects the process diagnostic sink"
-      )
-    )]
     extern "C" fn stderr(_cookie: Option<Dav1dOpaquePointer>, _fmt: *const c_char) {
       unimplemented!(stringify!(stderr));
     }

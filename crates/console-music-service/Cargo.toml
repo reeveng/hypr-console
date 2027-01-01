@@ -24,19 +24,19 @@ console-core-arithmetic.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }
 console-operating-system.workspace = true
 console-core-arguments.workspace = true
-console-core-directory-listing.workspace = true
-console-core-file-uniform-resource-locators.workspace = true
-console-awake.workspace = true
+console-operating-system-directory-listing.workspace = true
+console-operating-system-file-uniform-resource-locators.workspace = true
+console-operating-system-sleep-inhibition.workspace = true
 console-core-iteration.workspace = true
 console-core-never.workspace = true
 console-core-finite-numbers.workspace = true
 console-core-number-conversion.workspace = true
-console-core-places.workspace = true
+console-device-locations.workspace = true
 console-core-randomness = { workspace = true, features = ["host"] }
-console-core-atomic-writes.workspace = true
+console-operating-system-atomic-writes.workspace = true
 console-core-initialization-files.workspace = true
-console-response-times.workspace = true
-console-bus.workspace = true
+console-program-response-times.workspace = true
+console-bus-freedesktop.workspace = true
 console-core-state-machine.workspace = true
 
 [lints]

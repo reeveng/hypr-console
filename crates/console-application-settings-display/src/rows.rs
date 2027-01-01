@@ -1,6 +1,6 @@
 use crate::learned::Following;
-use crate::size::{EVERY, Size};
-use crate::turning::{self, Turn};
+use crate::size::Size;
+use crate::turning::Turn;
 use console_application_settings_controls::level::Muted;
 use console_application_settings_controls::rows::{
   OFF, ON, Offered, one_of_with, picking_among, turned_by,
@@ -10,7 +10,7 @@ use console_core_controls::Switch;
 
 use console_core_localization::{LocalLocale, text};
 use console_core_never::Never;
-use console_home_screen::shape::Shape;
+use console_application_home_screen::shape::Shape;
 use console_night_light_client::NightShift;
 use console_panel_user_interface::page::{Aside, Level, Row, YET};
 
@@ -30,6 +30,8 @@ pub fn following_with<P: crate::DisplaySettings>(following: Following) -> Result
 
   turned_by(&follow_the_room, state, following_2)
 }
+
+mod night_light;
 
 pub fn warmth(warm: NightShift) -> Result<Row, Never> {
   warmth_with::<console_application_settings_controls::Linux>(warm)
@@ -104,9 +106,8 @@ pub fn screen_rows_with<P: crate::DisplaySettings>(
     scale,
     home,
   } = controls;
-  let Ok(bright) = brightness_row(brightness, dim);
+  let Ok(mut rows) = brightness_rows::<P>(brightness, dim);
   let Ok(warmth) = warmth_with::<P>(warm);
-  let mut rows = vec![bright];
 
   match room {
     Some(room_2) => {
@@ -118,6 +119,7 @@ pub fn screen_rows_with<P: crate::DisplaySettings>(
   }
 
   rows.push(warmth);
+  let Ok(()) = night_light::append::<P>(&mut rows, warm);
 
   match scale {
     Some(scale_2) => {
@@ -132,15 +134,123 @@ pub fn screen_rows_with<P: crate::DisplaySettings>(
   Ok(rows)
 }
 
-fn brightness_row(brightness: Option<crate::Shown>, dim: Level) -> Result<Row, Never> {
+fn brightness_controls<P: crate::DisplaySettings>(
+  limits: crate::screen::Limits,
+) -> Result<Vec<Row>, Never> {
+  use crate::screen::Control;
+  use console_application_settings_controls::rows::adjustment;
+  use console_core_arithmetic::{WithinLimitsDivide, WithinLimitsSubtract};
+  use console_core_controls::Slider;
+  use console_core_number_conversion::fitted;
+  use console_core_schema::Schema;
+  use std::num::NonZeroU32;
+
+  let mut rows = Vec::new();
+
+  for (control, title) in [
+    (Control::Minimum, "Minimum brightness"),
+    (Control::Maximum, "Maximum brightness"),
+    (Control::Step, "Brightness step"),
+  ] {
+    let Ok(field) = control.preference();
+    let Ok(range) = field.schema.describe();
+    let Ok(value) = control.value(limits);
+    let Ok(at) = fitted::<i32, u32>(value.within_limits_subtract(*range.start()));
+    let Ok(span) = fitted::<i32, u32>(range.end().within_limits_subtract(*range.start()));
+    let most = match NonZeroU32::new(span) {
+      Some(count) => count,
+      None => continue,
+    };
+    let Ok(slider) = Slider::new(at, most);
+    let Ok(adjust) = adjustment(move |by| {
+      let Ok(()) = P::adjust_limit(control, by);
+    });
+    let tenths = match value.checked_rem(10) {
+      Some(remainder) => remainder,
+      None => continue,
+    };
+    let percentage = format!("{}.{}%", value.within_limits_divide(10), tenths);
+    let Ok(row) = Row::text(title, Aside(&percentage));
+    let Ok(adjustable) = row.with_level(adjust);
+    let Ok(sliding) = adjustable.sliding(slider);
+    rows.push(sliding);
+  }
+
+  Ok(rows)
+}
+
+#[test]
+fn brightness_sliders_show_tenths_of_the_panel_range() -> Result<(), &'static str> {
+  use console_panel_user_interface::page::Control;
+  let Ok(rows) = brightness_controls::<console_application_settings_controls::Linux>(
+    crate::screen::Limits::default(),
+  );
+  assert_eq!(rows.len(), 3);
+
+  let expected = [("4.9%", 0, 351), ("97.7%", 377, 377), ("9.2%", 82, 190)];
+
+  for (row, (label, at, span)) in rows.iter().zip(expected) {
+    let slider = match row.control {
+      Some(Control::Slider(slider)) => slider,
+      Some(Control::Switch(_)) | None => return Err("missing brightness slider"),
+    };
+    let Ok(most) = slider.most();
+    assert_eq!(row.aside, label);
+    assert_eq!(slider.at(), Ok(at));
+    assert_eq!(most.get(), span);
+    row.level.as_ref().ok_or("missing adjustment")?;
+  }
+
+  Ok(())
+}
+
+#[test]
+fn manual_backlights_offer_limits_without_a_light_sensor() -> Result<(), Never> {
+  use console_application_settings_controls::rows::adjustment;
+  use console_core_controls::Slider;
+  use std::num::NonZeroU32;
+
+  let Ok(standing) = Slider::new(1, NonZeroU32::MIN);
+  let shown = crate::Shown {
+    points: 50,
+    standing,
+  };
+
+  for (brightness, count) in [(Some(shown), 5), (None, 2)] {
+    let Ok(dim) = adjustment(|_| {});
+    let Ok(rows) = screen_rows(ScreenControls {
+      brightness,
+      dim,
+      room: None,
+      warm: NightShift::Off,
+      scale: None,
+      home: Vec::new(),
+    });
+    assert_eq!(rows.len(), count);
+  }
+
+  Ok(())
+}
+
+fn brightness_rows<P: crate::DisplaySettings>(
+  brightness: Option<crate::Shown>,
+  dim: Level,
+) -> Result<Vec<Row>, Never> {
   let Ok(level) = screen_rows_with_level(&brightness);
   let Ok(title) = LocalLocale::run(text(&Word::Brightness));
   let Ok(row) = Row::text(&title, Aside(&level));
   let Ok(control) = row.with_level(dim);
 
   match brightness {
-    Some(shown) => control.sliding(shown.standing),
-    None => Ok(control),
+    Some(shown) => {
+      let Ok(slider) = control.sliding(shown.standing);
+      let Ok(limits) = P::brightness_limits();
+      let Ok(fields) = brightness_controls::<P>(limits);
+      let mut rows = vec![slider];
+      rows.extend(fields);
+      Ok(rows)
+    }
+    None => Ok(vec![control]),
   }
 }
 
@@ -170,7 +280,7 @@ fn screen_scale_rows<P: crate::DisplaySettings>(
   let task = crate::display::rows::display_task;
   let Ok(mut rows) = one_of_with(
     &zoom,
-    (&EVERY, scale.zoom),
+    (Size::VARIANTS, scale.zoom),
     |size| {
       let Ok(word) = word_of_size(size);
       let Ok(said) = LocalLocale::run(text(&word));
@@ -184,7 +294,7 @@ fn screen_scale_rows<P: crate::DisplaySettings>(
   let Ok(which_way_up) = LocalLocale::run(text(&Word::Rotation));
   let Ok(ways) = one_of_with(
     &which_way_up,
-    (&turning::EVERY, scale.turn),
+    (Turn::VARIANTS, scale.turn),
     |turn| {
       let Ok(word) = word_of_turn(turn);
       let Ok(said) = LocalLocale::run(text(&word));

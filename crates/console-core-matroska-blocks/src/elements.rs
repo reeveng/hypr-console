@@ -91,13 +91,6 @@ pub fn cue_track_position(data: &[u8]) -> Result<CueTrackPosition, Never> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "this type represents a potentially fractional sample rate in hertz"
-  )
-)]
 pub struct SampleRateHertz(pub f64);
 
 #[derive(Clone, Copy, Debug, PartialEq)]

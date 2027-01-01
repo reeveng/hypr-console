@@ -1,12 +1,5 @@
 use console_core_subtitle_files::{Cue, Seconds, Written, read, said, showing};
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "the fixture keeps its cue times and expected lines together while the macro constructs owned text and typed timestamps"
-  )
-)]
 macro_rules! cue {
     ($from:expr, $until:expr, [$($line:expr),*]) => {
         Cue { from: Seconds($from), until: Seconds($until), lines: vec![$(String::from($line)),*] }

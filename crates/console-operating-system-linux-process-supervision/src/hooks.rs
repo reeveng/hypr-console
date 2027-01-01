@@ -104,7 +104,7 @@ mod tests {
   use console_core_time::Duration;
   use std::process::Stdio;
 
-  use console_core_processes::commands::{CaptureBudget, capture_command};
+  use console_operating_system_processes::commands::{CaptureBudget, capture_command};
 
   const FIXTURE_CAPTURE: CaptureBudget = CaptureBudget {
     time: Duration::from_secs(10),
@@ -114,14 +114,14 @@ mod tests {
 
   #[test]
   fn inheritance_is_limited_to_the_selected_command() -> Result<(), Box<dyn std::error::Error>> {
-    use console_core_atomic_writes::{LocalFiles, filesystem};
+    use console_operating_system_atomic_writes::{LocalFiles, filesystem};
     let file = LocalFiles::run(filesystem::open_read_only(std::path::Path::new(
       "/dev/zero",
     )))?;
-    let Ok(mut selected) = console_core_external_programs::command_for("test");
+    let Ok(mut selected) = console_device_external_programs::command_for("test");
     let number = crate::BoundToParent::inherit(&mut selected, OwnedFd::from(file))?;
     let descriptor = format!("/proc/self/fd/{number}");
-    let Ok(mut unrelated) = console_core_external_programs::command_for("test");
+    let Ok(mut unrelated) = console_device_external_programs::command_for("test");
 
     for (command, expected_code) in [(&mut selected, 0), (&mut unrelated, 1)] {
       command.args([descriptor.as_str(), "-ef", "/dev/zero"]);
@@ -133,13 +133,6 @@ mod tests {
   }
 
   #[test]
-  #[cfg_attr(
-    dylint_lib = "explicit026_env_read_once",
-    allow(
-      explicit026_env_read_once,
-      reason = "this test alone reads its child-process marker, set only on the child Command; no parent environment is changed"
-    )
-  )]
   fn a_detached_child_leads_its_own_session() -> Result<(), Box<dyn std::error::Error>> {
     match std::env::var_os("CONSOLE_TEST_DETACHED_SESSION") {
       Some(_child) => {
@@ -153,7 +146,7 @@ mod tests {
     }
 
     let itself = std::env::current_exe()?;
-    let Ok(mut command) = console_core_external_programs::command_for(itself);
+    let Ok(mut command) = console_device_external_programs::command_for(itself);
     command
       .args([
         "--exact",
@@ -179,7 +172,7 @@ mod tests {
   fn a_bound_child_runs_while_whoever_started_it_is_still_here()
   -> Result<(), Box<dyn std::error::Error>> {
     let itself = std::env::current_exe()?;
-    let Ok(mut command) = console_core_external_programs::command_for(itself);
+    let Ok(mut command) = console_device_external_programs::command_for(itself);
 
     command
       .args(["--list", "--exact", "nothing-is-called-this"])

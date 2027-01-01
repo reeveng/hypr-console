@@ -4,13 +4,13 @@ use crate::{learned::Following, size::Size, turning::Turn};
 use console_application_settings_controls::Linux;
 use console_compositor::setup::Output;
 use console_compositor::setup::Outputs;
-use console_core_atomic_writes::LocalFiles;
+use console_operating_system_atomic_writes::LocalFiles;
 use console_core_controls::Slider;
-use console_core_internal_programs::InternalProgram;
+use console_device_internal_programs::InternalProgram;
 use console_core_never::Never;
-use console_core_places::LocalPlaces;
-use console_events_client::again::Worth;
-use console_home_screen::shape::Shape;
+use console_device_locations::LocalPlaces;
+use console_device_events_client::again::Worth;
+use console_application_home_screen::shape::Shape;
 use console_night_light_client::NightShift;
 use console_panel_user_interface::before::{LocalObservations, last};
 use console_panel_user_interface::page::Row;
@@ -72,6 +72,26 @@ impl DisplaySettings for Linux {
     dim(step)
   }
 
+  fn brightness_limits() -> Result<screen::Limits, Never> {
+    let Ok(profile) =
+      console_device_preferences::LocalDefaults::run(console_device_preferences::snapshot());
+    screen::Limits::resolve(&profile)
+  }
+
+  fn adjust_limit(control: screen::Control, by: i32) -> Result<(), Never> {
+    use console_core_arithmetic::WithinLimitsAdd;
+    use console_core_schema::Schema;
+    use console_device_preferences::LocalDefaults;
+
+    let Ok(field) = control.preference();
+    let Ok(current) = LocalDefaults::run(field.current());
+    let Ok(range) = field.schema.describe();
+    let next = current
+      .within_limits_add(by)
+      .clamp(*range.start(), *range.end());
+    LocalDefaults::run(field.choose(next))
+  }
+
   fn warmth() -> Result<NightShift, Never> {
     warmth()
   }
@@ -93,6 +113,19 @@ impl DisplaySettings for Linux {
     Command::internal(InternalProgram::NightShift, &[word])
   }
 
+  fn night_schedule() -> Result<console_night_light_client::Schedule, Never> {
+    console_device_preferences::LocalDefaults::run(console_night_light_client::SCHEDULE.current())
+  }
+
+  fn edit_night_schedule(
+    field: console_night_light_client::Field,
+    next: console_night_light_client::Schedule,
+  ) -> Result<Command, Never> {
+    let Ok(key) = field.key();
+    let Ok(value) = field.formatted(next);
+    Command::internal(InternalProgram::NightShift, &["--set", &format!("{key}={value}")])
+  }
+
   fn zoom(connector: Option<&str>, size: Size) -> Result<Command, Never> {
     let Ok(word) = size.written();
     scale(connector, word)
@@ -107,7 +140,7 @@ impl DisplaySettings for Linux {
     crate::display::rows::settings(output, all)
   }
 
-  fn grid(standing: Option<console_screen::Shape>) -> Result<Shape, Never> {
+  fn grid(standing: Option<console_device_screen::Shape>) -> Result<Shape, Never> {
     match standing {
       Some(shape) => home_shape_at(shape),
       None => home_shape(),
@@ -117,8 +150,8 @@ impl DisplaySettings for Linux {
   fn set_grid(shape: Shape) -> Result<(), Never> {
     let mut services = (
       console_compositor::LocalCompositor::default(),
-      console_core_atomic_writes::LocalFiles,
-      console_panel_user_interface::door::send_to_home,
+      console_operating_system_atomic_writes::LocalFiles,
+      console_input_home_screen::send_to_home,
     );
 
     match console_compositor::Effect::run(crate::home_set(shape), &mut services) {
@@ -133,11 +166,13 @@ impl DisplaySettings for Linux {
 fn brightness() -> Result<Option<crate::Shown>, Never> {
   let Ok(panel) = screen::LocalFiles::run(screen::here());
 
-  let panel_2 = match panel {
+  let detected = match panel {
     Some(matched_panel) => matched_panel,
     ::core::option::Option::None => return Ok(None),
   };
 
+  let Ok(limits) = Linux::brightness_limits();
+  let Ok(panel_2) = detected.configured(limits);
   let Ok(now) = screen::LocalFiles::run(panel_2.now());
 
   Ok(match now {
@@ -159,7 +194,9 @@ fn brightness() -> Result<Option<crate::Shown>, Never> {
 
 fn move_brightness(panel: Option<screen::Panel>, step: i32) -> Result<(), Never> {
   match panel {
-    Some(panel_2) => {
+    Some(detected) => {
+      let Ok(limits) = Linux::brightness_limits();
+      let Ok(panel_2) = detected.configured(limits);
       let Ok(now) = screen::LocalFiles::run(panel_2.now());
 
       match now {
@@ -189,7 +226,7 @@ fn dim(step: i32) -> Result<(), Never> {
 }
 
 fn warmth() -> Result<NightShift, Never> {
-  use console_core_atomic_writes::Effect;
+  use console_operating_system_atomic_writes::Effect;
   use console_night_light_client::Standing;
 
   let Ok(preference) =
@@ -221,33 +258,30 @@ fn room() -> Result<Option<Following>, Never> {
     None => return Ok(None),
   }
 
-  let Ok(home) = LocalPlaces::run(console_core_places::home());
+  let Ok(home) = LocalPlaces::run(console_device_locations::home());
+  let Ok(folder) = LocalPlaces::run(console_device_locations::Base::Configuration.ours());
 
-  let home_3 = match home {
-    Some(home_2) => home_2,
-    None => return Ok(None),
-  };
-
-  let Ok(following) = LocalFiles::run(learned::following(&home_3));
-
-  Ok(Some(following))
+  Ok(home.zip(folder).map(|(home_path, settings)| {
+    let Ok(following) = LocalFiles::run(learned::following(&home_path, &settings));
+    following
+  }))
 }
 
 fn home_shape() -> Result<Shape, Never> {
-  let Ok(standing) = crate::page::home_standing(&mut console_screen::LocalCompositor::default());
+  let Ok(standing) = crate::page::home_standing(&mut console_device_screen::LocalCompositor::default());
 
   home_shape_at(standing)
 }
 
-fn home_shape_at(standing: console_screen::Shape) -> Result<Shape, Never> {
-  let Ok(hers) = LocalPlaces::run(console_core_places::home());
+fn home_shape_at(standing: console_device_screen::Shape) -> Result<Shape, Never> {
+  let Ok(hers) = LocalPlaces::run(console_device_locations::home());
 
   let home = match hers {
     Some(home) => home,
     None => return Shape::usual(standing),
   };
 
-  match LocalFiles::run(console_home_screen::grid(&home, standing)) {
+  match LocalFiles::run(console_application_home_screen::grid(&home, standing)) {
     Ok(grid) => Ok(grid),
     Err(fault) => {
       console_core_logging::warn!("settings-panel: {fault}");

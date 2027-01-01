@@ -4,23 +4,24 @@
 //! A subscription may wait between messages. The remaining fragments of a
 //! started message share a deadline. An exchange can also cap the first wait.
 
-use console_core_application_programming_interface_compatibility::NativeSize;
 use console_core_time::Duration;
 use console_core_time::ElapsedTime;
+use console_operating_system_waiting::clock::Instant;
 use std::io::{self, BufReader, IoSlice, Read, Write};
 use std::net::Shutdown;
 use std::os::fd::BorrowedFd;
 use std::os::unix::net::{SocketAddr, UnixListener, UnixStream};
 use std::path::Path;
-use console_waiting::clock::Instant;
 
 use console_core_bounded_reads::{Line, LinePart, ReadError};
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index};
 pub use console_core_time::MonotonicClock;
 use console_core_time::monotonic_time;
-pub use console_waiting::clock::SystemMonotonicClock;
-use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use console_operating_system_descriptors::{
+  Conditions, IoCondition, Readiness, WatchSource, classify_io, wait_sources,
+};
+pub use console_operating_system_waiting::clock::SystemMonotonicClock;
 use rustix::io::Errno;
 use rustix::net::{
   AddressFamily, RecvFlags, SendFlags, SocketAddrUnix, SocketFlags, SocketType, recv, send,
@@ -59,7 +60,7 @@ impl LocalSocket {
   pub fn run<Value, Failure>(
     effect: impl Effect<Value, Failure, Self>,
   ) -> Result<Value, Failure> {
-    effect.provide_service(Self).run(&mut ())
+    effect.provide(Self).run(&mut ())
   }
 }
 
@@ -129,13 +130,6 @@ pub fn read_available<'buffer, 'socket>(
 ) -> impl Effect<&'buffer [u8], io::Error, &'socket UnixStream> {
   move |socket: &mut &'socket UnixStream| {
     let target = buffer;
-    #[cfg_attr(
-      dylint_lib = "explicit051_no_machine_width",
-      expect(
-        explicit051_no_machine_width,
-        reason = "the count returned by recv is used only as a slice index"
-      )
-    )]
     let (received, _) = recv(&**socket, &mut *target, RecvFlags::DONTWAIT)?;
 
     target
@@ -154,8 +148,11 @@ pub fn write_available<'socket>(bytes: &[u8]) -> impl Effect<(), io::Error, &'so
 #[must_use = "this effect does nothing until it is run"]
 pub fn write_vectored_available<'socket>(
   bytes: &[IoSlice<'_>],
-) -> impl Effect<NativeSize, io::Error, &'socket UnixStream> {
-  move |socket: &mut &'socket UnixStream| socket.write_vectored(bytes)
+) -> impl Effect<u64, io::Error, &'socket UnixStream> {
+  move |socket: &mut &'socket UnixStream| {
+    let Ok(count) = console_core_number_conversion::fixed_index(socket.write_vectored(bytes)?);
+    Ok(count)
+  }
 }
 
 #[must_use = "this effect does nothing until it is run"]
@@ -252,14 +249,7 @@ impl<'a> Within<'a> {
 }
 
 impl Read for Within<'_> {
-  #[cfg_attr(
-    dylint_lib = "explicit057_no_unbounded_wait",
-    expect(
-      explicit057_no_unbounded_wait,
-      reason = "the remaining absolute deadline is set as the kernel read timeout before every read"
-    )
-  )]
-  fn read(&mut self, bytes: &mut [u8]) -> io::Result<NativeSize> {
+  fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
     let remaining = time_left(self.deadline)?;
     self.stream.set_read_timeout(Some(remaining))?;
 
@@ -268,7 +258,7 @@ impl Read for Within<'_> {
 }
 
 impl Write for Within<'_> {
-  fn write(&mut self, bytes: &[u8]) -> io::Result<NativeSize> {
+  fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
     let remaining = time_left(self.deadline)?;
     self.stream.set_write_timeout(Some(remaining))?;
 
@@ -301,54 +291,35 @@ pub fn write_until<'dependency>(
   move |stream: &mut &'dependency UnixStream| write_frame(stream, bytes, deadline, stopped)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit054_no_loop",
-  expect(
-    explicit054_no_loop,
-    reason = "each poll spends the remaining absolute budget or waits for the explicit stop descriptor"
-  )
-)]
 fn wait_for_io(
   stream: &UnixStream,
-  interest: PollFlags,
+  interest: Conditions,
   stopped: BorrowedFd<'_>,
   deadline: Option<Instant>,
 ) -> io::Result<Transfer<()>> {
   let mut watched = [
-    PollFd::from_borrowed_fd(stopped, PollFlags::IN),
-    PollFd::new(stream, interest),
+    WatchSource::from((stopped, Conditions::READABLE)),
+    WatchSource::from((stream, interest)),
   ];
 
   loop {
     let remaining = deadline.map(time_left).transpose()?;
-    let timeout = remaining
-      .map(Timespec::try_from)
-      .transpose()
-      .map_err(io::Error::other)?;
-
-    match poll(&mut watched, timeout.as_ref()) {
+    match classify_io(wait_sources(&mut watched, remaining.as_ref())) {
       Ok(0) => return Err(io::Error::from(io::ErrorKind::TimedOut)),
       Ok(_) => {
         let [stop, _socket] = &watched;
 
-        return Ok(match stop.revents().bits() {
-          0 => Transfer::Complete(()),
-          _ => Transfer::Interrupted,
+        return Ok(match Readiness::from(stop.observed) {
+          Readiness::Idle => Transfer::Complete(()),
+          Readiness::Ready(_) => Transfer::Interrupted,
         });
       }
-      Err(Errno::INTR) => continue,
-      Err(fault) => return Err(io::Error::from(fault)),
+      Err((IoCondition::Interrupted, _)) => continue,
+      Err((_, fault)) => return Err(fault),
     }
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit054_no_loop",
-  expect(
-    explicit054_no_loop,
-    reason = "a write spends bytes or returns to a poll bounded by the original deadline and stop descriptor"
-  )
-)]
 fn write_frame(
   stream: &UnixStream,
   mut bytes: &[u8],
@@ -361,7 +332,7 @@ fn write_frame(
       [_, ..] => {}
     }
 
-    let can_write = wait_for_io(stream, PollFlags::OUT, stopped, Some(deadline))?;
+    let can_write = wait_for_io(stream, Conditions::WRITABLE, stopped, Some(deadline))?;
 
     match can_write {
       Transfer::Complete(()) => {}
@@ -426,20 +397,13 @@ fn read_frame(
 ) -> Result<Transfer<LinePart>, ReadError> {
   let Ok(()) = frame.clear();
 
-  #[cfg_attr(
-    dylint_lib = "explicit054_no_loop",
-    expect(
-      explicit054_no_loop,
-      reason = "each partial chunk spends the bounded frame byte count and the first starts a finite deadline"
-    )
-  )]
   loop {
     let _budget = deadline.map(time_left).transpose().map_err(ReadError::Io)?;
 
     match (input.buffer(), stopped) {
       ([], Some(stop)) => {
-        let ready =
-          wait_for_io(input.get_ref(), PollFlags::IN, stop, deadline).map_err(ReadError::Io)?;
+        let ready = wait_for_io(input.get_ref(), Conditions::READABLE, stop, deadline)
+          .map_err(ReadError::Io)?;
 
         match ready {
           Transfer::Complete(()) => {}
@@ -447,13 +411,13 @@ fn read_frame(
         }
       }
       ([_, ..], Some(stop)) => {
-        let mut watched = [PollFd::from_borrowed_fd(stop, PollFlags::IN)];
-        let stopped_now = poll(&mut watched, Some(&Timespec::default()))
+        let mut watched = [WatchSource::from((stop, Conditions::READABLE))];
+        let stopped_now = wait_sources(&mut watched, Some(&Duration::ZERO))
           .map(|count| match count {
             0 => Transfer::Complete(()),
             1.. => Transfer::Interrupted,
           })
-          .map_err(|fault| ReadError::Io(io::Error::from(fault)))?;
+          .map_err(ReadError::Io)?;
 
         match stopped_now {
           Transfer::Interrupted => return Ok(Transfer::Interrupted),

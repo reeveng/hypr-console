@@ -44,13 +44,6 @@ use crate::window::{Header, Span, WINDOW, Window, walk};
 const EBML_MAGIC: [u8; 4] = [0x1A, 0x45, 0xDF, 0xA3];
 
 #[derive(Clone, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  allow(
-    explicit048_no_unreal_state,
-    reason = "building the sample tables and checking CRC-32s are two separate costs a caller chooses between, and every combination of the two is an open someone may want"
-  )
-)]
 pub struct OpenOptions {
   pub index: bool,
   pub verify_crc: bool,
@@ -66,13 +59,6 @@ impl Default for OpenOptions {
 }
 
 #[derive(Clone, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  allow(
-    explicit048_no_unreal_state,
-    reason = "`live` is what the Segment's size said and `indexed` is what the open was asked to do, and the first cluster's position is where one was found; a live file may have no cluster yet and an indexed one may have none at all, so every combination is a file that can be opened"
-  )
-)]
 pub struct MkvFile {
   pub doc_type: String,
   pub doc_type_version: u64,

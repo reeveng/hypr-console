@@ -269,10 +269,25 @@ impl<S: SessionFiles> Session<'_, S> {
 
         match result {
           Change::SignIn => self.welcome(),
-          Change::Resume => self.resume(),
+          Change::Resume => {
+            let Ok(()) = self.reconnect_after_sleep();
+            self.resume()
+          }
           Change::Refused => Ok(()),
         }
       }
+    }
+  }
+
+  fn reconnect_after_sleep(&mut self) -> Result<(), Never> {
+    let Ok(seat) = self.runtime.configuration.seat().state();
+    let Ok(pending) = self.link.accounting.resume(seat);
+    match pending {
+      None => Ok(()),
+      Some(()) => match self.link.reconnect() {
+        Ok(()) => input::detail(format_args!("Network reconnected after sleep")),
+        Err(reason) => input::detail(format_args!("Network reconnect failed {reason:?}")),
+      },
     }
   }
 
@@ -346,6 +361,7 @@ impl<S: SessionFiles> SessionCleanup for Session<'_, S> {
   }
 
   fn reset_clients(&mut self) -> Result<(), Failure> {
+    self.link.accounting = Default::default();
     let Ok(()) = self.agenda.forget();
     let Ok(()) = self.removable.forget();
     self.download = crate::transfer::Transfer::default();

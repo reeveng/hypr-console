@@ -69,13 +69,6 @@ pub(crate) enum Mixing {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "gain is the comb-filter tap amplitude ratio"
-  )
-)]
 struct Tap {
   period: i32,
   gain: f32,

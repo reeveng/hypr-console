@@ -52,19 +52,21 @@ use console_application_settings::screen::{
 use console_compositor::socket::Connection;
 use console_core_arguments::{Operands, Subcommand};
 use console_core_arithmetic::{InvalidPercent, Percent};
-use console_core_atomic_writes::filesystem::{self, FileSystem};
-use console_core_atomic_writes::{Effect, LocalFiles, Reader, Writer};
-use console_core_external_programs::Program;
 use console_core_iteration::Step;
 use console_core_never::Never;
-use console_core_places::{LocalPlaces, Locations};
 use console_core_time::Duration;
 use console_core_words::Words;
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::Program;
+use console_device_locations::{Base, LocalPlaces, Locations};
+use console_device_preferences::{LocalDefaults, Store, brightness};
 use console_notifications_client::saying::{
   Content, Notification, NotificationServices, StatePath, raise_kept,
 };
-use console_waiting::Schedule;
-use console_waiting::clock::{Clock, LiveClock};
+use console_operating_system_atomic_writes::filesystem::{self, FileSystem};
+use console_operating_system_atomic_writes::{Effect, LocalFiles, Reader, Writer};
+use console_operating_system_waiting::Schedule;
+use console_operating_system_waiting::clock::{Clock, LiveClock};
 
 const UNIT: &str = "console-light.service";
 
@@ -203,18 +205,20 @@ fn apply_brightness(asked: Brightness) -> Result<ExitCode, Never> {
       compositor,
       notices,
       restart,
+      preferences: LocalDefaults,
     });
 
   run(asked).provide_with(services).run(&mut ())
 }
 
-struct Services<Places, Files, Time, Compositor, Notices, Restart> {
+struct Services<Places, Files, Time, Compositor, Notices, Restart, Preferences> {
   places: Places,
   files: Files,
   clock: Time,
   compositor: Compositor,
   notices: Notices,
   restart: Restart,
+  preferences: Preferences,
 }
 
 #[must_use = "this effect does nothing until it is run"]
@@ -225,12 +229,23 @@ fn run<
   Compositor: Connection,
   Notices: NotificationServices,
   Restart: FnMut() -> std::io::Result<ExitStatus>,
+  Preferences: Store,
 >(
   asked: Brightness,
-) -> impl Effect<ExitCode, Never, Services<Places, Files, Time, Compositor, Notices, Restart>> {
-  move |services: &mut Services<Places, Files, Time, Compositor, Notices, Restart>| {
-    run_with(asked, services)
-  }
+) -> impl Effect<
+  ExitCode,
+  Never,
+  Services<Places, Files, Time, Compositor, Notices, Restart, Preferences>,
+> {
+  move |services: &mut Services<
+    Places,
+    Files,
+    Time,
+    Compositor,
+    Notices,
+    Restart,
+    Preferences,
+  >| { run_with(asked, services) }
 }
 
 enum PanelFound {
@@ -245,9 +260,10 @@ fn run_with<
   Compositor: Connection,
   Notices: NotificationServices,
   Restart: FnMut() -> std::io::Result<ExitStatus>,
+  Preferences: Store,
 >(
   asked: Brightness,
-  services: &mut Services<Places, Files, Time, Compositor, Notices, Restart>,
+  services: &mut Services<Places, Files, Time, Compositor, Notices, Restart, Preferences>,
 ) -> Result<ExitCode, Never> {
   let Ok(()) = wake_if_undim(asked, services);
   let Ok(found) = screen::here().run(&mut services.files);
@@ -256,10 +272,26 @@ fn run_with<
     PanelFound::Ready(panel, now) => (panel, now),
     PanelFound::Done(code) => return Ok(code),
   };
+  let Ok(panel) = configured(panel, &mut services.places, &mut services.files);
 
   match asked {
     Brightness::Manual(command) => manual(command, &panel, now, services),
     Brightness::Adaptive(command) => adaptive(command, &panel, services),
+  }
+}
+
+fn configured(
+  panel: Panel,
+  places: &mut impl Locations,
+  files: &mut impl Reader,
+) -> Result<Panel, Never> {
+  let Ok(folder) = Base::Configuration.ours().run(places);
+  match folder {
+    Some(folder) => {
+      let Ok(limits) = screen::Limits::load(&folder).run(files);
+      panel.configured(limits)
+    }
+    None => Ok(panel),
   }
 }
 
@@ -270,11 +302,12 @@ fn manual<
   Compositor: Connection,
   Notices: NotificationServices,
   Restart: FnMut() -> std::io::Result<ExitStatus>,
+  Preferences: Store,
 >(
   asked: Manual,
   panel: &Panel,
   now: i64,
-  services: &mut Services<Places, Files, Time, Compositor, Notices, Restart>,
+  services: &mut Services<Places, Files, Time, Compositor, Notices, Restart, Preferences>,
 ) -> Result<ExitCode, Never> {
   match asked {
     Manual::Get => print_points(panel, now),
@@ -292,10 +325,11 @@ fn adaptive<
   Compositor: Connection,
   Notices: NotificationServices,
   Restart: FnMut() -> std::io::Result<ExitStatus>,
+  Preferences: Store,
 >(
   asked: Adaptive,
   panel: &Panel,
-  services: &mut Services<Places, Files, Time, Compositor, Notices, Restart>,
+  services: &mut Services<Places, Files, Time, Compositor, Notices, Restart, Preferences>,
 ) -> Result<ExitCode, Never> {
   match asked {
     Adaptive::Follow => follow(
@@ -308,6 +342,7 @@ fn adaptive<
     Adaptive::FollowOrNot => follow_or_not(
       &mut services.places,
       &mut services.files,
+      &mut services.preferences,
       &mut services.restart,
     ),
   }
@@ -320,9 +355,10 @@ fn wake_if_undim<
   Compositor: Connection,
   Notices: NotificationServices,
   Restart: FnMut() -> std::io::Result<ExitStatus>,
+  Preferences: Store,
 >(
   asked: Brightness,
-  services: &mut Services<Places, Files, Time, Compositor, Notices, Restart>,
+  services: &mut Services<Places, Files, Time, Compositor, Notices, Restart, Preferences>,
 ) -> Result<(), Never> {
   match asked {
     Brightness::Manual(Manual::Undim) => panel_on(&mut services.compositor),
@@ -377,11 +413,12 @@ fn apply_step<
   Compositor: Connection,
   Notices: NotificationServices,
   Restart: FnMut() -> std::io::Result<ExitStatus>,
+  Preferences: Store,
 >(
   panel: &Panel,
   now: i64,
   way: Way,
-  services: &mut Services<Places, Files, Time, Compositor, Notices, Restart>,
+  services: &mut Services<Places, Files, Time, Compositor, Notices, Restart, Preferences>,
 ) -> Result<ExitCode, Never> {
   let Ok(going) = panel.step_from(now, way);
   let Ok(moved) = panel.set(going).run(&mut services.files);
@@ -434,6 +471,7 @@ fn apply_percent(points: Percent) -> Result<ExitCode, Never> {
     }
   };
 
+  let Ok(panel) = configured(panel, &mut LocalPlaces, &mut LocalFiles);
   apply_points(&panel, points)
 }
 
@@ -483,7 +521,7 @@ fn learn(
   places: &mut impl Locations,
   files: &mut (impl FileSystem + Reader + Writer),
 ) -> Result<(), Never> {
-  let Ok(found_home) = console_core_places::home().run(places);
+  let Ok(found_home) = console_device_locations::home().run(places);
   let home = match found_home {
     Some(path) => path,
     None => return Ok(()),
@@ -537,12 +575,15 @@ fn following_home(
   places: &mut impl Locations,
   files: &mut (impl FileSystem + Reader),
 ) -> Result<ExitCode, Never> {
-  let Ok(found_home) = console_core_places::home().run(places);
+  let Ok(found_home) = console_device_locations::home().run(places);
   let home = match found_home {
     Some(path) => path,
     None => return Ok(ExitCode::FAILURE),
   };
-  let Ok(asked) = learned::following(&home).run(files);
+  let Ok(Some(folder)) = Base::Configuration.ours().run(places) else {
+    return Ok(ExitCode::FAILURE);
+  };
+  let Ok(asked) = learned::following(&home, &folder).run(files);
 
   Ok(match asked {
     Following::Yes => ExitCode::SUCCESS,
@@ -556,81 +597,32 @@ enum DimState {
   No,
 }
 
-enum Stored {
-  Continue,
-  Stop(ExitCode),
-}
-
 fn follow_or_not(
   places: &mut impl Locations,
-  files: &mut (impl FileSystem + Reader + Writer),
+  files: &mut impl Reader,
+  store: &mut impl Store,
   restart: &mut impl FnMut() -> std::io::Result<ExitStatus>,
 ) -> Result<ExitCode, Never> {
-  let Ok(found_home) = console_core_places::home().run(places);
-  let home = match found_home {
-    Some(path) => path,
-    None => {
-      eprintln!("console-brightness: no HOME, so there is no one to remember for");
-
+  let Ok(Some(home)) = console_device_locations::home().run(places) else {
+    eprintln!("console-brightness: no home directory");
+    return Ok(ExitCode::FAILURE);
+  };
+  let Ok(Some(folder)) = Base::Configuration.ours().run(places) else {
+    return Ok(ExitCode::FAILURE);
+  };
+  let standing = match brightness::snapshot(&home, &folder, files) {
+    Ok(value) => value,
+    Err(fault) => {
+      eprintln!("console-brightness: {fault}");
       return Ok(ExitCode::FAILURE);
     }
   };
-  let Ok(stored) = store_following(&home, files);
-
-  match stored {
-    Stored::Continue => restart_unit(restart),
-    Stored::Stop(code) => Ok(code),
-  }
-}
-
-fn store_following(
-  home: &Path,
-  files: &mut (impl FileSystem + Reader + Writer),
-) -> Result<Stored, Never> {
-  let Ok(at) = learned::asked_at(home);
-  let Ok(standing) = learned::following(home).run(files);
-  let Ok(other) = standing.other();
-  let Ok(written) = other.as_str();
-  let Ok(made) = ensure_folder(&at, files);
-
-  match made {
-    Stored::Stop(code) => Ok(Stored::Stop(code)),
-    Stored::Continue => write_following(&at, written, files),
-  }
-}
-
-fn ensure_folder(at: &Path, files: &mut impl FileSystem) -> Result<Stored, Never> {
-  match at.parent() {
-    Some(directory) => make_folder(at, directory, files),
-    None => Ok(Stored::Continue),
-  }
-}
-
-fn make_folder(
-  at: &Path,
-  directory: &Path,
-  files: &mut impl FileSystem,
-) -> Result<Stored, Never> {
-  match filesystem::create_folders(directory).run(files) {
-    Ok(()) => Ok(Stored::Continue),
+  let Ok(next) = standing.other();
+  match learned::FOLLOW.save(&next).run(store) {
+    Ok(_) => restart_unit(restart),
     Err(fault) => {
-      eprintln!(
-        "console-brightness: {}: {fault}, so nothing was changed",
-        at.display()
-      );
-
-      Ok(Stored::Stop(ExitCode::FAILURE))
-    }
-  }
-}
-
-fn write_following(at: &Path, written: &str, files: &mut impl Writer) -> Result<Stored, Never> {
-  match console_core_atomic_writes::whole(at, format!("{written}\n").as_bytes()).run(files) {
-    Ok(()) => Ok(Stored::Continue),
-    Err(fault) => {
-      eprintln!("console-brightness: {fault}, so nothing was changed");
-
-      Ok(Stored::Stop(ExitCode::FAILURE))
+      eprintln!("console-brightness: could not save automatic brightness: {fault:?}");
+      Ok(ExitCode::FAILURE)
     }
   }
 }
@@ -752,9 +744,7 @@ fn set_band(
   files: &mut (impl Reader + BacklightControl),
 ) -> Result<Option<Moved>, Never> {
   let Ok(want) = panel.part(asked);
-  let Ok(ceiling) = panel.ceiling();
-  let Ok(floor) = panel.floor();
-  let Ok(moved) = panel.set(want.clamp(floor, ceiling)).run(files);
+  let Ok(moved) = panel.set(want).run(files);
 
   match moved {
     Moved::Yes => {}
@@ -776,7 +766,7 @@ fn follow(
   files: &mut (impl FileSystem + Reader + BacklightControl),
   clock: &mut impl Clock,
 ) -> Result<ExitCode, Never> {
-  let Ok(found_home) = console_core_places::home().run(places);
+  let Ok(found_home) = console_device_locations::home().run(places);
   let home = match found_home {
     Some(path) => path,
     None => {
@@ -785,6 +775,14 @@ fn follow(
       return Ok(ExitCode::FAILURE);
     }
   };
+  let Ok(Some(folder)) = Base::Configuration.ours().run(places) else {
+    return Ok(ExitCode::FAILURE);
+  };
+  let Ok(enabled) = learned::following(&home, &folder).run(files);
+  match enabled {
+    Following::No => return Ok(ExitCode::SUCCESS),
+    Following::Yes => {}
+  }
   let Ok(found) = light::here().run(files);
   let sensor = match found {
     Some(sensor) => sensor,
@@ -798,6 +796,7 @@ fn follow(
   watch(
     panel,
     &home,
+    &folder,
     sensor,
     Watch {
       places,
@@ -810,6 +809,7 @@ fn follow(
 fn watch<Places: Locations, Files: FileSystem + Reader + BacklightControl, Time: Clock>(
   panel: &Panel,
   home: &Path,
+  folder: &Path,
   sensor: light::Sensor,
   watching: Watch<'_, Places, Files, Time>,
 ) -> Result<ExitCode, Never> {
@@ -817,6 +817,7 @@ fn watch<Places: Locations, Files: FileSystem + Reader + BacklightControl, Time:
   let follower = Follower {
     panel,
     home,
+    folder,
     sensor,
     patience,
   };
@@ -838,6 +839,7 @@ fn watch<Places: Locations, Files: FileSystem + Reader + BacklightControl, Time:
 struct Follower<'panel> {
   panel: &'panel Panel,
   home: &'panel Path,
+  folder: &'panel Path,
   sensor: light::Sensor,
   patience: Schedule,
 }
@@ -851,7 +853,7 @@ impl Follower<'_> {
     clock: &mut impl Clock,
   ) -> Result<Option<Band>, Never> {
     let Ok(initial) = FollowingLight::initialize(&acted, None);
-    let Ok(found) = console_waiting::until_some_handed(
+    let Ok(found) = console_operating_system_waiting::until_some_handed(
       self.patience,
       &mut (places, &mut *files),
       |(locations, sensor_files)| {
@@ -874,7 +876,17 @@ impl Follower<'_> {
     files: &mut (impl FileSystem + Reader + BacklightControl),
     clock: &mut impl Clock,
   ) -> Result<Option<Band>, Never> {
-    let Ok(result) = wear(self.panel, self.home, band, files);
+    // The service can outlive a settings edit. Recheck before each adaptive write.
+    let Ok(enabled) = learned::following(self.home, self.folder).run(files);
+    let result = match enabled {
+      Following::No => None,
+      Following::Yes => {
+        let Ok(limits) = screen::Limits::load(self.folder).run(files);
+        let Ok(panel) = self.panel.clone().configured(limits);
+        let Ok(moved) = wear(&panel, self.home, band, files);
+        moved
+      }
+    };
     let Ok(turn) = FollowingLight::handle(state, Request::Applied(result));
 
     match turn.effect {
@@ -965,11 +977,16 @@ fn remember_level(
   now: i64,
   files: &mut impl Writer,
 ) -> Result<Option<ExitCode>, Never> {
-  match console_core_atomic_writes::whole_without_overwriting(kept, format!("{now}\n").as_bytes())
-    .run(files)
+  match console_operating_system_atomic_writes::whole_without_overwriting(
+    kept,
+    format!("{now}\n").as_bytes(),
+  )
+  .run(files)
   {
     Ok(()) => Ok(None),
-    Err(console_core_atomic_writes::Unwritten::Moving(_, fault)) => moving_fault(kept, fault),
+    Err(console_operating_system_atomic_writes::Unwritten::Moving(_, fault)) => {
+      moving_fault(kept, fault)
+    }
     Err(fault) => {
       eprintln!(
         "console-brightness: could not write {}: {fault}",
@@ -1029,7 +1046,7 @@ fn undim(
     Some(kept) => kept,
     None => return Ok(ExitCode::SUCCESS),
   };
-  let was = console_core_atomic_writes::number(&kept).run(files)?;
+  let was = console_operating_system_atomic_writes::number(&kept).run(files)?;
   let Ok(()) = forget_marker(&kept, files);
 
   restore_level(panel, now, was, files)
@@ -1102,10 +1119,10 @@ fn set_restored(
 mod tests {
   use super::*;
   use console_core_arguments::{Reason, ValidationError, read_with};
-  use console_core_atomic_writes::Stored;
-  use console_core_temporary_directories::{LocalTemporaryDirectories, private};
   use console_core_time::DurationArithmetic;
-  use console_waiting::clock::TestClock;
+  use console_operating_system_atomic_writes::Stored;
+  use console_operating_system_temporary_directories::{LocalTemporaryDirectories, private};
+  use console_operating_system_waiting::clock::TestClock;
   use std::ffi::OsString;
   use std::path::PathBuf;
 
@@ -1151,10 +1168,12 @@ mod tests {
     let Ok(reading) = sensor.reading();
     let Ok(learned_at) = learned::at(root);
     let marker = root.join("console/dim");
-    console_core_atomic_writes::whole_with_folders(&brightness, b"49\n").run(files)?;
-    console_core_atomic_writes::whole_with_folders(&reading, b"2\n").run(files)?;
-    console_core_atomic_writes::whole_with_folders(&learned_at, b"1 220\n2 430\n").run(files)?;
-    console_core_atomic_writes::whole_with_folders(&marker, b"400\n").run(files)?;
+    console_operating_system_atomic_writes::whole_with_folders(&brightness, b"49\n")
+      .run(files)?;
+    console_operating_system_atomic_writes::whole_with_folders(&reading, b"2\n").run(files)?;
+    console_operating_system_atomic_writes::whole_with_folders(&learned_at, b"1 220\n2 430\n")
+      .run(files)?;
+    console_operating_system_atomic_writes::whole_with_folders(&marker, b"400\n").run(files)?;
 
     Ok(Prepared {
       panel,
@@ -1176,9 +1195,11 @@ mod tests {
     prepared: &Prepared,
   ) -> Result<(), Box<dyn std::error::Error>> {
     let Ok(patience) = Schedule::asking_every(ROUND, ASKING);
+    let Ok(folder) = Base::Configuration.application_under(root);
     let follower = Follower {
       panel: &prepared.panel,
       home: root,
+      folder: &folder,
       sensor: light::Sensor {
         at: prepared.sensor.at.clone(),
       },
@@ -1196,7 +1217,8 @@ mod tests {
     assert_eq!(prepared.panel.now().run(&mut *run.files), Ok(Some(220)));
     assert_eq!(run.clock.elapsed(), Ok(ROUND));
 
-    console_core_atomic_writes::whole(&prepared.brightness, b"360\n").run(&mut *run.files)?;
+    console_operating_system_atomic_writes::whole(&prepared.brightness, b"360\n")
+      .run(&mut *run.files)?;
     let Ok(steady) = follower.round(first, run.places, run.files, run.clock);
     assert_eq!(steady, first);
     assert_eq!(prepared.panel.now().run(&mut *run.files), Ok(Some(360)));
@@ -1211,7 +1233,8 @@ mod tests {
     prepared: &Prepared,
     steady: Option<Band>,
   ) -> Result<(), Box<dyn std::error::Error>> {
-    console_core_atomic_writes::whole(&prepared.reading, b"3\n").run(&mut *run.files)?;
+    console_operating_system_atomic_writes::whole(&prepared.reading, b"3\n")
+      .run(&mut *run.files)?;
     filesystem::remove_file(&prepared.brightness).run(&mut *run.files)?;
     let Ok(rejected) = follower.round(steady, run.places, run.files, run.clock);
     assert_eq!(rejected, steady);
@@ -1220,11 +1243,60 @@ mod tests {
       Ok(ROUND.within_limits_add(ROUND).within_limits_add(ASKING))
     );
 
-    console_core_atomic_writes::whole(&prepared.brightness, b"360\n").run(&mut *run.files)?;
+    console_operating_system_atomic_writes::whole(&prepared.brightness, b"360\n")
+      .run(&mut *run.files)?;
     let Ok(changed) = follower.round(rejected, run.places, run.files, run.clock);
     assert_eq!(changed, Some(Band(2)));
     assert_eq!(prepared.panel.now().run(&mut *run.files), Ok(Some(430)));
 
+    Ok(())
+  }
+
+  #[test]
+  fn following_reloads_bounds_and_respects_disable_without_rewriting_calibration()
+  -> Result<(), Box<dyn std::error::Error>> {
+    use console_operating_system_atomic_writes::{whole, whole_with_folders};
+
+    let root = LocalTemporaryDirectories::run(private("brightness-preferences"))?;
+    let mut places = Runtime(root.clone());
+    let mut files = LocalFiles;
+    let mut clock = TestClock::default();
+    let prepared = prepare(&root, &mut files)?;
+    let folder = root.join("custom/console");
+    let defaults = folder.join(console_device_preferences::NAMED);
+    let Ok(curve) = learned::at(&root);
+    whole(&curve, b"1 50\n2 900\n").run(&mut files)?;
+    filesystem::remove_file(root.join("console/dim")).run(&mut files)?;
+    let Ok(patience) = Schedule::asking_every(ROUND, ASKING);
+    let follower = Follower {
+      panel: &prepared.panel,
+      home: &root,
+      folder: &folder,
+      sensor: prepared.sensor,
+      patience,
+    };
+    whole_with_folders(&defaults, b"brightness-minimum=150\n").run(&mut files)?;
+    let Ok(first) = follower.round(None, &mut places, &mut files, &mut clock);
+    assert_eq!(first, Some(Band(1)));
+    assert_eq!(prepared.panel.now().run(&mut files), Ok(Some(150)));
+    whole(&prepared.reading, b"3\n").run(&mut files)?;
+    whole(&defaults, b"follow-light=no\n").run(&mut files)?;
+    assert_eq!(
+      follower.round(first, &mut places, &mut files, &mut clock),
+      Ok(first)
+    );
+    assert_eq!(prepared.panel.now().run(&mut files), Ok(Some(150)));
+    whole(&defaults, b"follow-light=yes\nbrightness-maximum=700\n").run(&mut files)?;
+    assert_eq!(
+      follower.round(first, &mut places, &mut files, &mut clock),
+      Ok(Some(Band(2)))
+    );
+    assert_eq!(prepared.panel.now().run(&mut files), Ok(Some(700)));
+    assert_eq!(
+      filesystem::read_text(&curve).run(&mut files)?,
+      "1 50\n2 900\n"
+    );
+    filesystem::remove_folder_tree(&root).run(&mut files)?;
     Ok(())
   }
 

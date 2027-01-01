@@ -138,20 +138,6 @@ impl Rav1dDSPContext {
 
   pub fn get() -> core::result::Result<&'static Self, console_core_never::Never> {
     Ok({
-      #[cfg_attr(
-        dylint_lib = "explicit044_no_ambient_value",
-        expect(
-          explicit044_no_ambient_value,
-          reason = "the shared table publishes dispatch function pointers once and the initialized context is immutable"
-        )
-      )]
-      #[cfg_attr(
-        dylint_lib = "explicit068_no_global_mutable_state",
-        expect(
-          explicit068_no_global_mutable_state,
-          reason = "the shared table publishes dispatch function pointers once and the initialized context is immutable"
-        )
-      )]
       static DSP: OnceLock<Rav1dDSPContext> = OnceLock::new();
       DSP.get_or_init(|| {
         let Ok(flags) = rav1d_get_cpu_flags();
@@ -232,20 +218,6 @@ impl Rav1dBitDepthDSPContext {
   }
 
   fn for_8bit() -> Result<&'static Self, console_core_never::Never> {
-    #[cfg_attr(
-      dylint_lib = "explicit044_no_ambient_value",
-      expect(
-        explicit044_no_ambient_value,
-        reason = "this once-initialized table shares the immutable 8-bit dispatch function pointers"
-      )
-    )]
-    #[cfg_attr(
-      dylint_lib = "explicit068_no_global_mutable_state",
-      expect(
-        explicit068_no_global_mutable_state,
-        reason = "this once-initialized table shares the immutable 8-bit dispatch function pointers"
-      )
-    )]
     static BPC8: OnceLock<Rav1dBitDepthDSPContext> = OnceLock::new();
     Ok(BPC8.get_or_init(|| {
       let Ok(flags) = rav1d_get_cpu_flags();
@@ -256,35 +228,7 @@ impl Rav1dBitDepthDSPContext {
 
   pub fn get(bpc: u8) -> core::result::Result<Option<&'static Self>, console_core_never::Never> {
     Ok({
-      #[cfg_attr(
-        dylint_lib = "explicit044_no_ambient_value",
-        expect(
-          explicit044_no_ambient_value,
-          reason = "this once-initialized table shares the immutable 10-bit dispatch function pointers"
-        )
-      )]
-      #[cfg_attr(
-        dylint_lib = "explicit068_no_global_mutable_state",
-        expect(
-          explicit068_no_global_mutable_state,
-          reason = "this once-initialized table shares the immutable 10-bit dispatch function pointers"
-        )
-      )]
       static BPC10: OnceLock<Rav1dBitDepthDSPContext> = OnceLock::new();
-      #[cfg_attr(
-        dylint_lib = "explicit044_no_ambient_value",
-        expect(
-          explicit044_no_ambient_value,
-          reason = "this once-initialized table shares the immutable 12-bit dispatch function pointers"
-        )
-      )]
-      #[cfg_attr(
-        dylint_lib = "explicit068_no_global_mutable_state",
-        expect(
-          explicit068_no_global_mutable_state,
-          reason = "this once-initialized table shares the immutable 12-bit dispatch function pointers"
-        )
-      )]
       static BPC12: OnceLock<Rav1dBitDepthDSPContext> = OnceLock::new();
       Some(match bpc {
         8 => {
@@ -504,13 +448,6 @@ pub(crate) enum DrainRequest {
 
 #[derive(Clone)]
 pub(crate) struct DecoderStopToken {
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "the managed API receives a caller-owned cancellation source and workers hold a snapshot while callbacks run outside the decoder lock"
-    )
-  )]
   pub(crate) retained: Arc<dyn enough::Stop>,
 }
 
@@ -543,37 +480,9 @@ impl From<bool> for DecoderStopState {
 pub struct Rav1dState {
   pub(crate) tiles: Vec<Rav1dTileGroup>,
   pub(crate) n_tiles: c_int,
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "the parser retains immutable sequence metadata for subsequent frames while exported C pictures may retain the same descriptor"
-    )
-  )]
   pub(crate) seq_hdr: Option<Arc<DRav1d<Rav1dSequenceHeader, Dav1dSequenceHeader>>>,
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "the parser holds an immutable frame header while collecting tile groups and completed C pictures may retain it independently"
-    )
-  )]
   pub(crate) frame_hdr: Option<Arc<DRav1d<Rav1dFrameHeader, Dav1dFrameHeader>>>,
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "published C pictures retain immutable content light metadata after the decoder receives a replacement"
-    )
-  )]
   pub(crate) content_light: Option<Arc<Rav1dContentLightLevel>>,
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "published C pictures retain immutable mastering display metadata after the decoder receives a replacement"
-    )
-  )]
   pub(crate) mastering_display: Option<Arc<Rav1dMasteringDisplay>>,
   pub(crate) itut_t35: Vec<Rav1dITUTT35>,
 
@@ -605,7 +514,7 @@ pub struct Rav1dContext {
   pub(crate) tc: Box<[Rav1dContextTaskThread]>,
 
   #[cfg(feature = "c-ffi")]
-  pub(crate) c_workers: Mutex<Vec<console_core_parallel_execution::Worker>>,
+  pub(crate) c_workers: Mutex<Vec<console_core_concurrency::Worker>>,
 
   pub(crate) flush: Atomic<DecoderFlush>,
 
@@ -1212,21 +1121,7 @@ impl Rav1dFrameContext {
 #[repr(C)]
 #[doc = "Lock rank 4."]
 pub(crate) struct Rav1dFrameData {
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "frame workers read the same immutable sequence descriptor published with C pictures that can outlive this frame slot"
-    )
-  )]
   pub seq_hdr: Option<Arc<DRav1d<Rav1dSequenceHeader, Dav1dSequenceHeader>>>,
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "frame workers read the same immutable frame descriptor published with C pictures that can outlive this frame slot"
-    )
-  )]
   pub frame_hdr: Option<Arc<DRav1d<Rav1dFrameHeader, Dav1dFrameHeader>>>,
   pub refp: [Rav1dThreadPicture; 7],
 

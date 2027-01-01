@@ -64,7 +64,8 @@ fn only_changed_panels_are_visited_once_per_frame() -> Result<(), MissingPanel> 
   let Ok(mut frame) = ready.drain();
 
   for (id, level) in [(4095, 3), (7, 2)] {
-    assert_eq!(frame.next(), Some(id));
+    let panel_id = frame.next();
+    assert_eq!(panel_id, Some(id));
     let Ok(at) = index(id);
     let panel = panels.get_mut(at).ok_or(MissingPanel(id))?;
     let Ok(output) = panel.paint.observe(batch::Request::Flush);
@@ -72,12 +73,16 @@ fn only_changed_panels_are_visited_once_per_frame() -> Result<(), MissingPanel> 
     assert_eq!(panel.level, Distinct::Current(level));
   }
 
-  assert_eq!(frame.next(), None);
+  let exhausted = frame.next();
+  assert_eq!(exhausted, None);
   drop(frame);
 
   update(&mut panels, &mut ready, 4095, 3)?;
   update(&mut panels, &mut ready, 7, 4)?;
-  let Ok(next) = ready.drain();
-  assert!(next.eq([7]));
+  let Ok(mut next) = ready.drain();
+  let only = next.next();
+  assert_eq!(only, Some(7));
+  let end = next.next();
+  assert_eq!(end, None);
   Ok(())
 }

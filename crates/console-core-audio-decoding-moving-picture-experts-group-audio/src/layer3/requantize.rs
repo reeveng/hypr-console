@@ -58,13 +58,6 @@ struct Reading<'a, B: ReadBitsLtr> {
 }
 
 impl<B: ReadBitsLtr> Reading<'_, B> {
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "the dequantized spectral coefficient is a dimensionless amplitude"
-    )
-  )]
   fn push(&mut self, value: f32) -> Result<()> {
     let Ok(at) = index(self.position);
 

@@ -42,13 +42,6 @@ pub trait CharstringContext {
   fn subr(&self, index: i32) -> Result<&[u8], Error>;
 
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `CharstringContext::weight_vector` trait method lets external implementations supply a borrowed value using its existing signature"
-    )
-  )]
   fn weight_vector(&self) -> &[Fixed] {
     &[]
   }
@@ -66,8 +59,11 @@ impl<'a> CharstringContext for (&'a [u8], &'a Index<'a>, &'a Index<'a>, &'a Inde
     let cff_charset = cff.charset(0)?;
     let charset = cff_charset
       .or_else(|| {
-        Charset::new(FontData::default(), 0, self.1.count())
-          .map_or_else(|_unreadable_font_data| None, Some)
+        Charset::new(FontData::default(), 0, {
+          let Ok(parsed) = self.1.count();
+          parsed
+        })
+        .map_or_else(|_unreadable_font_data| None, Some)
       })
       .ok_or(Error::MissingCharset)?;
     let seac_to_gid = |code: i32| {
@@ -84,7 +80,10 @@ impl<'a> CharstringContext for (&'a [u8], &'a Index<'a>, &'a Index<'a>, &'a Inde
       let Ok(sid_2) = console_core_number_conversion::wrapped::<_, u16>(sid);
 
       charset
-        .glyph_id(Sid::new(sid_2))
+        .glyph_id({
+          let Ok(parsed) = Sid::new(sid_2);
+          parsed
+        })
         .map_or_else(|_unreadable_font_data| None, Some)
     };
     let accent_gid = seac_to_gid(accent_code).ok_or(Error::InvalidSeacCode(accent_code))?;
@@ -107,7 +106,10 @@ impl<'a> CharstringContext for (&'a [u8], &'a Index<'a>, &'a Index<'a>, &'a Inde
   fn global_subr(&self, index: i32) -> Result<&[u8], Error> {
     self.2.get({
       let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(
-        ::core::primitive::i32::wrapping_add(index, self.2.subr_bias()),
+        ::core::primitive::i32::wrapping_add(index, {
+          let Ok(parsed) = self.2.subr_bias();
+          parsed
+        }),
       );
       migrated_value
     })
@@ -116,7 +118,10 @@ impl<'a> CharstringContext for (&'a [u8], &'a Index<'a>, &'a Index<'a>, &'a Inde
   fn subr(&self, index: i32) -> Result<&[u8], Error> {
     self.3.get({
       let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(
-        ::core::primitive::i32::wrapping_add(index, self.3.subr_bias()),
+        ::core::primitive::i32::wrapping_add(index, {
+          let Ok(parsed) = self.3.subr_bias();
+          parsed
+        }),
       );
       migrated_value
     })
@@ -142,58 +147,16 @@ pub trait CommandSink {
 
   fn close(&mut self);
 
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `CommandSink::hstem` trait method lets external implementations supply unit using its existing signature"
-    )
-  )]
   fn hstem(&mut self, _y: Fixed, _dy: Fixed) {}
 
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `CommandSink::vstem` trait method lets external implementations supply unit using its existing signature"
-    )
-  )]
   fn vstem(&mut self, _x: Fixed, _dx: Fixed) {}
 
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `CommandSink::hint_mask` trait method lets external implementations supply unit using its existing signature"
-    )
-  )]
   fn hint_mask(&mut self, _mask: &[u8]) {}
 
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `CommandSink::counter_mask` trait method lets external implementations supply unit using its existing signature"
-    )
-  )]
   fn counter_mask(&mut self, _mask: &[u8]) {}
 
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `CommandSink::clear_hints` trait method lets external implementations supply unit using its existing signature"
-    )
-  )]
   fn clear_hints(&mut self) {}
 
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `CommandSink::finish` trait method lets external implementations supply unit using its existing signature"
-    )
-  )]
   fn finish(&mut self) {}
 }
 
@@ -311,7 +274,10 @@ where
       flex_state: FlexState::Inactive,
       width_state: WidthState::AwaitingCommand,
       stem_count: 0,
-      stack: Stack::new(),
+      stack: {
+        let Ok(parsed) = Stack::new();
+        parsed
+      },
       x: Fixed::ZERO,
       y: Fixed::ZERO,
       sbx: Fixed::ZERO,
@@ -346,13 +312,6 @@ where
     Ok(())
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit049_no_recursion",
-    expect(
-      explicit049_no_recursion,
-      reason = "each subroutine or seac component increments the depth, and this entry checks NESTING_DEPTH_LIMIT before interpreting bytes"
-    )
-  )]
   fn evaluate_impl(
     &mut self,
     charstring_data: &[u8],
@@ -423,13 +382,6 @@ where
     Ok(())
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit049_no_recursion",
-    expect(
-      explicit049_no_recursion,
-      reason = "subroutine operators enter evaluate_impl with one more level and seac rejects a second active composition"
-    )
-  )]
   fn evaluate_operator(
     &mut self,
     operator: Operator,
@@ -484,7 +436,7 @@ where
       Return => return Ok(OperatorFlow::Return),
 
       EndChar => {
-        let stack_len = self.stack.len();
+        let Ok(stack_len) = self.stack.len();
 
         let Ok(width) = self
           .width_state
@@ -518,7 +470,12 @@ where
         let Ok(axis) = CurveAxis::first(operator);
         let mut u = Fixed::ZERO;
 
-        for pair_index in (first_operand..self.stack.len()).step_by(2) {
+        for pair_index in (first_operand..{
+          let Ok(parsed) = self.stack.len();
+          parsed
+        })
+          .step_by(2)
+        {
           let args = self.stack.fixed_array::<2>(pair_index)?;
           u += *{
             let [element, ..] = &args;
@@ -547,7 +504,12 @@ where
         let Ok(()) = self.record_width_command();
         let mut u = Fixed::ZERO;
 
-        for pair_index in (first_operand..self.stack.len()).step_by(2) {
+        for pair_index in (first_operand..{
+          let Ok(parsed) = self.stack.len();
+          parsed
+        })
+          .step_by(2)
+        {
           let args = self.stack.fixed_array::<2>(pair_index)?;
           u += *{
             let [element, ..] = &args;
@@ -579,9 +541,12 @@ where
       }
 
       RMoveTo => {
-        let Ok(width) = self
-          .width_state
-          .operand(Presence::from(self.stack.len() > 2));
+        let Ok(width) = self.width_state.operand(Presence::from(
+          {
+            let Ok(parsed) = self.stack.len();
+            parsed
+          } > 2,
+        ));
 
         match width {
           WidthOperand::Read => {
@@ -608,7 +573,12 @@ where
       HMoveTo | VMoveTo => self.move_single_axis(operator)?,
 
       RLineTo => {
-        for i in (0..self.stack.len()).step_by(2) {
+        for i in (0..{
+          let Ok(parsed) = self.stack.len();
+          parsed
+        })
+          .step_by(2)
+        {
           let [dx, dy] = self.stack.fixed_array::<2>(i)?;
           self.x += dx;
           self.y += dy;
@@ -621,7 +591,9 @@ where
       HLineTo | VLineTo => {
         let Ok(mut axis) = CurveAxis::first(operator);
 
-        for delta in self.stack.fixed_values() {
+        let Ok(parsed_fixed_values) = self.stack.fixed_values();
+
+        for delta in parsed_fixed_values {
           axis = match axis {
             CurveAxis::Horizontal => {
               self.x += delta;
@@ -643,7 +615,7 @@ where
       HhCurveTo => self.draw_axis_curves(CurveAxis::Horizontal)?,
 
       HvCurveTo | VhCurveTo => {
-        let count1 = self.stack.len();
+        let Ok(count1) = self.stack.len();
         let count = count1 & !2;
         let Ok(mut axis) = CurveAxis::first(operator);
         self.stack_ix = ::core::primitive::u64::wrapping_sub(count1, count);
@@ -795,10 +767,13 @@ where
 
           (14..=18, _) => match weight_vector {
             [_, _, ..] => self.handle_mm_blend(subr_idx, num_args)?,
-            [] | [_] => self.stack.drop(num_args),
+            [] | [_] => {
+              let Ok(parsed) = self.stack.drop(num_args);
+              parsed
+            }
           },
           _ => {
-            self.stack.drop(num_args);
+            let Ok(()) = self.stack.drop(num_args);
           }
         }
       }
@@ -835,13 +810,6 @@ where
     Ok(())
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit049_no_recursion",
-    expect(
-      explicit049_no_recursion,
-      reason = "seac prevents nesting another composition and visits two component charstrings through the checked nesting budget"
-    )
-  )]
   fn handle_seac(&mut self, mode: SeacMode, nesting_depth: u32) -> Result<(), Error> {
     (!(self.composition == CompositionState::DrawingComponents))
       .then_some(())
@@ -858,8 +826,8 @@ where
       CharstringKind::Type1 => self.stack.pop_fixed()?,
       CharstringKind::Type2 => {
         let supplied = match self.stack.is_empty() {
-          crate::Emptiness::NonEmpty => Presence::Present,
-          crate::Emptiness::Empty => Presence::Absent,
+          Ok(crate::Emptiness::NonEmpty) => Presence::Present,
+          Ok(crate::Emptiness::Empty) => Presence::Absent,
         };
         let Ok(width) = self.width_state.operand(supplied);
 
@@ -1066,9 +1034,8 @@ where
         ))
       })?;
 
-    let stack_base = self
-      .stack
-      .len()
+    let Ok(parsed_len) = self.stack.len();
+    let stack_base = parsed_len
       .checked_sub(num_args)
       .ok_or(Error::StackUnderflow)?;
     let mut delta_idx = ::core::primitive::u64::wrapping_add(stack_base, num_points);
@@ -1089,13 +1056,14 @@ where
       )?;
     }
 
-    self.stack.drop(num_args.within_limits_subtract(num_points));
+    let Ok(()) = self.stack.drop(num_args.within_limits_subtract(num_points));
     Ok(())
   }
 
   #[must_use]
   fn coords_remaining(&self) -> core::result::Result<u64, console_core_never::Never> {
-    Ok(self.stack.len().within_limits_subtract(self.stack_ix))
+    let Ok(parsed_len_2) = self.stack.len();
+    Ok(parsed_len_2.within_limits_subtract(self.stack_ix))
   }
 
   fn ensure_open(&mut self) -> core::result::Result<(), console_core_never::Never> {
@@ -1122,7 +1090,7 @@ where
   }
 
   fn draw_axis_curves(&mut self, axis: CurveAxis) -> Result<(), Error> {
-    let operand_count = self.stack.len();
+    let Ok(operand_count) = self.stack.len();
     let complete_count = operand_count & !2;
     self.stack_ix = operand_count.wrapping_sub(complete_count);
     let Ok(control) = Self::draw_control(axis);
@@ -1169,8 +1137,8 @@ where
 
   fn stem_operands(&mut self) -> Result<(u64, u64), Error> {
     let supplied = match self.stack.operand_parity() {
-      OperandParity::Odd => Presence::Present,
-      OperandParity::Even => Presence::Absent,
+      Ok(OperandParity::Odd) => Presence::Present,
+      Ok(OperandParity::Even) => Presence::Absent,
     };
     let Ok(width) = self.width_state.operand(supplied);
     let start = match width {
@@ -1181,7 +1149,14 @@ where
       WidthOperand::Skip => 0,
     };
 
-    Ok((start, self.stack.len().wrapping_sub(start)))
+    Ok((
+      start,
+      {
+        let Ok(parsed) = self.stack.len();
+        parsed
+      }
+      .wrapping_sub(start),
+    ))
   }
 
   fn move_single_axis(&mut self, operator: Operator) -> Result<(), Error> {
@@ -1202,9 +1177,12 @@ where
   }
 
   fn move_single_axis_width(&mut self) -> Result<(), Error> {
-    let Ok(width) = self
-      .width_state
-      .operand(Presence::from(self.stack.len() > 1));
+    let Ok(width) = self.width_state.operand(Presence::from(
+      {
+        let Ok(parsed) = self.stack.len();
+        parsed
+      } > 1,
+    ));
 
     match width {
       WidthOperand::Read => {
@@ -1366,7 +1344,7 @@ where
 
   fn reset_stack(&mut self) -> core::result::Result<(), console_core_never::Never> {
     {
-      self.stack.clear();
+      let Ok(()) = self.stack.clear();
       self.stack_ix = 0;
     };
 
@@ -1555,30 +1533,20 @@ pub struct TransformSink<'a, S> {
 }
 
 impl<'a, S> TransformSink<'a, S> {
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `TransformSink::new` method supports direct construction or chaining with its existing Self return"
-    )
-  )]
-  pub fn new(sink: &'a mut S, transform: Transform) -> Self {
+  pub fn new(sink: &'a mut S, transform: Transform) -> Result<Self, console_core_never::Never> {
     Self::from_matrix_scale(sink, transform.matrix, transform.scale)
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `TransformSink::from_matrix_scale` method supports direct construction or chaining with its existing Self return"
-    )
-  )]
-  pub fn from_matrix_scale(sink: &'a mut S, matrix: FontMatrix, scale: Option<Fixed>) -> Self {
-    Self {
+  pub fn from_matrix_scale(
+    sink: &'a mut S,
+    matrix: FontMatrix,
+    scale: Option<Fixed>,
+  ) -> Result<Self, console_core_never::Never> {
+    Ok(Self {
       inner: sink,
       matrix: (matrix != FontMatrix::IDENTITY).then_some(matrix),
       scale,
-    }
+    })
   }
 
   #[must_use]
@@ -1739,19 +1707,12 @@ impl<'a, S> NopFilterSink<'a, S>
 where
   S: CommandSink,
 {
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `NopFilterSink::new` method supports direct construction or chaining with its existing Self return"
-    )
-  )]
-  pub fn new(inner: &'a mut S) -> Self {
-    Self {
+  pub fn new(inner: &'a mut S) -> Result<Self, console_core_never::Never> {
+    Ok(Self {
       contour: FilteredContour::Absent,
       pending_element: None,
       inner,
-    }
+    })
   }
 
   fn flush_pending(&mut self, reason: FlushReason) -> Result<(), console_core_never::Never> {
@@ -2509,7 +2470,7 @@ mod tests {
   #[test]
   fn nop_filter_sink() {
     let mut commands = CaptureCommandSink::default();
-    let mut nop_filter = NopFilterSink::new(&mut commands);
+    let Ok(mut nop_filter) = NopFilterSink::new(&mut commands);
     let [sx, sy, cx0, cy0, cx1, cy1, x, y] =
       [10.2, 20.4, 5.0, -5.0, 1.5, 2.0, 4.5, -10.0].map(|coordinate| {
         let Ok(value) = Fixed::from_f64(coordinate);
@@ -2561,7 +2522,7 @@ mod tests {
       )
     });
     let mut dummy = ();
-    let sink = TransformSink::from_matrix_scale(
+    let Ok(sink) = TransformSink::from_matrix_scale(
       &mut dummy,
       TRANSFORM,
       Some({
@@ -2604,7 +2565,7 @@ mod tests {
       )
     });
     let mut dummy = ();
-    let sink = TransformSink::from_matrix_scale(&mut dummy, TRANSFORM, None);
+    let Ok(sink) = TransformSink::from_matrix_scale(&mut dummy, TRANSFORM, None);
     let transformed = input.map(|(x, y)| {
       let Ok(transform) = sink.transform(x, y);
 
@@ -2631,7 +2592,7 @@ mod tests {
   #[test]
   fn unscaled_transform_sink_produces_integers() {
     let nothing = &mut ();
-    let sink = TransformSink::new(nothing, Transform::default());
+    let Ok(sink) = TransformSink::new(nothing, Transform::default());
 
     for coord in [50.0, 50.1, 50.125, 50.5, 50.9] {
       assert_eq!(
@@ -2670,7 +2631,7 @@ mod tests {
       explicit_value
     });
     let nothing = &mut ();
-    let sink = TransformSink::from_matrix_scale(nothing, FontMatrix::IDENTITY, Some(scale));
+    let Ok(sink) = TransformSink::from_matrix_scale(nothing, FontMatrix::IDENTITY, Some(scale));
 
     let inputs = [
       (0.0, 0.0),

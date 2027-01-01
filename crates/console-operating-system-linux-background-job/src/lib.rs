@@ -11,11 +11,12 @@ use std::cmp::Ordering;
 use std::io;
 use std::path::Path;
 
-use console_core_external_programs::Program;
-use console_core_internal_programs::{InternalProgram, LocalInternalPrograms};
 use console_core_never::Never;
-use console_core_places::LocalPlaces;
-use console_core_places::{APPLICATION, Base, application_runtime};
+use console_device_external_programs::Program;
+use console_device_internal_programs::InternalCommand as _;
+use console_device_internal_programs::{InternalProgram, LocalInternalPrograms};
+use console_device_locations::LocalPlaces;
+use console_device_locations::{APPLICATION, Base, application_runtime};
 use console_program_contract::background_job::{Action, Activity, Id, Key, Name, Status};
 use console_program_contract::{Answer, Command, EventGroup, ExitStatus};
 use console_program_runtime::Effect;
@@ -177,7 +178,10 @@ fn execute(
 pub fn changes() -> Result<Option<EventGroup>, Never> {
   let Ok(root) = LocalPlaces::run(application_runtime());
 
-  Ok(root.map(EventGroup::Path))
+  Ok(root.map(|folder| {
+    let Ok(path) = console_operating_system_unix::file_paths::encode(&folder);
+    EventGroup::Path(path)
+  }))
 }
 
 pub enum DirectoryChange<'a> {
@@ -231,7 +235,7 @@ fn service(
     "--service-type=exec",
     "--expand-environment=no",
     "--setenv",
-    console_core_places::HOME,
+    console_device_locations::HOME,
     "--setenv",
     cache,
     "--setenv",
@@ -309,7 +313,7 @@ fn optional<T>(result: io::Result<T>) -> io::Result<Option<T>> {
 }
 
 fn running_name(path: &Path) -> io::Result<Option<String>> {
-  use console_core_atomic_writes::{LocalFiles, filesystem};
+  use console_operating_system_atomic_writes::{LocalFiles, filesystem};
   let Ok(change) = changed(path);
 
   match change {
@@ -325,8 +329,9 @@ fn running_name(path: &Path) -> io::Result<Option<String>> {
   }
 }
 
-fn running_jobs() -> io::Result<Option<console_core_atomic_writes::filesystem::ReadDir>> {
-  use console_core_atomic_writes::{LocalFiles, filesystem};
+fn running_jobs()
+-> io::Result<Option<console_operating_system_atomic_writes::filesystem::ReadDir>> {
+  use console_operating_system_atomic_writes::{LocalFiles, filesystem};
   let Ok(root) = LocalPlaces::run(application_runtime());
 
   match root {

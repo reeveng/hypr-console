@@ -15,7 +15,7 @@
 //! descriptor with a walk that may not leave it and does not follow a link --
 //! `openat2` with `RESOLVE_BENEATH`, then `fchown` and `fchmod` on what was
 //! opened, which is the file and not a name for it. That wants one crate to
-//! hold it, the way `console-operating-system-atomic-writes` holds a write, and
+//! hold it, the way `console-operating-system-unix-atomic-writes` holds a write, and
 //! EXPLICIT040 already sends every write there: the fix is mostly made once,
 //! behind a door this rule points at.
 //!
@@ -52,8 +52,9 @@ fn runs_as_root(cx: &LateContext<'_>) -> bool {
     let named = named.as_str();
 
     named.starts_with("console_manifest_engine")
+        || named == "console_manifest_records"
         || named.starts_with("console_login")
-        || matches!(named, "console_core_atomic_writes" | "console_operating_system_atomic_writes")
+        || matches!(named, "console_operating_system_atomic_writes" | "console_operating_system_unix_atomic_writes")
 }
 
 fn follows_a_path(path: &str) -> bool {

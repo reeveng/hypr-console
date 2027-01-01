@@ -20,7 +20,7 @@ desired placement in `ManagedWindow`. Its Wayland adapter owns protocol
 objects, configuration acknowledgements and buffers. Shell clients receive
 read-only snapshots.
 
-`console-monitor` owns output geometry, mode selection, per-connector
+`console-core-display-modes` owns output geometry, mode selection, per-connector
 preferences and mirror links. `console-compositor-commands` defines the
 versioned commands shared by clients and the service. These four portable
 crates use `no_std` and forbid unsafe code. Their collections require an
@@ -31,7 +31,7 @@ Check the portable crates and the kernel together with
 
 ```sh
 cargo check --locked --target x86_64-unknown-uefi -p console-kernel \
-  -p console-monitor -p console-compositor-core -p console-compositor-layout \
+  -p console-core-display-modes -p console-compositor-core -p console-compositor-layout \
   -p console-compositor-commands
 ```
 
@@ -42,14 +42,24 @@ own image resource and submission types, so graphics handles and completion
 mechanisms stay with their adapter. The software renderer drives window capture
 and can also drive display output through this contract.
 
-`console-compositor-wayland-service` translates Wayland client messages into
-those operations. It owns protocol types such as `wl_surface`, version
-negotiation, sockets, and buffer reads. The executable is named
-`console-compositor-service`. A Wayland host window, the Linux
-framebuffer, and DRM/KMS are presentation and input choices for that same
-server. Other host implementations can supply their own client, input, and
-presentation adapters using the portable types. Service adapter packages use
-the `console-compositor-service-` prefix followed by the adapter name.
+The installed `console-compositor-service` executable runs one server. Its
+crates divide ownership of the server's resources as follows.
+
+| Crate | Responsibility |
+| --- | --- |
+| `console-compositor-wayland-service` | Owns sockets, the event loop, configuration reloads, control requests and lock recovery. |
+| `console-compositor-configuration` | Parses and validates bindings, appearance, scripts and hardware settings independently of Wayland. |
+| `console-compositor-wayland-desktop` | Dispatches protocol requests and coordinates surfaces, window roles, session locks and presentation. |
+| `console-compositor-wayland-buffers` | Tracks shared memory, graphics imports, synchronization points and scanout leases. |
+| `console-compositor-wayland-seat` | Routes input and owns focus, serials, touch contacts and virtual device state. |
+| `console-compositor-wayland-native` | Drives Linux framebuffer and DRM/KMS outputs and reads physical input devices. |
+| `console-compositor-xwayland` | Manages the Xwayland process, readiness and X11 window manager connection. |
+
+All Wayland request handlers share one desktop so that destroying a surface
+can invalidate its roles and input targets together. The desktop checks lock
+policy before routing input to the seat. A buffer can outlive its protocol
+object while a display still reads it. The scanout lease keeps the resources
+for that read alive until the display releases them.
 
 ## Run on a Wayland host
 
@@ -371,6 +381,9 @@ mouse. The Legion controller's thumb pad still uses `controller-desktop`.
 At startup the native compositor reads the GTK 3 cursor theme and size.
 It uses the closest static left pointer in the system icon theme, up to 64×64
 pixels, and falls back to the built-in arrow. Apps can supply their own cursors.
+Shake the pointer back and forth to enlarge it temporarily, up to 2.5 times
+its size. The compositor keeps the hotspot in place and draws the enlarged
+cursor in software until it returns to normal size.
 
 Click a window to focus its keyboard. Settings takes keyboard focus when
 it opens. Page Up and Page Down switch tabs without a click.
@@ -431,6 +444,12 @@ The user service manager must have `console-rust.target` and its desktop units.
 The supervisor also accepts `--headless` for a test login without a physical
 display.
 
+The executable supplies arguments to the Wayland host library. The host
+records drawing commands through the [graphics contract](../console-compositor-graphics/src/lib.rs).
+That provider selects the implementation at build time. Without an
+accelerated backend it returns no device or queue. The host retains its
+software renderer and sole ownership of page flips and Wayland releases.
+
 The Linux desktop manifest and release bundle enable the `vulkan` feature.
 It includes KMS and links to the system Vulkan loader.
 Both native builds use libseat and need an active local session accessible
@@ -456,30 +475,59 @@ queue a mode-sized linear graphics buffer directly once the producer finishes.
 A pending producer returns control immediately so the display thread can handle
 other work.
 
-The Vulkan renderer selects the device corresponding to the display card and
-composites damaged regions on the GPU. It stages the result into the existing
-KMS buffers. Cursor-only updates reuse the composited scene. Linux DMA buffer
-negotiation is enabled when the selected device supports importing them.
-Version 4 feedback gives clients the selected GPU's render node and an
-immutable format table. Without a render node or table, version 3 remains
-available. The compositor advertises single-plane linear buffers in the supported 32-bit RGB formats
-and copies client pixels through staging after their producer fence completes.
-Software composition handles displays without a suitable Vulkan device and
-frames whose Vulkan submission fails.
+With Vulkan enabled, a single SDR display on the primary card can use
+its writable KMS back buffer as the compute shader destination. Each of
+the two slots tracks the damage it missed. Compatible client replacements
+preserve buffer damage through rotation, reflection, scaling and cropping.
+New mappings, changed layouts or skipped revisions can require a full redraw.
+The compositor keeps up to two disjoint rectangles, including cursor repairs,
+and combines overlapping or excess damage. Both dispatches share one
+submission and fence. The shader applies color gains before drawing the
+cursor and writes in panel orientation without output readback.
 
-An eligible fullscreen linear DMA buffer can be imported for scanout when
-its format, color signal, size and orientation match the display and no
-cursor, overlay or color adjustment needs composition. A snapshot remains
-available for capture and fallback. The compositor retains the buffer until
-the display replaces it. With DRM timeline support the native adapter offers
-`wp_linux_drm_syncobj_manager_v1` for acquire and release points.
+The shader can sample two linear, 8-bit sRGB window buffers directly,
+including inverted rows, red-first channels, offsets and padded strides.
+Other surfaces supply staged pixels. The window retains its current buffer.
+Each outstanding render or scanout keeps a reference through its last read.
+The card's queue caches up to eight idle imports totaling at most 128 MiB.
+A hit requires the same open DMA buffer identity, byte range and access
+mode. Every use checks a fresh synchronization fence. Capture requests
+wait for the display queue and materialize pixels on demand.
 
-The pixel comparison test runs with a hardware or software Vulkan device. The
-Linux DMA buffer test requires hardware with Vulkan DMA buffer export.
+One worker per supported primary card accepts a single outstanding frame.
+It waits for implicit producer fences, imports buffers, submits Vulkan work
+and signals a pollable descriptor on completion. The Wayland thread handles
+input first. A render-only wake can queue a flip without another scene pass.
+Only the active card can present the completed slot while unlocked.
+The flip event delivers callbacks and presentation feedback.
+
+A rejected enqueue leaves the slot histories unchanged. If the worker
+refuses a job, the compositor invalidates the histories and retries with
+staged rendering. The worker allows 50 ms per producer and 100 ms for the
+render fence. A failed fence or missing result at the 200 ms deadline
+triggers card recovery. Power changes can wait for an outstanding render.
+
+Mirrored, multiple or HDR outputs, additional sampled client buffers and
+unsupported imports use the existing staged or software path. Explicit
+timeline acquisition and fallback snapshots can still wait synchronously.
+An eligible fullscreen linear DMA buffer retains priority for direct scanout.
+Version 4 DMA
+feedback includes the render node and immutable format table. Version 3
+remains available when either is missing. Native DRM timeline support
+enables `wp_linux_drm_syncobj_manager_v1`.
+
+See the [native Power Saver workload protocol](../../docs/compositor-native-kms.md)
+for measurements and hardware checks.
+
+Run the pixel comparisons, sparse display and worker tests with a hardware
+or software Vulkan device. The separate DMA buffer and panel rotation tests
+require a hardware driver with DMA buffer export and storage import.
 
 ```sh
-cargo test --locked -p console-compositor-wayland-service -p console-operating-system-linux-vulkan \
-  --features console-compositor-wayland-service/vulkan vulkan_ -- --ignored
+cargo test --locked -p console-compositor-wayland-desktop -p console-compositor-graphics \
+  -p console-operating-system-linux-vulkan --features console-compositor-wayland-desktop/vulkan \
+  --lib vulkan_ -- \
+  --ignored --skip vulkan_imports --skip benchmark --test-threads=1
 ```
 
 Regenerate the checked-in compositor shader from the repository root with
@@ -512,6 +560,7 @@ operations.
 | `outputs` | Lists output IDs, names, logical geometry, upright pixel sizes, active hardware modes and refresh rates, scale, rotation, and focus |
 | `output_configurations` | Lists outputs with their available display modes |
 | `configure_output` | Takes the numeric `output`, its `connector` name, and `settings` with `mode`, `x`, `y`, `scale_percent`, and `transform`. A mode supplies `width`, `height`, and `refresh_millihertz`. |
+| `configure_outputs` | Takes a nonempty `outputs` array of `output`, `connector` and `settings` records. Each output may appear once. The compositor checks the final layout and applies all changes together. |
 | `focus_output` | Takes the numeric `output` ID and selects it for subsequent commands |
 | `shell` | Reads windows, focused window ID, workspaces, display configurations, visible layers, keyboard layouts and registered shortcuts in one reply. The window identifier matches the foreign toplevel handle used for previews. |
 | `register_shortcuts` | Takes a list of `shortcuts` with evdev `code`, modifier mask `held` and description `about`. After the acknowledgement, each pressed shortcut sends its zero-based index as a little-endian 32-bit datagram to the registering socket. |
@@ -593,7 +642,8 @@ drag-and-drop between clients, fractional-scale buffers, and scaled pointer
 coordinates. The Foot test requires the `foot` executable on `PATH`.
 
 ```sh
-cargo test --locked -p console-compositor-wayland-service
+cargo test --locked -p 'console-compositor-wayland-*' \
+  -p console-compositor-configuration -p console-compositor-xwayland
 cargo test --locked -p console-compositor-wayland-service --test the_compositor foot_maps_and_unmaps -- --ignored
 ```
 
@@ -741,7 +791,8 @@ both conditions. [Upstream buffer starvation report](https://github.com/emersion
 
 | Check | What it exercises |
 | --- | --- |
-| `just kani-laws console-compositor-wayland-service` | Lock confirmation and ownership, and cancellation of captured touch targets. |
+| `just kani-laws console-compositor-wayland-desktop` | Lock confirmation and ownership. |
+| `just kani-laws console-compositor-wayland-seat` | Cancellation of captured touch targets. |
 | `just kani-laws console-compositor-layout --harness membership_laws` | Removal clears the removed window’s focus and fullscreen references while preserving references to other windows. The layout tests check tiled and floating moves followed by a switch and reconnect. |
 | `just kani-laws console-operating-system-linux --features kms --harness kms::presentation::laws` | Two-controller flip order, duplicate events within a batch, and writable buffer ownership. Each reopened scanout has its own DRM descriptor and presentation state. |
 | `just kani-laws console-kernel --harness client_exit_refunds_once` | Client exit refunds exactly once, and a stale reply cannot settle a replacement request. |
@@ -922,8 +973,8 @@ following without a compositor session. This also covers a 1600 × 2560
 buffer. It excludes scanout, buffer imports and presentation.
 
 ```sh
-cargo test --release --locked -p console-compositor-wayland-service \
-  --bin console-compositor-service benchmark_window_composition -- --ignored --nocapture
+cargo test --release --locked -p console-compositor-wayland-desktop \
+  --lib benchmark_window_composition -- --ignored --nocapture
 ```
 
 For `throughput`, record commits per second at each batch size,
@@ -954,8 +1005,8 @@ display device. Scanout presentation and application latency are measured
 separately.
 
 ```sh
-cargo test --release --locked -p console-compositor-wayland-service \
-  --bin console-compositor-service benchmark_handheld_scanout_rotation -- --ignored --nocapture
+cargo test --release --locked -p console-compositor-wayland-desktop \
+  --lib benchmark_handheld_scanout_rotation -- --ignored --nocapture
 ```
 
 In a native Linux session using kernel mode setting, each reused display buffer
@@ -964,10 +1015,10 @@ screen locking rebuild the whole scene for the next presentation. The window
 and cursor benchmarks use memory buffers and can run without a display device.
 
 ```sh
-cargo test --release --locked -p console-compositor-wayland-service --features kms \
-  --bin console-compositor-service benchmark_retained_cursor_on_rotated_handheld -- --ignored --nocapture
-cargo test --release --locked -p console-compositor-wayland-service --features kms \
-  --bin console-compositor-service benchmark_retained_window_on_handheld -- --ignored --nocapture
+cargo test --release --locked -p console-compositor-wayland-desktop --features kms \
+  --lib benchmark_retained_cursor_on_rotated_handheld -- --ignored --nocapture
+cargo test --release --locked -p console-compositor-wayland-desktop --features kms \
+  --lib benchmark_retained_window_on_handheld -- --ignored --nocapture
 ```
 
 Each automated workload reports compositor process CPU time, CPU use relative

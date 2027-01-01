@@ -235,13 +235,6 @@ impl Decision {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit066_no_heap_after_init",
-  expect(
-    explicit066_no_heap_after_init,
-    reason = "an approved folder must retain the exact name shown even if the file moves. Each context holds at most 64 grants and each path is bounded to 4096 bytes"
-  )
-)]
 fn approved_parent(parent: &str) -> Result<Path, Fault> {
   let folder = Path(alloc::string::String::from(parent));
   validate(&folder)?;

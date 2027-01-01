@@ -585,13 +585,6 @@ fn lerp_1_float(p: &mut Pipeline) -> core::result::Result<(), console_core_never
   Ok(())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "the integer compositing modes share the same four lane writes and dispatch, with each formula listed at its call site"
-  )
-)]
 macro_rules! blend_fn {
   ($name:ident, $f:expr) => {
     fn $name(p: &mut Pipeline) -> core::result::Result<(), console_core_never::Never> {
@@ -726,13 +719,6 @@ blend_fn!(plus, |s: u16x16, d, _, _| {
   explicit_value
 });
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "the integer separable modes share the alpha equation and lane writes, with their distinct formula visible at each call"
-  )
-)]
 macro_rules! blend_fn2 {
   ($name:ident, $f:expr) => {
     fn $name(p: &mut Pipeline) -> core::result::Result<(), console_core_never::Never> {

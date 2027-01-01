@@ -9,8 +9,8 @@
 use console_core_time::Duration;
 
 use console_core_never::Never;
-use console_waiting::clock::Clock;
-use console_waiting::{Outcome, Ready, Schedule};
+use console_operating_system_waiting::clock::Clock;
+use console_operating_system_waiting::{Outcome, Ready, Schedule};
 
 use crate::stopping::Stop;
 
@@ -34,8 +34,8 @@ fn asked<C: Clock, M, E>(
   interrupt: &impl Fn() -> Result<Stop, Never>,
   clock: &mut C,
 ) -> Result<Option<Outcome>, E> {
-  console_waiting::Effect::run(
-    console_waiting::until_some_handed_result(schedule, handed, |pair| step(pair, interrupt)),
+  console_operating_system_waiting::Effect::run(
+    console_operating_system_waiting::until_some_handed_result(schedule, handed, |pair| step(pair, interrupt)),
     clock,
   )
 }
@@ -70,7 +70,7 @@ fn finished<E>(found: Option<Outcome>) -> Result<Outcome, E> {
 mod tests {
   use super::*;
   use console_core_arithmetic::WithinLimitsAdd;
-  use console_waiting::clock::TestClock;
+  use console_operating_system_waiting::clock::TestClock;
 
   #[test]
   fn completion_already_present_has_no_pause_even_with_no_patience() {

@@ -9,7 +9,7 @@ use merman_render::environment::{
 use merman_render::text::{TextStyle, WrapMode};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
-use usvg::console_core_font_database::Pitch;
+use usvg::console_operating_system_font_database::Pitch;
 
 fn options() -> NativeFontOptions {
     NativeFontOptions::default().with_font_file(
@@ -91,7 +91,7 @@ fn assert_same_advance_and_faces(context: &NativeFontContext, family: &str) {
         .flat_map(|span| &span.positioned_glyphs)
         .map(|glyph| {
             let face = tree
-                .console_core_font_database()
+                .console_operating_system_font_database()
                 .face(glyph.font)
                 .expect("paint font face");
             format!("{}#{}", face.post_script_name, face.index)
@@ -542,7 +542,7 @@ fn windows_platform_query_honors_weight_and_generic_family_matching() {
         .layouted()
         .iter()
         .flat_map(|span| &span.positioned_glyphs)
-        .flat_map(|glyph| monospace_tree.console_core_font_database().face(glyph.font))
+        .flat_map(|glyph| monospace_tree.console_operating_system_font_database().face(glyph.font))
         .collect();
     assert!(!faces.is_empty());
     assert!(faces.iter().all(|face| face.pitch == Pitch::Fixed));

@@ -471,13 +471,6 @@ impl BufferLine {
 }
 
 #[derive(Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the public layout request takes a fractional font size in layout pixels"
-  )
-)]
 pub struct BufferLineLayout {
   pub font_size: f32,
   pub width_opt: Option<f32>,

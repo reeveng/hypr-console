@@ -99,7 +99,7 @@ fn million_panel_rows() -> Result<(), Failure> {
 
 fn measure_million(kind: &str, rows: Vec<Row>, wearing: &Wearing) -> Result<(), Failure> {
   use console_core_time::ElapsedTime;
-  use console_waiting::clock::SystemMonotonicClock;
+  use console_operating_system_waiting::clock::SystemMonotonicClock;
   use std::hint::black_box;
 
   let Ok(clock) = WorkerBudget::new(
@@ -264,13 +264,6 @@ struct FeedbackScene<'a> {
   start: u32,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit047_no_captured_permission",
-  expect(
-    explicit047_no_captured_permission,
-    reason = "Criterion Bencher callbacks have no fixture argument; this helper owns the pixel buffers and retained raster state it measures"
-  )
-)]
 fn benchmark_feedback_scale<M: criterion::measurement::Measurement>(
   group: &mut criterion::BenchmarkGroup<'_, M>,
   (name, numerator, denominator): (&str, u32, u32),
@@ -365,13 +358,6 @@ impl FeedbackMemory<'_> {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit047_no_captured_permission",
-  expect(
-    explicit047_no_captured_permission,
-    reason = "Criterion Bencher callbacks have no fixture argument; this helper owns the measured retained buffer and feedback backdrop"
-  )
-)]
 fn benchmark_feedback_memory<M: criterion::measurement::Measurement>(
   group: &mut criterion::BenchmarkGroup<'_, M>,
   name: &str,
@@ -463,7 +449,7 @@ fn feedback_damage<'a>(
 #[test]
 #[ignore = "synthetic focus benchmark through one million rows"]
 fn focus_scaling() -> Result<(), Failure> {
-  use console_waiting::clock::SystemMonotonicClock;
+  use console_operating_system_waiting::clock::SystemMonotonicClock;
   use std::hint::black_box;
 
   let size = Card {
@@ -559,7 +545,7 @@ fn check_focus_benchmark_accessibility(state: &State, panel: &Panelled) -> Resul
 #[ignore = "measures scroll layout and painting on the host CPU"]
 fn scroll_update_timing() -> Result<(), Failure> {
   use console_core_time::ElapsedTime;
-  use console_waiting::clock::SystemMonotonicClock;
+  use console_operating_system_waiting::clock::SystemMonotonicClock;
 
   let Ok(elapsed) = WorkerBudget::new(
     |_: &()| SystemMonotonicClock::observe(),

@@ -33,13 +33,6 @@ use console_operating_system::timer::{LinuxBoottime, LinuxMonotonic};
 use console_operating_system::{Effect, run_shared};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, PartialOrd)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the inner value is fractional seconds at the precision supplied by the Linux clock"
-  )
-)]
 pub struct Seconds(pub f64);
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -81,7 +74,7 @@ fn sampled(booted: Duration, running: Duration) -> Result<Instant, Never> {
 mod tests {
   use super::*;
   use console_core_time::DurationArithmetic;
-  use console_waiting::clock::{Clock, LiveClock};
+  use console_operating_system_waiting::clock::{Clock, LiveClock};
 
   #[test]
   fn elapsed_suspend_is_the_difference_between_the_two_clocks() {
@@ -141,8 +134,8 @@ mod tests {
 
   #[test]
   fn it_agrees_with_what_the_kernel_calls_uptime() -> Result<(), Box<dyn std::error::Error>> {
-    let said = match console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text("/proc/uptime"),
+    let said = match console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read_text("/proc/uptime"),
     ) {
       Ok(said) => said,
       Err(_no_proc_uptime_here) => return Ok(()),

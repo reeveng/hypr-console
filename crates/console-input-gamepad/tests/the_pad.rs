@@ -19,7 +19,7 @@ use console_input_gamepad::go::{DragSeconds, LegionGo};
 use console_input_gamepad::profile::Profile;
 use console_input_gamepad::router::every_profile;
 use console_input_gamepad::world::{World, Written};
-use console_waiting::clock::TestClock;
+use console_operating_system_waiting::clock::TestClock;
 
 type Pad = LegionGo<World, TestClock>;
 

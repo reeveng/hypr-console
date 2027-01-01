@@ -41,7 +41,6 @@ use crate::src::loopfilter::{FilterDispatch, HV, YUV};
 use crate::src::loopfilter::{FilterLevels, FilterWindow, filter_slice};
 
 use crate::src::with_offset::WithOffset;
-use console_core_application_programming_interface_compatibility::NativeOffset;
 use std::ffi::c_int;
 use std::sync::atomic::AtomicU8;
 use std::sync::atomic::Ordering::Relaxed;
@@ -2858,7 +2857,7 @@ fn apply_filter_tile<BD: BitDepth>(
   };
   use crate::src::loopfilter::{CompactFilterWindow, lf_run_reach};
 
-  let Ok(available) = console_core_number_conversion::fixed_index(dst.data.pixel_len::<BD>());
+  let available = dst.data.pixel_len::<BD>();
   let Ok(first) = console_core_number_conversion::fixed_index(dst.offset);
   let stride = u64::try_from(tile.pixel_stride).map_err(|_| Rav1dError::EINVAL)?;
   let span = FilterSpan {
@@ -2885,13 +2884,6 @@ fn apply_filter_tile<BD: BitDepth>(
         data: dst.data,
         offset: origin,
       };
-      #[cfg_attr(
-        dylint_lib = "explicit051_no_machine_width",
-        expect(
-          explicit051_no_machine_width,
-          reason = "the native pitch returned by the row adapter is converted to a fixed width on the following line"
-        )
-      )]
       let (mut compact, native_pitch) = compact_origin.compact_read_per_row::<BD>(width, height);
       let Ok(byte_pitch) = console_core_number_conversion::fixed_index(native_pitch);
       let Ok(mut pristine) = take_compact_scratch();
@@ -2991,40 +2983,12 @@ fn prepare_offset<'a>(lvl: WithOffset<&'a [AtomicU8]>) -> Rav1dResult<u64> {
 
 #[cfg(target_arch = "x86_64")]
 #[must_use]
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "the existing dispatcher reports whether it filtered the edge or selected the scalar fallback"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit024_no_swappable_params",
-  expect(
-    explicit024_no_swappable_params,
-    reason = "the existing dispatcher accepts the original positional stride and filter fields"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "the existing dispatcher receives native picture and level strides"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit075_bounded_complexity",
-  expect(
-    explicit075_bounded_complexity,
-    reason = "the existing architecture dispatch signature keeps its caller-visible fields"
-  )
-)]
 pub fn loopfilter_sb_dispatch<BD: BitDepth>(
   dst: PicOffset,
-  stride: NativeOffset,
+  stride: isize,
   mask: &[u32; 3],
   lvl: WithOffset<&[AtomicU8]>,
-  b4_stride: NativeOffset,
+  b4_stride: isize,
   lut: &Align16<Av1FilterLUT>,
   _w: c_int,
   bitdepth_max: c_int,
@@ -3093,10 +3057,10 @@ pub fn loopfilter_sb_dispatch<BD: BitDepth>(
 #[cfg(target_arch = "wasm32")]
 pub fn loopfilter_sb_dispatch<BD: BitDepth>(
   dst: PicOffset,
-  stride: NativeOffset,
+  stride: isize,
   mask: &[u32; 3],
   lvl: WithOffset<&[AtomicU8]>,
-  b4_stride: NativeOffset,
+  b4_stride: isize,
   lut: &Align16<Av1FilterLUT>,
   _w: c_int,
   bitdepth_max: c_int,
@@ -3137,7 +3101,8 @@ pub fn loopfilter_sb_dispatch<BD: BitDepth>(
         HV::V => (7 * byte_stride, max_iter * 4 - 1 + 16 * byte_stride),
       };
 
-      let buf_pixel_len = dst.data.pixel_len::<BitDepth8>();
+      let Ok(buf_pixel_len) =
+        console_core_number_conversion::index(dst.data.pixel_len::<BitDepth8>());
       match dst.offset < reach_before || dst.offset.within_limits_add(reach_after) > buf_pixel_len
       {
         true => {
@@ -3183,7 +3148,8 @@ pub fn loopfilter_sb_dispatch<BD: BitDepth>(
         HV::V => (7 * u16_stride, max_iter * 4 - 1 + 16 * u16_stride),
       };
 
-      let buf_pixel_len = dst.data.pixel_len::<BitDepth16>();
+      let Ok(buf_pixel_len) =
+        console_core_number_conversion::index(dst.data.pixel_len::<BitDepth16>());
       match dst.offset < reach_before || dst.offset.within_limits_add(reach_after) > buf_pixel_len
       {
         true => {

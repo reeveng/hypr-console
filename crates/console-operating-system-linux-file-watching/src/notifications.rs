@@ -4,7 +4,6 @@
 use std::fs::File;
 use std::io;
 use std::mem::MaybeUninit;
-use std::os::fd::{AsFd, OwnedFd};
 use std::path::Path;
 
 use console_operating_system_files_local::transactions::descriptor_path;
@@ -13,19 +12,17 @@ use rustix::io::Errno;
 
 use super::NoticeBuffer;
 
-pub fn notifications() -> io::Result<OwnedFd> {
-  Ok({
-    let checked_value = inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK)?;
-    checked_value
-  })
+pub fn notifications() -> io::Result<File> {
+  let source = inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK)?;
+  Ok(File::from(source))
 }
 
-pub fn watch_devices(listening: &OwnedFd, input: &Path) -> io::Result<()> {
+pub fn watch_devices(listening: &File, input: &Path) -> io::Result<()> {
   let _watch = inotify::add_watch(listening, input, WatchFlags::CREATE | WatchFlags::ATTRIB)?;
   Ok(())
 }
 
-pub fn watch_configuration(listening: &OwnedFd, directory: &Path) -> io::Result<()> {
+pub fn watch_configuration(listening: &File, directory: &Path) -> io::Result<()> {
   let written =
     WatchFlags::CLOSE_WRITE | WatchFlags::MOVED_TO | WatchFlags::CREATE | WatchFlags::DELETE;
   let _watch = inotify::add_watch(listening, directory, written)?;
@@ -39,7 +36,7 @@ pub fn directory_entries(root: &Path) -> io::Result<File> {
     root,
     WatchFlags::CREATE | WatchFlags::DELETE | WatchFlags::MOVE,
   )?;
-  Ok(File::from(fd))
+  Ok(fd)
 }
 
 pub fn entries_changed(watch: &File) -> io::Result<Option<()>> {
@@ -50,7 +47,7 @@ pub fn entries_changed(watch: &File) -> io::Result<Option<()>> {
   }
 }
 
-pub fn release(descriptor: &OwnedFd, id: i32) -> io::Result<()> {
+pub fn release(descriptor: &File, id: i32) -> io::Result<()> {
   match inotify::remove_watch(descriptor, id) {
     Ok(()) | Err(Errno::INVAL) => Ok(()),
     Err(fault) => Err(io::Error::from(fault)),
@@ -65,8 +62,8 @@ const LOG_CHANGES: ReadFlags = ReadFlags::MODIFY
   .union(ReadFlags::DELETE_SELF)
   .union(ReadFlags::QUEUE_OVERFLOW);
 
-pub fn watch_file(descriptor: &OwnedFd, file: &File) -> io::Result<i32> {
-  let at = descriptor_path(&file.as_fd())?;
+pub fn watch_file(descriptor: &File, file: &File) -> io::Result<i32> {
+  let at = descriptor_path(file)?;
   let watch = inotify::add_watch(descriptor, at.as_path(), LOG_FLAGS)?;
 
   Ok(watch)
@@ -78,14 +75,14 @@ pub enum FileChange {
   Modified,
 }
 
-pub fn read_changes(reading: &OwnedFd, buffer: &mut [MaybeUninit<u8>]) -> io::Result<FileChange> {
+pub fn read_changes(reading: &File, buffer: &mut [MaybeUninit<u8>]) -> io::Result<FileChange> {
   let mut reader = inotify::Reader::new(reading, buffer);
   let flags = accumulated(&mut reader)?;
-  Ok(FileChange::from(flags))
+  Ok(FileChange::from_events(flags))
 }
 
-impl From<ReadFlags> for FileChange {
-  fn from(flags: ReadFlags) -> Self {
+impl FileChange {
+  fn from_events(flags: ReadFlags) -> Self {
     match flags.bits() {
       0 => Self::Unchanged,
       _events => Self::Modified,
@@ -93,7 +90,7 @@ impl From<ReadFlags> for FileChange {
   }
 }
 
-fn accumulated(reader: &mut inotify::Reader<'_, &OwnedFd>) -> io::Result<ReadFlags> {
+fn accumulated(reader: &mut inotify::Reader<'_, &File>) -> io::Result<ReadFlags> {
   let mut changes = ReadFlags::empty();
 
   for _ in 0..256 {
@@ -111,9 +108,7 @@ fn accumulated(reader: &mut inotify::Reader<'_, &OwnedFd>) -> io::Result<ReadFla
   Ok(changes)
 }
 
-fn next_change(
-  reader: &mut inotify::Reader<'_, &OwnedFd>,
-) -> io::Result<(ReadFlags, NoticeBuffer)> {
+fn next_change(reader: &mut inotify::Reader<'_, &File>) -> io::Result<(ReadFlags, NoticeBuffer)> {
   match reader.next() {
     Ok(event) => {
       let flags = event.events() & LOG_CHANGES;

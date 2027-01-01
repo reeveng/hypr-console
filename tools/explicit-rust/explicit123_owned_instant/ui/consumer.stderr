@@ -4,7 +4,7 @@ warning: name the instant through the clock that supplies it
 LL | use std::time::{Instant as Host, SystemTime};
    |                 ^^^^^^^
    |
-   = help: use `C::Instant` for `C: console_core_time::MonotonicClock` or `console_waiting::clock::Instant` for the hosted clock
+   = help: use `C::Instant` for `C: console_core_time::MonotonicClock` or `console_operating_system_waiting::clock::Instant` for the hosted clock
    = note: `#[warn(explicit123_owned_instant)]` on by default
 
 warning: name the instant through the clock that supplies it
@@ -13,7 +13,7 @@ warning: name the instant through the clock that supplies it
 LL | pub use std::time::Instant as Exported;
    |         ^^^^^^^^^^^^^^^^^^
    |
-   = help: use `C::Instant` for `C: console_core_time::MonotonicClock` or `console_waiting::clock::Instant` for the hosted clock
+   = help: use `C::Instant` for `C: console_core_time::MonotonicClock` or `console_operating_system_waiting::clock::Instant` for the hosted clock
 
 warning: name the instant through the clock that supplies it
   --> $DIR/consumer.rs:5:18
@@ -21,7 +21,7 @@ warning: name the instant through the clock that supplies it
 LL | pub type Stamp = host::Instant;
    |                  ^^^^^^^^^^^^^
    |
-   = help: use `C::Instant` for `C: console_core_time::MonotonicClock` or `console_waiting::clock::Instant` for the hosted clock
+   = help: use `C::Instant` for `C: console_core_time::MonotonicClock` or `console_operating_system_waiting::clock::Instant` for the hosted clock
 
 warning: name the instant through the clock that supplies it
   --> $DIR/consumer.rs:6:16
@@ -29,7 +29,7 @@ warning: name the instant through the clock that supplies it
 LL | pub fn read(_: Host, _: SystemTime) -> std::time::Instant {
    |                ^^^^
    |
-   = help: use `C::Instant` for `C: console_core_time::MonotonicClock` or `console_waiting::clock::Instant` for the hosted clock
+   = help: use `C::Instant` for `C: console_core_time::MonotonicClock` or `console_operating_system_waiting::clock::Instant` for the hosted clock
 
 warning: name the instant through the clock that supplies it
   --> $DIR/consumer.rs:6:40
@@ -37,7 +37,7 @@ warning: name the instant through the clock that supplies it
 LL | pub fn read(_: Host, _: SystemTime) -> std::time::Instant {
    |                                        ^^^^^^^^^^^^^^^^^^
    |
-   = help: use `C::Instant` for `C: console_core_time::MonotonicClock` or `console_waiting::clock::Instant` for the hosted clock
+   = help: use `C::Instant` for `C: console_core_time::MonotonicClock` or `console_operating_system_waiting::clock::Instant` for the hosted clock
 
 warning: name the instant through the clock that supplies it
   --> $DIR/consumer.rs:7:5
@@ -45,7 +45,7 @@ warning: name the instant through the clock that supplies it
 LL |     Exported::now()
    |     ^^^^^^^^
    |
-   = help: use `C::Instant` for `C: console_core_time::MonotonicClock` or `console_waiting::clock::Instant` for the hosted clock
+   = help: use `C::Instant` for `C: console_core_time::MonotonicClock` or `console_operating_system_waiting::clock::Instant` for the hosted clock
 
 warning: 6 warnings emitted
 

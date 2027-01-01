@@ -22,6 +22,7 @@ dependencies = [
  "console-core-iteration",
  "console-core-logging",
  "console-core-never",
+ "console-core-number-conversion",
  "console-core-percent-decoding",
  "console-core-state-machine",
  "console-core-web-engine",
@@ -35,36 +36,33 @@ version = "0.1.0"
 dependencies = [
  "console-browser-renderer",
  "console-core-arithmetic",
- "console-core-atomic-writes",
  "console-core-geometry",
  "console-core-iteration",
  "console-core-logging",
  "console-core-never",
  "console-core-number-conversion",
  "console-core-pixel-buffers",
- "console-core-temporary-directories",
  "console-core-web-engine",
  "console-input-key-symbols",
+ "console-operating-system-atomic-writes",
+ "console-operating-system-temporary-directories",
  "pkg-config",
 ]
 
 [[package]]
-name = "console-core-application-programming-interface-compatibility"
+name = "console-core-arguments"
 version = "0.1.0"
+dependencies = [
+ "console-core-iteration",
+ "console-core-never",
+ "console-core-number-conversion",
+]
 
 [[package]]
 name = "console-core-arithmetic"
 version = "0.1.0"
 dependencies = [
- "console-core-application-programming-interface-compatibility",
  "console-core-never",
-]
-
-[[package]]
-name = "console-core-atomic-writes"
-version = "0.1.0"
-dependencies = [
- "console-operating-system-atomic-writes",
 ]
 
 [[package]]
@@ -198,7 +196,6 @@ dependencies = [
 name = "console-core-iteration"
 version = "0.1.0"
 dependencies = [
- "console-core-application-programming-interface-compatibility",
  "console-core-arithmetic",
  "console-core-never",
 ]
@@ -245,24 +242,12 @@ dependencies = [
 name = "console-core-pixel-buffers"
 version = "0.1.0"
 dependencies = [
- "console-core-application-programming-interface-compatibility",
  "console-core-arithmetic",
  "console-core-geometry",
  "console-core-iteration",
  "console-core-never",
  "console-core-number-conversion",
  "console-core-screen-orientation",
-]
-
-[[package]]
-name = "console-core-places"
-version = "0.1.0"
-dependencies = [
- "console-core-atomic-writes",
- "console-core-iteration",
- "console-core-never",
- "console-core-words",
- "console-operating-system-files-local",
 ]
 
 [[package]]
@@ -280,6 +265,7 @@ name = "console-core-schedules"
 version = "0.1.0"
 dependencies = [
  "console-core-never",
+ "console-core-state-machine",
  "console-core-time",
 ]
 
@@ -296,11 +282,233 @@ dependencies = [
 name = "console-core-state-machine"
 version = "0.1.0"
 dependencies = [
+ "console-core-state-machine-admission",
+ "console-core-state-machine-assignment",
+ "console-core-state-machine-batch",
+ "console-core-state-machine-bounded",
+ "console-core-state-machine-checkpoint",
+ "console-core-state-machine-confirmed",
+ "console-core-state-machine-contract",
+ "console-core-state-machine-control",
+ "console-core-state-machine-deadline",
+ "console-core-state-machine-distinct",
+ "console-core-state-machine-feed",
+ "console-core-state-machine-handoff",
+ "console-core-state-machine-join",
+ "console-core-state-machine-latest",
+ "console-core-state-machine-observation",
+ "console-core-state-machine-pair",
+ "console-core-state-machine-pausable",
+ "console-core-state-machine-process",
+ "console-core-state-machine-prompt",
+ "console-core-state-machine-recovery",
+ "console-core-state-machine-refresh",
+ "console-core-state-machine-registration",
+ "console-core-state-machine-replay",
+ "console-core-state-machine-sequence",
+ "console-core-state-machine-single-flight",
+ "console-core-state-machine-startup",
+]
+
+[[package]]
+name = "console-core-state-machine-admission"
+version = "0.1.0"
+dependencies = [
  "console-core-arithmetic",
+ "console-core-number-conversion",
+ "console-core-state-machine-contract",
+]
+
+[[package]]
+name = "console-core-state-machine-assignment"
+version = "0.1.0"
+dependencies = [
+ "console-core-arithmetic",
+ "console-core-state-machine-contract",
+ "console-core-state-machine-handoff",
+ "console-core-state-machine-sequence",
+]
+
+[[package]]
+name = "console-core-state-machine-batch"
+version = "0.1.0"
+dependencies = [
+ "console-core-state-machine-contract",
+]
+
+[[package]]
+name = "console-core-state-machine-bounded"
+version = "0.1.0"
+dependencies = [
+ "console-core-arithmetic",
+ "console-core-number-conversion",
+ "console-core-state-machine-contract",
+]
+
+[[package]]
+name = "console-core-state-machine-checkpoint"
+version = "0.1.0"
+dependencies = [
+ "console-core-state-machine-contract",
+]
+
+[[package]]
+name = "console-core-state-machine-confirmed"
+version = "0.1.0"
+dependencies = [
+ "console-core-state-machine-contract",
+]
+
+[[package]]
+name = "console-core-state-machine-contract"
+version = "0.1.0"
+dependencies = [
+ "console-core-never",
+ "console-core-number-conversion",
+]
+
+[[package]]
+name = "console-core-state-machine-control"
+version = "0.1.0"
+dependencies = [
+ "console-core-state-machine-contract",
+]
+
+[[package]]
+name = "console-core-state-machine-deadline"
+version = "0.1.0"
+dependencies = [
+ "console-core-arithmetic",
+ "console-core-state-machine-contract",
+]
+
+[[package]]
+name = "console-core-state-machine-distinct"
+version = "0.1.0"
+dependencies = [
+ "console-core-state-machine-contract",
+]
+
+[[package]]
+name = "console-core-state-machine-feed"
+version = "0.1.0"
+dependencies = [
+ "console-core-arithmetic",
+ "console-core-number-conversion",
+ "console-core-state-machine-contract",
+]
+
+[[package]]
+name = "console-core-state-machine-handoff"
+version = "0.1.0"
+dependencies = [
+ "console-core-state-machine-contract",
+]
+
+[[package]]
+name = "console-core-state-machine-join"
+version = "0.1.0"
+dependencies = [
+ "console-core-state-machine-contract",
+]
+
+[[package]]
+name = "console-core-state-machine-latest"
+version = "0.1.0"
+dependencies = [
+ "console-core-state-machine-contract",
+]
+
+[[package]]
+name = "console-core-state-machine-observation"
+version = "0.1.0"
+dependencies = [
+ "console-core-state-machine-contract",
+]
+
+[[package]]
+name = "console-core-state-machine-pair"
+version = "0.1.0"
+
+[[package]]
+name = "console-core-state-machine-pausable"
+version = "0.1.0"
+dependencies = [
+ "console-core-state-machine-contract",
+]
+
+[[package]]
+name = "console-core-state-machine-process"
+version = "0.1.0"
+dependencies = [
+ "console-core-state-machine-contract",
+]
+
+[[package]]
+name = "console-core-state-machine-prompt"
+version = "0.1.0"
+dependencies = [
+ "console-core-state-machine-contract",
+]
+
+[[package]]
+name = "console-core-state-machine-recovery"
+version = "0.1.0"
+dependencies = [
  "console-core-bytes",
  "console-core-checksums",
  "console-core-never",
  "console-core-number-conversion",
+ "console-core-state-machine-contract",
+]
+
+[[package]]
+name = "console-core-state-machine-refresh"
+version = "0.1.0"
+dependencies = [
+ "console-core-state-machine-contract",
+]
+
+[[package]]
+name = "console-core-state-machine-registration"
+version = "0.1.0"
+dependencies = [
+ "console-core-arithmetic",
+ "console-core-number-conversion",
+ "console-core-state-machine-contract",
+]
+
+[[package]]
+name = "console-core-state-machine-replay"
+version = "0.1.0"
+dependencies = [
+ "console-core-arithmetic",
+ "console-core-never",
+ "console-core-number-conversion",
+ "console-core-state-machine-contract",
+]
+
+[[package]]
+name = "console-core-state-machine-sequence"
+version = "0.1.0"
+dependencies = [
+ "console-core-state-machine-contract",
+]
+
+[[package]]
+name = "console-core-state-machine-single-flight"
+version = "0.1.0"
+dependencies = [
+ "console-core-state-machine-contract",
+ "console-core-state-machine-latest",
+]
+
+[[package]]
+name = "console-core-state-machine-startup"
+version = "0.1.0"
+dependencies = [
+ "console-core-state-machine-contract",
+ "console-core-state-machine-sequence",
 ]
 
 [[package]]
@@ -311,16 +519,6 @@ dependencies = [
  "console-core-iteration",
  "console-core-never",
  "console-core-time",
-]
-
-[[package]]
-name = "console-core-temporary-directories"
-version = "0.1.0"
-dependencies = [
- "console-core-never",
- "console-core-randomness",
- "console-core-state-machine",
- "console-operating-system-files-local",
 ]
 
 [[package]]
@@ -340,6 +538,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "console-core-waiting"
+version = "0.1.0"
+dependencies = [
+ "console-core-arithmetic",
+ "console-core-iteration",
+ "console-core-never",
+ "console-core-schedules",
+ "console-core-state-machine",
+ "console-core-time",
+]
+
+[[package]]
 name = "console-core-web-engine"
 version = "0.1.0"
 dependencies = [
@@ -348,6 +558,7 @@ dependencies = [
  "console-core-iteration",
  "console-core-never",
  "console-core-number-conversion",
+ "console-core-words",
 ]
 
 [[package]]
@@ -358,6 +569,28 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn",
+]
+
+[[package]]
+name = "console-device-internal-programs"
+version = "0.1.0"
+dependencies = [
+ "console-core-never",
+ "console-core-state-machine",
+ "console-operating-system-files-local",
+ "console-program-executables",
+]
+
+[[package]]
+name = "console-device-locations"
+version = "0.1.0"
+dependencies = [
+ "console-core-iteration",
+ "console-core-never",
+ "console-core-words",
+ "console-device-internal-programs",
+ "console-operating-system-atomic-writes",
+ "console-operating-system-files-local",
 ]
 
 [[package]]
@@ -373,27 +606,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "console-operating-system-atomic-write-contracts"
+version = "0.1.0"
+dependencies = [
+ "console-core-never",
+ "console-core-state-machine",
+]
+
+[[package]]
 name = "console-operating-system-atomic-writes"
 version = "0.1.0"
 dependencies = [
- "console-core-arithmetic",
- "console-core-iteration",
- "console-core-never",
- "console-core-number-conversion",
- "console-core-state-machine",
- "console-operating-system-files-local",
- "rustix",
+ "console-operating-system-atomic-write-contracts",
+ "console-operating-system-unix-atomic-writes",
 ]
 
 [[package]]
 name = "console-operating-system-descriptors"
 version = "0.1.0"
 dependencies = [
- "console-core-application-programming-interface-compatibility",
- "console-core-never",
- "console-core-number-conversion",
  "console-core-time",
- "rustix",
+ "console-operating-system-linux-descriptors",
+ "console-operating-system-unix-descriptors",
 ]
 
 [[package]]
@@ -401,17 +635,17 @@ name = "console-operating-system-error-reporting"
 version = "0.1.0"
 dependencies = [
  "console-core-arithmetic",
- "console-core-atomic-writes",
  "console-core-bytes",
  "console-core-checksums",
  "console-core-never",
- "console-core-places",
  "console-core-randomness",
  "console-core-time",
+ "console-device-locations",
+ "console-operating-system-atomic-writes",
+ "console-operating-system-files-local",
+ "console-operating-system-waiting",
  "console-operating-system-wall-clock",
  "console-operating-system-wall-clock-local",
- "console-waiting",
- "rustix",
  "serde_json",
  "url",
 ]
@@ -440,6 +674,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "console-operating-system-linux-descriptors"
+version = "0.1.0"
+dependencies = [
+ "console-core-number-conversion",
+ "rustix",
+]
+
+[[package]]
 name = "console-operating-system-linux-files"
 version = "0.1.0"
 dependencies = [
@@ -464,15 +706,16 @@ dependencies = [
 name = "console-operating-system-macos-files"
 version = "0.1.0"
 dependencies = [
- "rustix",
+ "console-operating-system-unix-files",
 ]
 
 [[package]]
 name = "console-operating-system-randomness"
 version = "0.1.0"
 dependencies = [
- "getrandom",
- "rustix",
+ "console-core-never",
+ "console-operating-system-unix-randomness",
+ "console-operating-system-windows-randomness",
 ]
 
 [[package]]
@@ -484,6 +727,40 @@ dependencies = [
 ]
 
 [[package]]
+name = "console-operating-system-temporary-directories"
+version = "0.1.0"
+dependencies = [
+ "console-core-never",
+ "console-core-randomness",
+ "console-core-state-machine",
+ "console-operating-system-files-local",
+]
+
+[[package]]
+name = "console-operating-system-unix-atomic-writes"
+version = "0.1.0"
+dependencies = [
+ "console-core-arithmetic",
+ "console-core-iteration",
+ "console-core-never",
+ "console-core-number-conversion",
+ "console-core-state-machine",
+ "console-operating-system-atomic-write-contracts",
+ "console-operating-system-files-local",
+ "rustix",
+]
+
+[[package]]
+name = "console-operating-system-unix-descriptors"
+version = "0.1.0"
+dependencies = [
+ "console-core-never",
+ "console-core-number-conversion",
+ "console-core-time",
+ "rustix",
+]
+
+[[package]]
 name = "console-operating-system-unix-files"
 version = "0.1.0"
 dependencies = [
@@ -491,6 +768,24 @@ dependencies = [
  "console-core-number-conversion",
  "console-operating-system-files",
  "rustix",
+]
+
+[[package]]
+name = "console-operating-system-unix-randomness"
+version = "0.1.0"
+dependencies = [
+ "getrandom",
+ "rustix",
+]
+
+[[package]]
+name = "console-operating-system-waiting"
+version = "0.1.0"
+dependencies = [
+ "console-core-arithmetic",
+ "console-core-never",
+ "console-core-time",
+ "console-core-waiting",
 ]
 
 [[package]]
@@ -522,15 +817,15 @@ dependencies = [
 ]
 
 [[package]]
-name = "console-waiting"
+name = "console-operating-system-windows-randomness"
+version = "0.1.0"
+
+[[package]]
+name = "console-program-executables"
 version = "0.1.0"
 dependencies = [
- "console-core-arithmetic",
- "console-core-iteration",
+ "console-core-arguments",
  "console-core-never",
- "console-core-schedules",
- "console-core-state-machine",
- "console-core-time",
 ]
 
 [[package]]

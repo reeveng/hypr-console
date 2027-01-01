@@ -5,7 +5,7 @@ use core::cmp::Ordering;
 
 use console_core_fixed_capacity_vectors::FixedVec;
 use console_core_never::Never;
-use console_core_number_conversion::{fixed_index, index};
+use console_core_number_conversion::index;
 use console_core_paths::{NormalizedF32Exclusive, SCALAR_MAX};
 
 use crate::answers::PointOrder;
@@ -13,9 +13,6 @@ use crate::edge_builder::{PathEdge, PathEdgeIter, edge_iter};
 use crate::line_clipper::{self, Column, Row};
 use crate::path_geometry::{AxisOffset, Boundary};
 use crate::{FloatRectangle, Path, Point, path_geometry};
-
-#[cfg(all(not(feature = "std"), feature = "no-std-float"))]
-use console_core_paths::NoStdFloat;
 
 pub type ClippedEdges = FixedVec<PathEdge, 18>;
 
@@ -488,7 +485,7 @@ fn split_quad(points: &[Point; 3], boundary: Boundary) -> Result<Option<[Point; 
     console_core_curve_geometry::bezier::Intercept(target),
   );
   let Ok(mut roots) = path_geometry::new_t_values();
-  let Ok(count) = path_geometry::find_unit_quad_roots(a, b, c, &mut roots).and_then(fixed_index);
+  let Ok(count) = path_geometry::find_unit_quad_roots(a, b, c, &mut roots);
 
   match count {
     0 => Ok(None),

@@ -1,9 +1,11 @@
 //! A countdown belongs to one raise. Closing or replacing it drops the clock.
 
 use std::cmp::Ordering;
-use console_waiting::clock::Instant;
+use console_operating_system_waiting::clock::Instant;
 
-use console_core_state_machine::{Never, SingleEffectMachine, SingleTransition, effect_services};
+use console_core_state_machine::{
+  EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
+};
 use console_core_time::{Duration, ElapsedTime};
 
 use super::Expiry;
@@ -25,8 +27,10 @@ pub(super) enum Request {
 #[derive(Debug, Eq, PartialEq)]
 pub(super) struct Expired;
 
-effect_services! {
-  Expired { Self => [] }
+impl EffectDependencies for Expired {
+  fn services(&self) -> Result<&'static [Service], Never> {
+    Ok(&[])
+  }
 }
 
 type Turn = SingleTransition<Countdown, Expired>;
@@ -136,7 +140,7 @@ mod tests {
   #[test]
   fn every_phase_handles_a_start_pause_and_poll_at_the_deadline() -> Result<(), &'static str> {
     let Ok(now) =
-      console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
+      console_operating_system_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
     let length = Duration::from_secs(2);
     let later = now.checked_add(length).ok_or("clock range")?;
     let pending = AwaitingStart(length);

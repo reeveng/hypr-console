@@ -9,7 +9,7 @@ use std::sync::mpsc::{Receiver, TryRecvError, TrySendError, sync_channel};
 use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::toward_zero_u32;
-use console_core_parallel_execution::Workers;
+use console_core_concurrency::Workers;
 use console_core_time::Effect;
 use console_draw_painting::text::{FontCatalogue, FontEnvironment};
 use console_input_keyboard_service::configuration::Configuration;
@@ -23,7 +23,7 @@ type KeyboardGeometry = ((u32, u32), Scale);
 const MAX_BYTES: u64 = 16 * 1024 * 1024;
 
 pub(super) fn geometry(
-  screen: Option<console_screen::Screen>,
+  screen: Option<console_device_screen::Screen>,
   height: u32,
 ) -> Result<Option<KeyboardGeometry>, Never> {
   let held = match screen {

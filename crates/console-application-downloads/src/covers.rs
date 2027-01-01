@@ -16,14 +16,15 @@ use std::io;
 use std::path::Path;
 use std::process::{Command, ExitStatus};
 
-use console_concurrency::Cores;
-use console_core_atomic_writes::{LocalFiles, Unwritten};
-use console_core_external_programs::Program;
+use console_operating_system_workers::Cores;
+use console_operating_system_atomic_writes::{LocalFiles, Unwritten};
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::Program;
 use console_core_geometry::Size;
 use console_core_joint_photographic_experts_group_files::{JpegError, Quality};
 use console_core_never::Never;
 use console_operating_system::processor_budget::{SystemProcessorBudget, cores};
-use console_pictures::{LocalPictureSources, PictureError, PictureSources};
+use console_media_pictures::{LocalPictureSources, PictureError, PictureSources};
 use console_program_lifetime::{Effect, wait_for_exit};
 
 pub const SIDE: u32 = 128;
@@ -83,7 +84,7 @@ impl CoverServices for LocalCovers {
   }
 
   fn write(&mut self, at: &Path, bytes: &[u8]) -> Result<(), Unwritten> {
-    LocalFiles::run(console_core_atomic_writes::whole(at, bytes))
+    LocalFiles::run(console_operating_system_atomic_writes::whole(at, bytes))
   }
 }
 
@@ -137,7 +138,7 @@ pub enum Unshrunk {
   Unread(PictureError),
   NotAPicture,
   Unwritable(JpegError),
-  Unwritten(console_core_atomic_writes::Unwritten),
+  Unwritten(console_operating_system_atomic_writes::Unwritten),
 }
 
 impl std::fmt::Display for Unshrunk {
@@ -167,7 +168,7 @@ fn shrink_with(
   services: &mut impl CoverServices,
 ) -> Result<(), Unshrunk> {
   let Ok(cores) = services.cores();
-  let read = console_pictures::decoded(
+  let read = console_media_pictures::decoded(
     cores,
     from,
     Size {
@@ -199,8 +200,8 @@ mod tests {
   -> Result<(), Box<dyn std::error::Error>> {
     let to = prepare_to()?;
 
-    let jpeg = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read(&to),
+    let jpeg = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read(&to),
     )?;
     let measured = console_core_joint_photographic_experts_group_files::measured(&jpeg)?;
 
@@ -217,8 +218,8 @@ mod tests {
 
   #[cfg(test)]
   fn prepare_to() -> Result<std::path::PathBuf, Box<dyn std::error::Error>> {
-    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("downloads-covers"),
+    let folder = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("downloads-covers"),
     )?;
     let from = folder.join("cover.part");
     let to = folder.join("cover.jpg");
@@ -231,7 +232,7 @@ mod tests {
       &console_core_portable_network_graphics_files::Picture { size, bytes: rgba },
     )?;
 
-    LocalFiles::run(console_core_atomic_writes::whole(&from, &png))?;
+    LocalFiles::run(console_operating_system_atomic_writes::whole(&from, &png))?;
     LocalCovers::run(shrunk(&from, &to))?;
     Ok(to)
   }
@@ -239,13 +240,13 @@ mod tests {
   #[test]
   fn what_is_not_a_picture_is_said_so_and_nothing_is_written()
   -> Result<(), Box<dyn std::error::Error>> {
-    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("downloads-covers-not"),
+    let folder = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("downloads-covers-not"),
     )?;
     let from = folder.join("cover.part");
     let to = folder.join("cover.jpg");
 
-    LocalFiles::run(console_core_atomic_writes::whole(
+    LocalFiles::run(console_operating_system_atomic_writes::whole(
       &from,
       b"<html>not found</html>",
     ))?;
@@ -255,8 +256,8 @@ mod tests {
       Err(Unshrunk::NotAPicture)
     ));
 
-    match console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read(&to),
+    match console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read(&to),
     ) {
       Ok(_) => return Err(Box::from("the invalid picture was written")),
       Err(fault) => assert_eq!(fault.kind(), std::io::ErrorKind::NotFound),

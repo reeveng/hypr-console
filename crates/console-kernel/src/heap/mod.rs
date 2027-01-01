@@ -78,13 +78,6 @@ pub struct Heap<'memory> {
     reason = "the heap transfers its exclusive borrow on move, which the raw metadata pointers cannot express to Send"
   )
 )]
-#[cfg_attr(
-  dylint_lib = "explicit069_lock_discipline",
-  expect(
-    explicit069_lock_discipline,
-    reason = "moving the heap transfers its exclusive borrow of the regions; allocator metadata is accessible only through the new owner"
-  )
-)]
 // SAFETY REVIEW: owner=moved Heap | bounds=links stay inside the borrowed regions | lifetime=region loans move with the heap | synchronization=Send transfers sole metadata access
 unsafe impl Send for Heap<'_> {}
 

@@ -6,7 +6,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use console_core_effect::{AsyncLayer, Effect, Exit, Runtime};
+use console_core_effect_hosted::{AsyncLayer, Effect, Exit, Runtime};
 use console_kernel::compute::{BLOCK_BYTES, Block, MAX_BLOCKS, checksum_sum, checksums};
 use console_operating_system::program_runtime::compute::effect::{
   Compute, ComputeError, VulkanMode,
@@ -55,13 +55,6 @@ enum Report {
   Stdout,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "the two checksum recipes reuse one immutable input buffer. Sharing avoids duplicating every block for the comparison"
-  )
-)]
 fn compare(
   count: u32,
   shader: Option<PathBuf>,

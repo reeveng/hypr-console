@@ -1,5 +1,6 @@
 use crate::explicit_answers::{
-  ActionReadiness, LowerBound, Minimum, PatternMatch, Presence, Requirements,
+  ActionReadiness, KerningAxis, LowerBound, Minimum, Orientation, PatternMatch, Presence,
+  Requirements,
 };
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
@@ -87,9 +88,11 @@ pub fn hb_ot_layout_kern(
 
   let mut subtable_idx = 0;
 
-  let mut seen_cross_stream = false;
+  let mut seen_cross_stream = Presence::Absent;
 
-  for subtable in kern.subtables() {
+  let Ok(parsed_subtables) = kern.subtables();
+
+  for subtable in parsed_subtables {
     let subtable_3 = match subtable {
       Ok(subtable_2) => subtable_2,
       Err(_invalid_subtable) => continue,
@@ -105,21 +108,19 @@ pub fn hb_ot_layout_kern(
     };
     subtable_idx = u64::wrapping_add(subtable_idx, 1);
 
-    match crate::explicit_answers::Flag::from(subtable_3.is_variable()) {
-      crate::explicit_answers::Flag::Set => continue,
-      crate::explicit_answers::Flag::Clear => {}
+    match subtable_3.variation_presence() {
+      Ok(console_core_font_reading::Presence::Present) => continue,
+      Ok(console_core_font_reading::Presence::Absent) => {}
     }
 
-    let Ok(is_horizontal) = c.buffer.direction.is_horizontal();
+    let Ok(direction) = c.buffer.direction.is_horizontal();
+    let Ok(orientation) = subtable_3.orientation();
 
-    match Equality::from(
-      matches!(
-        is_horizontal,
-        crate::explicit_answers::Orientation::Horizontal
-      ) == subtable_3.is_horizontal(),
-    ) {
-      Equality::Unequal => continue,
-      Equality::Equal => {}
+    match (direction, orientation) {
+      (Orientation::Horizontal, Orientation::Vertical)
+      | (Orientation::Vertical, Orientation::Horizontal) => continue,
+      (Orientation::Horizontal, Orientation::Horizontal)
+      | (Orientation::Vertical, Orientation::Vertical) => {}
     }
 
     c.first_set = Some(&subtable_cache_3.first_set);
@@ -136,15 +137,16 @@ pub fn hb_ot_layout_kern(
 
     let Ok(is_backward) = c.buffer.direction.is_backward();
     let reverse = matches!(is_backward, crate::explicit_answers::Flow::Backward);
-    let is_cross_stream = subtable_3.is_cross_stream();
+    let Ok(axis) = subtable_3.kerning_axis();
 
-    match (seen_cross_stream, is_cross_stream) {
-      (false, true) => {
-        seen_cross_stream = true;
+    match (seen_cross_stream, axis) {
+      (Presence::Absent, KerningAxis::Across) => {
+        seen_cross_stream = Presence::Present;
 
         let Ok(()) = begin_cross_stream(c.buffer);
       }
-      _ => {}
+      (Presence::Present, KerningAxis::Across)
+      | (Presence::Absent | Presence::Present, KerningAxis::Along) => {}
     }
 
     let kind = match subtable_3.kind() {
@@ -163,30 +165,18 @@ pub fn hb_ot_layout_kern(
       SubtableKind::Format0(format0) => {
         match crate::explicit_answers::Flag::from(plan.requested_kerning) {
           crate::explicit_answers::Flag::Set => {
-            let Ok(()) = apply_simple_kerning(
-              &mut c,
-              &format0,
-              crate::explicit_answers::KerningAxis::from(is_cross_stream),
-            );
+            let Ok(()) = apply_simple_kerning(&mut c, &format0, axis);
           }
           crate::explicit_answers::Flag::Clear => {}
         }
       }
       SubtableKind::Format1(format1) => {
-        let Ok(()) = apply_state_machine_kerning(
-          &mut c,
-          &format1,
-          crate::explicit_answers::KerningAxis::from(is_cross_stream),
-        );
+        let Ok(()) = apply_state_machine_kerning(&mut c, &format1, axis);
       }
       SubtableKind::Format2(format2) => {
         match crate::explicit_answers::Flag::from(plan.requested_kerning) {
           crate::explicit_answers::Flag::Set => {
-            let Ok(()) = apply_simple_kerning(
-              &mut c,
-              &format2,
-              crate::explicit_answers::KerningAxis::from(is_cross_stream),
-            );
+            let Ok(()) = apply_simple_kerning(&mut c, &format2, axis);
           }
           crate::explicit_answers::Flag::Clear => {}
         }
@@ -194,11 +184,7 @@ pub fn hb_ot_layout_kern(
       SubtableKind::Format3(format3) => {
         match crate::explicit_answers::Flag::from(plan.requested_kerning) {
           crate::explicit_answers::Flag::Set => {
-            let Ok(()) = apply_simple_kerning(
-              &mut c,
-              &format3,
-              crate::explicit_answers::KerningAxis::from(is_cross_stream),
-            );
+            let Ok(()) = apply_simple_kerning(&mut c, &format3, axis);
           }
           crate::explicit_answers::Flag::Clear => {}
         }
@@ -227,8 +213,6 @@ fn machine_kern<F>(
 where
   F: Fn(u32, u32) -> i32,
 {
-  let cross_stream = matches!(kerning_axis, crate::explicit_answers::KerningAxis::Across);
-
   let Ok(()) = buffer.unsafe_to_concat(None, None);
   let Ok(mut ctx) = hb_ot_apply_context_t::new(TableIndex::Positioning, face, scale, buffer);
   let Ok(()) = ctx.set_lookup_mask(kern_mask);
@@ -236,11 +220,7 @@ where
   let Ok(()) = ctx.update_matchers();
 
   let Ok(is_horizontal) = ctx.buffer.direction.is_horizontal();
-  let horizontal = matches!(
-    is_horizontal,
-    crate::explicit_answers::Orientation::Horizontal
-  );
-  let use_x_scale = horizontal ^ cross_stream;
+  let Ok(adjustment) = kerning_axis.adjustment_orientation(is_horizontal);
   let mut i = 0;
   let Ok(mut iter) =
     skipping_iterator_t::new(&mut ctx, crate::explicit_answers::MatchScope::Input);
@@ -299,24 +279,18 @@ where
         }
         .glyph_id,
       );
-      let kern_2 = match crate::explicit_answers::Flag::from(use_x_scale) {
-        crate::explicit_answers::Flag::Set => {
+      let kern_2 = match adjustment {
+        Orientation::Horizontal => {
           let Ok(explicit_value) = scale.scale_x(kern);
           explicit_value
         }
-        crate::explicit_answers::Flag::Clear => {
+        Orientation::Vertical => {
           let Ok(explicit_value) = scale.scale_y(kern);
           explicit_value
         }
       };
 
-      match adjust_pair(
-        iter.buffer,
-        i..=j,
-        crate::explicit_answers::Orientation::from(horizontal),
-        crate::explicit_answers::KerningAxis::from(cross_stream),
-        kern_2,
-      ) {
+      match adjust_pair(iter.buffer, i..=j, is_horizontal, kerning_axis, kern_2) {
         Ok(()) => {}
         Err(limit) => return buffer.record_limit(limit),
       }
@@ -333,8 +307,6 @@ fn apply_simple_kerning<T: SimpleKerning>(
   subtable: &T,
   kerning_axis: crate::explicit_answers::KerningAxis,
 ) -> Result<(), ::console_core_never::Never> {
-  let is_cross_stream = matches!(kerning_axis, crate::explicit_answers::KerningAxis::Across);
-
   let (first_set, second_set) = match (c.first_set, c.second_set) {
     (Some(first), Some(second)) => (first, second),
     (None, _) | (Some(_), None) => return Ok(()),
@@ -345,7 +317,7 @@ fn apply_simple_kerning<T: SimpleKerning>(
     c.scale,
     c.buffer,
     c.plan.kern_mask,
-    crate::explicit_answers::KerningAxis::from(is_cross_stream),
+    kerning_axis,
     |left, right| {
       let Ok(first) = first_set.contains(left);
       let Ok(second) = second_set.contains(right);
@@ -503,8 +475,6 @@ fn apply_state_machine_kerning(
   subtable: &aat::StateTable,
   kerning_axis: crate::explicit_answers::KerningAxis,
 ) -> Result<(), ::console_core_never::Never> {
-  let is_cross_stream = matches!(kerning_axis, crate::explicit_answers::KerningAxis::Across);
-
   let mut driver = StateMachineDriver {
     stack: [0; 8],
     depth: 0,
@@ -581,13 +551,7 @@ fn apply_state_machine_kerning(
       );
       let Ok(()) = mark_boundary(c.buffer, safety);
 
-      let Ok(()) = state_machine_transition(
-        c,
-        subtable,
-        &entry,
-        crate::explicit_answers::KerningAxis::from(is_cross_stream),
-        &mut driver,
-      );
+      let Ok(()) = state_machine_transition(c, subtable, &entry, kerning_axis, &mut driver);
 
       state = next_state;
 
@@ -618,14 +582,9 @@ fn state_machine_transition(
   kerning_axis: crate::explicit_answers::KerningAxis,
   driver: &mut StateMachineDriver,
 ) -> Result<(), console_core_never::Never> {
-  let is_cross_stream = matches!(kerning_axis, crate::explicit_answers::KerningAxis::Across);
-
   let scale = c.scale;
   let Ok(is_horizontal) = c.buffer.direction.is_horizontal();
-  let use_x_scale = matches!(
-    is_horizontal,
-    crate::explicit_answers::Orientation::Horizontal
-  ) ^ is_cross_stream;
+  let Ok(adjustment) = kerning_axis.adjustment_orientation(is_horizontal);
   let buffer = &mut *c.buffer;
   let kern_mask = c.plan.kern_mask;
 
@@ -701,12 +660,12 @@ fn state_machine_transition(
     last = v & 1 != 0;
     v &= !1;
 
-    let scaled_v = match crate::explicit_answers::Flag::from(use_x_scale) {
-      crate::explicit_answers::Flag::Set => {
+    let scaled_v = match adjustment {
+      Orientation::Horizontal => {
         let Ok(explicit_value) = scale.scale_x(v);
         explicit_value
       }
-      crate::explicit_answers::Flag::Clear => {
+      Orientation::Vertical => {
         let Ok(explicit_value) = scale.scale_y(v);
         explicit_value
       }
@@ -797,7 +756,8 @@ impl<T> KernStateEntryExt for aat::StateEntry<T> {
 
 impl SimpleKerning for Subtable0<'_> {
   fn simple_kerning(&self, left: GlyphId, right: GlyphId) -> Option<i32> {
-    self.kerning(left, right)
+    let Ok(parsed_kerning) = self.kerning(left, right);
+    parsed_kerning
   }
 
   fn collect_glyphs(&self, first_set: &mut U32Set, second_set: &mut U32Set, _num_glyphs: u32) {
@@ -826,7 +786,8 @@ impl SimpleKerning for Subtable0<'_> {
 
 impl SimpleKerning for Subtable2<'_> {
   fn simple_kerning(&self, left: GlyphId, right: GlyphId) -> Option<i32> {
-    self.kerning(left, right)
+    let Ok(parsed_kerning_2) = self.kerning(left, right);
+    parsed_kerning_2
   }
 
   fn collect_glyphs(&self, first_set: &mut U32Set, second_set: &mut U32Set, _num_glyphs: u32) {
@@ -863,7 +824,8 @@ impl SimpleKerning for Subtable2<'_> {
 
 impl SimpleKerning for Subtable3<'_> {
   fn simple_kerning(&self, left: GlyphId, right: GlyphId) -> Option<i32> {
-    self.kerning(left, right)
+    let Ok(parsed_kerning_3) = self.kerning(left, right);
+    parsed_kerning_3
   }
 
   fn collect_glyphs(&self, first_set: &mut U32Set, second_set: &mut U32Set, _num_glyphs: u32) {

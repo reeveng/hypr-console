@@ -16,23 +16,9 @@ use crate::subbands::Lcg;
 use crate::tables::Tables;
 
 #[derive(Clone, Copy)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the band scale is a dimensionless multiplier used to restore spectral coefficients"
-  )
-)]
 pub(crate) struct Scale(pub(crate) f32);
 
 #[derive(Clone, Copy)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the wrapped value is the magnitude of a dequantized spectral coefficient, before its sign is applied"
-  )
-)]
 struct Magnitude(f32);
 
 #[derive(Clone, Copy, PartialEq, Eq)]

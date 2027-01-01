@@ -1109,13 +1109,6 @@ impl<T: AsRef<[u8]>> AsRef<[u8]> for TransmissionControlProtocolPacket<T> {
 
 #[non_exhaustive]
 #[derive(Debug, Default, PartialEq, Eq, Clone, Copy)]
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  allow(
-    explicit048_no_unreal_state,
-    reason = "SACK permission is an independent wire option that may be present with or without timestamps, segment size or window scaling."
-  )
-)]
 pub struct TransmissionControlProtocolOptionSummary {
   pub max_segment_size: Option<u16>,
   pub window_scale: Option<u8>,
@@ -1417,13 +1410,6 @@ impl TransmissionControlProtocolControl {
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  allow(
-    explicit048_no_unreal_state,
-    reason = "SACK permission is an independent wire option that may be present with or without timestamps, segment size or window scaling."
-  )
-)]
 pub struct TransmissionControlProtocolRepresentation<'a> {
   pub src_port: u16,
   pub dst_port: u16,
@@ -2229,13 +2215,6 @@ mod test {
     assert_eq!(header_len.wrapping_rem(4), 0);
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit080_macro_budget",
-    allow(
-      explicit080_macro_budget,
-      reason = "Each wire fixture checks parsing and exact re-encoding with the same borrowed option and byte literals."
-    )
-  )]
   macro_rules! assert_option_parses {
     ($opt:expr, $data:expr) => {{
       assert_eq!(

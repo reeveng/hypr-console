@@ -10,13 +10,6 @@ enum ChannelUnit {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit065_checked_constructors",
-  expect(
-    explicit065_checked_constructors,
-    reason = "every RGBA byte combination is a valid color and FromStr checks the CSS color syntax"
-  )
-)]
 pub struct Color {
   pub red: u8,
   pub green: u8,
@@ -26,13 +19,6 @@ pub struct Color {
 
 impl Color {
   #[inline]
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "the established public constructor follows CSS red, green, blue and alpha channel order"
-    )
-  )]
   pub fn new_rgb(
     red: u8,
     green: u8,
@@ -47,13 +33,6 @@ impl Color {
   }
 
   #[inline]
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "the established public constructor follows CSS red, green, blue and alpha channel order"
-    )
-  )]
   pub fn new_rgba(
     red: u8,
     green: u8,
@@ -386,22 +365,8 @@ fn hex_pair([high, low]: [u8; 2]) -> Result<u8, console_core_never::Never> {
   Ok(u8::wrapping_shl(h, 4_u32) | l)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the coordinate is degrees divided by sixty, giving six sectors per turn"
-  )
-)]
 struct Hue(f32);
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the inner dimensionless ratio is measured from zero to one"
-  )
-)]
 struct Ratio(f32);
 
 struct Hsl {

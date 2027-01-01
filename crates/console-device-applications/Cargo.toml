@@ -1,0 +1,39 @@
+[package]
+name = "console-device-applications"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[package.metadata.console]
+host-services = ["FileSystem"]
+
+[lib]
+name = "console_device_applications"
+path = "src/lib.rs"
+
+[dependencies]
+console-core-iteration.workspace = true
+console-core-arithmetic.workspace = true
+console-core-content-types.workspace = true
+console-operating-system-atomic-writes.workspace = true
+console-operating-system-directory-listing.workspace = true
+console-program-contract.workspace = true
+console-device-external-programs.workspace = true
+console-core-initialization-files.workspace = true
+console-core-logging = { workspace = true, features = ["std"] }
+console-core-never.workspace = true
+console-core-number-conversion.workspace = true
+console-core-picture-sizes.workspace = true
+console-device-locations.workspace = true
+
+[dev-dependencies]
+console-core-search.workspace = true
+criterion.workspace = true
+
+[[bench]]
+name = "launcher_search"
+harness = false
+
+[lints]
+workspace = true

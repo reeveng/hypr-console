@@ -203,13 +203,6 @@ impl Device {
     Self::read_batch
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit057_no_unbounded_wait",
-    expect(
-      explicit057_no_unbounded_wait,
-      reason = "this public reader follows its descriptor's mode, and polling callers set O_NONBLOCK through Device::nonblocking before reading"
-    )
-  )]
   fn read_batch(&mut self) -> io::Result<Vec<InputEvent>> {
     let mut buffer = EMPTY_BATCH;
     let reading = self

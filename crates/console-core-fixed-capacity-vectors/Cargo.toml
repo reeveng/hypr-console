@@ -6,11 +6,11 @@ rust-version = "1.85"
 license.workspace = true
 
 [package.metadata.console]
+freestanding = "core"
 portable = true
 
 [lints]
 workspace = true
 
 [dependencies]
-console-core-application-programming-interface-compatibility.workspace = true
 console-core-arithmetic.workspace = true

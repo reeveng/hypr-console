@@ -297,13 +297,6 @@ pub enum may_skip_t {
 }
 
 #[derive(Default)]
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  expect(
-    explicit048_no_unreal_state,
-    reason = "Hidden glyphs and the two joiners have distinct matching rules independent of syllable scope"
-  )
-)]
 pub struct matcher_t {
   lookup_props: u32,
   mask: hb_mask_t,
@@ -1257,13 +1250,6 @@ pub mod OT {
     Ok(GlyphMatch::from(true))
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit048_no_unreal_state",
-    expect(
-      explicit048_no_unreal_state,
-      reason = "Lookup options for syllables, alternates and joiners are independent of cached base glyphs and optional shaping data"
-    )
-  )]
   pub struct hb_ot_apply_context_t<'a> {
     pub table_index: TableIndex,
     pub face: &'a Shaper<'a>,

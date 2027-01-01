@@ -3,6 +3,7 @@ use crate::explicit_answers::{
   PatternMatch, Presence, Requirements, UpdateMode, UpperBound,
 };
 use crate::hb::buffer::GlyphSlice;
+use alloc::vec::Vec;
 use console_core_arithmetic::WithinLimitsAdd;
 use console_core_computer_concepts::Equality;
 use console_core_font_reading::array::FontSlice;

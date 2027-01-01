@@ -34,15 +34,15 @@ const STAGE: &str = "a-run-that-leaves-nothing";
 fn a_nested_desktop_leaves_nothing_of_itself_running() -> Result<(), Box<dyn Error>> {
   let () = require_vm()?;
   let () = require_manager()?;
-  let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
-    console_core_temporary_directories::fresh("what-a-run-leaves"),
+  let folder = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+    console_operating_system_temporary_directories::fresh("what-a-run-leaves"),
   )?;
   let shot = folder.join("what-a-run-leaves.png");
   let done = console_program_lifetime::Effect::run(
     console_program_lifetime::wait_for_exit(),
     {
       let Ok(prepared_command) =
-        console_core_external_programs::command_for(env!("CARGO_BIN_EXE_console-desktop"));
+        console_device_external_programs::command_for(env!("CARGO_BIN_EXE_console-desktop"));
       prepared_command
     }
     .arg("shot")
@@ -51,8 +51,8 @@ fn a_nested_desktop_leaves_nothing_of_itself_running() -> Result<(), Box<dyn Err
     .stdout(Stdio::null())
     .stderr(Stdio::inherit()),
   );
-  let captured = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::remove_file(&shot),
+  let captured = console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::remove_file(&shot),
   );
   let () = console_test_desktop::session::remove_tree(&folder)?;
   let () = finished(done, captured)?;
@@ -69,8 +69,8 @@ fn a_nested_desktop_leaves_nothing_of_itself_running() -> Result<(), Box<dyn Err
 }
 
 fn require_vm() -> Result<(), Box<dyn Error>> {
-  let _ = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::metadata("/etc/console-test-vm"),
+  let _ = console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::metadata("/etc/console-test-vm"),
   )
   .map_err(|cause| {
     io::Error::new(
@@ -115,8 +115,8 @@ fn still_holding(stage: &str) -> Result<Vec<String>, Never> {
   let stage_path = format!(".stage/{stage}");
   let mark = stage_path.as_bytes();
   let mut found = Vec::new();
-  let entries = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_directory("/proc"),
+  let entries = match console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_directory("/proc"),
   ) {
     Ok(entries) => entries,
     Err(_unlisted) => return Ok(found),
@@ -153,8 +153,8 @@ fn process_line(at: &std::path::Path, mark: &[u8]) -> Result<Option<String>, Nev
     Some(pid) => pid.to_string(),
     None => return Ok(None),
   };
-  let held = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read(at.join("environ")),
+  let held = match console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read(at.join("environ")),
   ) {
     Ok(held) => held,
     Err(_ended_or_not_ours) => return Ok(None),
@@ -186,8 +186,8 @@ fn named_process(
 
 fn command_name(comm: &std::path::Path) -> Result<String, Never> {
   Ok(
-    match console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read(comm),
+    match console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read(comm),
     ) {
       Ok(said) => match std::str::from_utf8(&said) {
         Ok(text) => text.trim().to_string(),

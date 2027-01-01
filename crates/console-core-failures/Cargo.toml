@@ -9,6 +9,7 @@ license.workspace = true
 workspace = true
 
 [package.metadata.console]
+freestanding = "core"
 portable = true
 
 [dependencies]

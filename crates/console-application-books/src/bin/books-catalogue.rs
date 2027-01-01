@@ -16,8 +16,8 @@
 //!
 //! A book that leaves the folder leaves the catalogue, with its cover.
 
-use console_core_atomic_writes::LocalFiles;
-use console_core_places::LocalPlaces;
+use console_operating_system_atomic_writes::LocalFiles;
+use console_device_locations::LocalPlaces;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -32,7 +32,7 @@ use console_core_never::Never;
 const COVER_TALL: u32 = 900;
 
 fn main() -> ExitCode {
-  let Ok(home) = LocalPlaces::run(console_core_places::home());
+  let Ok(home) = LocalPlaces::run(console_device_locations::home());
 
   let home_3 = match home {
     Some(home_2) => home_2,
@@ -56,7 +56,7 @@ fn main() -> ExitCode {
 #[derive(Debug)]
 enum CatalogueError {
   Folder(PathBuf, std::io::Error),
-  Written(console_core_atomic_writes::Unwritten),
+  Written(console_operating_system_atomic_writes::Unwritten),
 }
 
 impl std::fmt::Display for CatalogueError {
@@ -76,7 +76,7 @@ fn update_catalogue(home: &Path) -> Result<(), CatalogueError> {
   let covers = cache.join("covers");
   let at = cache.join(library::CATALOGUE);
 
-  LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+  LocalFiles::run(console_operating_system_atomic_writes::filesystem::create_folders(
     &covers,
   ))
   .map_err(|fault| CatalogueError::Folder(covers.clone(), fault))?;
@@ -92,17 +92,10 @@ fn update_catalogue(home: &Path) -> Result<(), CatalogueError> {
   let Ok(()) = add_missing(&books, &covers, &mut catalogue);
   let Ok(text) = library::written_catalogue(&catalogue);
 
-  LocalFiles::run(console_core_atomic_writes::whole(&at, text.as_bytes()))
+  LocalFiles::run(console_operating_system_atomic_writes::whole(&at, text.as_bytes()))
     .map_err(CatalogueError::Written)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit029_no_asking_per_item",
-  allow(
-    explicit029_no_asking_per_item,
-    reason = "a catalogue is a walk over the books the library has not seen, opening each one; that is the whole of the work this program exists to do off the library.s loop, and it is done once per book rather than once per opening"
-  )
-)]
 fn add_missing(
   books: &[library::Book],
   covers: &Path,
@@ -154,7 +147,7 @@ fn write_cover(
   };
 
   Ok(
-    match LocalFiles::run(console_core_atomic_writes::whole(&at, cover.bytes)) {
+    match LocalFiles::run(console_operating_system_atomic_writes::whole(&at, cover.bytes)) {
       Ok(()) => Some(at),
       Err(fault) => {
         eprintln!("books-catalog: {fault}");
@@ -259,14 +252,14 @@ fn from_portable_document(
 
 fn from_png(book: &library::Book, png: PathBuf) -> Result<CatalogueEntry, open::BookError> {
   let document =
-    console_core_atomic_writes::LocalFiles::run(portable_document::opened(&book.path))
+    console_operating_system_atomic_writes::LocalFiles::run(portable_document::opened(&book.path))
       .map_err(|fault| open::BookError::Document(book.path.clone(), fault))?;
   let drawn = document
     .png(0, Scale::Tall(COVER_TALL))
     .map_err(|fault| open::BookError::Document(book.path.clone(), fault))?;
 
   let cover =
-    match drawn.map(|bytes| LocalFiles::run(console_core_atomic_writes::whole(&png, &bytes))) {
+    match drawn.map(|bytes| LocalFiles::run(console_operating_system_atomic_writes::whole(&png, &bytes))) {
       Some(Ok(())) => Some(png),
       Some(Err(fault)) => {
         eprintln!("books-catalog: {fault}");

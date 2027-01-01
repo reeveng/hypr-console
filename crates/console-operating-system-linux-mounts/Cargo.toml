@@ -7,7 +7,7 @@ license.workspace = true
 description = "Watch mount changes in the Linux mount namespace."
 
 [target.'cfg(target_os = "linux")'.dependencies]
-console-core-atomic-writes.workspace = true
+console-operating-system-atomic-writes.workspace = true
 console-core-effect.workspace = true
 console-operating-system-linux-descriptor-polling.workspace = true
 console-operating-system-linux-interprocess-communication.workspace = true

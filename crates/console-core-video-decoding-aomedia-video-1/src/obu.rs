@@ -2173,8 +2173,7 @@ fn parse_cdef(
 
 fn read_restoration_type(gb: &mut GetBits) -> Rav1dResult<Rav1dRestorationType> {
   let Ok(bits) = read_header_byte(gb, 2);
-  let Ok(position) = index(bits);
-  Rav1dRestorationType::from_repr(position).ok_or(EINVAL)
+  Rav1dRestorationType::from_repr(bits).ok_or(EINVAL)
 }
 
 fn read_restoration_units(

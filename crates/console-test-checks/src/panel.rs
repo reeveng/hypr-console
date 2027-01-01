@@ -10,7 +10,7 @@ use console_core_iteration::reject::*;
 use console_core_time::Duration;
 use std::collections::BTreeSet;
 
-use console_response_times::FELT;
+use console_program_response_times::FELT;
 
 use console_test_stages::checking::{
   Body, Check, CheckResult, empty, expect_ready, happened, more_than, not_empty, same,

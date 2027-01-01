@@ -393,25 +393,11 @@ enum GradientGeometry {
   },
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "The gradient circle radius is in the font outline's coordinate units"
-  )
-)]
 struct GradientCircle {
   center: Point<f32>,
   radius: f32,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "The COLR alpha multiplier is a unitless factor from the color paint"
-  )
-)]
 struct PaintAlpha(f32);
 
 fn paint_transform(

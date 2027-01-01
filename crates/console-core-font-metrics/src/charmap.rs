@@ -131,10 +131,14 @@ impl<'a> Charmap<'a> {
     Ok(
       match self.codepoint_subtable.as_ref().map(|subtable| {
         Mappings(match &subtable.subtable {
-          SupportedSubtable::Format4(cmap4) => MappingsInner::Format4(cmap4.iter()),
-          SupportedSubtable::Format12(cmap12) => {
-            MappingsInner::Format12(cmap12.iter_with_limits(self.cmap12_limits))
-          }
+          SupportedSubtable::Format4(cmap4) => MappingsInner::Format4({
+            let Ok(parsed) = cmap4.iter();
+            parsed
+          }),
+          SupportedSubtable::Format12(cmap12) => MappingsInner::Format12({
+            let Ok(parsed) = cmap12.iter_with_limits(self.cmap12_limits);
+            parsed
+          }),
         })
       }) {
         Some(found_value) => found_value,
@@ -157,16 +161,20 @@ impl<'a> Charmap<'a> {
       None => return Ok(None),
     };
 
-    Ok(checked_value.map_variant(ch, selector))
+    let Ok(parsed_map_variant) = checked_value.map_variant(ch, selector);
+    Ok(parsed_map_variant)
   }
 
   #[doc = " Returns an iterator over all mappings of character and variation"]
   #[doc = " selector to nominal glyph identifier in the character map."]
   #[must_use]
   pub fn variant_mappings(&self) -> Result<VariantMappings<'a>, Never> {
-    Ok(VariantMappings(
-      self.variant_subtable.clone().map(|cmap14| cmap14.iter()),
-    ))
+    Ok(VariantMappings(self.variant_subtable.clone().map(
+      |cmap14| {
+        let Ok(parsed) = cmap14.iter();
+        parsed
+      },
+    )))
   }
 }
 
@@ -408,8 +416,14 @@ impl CodepointSubtable<'_> {
   #[must_use]
   fn map_impl(&self, codepoint: u32) -> Result<Option<GlyphId>, Never> {
     let gid = match match &self.subtable {
-      SupportedSubtable::Format4(subtable) => subtable.map_codepoint(codepoint),
-      SupportedSubtable::Format12(subtable) => subtable.map_codepoint(codepoint),
+      SupportedSubtable::Format4(subtable) => {
+        let Ok(parsed) = subtable.map_codepoint(codepoint);
+        parsed
+      }
+      SupportedSubtable::Format12(subtable) => {
+        let Ok(parsed) = subtable.map_codepoint(codepoint);
+        parsed
+      }
     } {
       Some(explicit_value) => explicit_value,
       None => return Ok(None),
@@ -664,7 +678,10 @@ fn finish_mapping_selection<'a>(
     MappingKind::Symbol => index.map(MappingRecord::Symbol),
     MappingKind::UnicodeFull | MappingKind::UnicodeBmp => index.map(MappingRecord::Unicode),
   };
-  mapping_index.cmap12_limits = CmapIterLimits::default_for_font(font);
+  mapping_index.cmap12_limits = {
+    let Ok(parsed) = CmapIterLimits::default_for_font(font);
+    parsed
+  };
 
   Ok(MappingSelection {
     mapping_index,

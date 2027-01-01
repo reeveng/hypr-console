@@ -191,10 +191,6 @@ impl<'a> SomeRecord<'a> for EncodingRecord {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[repr(u16)]
-#[cfg_attr(
-    dylint_lib = "explicit070_spaced_discriminants",
-    expect(explicit070_spaced_discriminants, reason = "OpenType cmap platform identifiers use these specified numeric values")
-)]
 pub enum PlatformId {
     #[default]
     Unicode = 0,

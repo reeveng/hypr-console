@@ -38,7 +38,7 @@ use console_core_arithmetic::{
 use console_core_time::Duration;
 use console_core_time::ElapsedTime;
 use console_panel_user_interface::ui::theme::{LocalPalette, worn};
-use console_waiting::clock::Instant;
+use console_operating_system_waiting::clock::Instant;
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::process::ExitCode;
@@ -64,14 +64,14 @@ use console_core_schema::Schema;
 use console_input_bindings::bound::{Binding, Input, Played, Shortcut};
 use console_input_bindings::keys;
 use console_input_bindings::moved::Moved;
-use console_input_controller::actions::Table;
-use console_input_controller::mode::INPUT_BINDING_PROMPT;
+use console_input_actions::actions::Table;
+use console_input_actions::mode::INPUT_BINDING_PROMPT;
 use console_input_focus::{CONTROLLER, Claim, ClaimError, DeviceKind};
 use console_input_mapping::capture::{Capture, Outcome};
 use console_input_mapping::rows::{Part, Plays, aloud, by_slug, every, parts, question};
 use console_input_mapping::table;
 use console_input_mapping::update::REGISTER_SPECIAL_WORKSPACE;
-use console_waiting::clock::SystemMonotonicClock;
+use console_operating_system_waiting::clock::SystemMonotonicClock;
 
 const PATIENCE: Duration = Duration::from_secs(12);
 

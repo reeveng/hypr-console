@@ -1,8 +1,8 @@
 //! A single Linux bundle includes all hardware integrations in the manifest.
 use super::*;
-use console_core_external_programs::command_for;
+use console_device_external_programs::command_for;
 use console_core_iteration::Reject;
-use console_core_temporary_directories::{LocalTemporaryDirectories, private_under};
+use console_operating_system_temporary_directories::{LocalTemporaryDirectories, private_under};
 use std::collections::BTreeMap;
 
 fn programs(path: &Path, desired: impl Fn(&str) -> bool) -> Result<BTreeSet<String>> {
@@ -217,7 +217,7 @@ fn verify(action: Action, staging: &Path, selection: &Selection) -> Result<()> {
 #[doc = "Exercise the previous Linux settings layout without reading the build user's profile."]
 fn verify_preferences(binaries: &Path, home: &Path) -> Result<()> {
   let home = LocalFiles::run(filesystem::canonicalize(home))?;
-  let folder = console_core_places::Base::Configuration.application_under(&home)?;
+  let folder = console_device_locations::Base::Configuration.application_under(&home)?;
   LocalFiles::run(filesystem::create_folders(&folder))?;
   let defaults = folder.join("defaults");
   let speed = folder.join("pointer-speed");
@@ -230,7 +230,7 @@ fn verify_preferences(binaries: &Path, home: &Path) -> Result<()> {
 
   let Ok(mut session) = command_for(binaries.join("session-start"));
   session.env_clear().arg("--migrate-defaults");
-  let Ok(()) = console_core_places::set_home(&mut session, &home);
+  let Ok(()) = console_device_locations::set_home(&mut session, &home);
   let expected = "# personal\nclock=12\ncaps-lock=default\npointer-speed=-20\n";
   for _ in 0..2 {
     checked(&mut session)?;
@@ -293,7 +293,7 @@ fn check_members(bundle: &Path, names: &BTreeSet<String>) -> Result<()> {
 #[test]
 fn packaging_includes_only_requested_binaries_and_the_revision() -> Result<()> {
   let work =
-    LocalTemporaryDirectories::run(console_core_temporary_directories::private("bundle"))?;
+    LocalTemporaryDirectories::run(console_operating_system_temporary_directories::private("bundle"))?;
   let result = (|| -> Result<()> {
     let binaries = work.join("binaries");
     LocalFiles::run(filesystem::create_folders(&binaries))?;

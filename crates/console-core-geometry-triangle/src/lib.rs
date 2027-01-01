@@ -55,13 +55,6 @@ pub struct Weights<T> {
 }
 
 #[derive(Debug, Clone, Copy)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the dot products are in squared coordinate units and the denominator in fourth-power units"
-  )
-)]
 pub struct Barycentric {
   origin: Point<f64>,
   first_edge: Vector2<f64>,

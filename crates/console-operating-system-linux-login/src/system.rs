@@ -8,7 +8,6 @@
 //! person's groups, then the group, then the user -- the user last, because
 //! after it nothing else may be changed.
 
-use console_core_application_programming_interface_compatibility::NativeSize;
 use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use std::ffi::{CStr, CString, OsStr, c_char, c_int, c_ulong};
@@ -67,7 +66,7 @@ unsafe extern "C" {
     name: *const c_char,
     entry: *mut Passwd,
     buffer: *mut c_char,
-    long: NativeSize,
+    long: usize,
     found: *mut *mut Passwd,
   ) -> c_int;
 
@@ -111,7 +110,7 @@ pub struct LocalLoginResources;
 
 impl LocalLoginResources {
   pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
-    effect.provide_service(Self).run(&mut ())
+    effect.provide(Self).run(&mut ())
   }
 }
 
@@ -125,9 +124,8 @@ impl LoginResources for LocalLoginResources {
   }
 
   fn open_console(&mut self, at: &Path) -> io::Result<File> {
-    let (terminal, _metadata) =
-      open_device(at, rustix::fs::OFlags::RDWR | rustix::fs::OFlags::NOCTTY)?;
-    Ok(File::from(terminal))
+    let (terminal, _metadata) = open_device(at, transactions::DeviceAccess::Console)?;
+    Ok(terminal)
   }
 
   fn activate_console(&mut self, console: &File, number: u32) -> io::Result<()> {
@@ -273,13 +271,6 @@ fn supplementary_groups(name: &CStr, primary: u32) -> io::Result<Vec<u32>> {
           .collect();
       }
       (false, true, true) => {
-        #[cfg_attr(
-          dylint_lib = "explicit088_no_arriving_length",
-          expect(
-            explicit088_no_arriving_length,
-            reason = "the checked native index is at most MAX_SUPPLEMENTARY_GROUPS in this match arm"
-          )
-        )]
         let () = groups.resize(required_2, 0);
       }
       _ => return Err(io::Error::from(io::ErrorKind::InvalidData)),
@@ -391,30 +382,30 @@ pub fn replace_input(input: OwnedFd) -> io::Result<()> {
 }
 
 fn open_null_input() -> io::Result<OwnedFd> {
-  use rustix::fs::{OFlags, major, minor};
+  let (device, metadata) = open_device(
+    Path::new("/dev/null"),
+    transactions::DeviceAccess::NonblockingInput,
+  )?;
 
-  let (device, metadata) =
-    open_device(Path::new("/dev/null"), OFlags::RDONLY | OFlags::NONBLOCK)?;
-
-  match (major(metadata.st_rdev), minor(metadata.st_rdev)) {
-    (1, 3) => Ok(device),
+  match (metadata.major, metadata.minor) {
+    (1, 3) => Ok(OwnedFd::from(device)),
     _ => Err(io::Error::from(io::ErrorKind::InvalidInput)),
   }
 }
 
 fn open_device(
   at: &Path,
-  access: rustix::fs::OFlags,
-) -> io::Result<(std::os::fd::OwnedFd, rustix::fs::Stat)> {
-  use rustix::fs::FileType;
+  access: transactions::DeviceAccess,
+) -> io::Result<(File, transactions::Device)> {
+  use console_operating_system_files_local::transactions::DeviceKind;
 
   let devices = Path::new("/dev");
   let relative = at.strip_prefix(devices).map_err(io::Error::other)?;
   let terminal = transactions::open_beneath_without_links(devices, relative, access)?;
-  let checked_value = transactions::descriptor_metadata(&terminal)?;
-  let mode = checked_value.st_mode;
+  let checked_value = transactions::device(&terminal)?;
+  let kind = checked_value.kind;
 
-  match Equality::from(FileType::from_raw_mode(mode) == FileType::CharacterDevice) {
+  match Equality::from(kind == DeviceKind::Character) {
     Equality::Equal => Ok((terminal, checked_value)),
     Equality::Unequal => Err(io::Error::from(io::ErrorKind::InvalidInput)),
   }

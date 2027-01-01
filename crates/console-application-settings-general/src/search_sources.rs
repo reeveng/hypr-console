@@ -1,14 +1,14 @@
 //! The sources the launcher may search while a query is present.
 
-use console_core_atomic_writes::Effect;
+use console_operating_system_atomic_writes::Effect;
 use console_core_never::Never;
 use console_core_words::Words;
-use console_defaults::{Profile, Store};
+use console_device_preferences::{Profile, Store};
 use console_panel_user_interface::page::{Aside, Row};
 
-pub use console_defaults::LocalDefaults;
+pub use console_device_preferences::LocalDefaults;
 
-pub use console_launcher_search::Source;
+pub use console_device_launcher_search::Source;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Sources {
@@ -80,14 +80,14 @@ impl Sources {
 #[must_use = "resolve every search source from a single snapshot"]
 pub fn current<SettingsStore: Store>() -> impl Effect<Sources, Never, SettingsStore> {
   |store: &mut SettingsStore| {
-    let Ok(settings) = console_defaults::snapshot().run(store);
+    let Ok(settings) = console_device_preferences::snapshot().run(store);
     Sources::from_settings(&settings)
   }
 }
 
-fn preference(source: Source) -> Result<console_defaults::Toggle<State>, Never> {
+fn preference(source: Source) -> Result<console_device_preferences::Toggle<State>, Never> {
   let Ok((key, label)) = source.preference();
-  Ok(console_defaults::Toggle {
+  Ok(console_device_preferences::Toggle {
     key,
     label,
     variants: State::SCHEMA_VARIANTS,

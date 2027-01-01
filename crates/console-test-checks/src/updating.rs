@@ -17,7 +17,7 @@
 //! how thin the strip is are shares of the screen's own height, this screen is
 //! the device's cut to whatever room the machine running it has, and a row
 //! worked out from the device's own scale is a row a third of the way into the
-//! wallpaper. Both come out of `console_status_bar::showing`, which is the
+//! wallpaper. Both come out of `console_application_status_bar::showing`, which is the
 //! arithmetic the bar itself lays out from, and every row the strip covers is
 //! looked at, because reading the wrong row looks exactly like a strip that
 //! does not paint.
@@ -29,7 +29,7 @@
 use console_core_geometry::Point;
 use console_core_never::Never;
 use console_notifications_client::updating::Progress;
-use console_status_bar::showing::Fitting;
+use console_application_status_bar::showing::Fitting;
 use console_test_stages::checking::{Body, Check, CheckResult, Why, expect_ready};
 use console_test_stages::desktop::Desktop;
 use console_test_stages::device::Ready;

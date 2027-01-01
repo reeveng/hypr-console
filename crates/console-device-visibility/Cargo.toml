@@ -1,0 +1,25 @@
+[package]
+name = "console-device-visibility"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+name = "console_device_visibility"
+path = "src/lib.rs"
+
+[dependencies]
+console-core-failures.workspace = true
+console-core-iteration.workspace = true
+console-core-arithmetic.workspace = true
+console-device-locations.workspace = true
+console-compositor.workspace = true
+console-operating-system-atomic-writes.workspace = true
+console-device-internal-programs.workspace = true
+console-core-never.workspace = true
+console-core-words.workspace = true
+console-operating-system.workspace = true
+
+[lints]
+workspace = true

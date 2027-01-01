@@ -24,18 +24,42 @@ pub(super) enum Request {
   },
 }
 
-console_core_state_machine::message_groups! {
-  pub(super) enum Work => pub(super) enum Operation {
-    Capture {
-      RefreshNames,
-      Observe(wall: u64),
-      Wait(started: Instant),
-    },
-    Report {
-      Warn(message: String),
-      Retain(span: Span),
-      Publish(recorder: report::Recorder),
-    },
+pub(super) enum Work {
+  RefreshNames,
+  Observe(u64),
+  Wait(Instant),
+  Warn(String),
+  Retain(Span),
+  Publish(report::Recorder),
+}
+
+pub(super) enum Operation {
+  Capture(Capture),
+  Report(Report),
+}
+
+pub(super) enum Capture {
+  RefreshNames,
+  Observe(u64),
+  Wait(Instant),
+}
+
+pub(super) enum Report {
+  Warn(String),
+  Retain(Span),
+  Publish(report::Recorder),
+}
+
+impl From<Work> for Operation {
+  fn from(message: Work) -> Self {
+    match message {
+      Work::RefreshNames => Self::Capture(Capture::RefreshNames),
+      Work::Observe(wall) => Self::Capture(Capture::Observe(wall)),
+      Work::Wait(started) => Self::Capture(Capture::Wait(started)),
+      Work::Warn(message) => Self::Report(Report::Warn(message)),
+      Work::Retain(span) => Self::Report(Report::Retain(span)),
+      Work::Publish(recorder) => Self::Report(Report::Publish(recorder)),
+    }
   }
 }
 
@@ -175,7 +199,7 @@ mod tests {
     let Ok(start) = Sampling::initial_transition(&0, None);
     let mut state = start.state;
     let Ok(at) =
-      console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
+      console_operating_system_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
 
     for (offset, result, warn) in [
       (0, Err(String::from("offline")), true),

@@ -13,10 +13,10 @@ use console_core_iteration::reject::*;
 use std::io;
 use std::path::{Path, PathBuf};
 
-pub use console_core_atomic_writes::LocalFiles;
-use console_core_atomic_writes::{Effect, Writer, filesystem, publish};
+pub use console_operating_system_atomic_writes::LocalFiles;
+use console_operating_system_atomic_writes::{Effect, Writer, filesystem, publish};
 use console_core_never::Never;
-use console_core_places::Locations;
+use console_device_locations::Locations;
 
 pub const ENVIRONMENT: &str = "CONSOLE_PANEL_COMPLETION";
 

@@ -27,7 +27,10 @@ pub fn compute_checksum_with_compute(
           sum_shader,
         )
       },
-      || Ok(super::compute_checksum(table)),
+      || {
+        let Ok(parsed_compute_checksum) = super::compute_checksum(table);
+        Ok(parsed_compute_checksum)
+      },
     ),
     Target::Cpu | Target::SerialCpu | Target::RequireVulkan(_) => {
       calculate(table, target, words_shader, sum_shader)
@@ -104,7 +107,7 @@ mod tests {
 
       for target in [Target::SerialCpu, Target::Cpu] {
         let computed = compute_checksum_with_compute(table, target, None, None)?;
-        assert_eq!(computed, super::super::compute_checksum(table));
+        assert_eq!(Ok(computed), super::super::compute_checksum(table));
       }
     }
 

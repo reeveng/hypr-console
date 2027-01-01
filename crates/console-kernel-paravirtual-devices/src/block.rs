@@ -2,12 +2,12 @@
 //! feeds back each completion as it arrives. Slots belong to this batch until
 //! the transport has retired it.
 
-use console_concurrency::pair::{Completions, DuplicateCompletion};
+use console_core_state_machine::pair::{Completions, DuplicateCompletion};
 use console_core_state_machine::{
   EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
 };
 
-pub use console_concurrency::pair::Slot;
+pub use console_core_state_machine::pair::Slot;
 
 pub mod recovery;
 pub mod split_queue;

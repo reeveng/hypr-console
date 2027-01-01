@@ -2,7 +2,7 @@
 //!
 //! `/usr/local/bin/hyprsession` was a fork carried as a binary because its source
 //! was upstream's and this tree does not publish other people's work as its own.
-//! The source is here now, ported, as `crates/console-resume`, and `[build]`
+//! The source is here now, ported, as `crates/console-session-restore`, and `[build]`
 //! names `console-resume` -- so what the manifest installs has a new name and the
 //! old program is left in place on every machine that ever applied the old one.
 //!

@@ -2,10 +2,10 @@
 //! request decoding. The host decodes synchronously and returns an observation.
 //! The parent keeps the last usable weather for picture selection.
 
-use console_core_external_programs::Program;
+use console_device_external_programs::Program;
 use console_core_state_machine::{EffectCollector, MultiEffectMachine, Never, single_flight};
 use console_core_time::{Duration, DurationArithmetic};
-use console_location::Coordinates;
+use console_device_geolocation::Coordinates;
 use console_program_contract::{
   Answer, Command, Effect, Fork, JobId, JobOwner, Subscription, Task, Timer,
 };
@@ -210,8 +210,8 @@ mod tests {
       ..Forecast::default()
     };
     let at = Coordinates {
-      latitude: console_location::Latitude(0.0),
-      longitude: console_location::Longitude(0.0),
+      latitude: console_device_geolocation::Latitude(0.0),
+      longitude: console_device_geolocation::Longitude(0.0),
     };
 
     let Ok(turn) = Forecast::transition(forecast, Request::Fetch(at));

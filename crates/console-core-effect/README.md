@@ -2,7 +2,7 @@
 
 Import operations through `console_core_effect`. Code using `console_program_contract`
 or `console_program_lifetime` can keep its existing imports. All three expose
-the same Rust types. Use the `host` feature for the asynchronous runtime.
+the same Rust types. Import the asynchronous runtime from `console_core_effect_hosted`.
 
 See [Effect contracts for Console services](../../docs/architecture/effect-contracts.md)
 for the observable guarantees and acceptance tests.
@@ -37,7 +37,7 @@ Use `budget.measure(work, report)` for a portable effect and
 `work.with_budget(budget, report)` for a hosted effect. Each run takes its
 own pair of readings and forwards the original result. To compare several
 steps, take readings with `budget.snapshot(&provider)` and pass any pair to
-`budget.compare(before, after)`. The [budget tests](tests/the_budget.rs)
+`budget.compare(before, after)`. The [budget tests](../console-core-effect-hosted/tests/the_budget.rs)
 cover a borrowed provider, partial work on failure, repeated execution and
 interruption.
 
@@ -57,7 +57,7 @@ alternates one probe with one pause. It ignores late replies after shutdown.
 For a finite policy, `retry_scheduled` reports the last retryable error when
 the schedule expires. Both recipes defer work until `run`.
 
-The [event service](../console-events-service/src/sources.rs) also reserves
+The [event service](../console-device-events-service/src/sources.rs) also reserves
 each planned restart through `rate_limiter::SlidingWindow<5>`. A healthy
 connection can reset exponential backoff while the worker keeps its last
 five reservations. The stop descriptor interrupts the wait.
@@ -75,24 +75,36 @@ nonblocking admission failure leaves retry timing to the caller. For fallible
 cleanup, use `Resource` or `portable::using` so both failures can be reported.
 
 [Pipeline tests](tests/the_pipeline.rs) cover deferred reads, pressure, resumption,
-rollback and revocation. [Capability tests](tests/the_capabilities.rs) combine
+rollback and revocation. [Capability tests](../console-core-effect-hosted/tests/the_capabilities.rs) combine
 schema decoding, transactions, layer leases, fibers and pooled services.
 
 ## Building a machine and its driver
 
-Keep the public imports under `console_core_effect`. Source files in this facade
-group related capabilities. Each capability owns its implementation in a
-separate crate. Existing service paths through `console_program_contract` are
-also supported.
+Keep synchronous calculations and local choices in ordinary Rust functions
+and enums. Use `console_core_state_machine` when history, outstanding work,
+cancellation or recovery determines what can happen next. Use
+`console_core_effect` for service calls, acquisition and cleanup.
+
+When a decision needs an external result, the machine records the pending
+work. Its driver runs the effect and returns the result as the next input.
+An [actor's mailbox](../console-core-concurrency-actors/src/mailbox.rs) makes
+the decision to save. The worker performs the write through the supplied
+snapshot provider.
+
+Bind a service with `work.provide(service)`. This builds a recipe. Calling
+`.run(&mut ())` executes it. Use `work.run(&mut service)` when the caller
+already owns a provider and will reuse it. The [actor tests](../console-core-concurrency-actors/tests/the_actors.rs)
+exercise both late delivery and cleanup.
 
 | When the machine needs to | Start here | Example |
 | --- | --- | --- |
-| Read a setting or open a file with a grant | [Platform services](src/platform_services.rs) | [Select a role, acquire services, shut down](tests/the_platform.rs) |
-| Admit work, replace a timer or pause before retrying | [Time and recovery](src/time_and_recovery.rs) | [Scheduling](tests/the_schedule_policies.rs) and [admission](tests/the_admission_policies.rs) |
+| Read a setting or open a file with a grant | [Platform services](src/platform_services.rs) | [Select a role, acquire services, shut down](../console-core-effect-hosted/tests/the_platform.rs) |
+| Admit work, replace a timer or pause before retrying | [Time and recovery](src/time_and_recovery.rs) | [Scheduling](../console-core-effect-hosted/tests/the_schedule_policies.rs) and [admission](tests/the_admission_policies.rs) |
 | Send requests and drain replies under a frame budget | [Channels](src/channels.rs) | [Bounded streams](tests/the_pipeline.rs) |
 | Show partial search results or follow a feed | [Observation](src/observation.rs) | [Replacement, failure, cancellation and derived values](tests/the_reactive_stream.rs) |
-| Share a service, lease or permit | [Resources](src/resources.rs) | [Sharing, revocation and release](tests/the_capabilities.rs) |
-| Run a fiber, commit state or recover a workflow | [Execution](src/execution.rs) | [Checkpoints, conflicts and replay](tests/the_workflow_recovery.rs) |
+| Share a service, lease or permit | [Resources](src/resources.rs) | [Sharing, revocation and release](../console-core-effect-hosted/tests/the_capabilities.rs) |
+| Commit state or recover a workflow | [Execution](src/execution.rs) | [Checkpoints and conflicts](tests/the_workflow_recovery.rs) |
+| Run a fiber | [Hosted effects](../console-core-effect-hosted/src/lib.rs) | [Runtime and cancellation](../console-core-effect-hosted/tests/the_async_runtime.rs) |
 
 ### Platform and diagnostics
 
@@ -164,8 +176,15 @@ records its intent. Each later turn loads the record, runs at most one pending
 stage and compares the stored revision before publishing a result. The host
 must provide durable atomic writes and reconcile receipts by operation and stage
 before repeating work. `testing::Memory` is a bounded simulation provider.
-`event_log::Reader` replays retained entries from a feed. Fragments stay live
-and a lagging cursor can report a gap.
+
+[console-core-event-delivery](../console-core-event-delivery/src/lib.rs) supplies
+two [tested delivery policies](../console-core-event-delivery/tests/the_delivery.rs).
+
+- `event_log::Reader` replays a bounded feed.
+  Fragments stay live and a lagging cursor can report a gap.
+- Use `publish_subscribe::Broadcast` or
+  `subscription_reference::Subscription`. A full mailbox refuses the whole
+  publication, preserving every reader's previous state.
 
 A [scoped remote call](tests/the_service_boundary.rs) checks admission and
 response identity, and closes the connection on both success and failure.
@@ -177,10 +196,7 @@ deadlines during transport. Content formats stay with the application or service
 This table maps the 149 named exports in the Effect 4.2.2 entry point to
 their Rust implementations. It covers the main package only.
 
-Short crate names below have the prefix `console-core-effect-`. For example,
-`publish-subscribe` lives in [console-core-effect-publish-subscribe](../console-core-effect-publish-subscribe/src/lib.rs)
-and callers import `console_core_effect::publish_subscribe`. Each row describes
-the subset supported in Console.
+Short crate names below have the prefix `console-core-effect-`. Broadcast and subscription references live in `console_core_event_delivery`.
 
 | Effect exports | Rust implementation and scope |
 | --- | --- |
@@ -190,21 +206,21 @@ the subset supported in Console.
 | `LayerMap`, `LayerRef` | `layer-map` and `layer-reference` select a leased layer by key or borrow the current service. A failed reload keeps the old service. |
 | `Scope` | `scope` provides `portable::using`. The runtime drains child tasks and finalizers. `console-program-lifetime` also owns thread scopes. |
 | `Runtime`, `Scheduler`, `ManagedRuntime` | `runtime`, `scheduler` and `managed-runtime` drive one root, park on timers or a reply and share a provider for one session. |
-| `Clock`, `Duration`, `DateTime`, `Cron` | `clock` supplies runtime timers, `console-waiting` supplies host clocks and `console-core-time` owns durations. `date-time` handles civil clock requests. `cron` matches supplied minute windows by month, day, hour and minute. |
+| `Clock`, `Duration`, `DateTime`, `Cron` | `clock` supplies runtime timers, `console-operating-system-waiting` supplies host clocks and `console-core-time` owns durations. `date-time` handles civil clock requests. `cron` matches supplied minute windows by month, day, hour and minute. |
 | `Schedule`, `ExecutionPlan`, `Supervisor` | `console-core-schedules` and `console-core-effect-reconnect` own retry timing and combined policies. `execution-plan` selects a fallback for typed failures. `supervisor` shares recovery state across synchronous and hosted workers. |
 | `Fiber`, `FiberDiagnostics`, `FiberHandle`, `FiberMap`, `FiberSet` | `fiber`, `fiber-diagnostics`, `fiber-handle`, `fiber-map` and `fiber-set` provide single-consumer joins, status, replacement and bounded tracking of scoped children. |
 | `Deferred`, `Latch` | `deferred` provides a one-shot reply. `latch` implements the single-waiter `async_effect::Signal` also used for cancellation. |
 | `Semaphore`, `PartitionedSemaphore`, `Pool` | `semaphore` and `partitioned-semaphore` use nonblocking permit guards. `pool` tries each caller-supplied service once. |
-| `Queue`, `PubSub` | `queue` uses the existing bounded ring. `publish-subscribe` stages all mailbox updates together for a fixed readership. `console_core_state_machine::feed` supports dynamic followers and replay. |
+| `Queue`, `PubSub` | `queue` uses the existing bounded ring. `console_core_event_delivery::publish_subscribe` stages all mailbox updates together for a fixed readership. `console_core_state_machine::feed` supports dynamic followers and replay. |
 | `Take`, `Pull`, `Channel`, `ChannelSchema`, `Sink`, `Stream` | `take`, `pull`, `channel`, `channel-schema`, `sink` and `stream` compose one-item steps with a bounded driver and separate read, transform and write failures. |
-| `Ref`, `MutableRef`, `SynchronizedRef`, `SubscriptionRef` | `reference` reads or replaces a borrowed value. `synchronized-reference` attempts one serialized turn. `subscription-reference` publishes initial and committed values. |
+| `Ref`, `MutableRef`, `SynchronizedRef`, `SubscriptionRef` | `reference` reads or replaces a borrowed value. `synchronized-reference` attempts one serialized turn. `console_core_event_delivery::subscription_reference` publishes initial and committed values. |
 | `ScopedRef`, `RcRef`, `RcMap` | `scoped-reference` swaps RAII services after successful acquisition. `reference-counted-reference` and `reference-counted-map` share local leases with weak retention and per-use authorization. |
 | `TxRef`, `TxQueue`, `TxPubSub`, `TxSubscriptionRef` | `transaction::atomic` stages one copy of the value, queue, broadcast or subscription. One exclusive owner commits on success. Use a single state tuple for multi-field updates. |
 | `TxDeferred`, `TxPriorityQueue`, `TxReentrantLock`, `TxSemaphore` | `transactional-deferred`, `transactional-priority-queue`, `transactional-reentrant-lock` and `transactional-semaphore` store the reply, ordered work, owner depth and available credits inside that same transaction. |
 | `TxChunk`, `TxHashMap`, `TxHashSet` | Use fixed-size copyable Rust data in `transaction::atomic`. Growable collections and shared-memory STM retry are outside this implementation. |
 | `Request`, `RequestResolver` | `request` binds queries to typed replies. `request-resolver` returns a result for each element of a fixed batch. |
 | `Cache`, `ScopedCache` | `cache` checks authorization on every lookup and admits successful values up to a fixed limit. `scoped-cache` drops remaining entries when a program ends. No implicit eviction, expiry or concurrent miss coalescing. |
-| `Config`, `ConfigProvider` | `configuration` drives a machine with typed read and replacement requests. `configuration-provider` defines the record capability. |
+| `Config`, `ConfigProvider` | `configuration` drives a machine with typed read and replacement requests. `configuration::File` defines the record capability. |
 | `Console`, `Terminal`, `Stdio` | `console` and `terminal` supply bounded line input, display and typed prompts. `standard-input-output` performs a single transfer on a supplied stream. |
 | `Random`, `FileSystem`, `Path`, `PlatformError` | `random` requests bytes from `console-core-randomness`. `filesystem` and `path` cover granted documents, bounded native reads and child names. `platform-error` classifies failures while retaining the provider error. |
 | `ErrorReporter`, `Logger`, `LogLevel`, `Metric`, `Tracer` | `error-reporter` separates local recording and authorized reporting. `platform-logger` routes diagnostics through `console-core-logging`. `metric` counts outcomes and records timing buckets. `console-core-tracing` records spans inherited by hosted effects. |

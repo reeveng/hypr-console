@@ -8,8 +8,9 @@ use std::io;
 use std::path::Path;
 use std::process::Command;
 
-use console_applications::service::{Availability, Effect, Launcher, Trash};
-use console_core_external_programs::{Installed, LocalPrograms, Program, Programs, installed};
+use console_program_contract::applications::{Availability, Effect, Launcher, Trash};
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::{Installed, LocalPrograms, Program, Programs, installed};
 use console_core_never::Never;
 use console_program_contract::Executable;
 
@@ -55,7 +56,7 @@ impl<Dependency: Programs> Launcher for Gio<Dependency> {
     }
 
     let output = self.0.capture(&mut command)?;
-    console_core_external_programs::checked_bytes(output).map(|_| ())
+    console_device_external_programs::checked_bytes(output).map(|_| ())
   }
 }
 
@@ -91,13 +92,6 @@ impl<Dependency: Programs> Trash for Gio<Dependency> {
     match output.status.code() {
       Some(0) => Ok(()),
       Some(_) | None => {
-        #[cfg_attr(
-          dylint_lib = "explicit089_no_lossy_text",
-          expect(
-            explicit089_no_lossy_text,
-            reason = "GIO's stderr is displayed as diagnostic text and drives no decision"
-          )
-        )]
         let stderr = String::from_utf8_lossy(&output.stderr);
 
         Err(io::Error::other(format!(

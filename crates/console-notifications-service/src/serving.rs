@@ -15,7 +15,7 @@
 //! screen changed come out, so every rule below -- which notification replaces
 //! which, how long a fault stays, what a number means when it is handed back
 //! -- can be asked in a test with no bus anywhere. `console-notify` is the
-//! program that carries the answers out; `console-bus` is the wire under it.
+//! program that carries the answers out; `console-bus-freedesktop` is the wire under it.
 //!
 //! **A number is never handed out twice and never handed out as zero.** Zero
 //! is what the specification uses to mean *this is not a replacement*, so a
@@ -54,14 +54,14 @@
 mod countdown;
 pub mod delivery;
 
-use console_bus::connection::{BUS, BUS_PATH};
-use console_bus::messages::{Kind, Message, Signal, Truth, ValidationError, Value};
+use console_bus_freedesktop::connection::{BUS, BUS_PATH};
+use console_bus_freedesktop::messages::{Kind, Message, Signal, Truth, ValidationError, Value};
 use console_core_arithmetic::WithinLimitsAdd;
-use console_core_atomic_writes::filesystem::{FileSystem, create_folders};
-use console_core_atomic_writes::{Unwritten, Writer, whole};
+use console_operating_system_atomic_writes::filesystem::{FileSystem, create_folders};
+use console_operating_system_atomic_writes::{Unwritten, Writer, whole};
 use console_core_iteration::reject::*;
 use console_core_never::Never;
-use console_core_places::Locations;
+use console_device_locations::Locations;
 use console_operating_system::notification::History;
 
 use std::collections::BTreeSet;
@@ -1246,9 +1246,9 @@ pub fn to_inbox(holding: &Holding) -> Result<Inbox, Never> {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use console_bus::messages::{Kind, Whom};
+  use console_bus_freedesktop::messages::{Kind, Whom};
   use console_core_arithmetic::WithinLimitsAdd;
-  use console_core_atomic_writes::{LocalFiles, Stored};
+  use console_operating_system_atomic_writes::{LocalFiles, Stored};
   use console_notifications_client::requests::{KEPT, WHERE, hold_quiet};
   use std::ffi::OsString;
   use std::path::Path;
@@ -1528,7 +1528,7 @@ mod tests {
   #[test]
   fn saving_the_inbox_uses_the_supplied_path_and_replaces_the_snapshot()
   -> Result<(), Box<dyn std::error::Error>> {
-    use console_core_atomic_writes::read;
+    use console_operating_system_atomic_writes::read;
 
     let (at, mut services, mut holding, armed_id) = raised_inbox()?;
     let Ok(inbox) = to_inbox(&holding);
@@ -1548,7 +1548,7 @@ mod tests {
     (std::path::PathBuf, (InboxPath, LocalFiles), Holding, u32),
     Box<dyn std::error::Error>,
   > {
-    use console_core_temporary_directories::{LocalTemporaryDirectories, fresh};
+    use console_operating_system_temporary_directories::{LocalTemporaryDirectories, fresh};
 
     let runtime = LocalTemporaryDirectories::run(fresh("notification-inbox"))?;
     let at = runtime.join("daemon").join(KEPT);
@@ -1567,7 +1567,7 @@ mod tests {
     services: &mut (InboxPath, LocalFiles),
     armed_id: u32,
   ) -> Result<(), Box<dyn std::error::Error>> {
-    use console_core_atomic_writes::read_text;
+    use console_operating_system_atomic_writes::read_text;
 
     let waiting_snapshot = read_text(at).run(&mut services.1)?;
     let Ok(waiting_inbox) = console_notifications_client::reading::whole(&waiting_snapshot);
@@ -1587,7 +1587,7 @@ mod tests {
     services: &mut (InboxPath, LocalFiles),
     armed_id: u32,
   ) -> Result<(), Box<dyn std::error::Error>> {
-    use console_core_atomic_writes::read_text;
+    use console_operating_system_atomic_writes::read_text;
 
     let Ok(inbox) = to_inbox(holding);
     save_inbox(&inbox).run(services)?;

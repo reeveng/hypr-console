@@ -9,13 +9,6 @@
 use crate::Uint24;
 use console_core_never::Never;
 
-#[cfg_attr(
-  dylint_lib = "explicit065_checked_constructors",
-  expect(
-    explicit065_checked_constructors,
-    reason = "TryFrom checks narrowing from GlyphId; every u16 is a representable glyph identifier, including the default notdef glyph"
-  )
-)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
@@ -73,13 +66,6 @@ impl From<GlyphId16> for u32 {
 
 crate::raw::newtype_scalar!(GlyphId16, [u8; 2]);
 
-#[cfg_attr(
-  dylint_lib = "explicit065_checked_constructors",
-  expect(
-    explicit065_checked_constructors,
-    reason = "TryFrom checks narrowing from GlyphId; Uint24 already constrains the stored value to a representable glyph identifier"
-  )
-)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(

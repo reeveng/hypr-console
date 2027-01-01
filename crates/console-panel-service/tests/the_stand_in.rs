@@ -12,7 +12,7 @@
 //! against a nested desktop and reads back what it drew, and that check does not
 //! know or care which side of this socket drew it -- which is the point.
 
-use console_core_atomic_writes::filesystem::TemporaryPath;
+use console_operating_system_atomic_writes::filesystem::TemporaryPath;
 use console_core_time::Duration;
 use std::error::Error;
 use std::io::{self, BufReader, Write};
@@ -26,16 +26,16 @@ use console_operating_system::unix_stream::{self, LocalSocket};
 
 use console_panel_user_interface::handoff::{self, DrawnBy, Request};
 use console_program_lifetime::threads::{self, LocalThreads, let_go};
-use console_waiting::clock::LiveClock;
-use console_waiting::{Schedule, until_some_handed_result};
+use console_operating_system_waiting::clock::LiveClock;
+use console_operating_system_waiting::{Schedule, until_some_handed_result};
 
 const PATIENCE: Duration = Duration::from_secs(5);
 
 const DRAWN_AND_GONE: &[u8] = b"accepted\ndrawn\ngone\n";
 
-fn somewhere(named: &str) -> Result<PathBuf, console_core_temporary_directories::Unmade> {
-  let at = console_core_temporary_directories::LocalTemporaryDirectories::run(
-    console_core_temporary_directories::fresh(&format!("panels-{named}")),
+fn somewhere(named: &str) -> Result<PathBuf, console_operating_system_temporary_directories::Unmade> {
+  let at = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+    console_operating_system_temporary_directories::fresh(&format!("panels-{named}")),
   )?;
 
   Ok(at.join("host.sock"))
@@ -82,7 +82,7 @@ fn a_host(named: &str, answer: &'static [u8]) -> Result<Host, Box<dyn Error>> {
 fn accept_one(mut listening: UnixListener) -> io::Result<std::os::unix::net::UnixStream> {
   let Ok(mut clock) = LiveClock::started();
   let Ok(schedule) = Schedule::of(PATIENCE);
-  let accepted = console_waiting::Effect::run(
+  let accepted = console_operating_system_waiting::Effect::run(
     until_some_handed_result(schedule, &mut listening, |door| {
       match LocalSocket::run(unix_stream::accept(door)) {
         Ok((stream, _address)) => Ok(Some(stream)),

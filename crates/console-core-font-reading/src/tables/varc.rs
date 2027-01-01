@@ -23,11 +23,13 @@ impl<'a> Get<'a> for Result<Option<Index2<'a>>, ReadError> {
 impl Varc<'_> {
   pub fn axis_indices(&self, nth: u64) -> Result<PackedDeltas<'_>, ReadError> {
     let raw = self.axis_indices_list().get(nth)?;
-    Ok(PackedDeltas::consume_all(
-      <crate::font_data::FontData<'_> as ::core::convert::From<&[::core::primitive::u8]>>::from(
-        raw,
-      ),
-    ))
+    Ok({
+      let Ok(parsed) =
+        PackedDeltas::consume_all(<crate::font_data::FontData<'_> as ::core::convert::From<
+          &[::core::primitive::u8],
+        >>::from(raw));
+      parsed
+    })
   }
 
   pub fn glyph(&self, nth: u64) -> Result<VarcGlyph<'_>, ReadError> {
@@ -46,22 +48,7 @@ impl Varc<'_> {
 }
 
 impl SparseVariationRegion<'_> {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `SparseVariationRegion::compute_scalar_f32` method returns `f32` directly in the existing parser interface"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "the sparse-region API returns a dimensionless binary32 interpolation weight"
-    )
-  )]
-  pub fn compute_scalar_f32(&self, coords: &[F2Dot14]) -> f32 {
+  pub fn compute_scalar_f32(&self, coords: &[F2Dot14]) -> Result<f32, console_core_never::Never> {
     let mut scalar = 1.0f32;
 
     let Ok(region_axes) = self.region_axes();
@@ -102,7 +89,7 @@ impl SparseVariationRegion<'_> {
         &::core::convert::identity(F2Dot14::ZERO),
       ) {
         ::core::cmp::Ordering::Equal => {
-          return 0.0;
+          return Ok(0.0);
         }
         ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {}
       }
@@ -124,7 +111,7 @@ impl SparseVariationRegion<'_> {
 
       match console_core_arithmetic::checked_in(coord, start..=end) {
         Ok(_) => {}
-        Err(_out_of_range) => return 0.0,
+        Err(_out_of_range) => return Ok(0.0),
       }
 
       let Ok(coordinate) = coord.to_bits();
@@ -147,12 +134,12 @@ impl SparseVariationRegion<'_> {
       };
 
       match numerator {
-        0 => return 0.0,
+        0 => return Ok(0.0),
         _nonzero => scalar *= f32::from(numerator) / f32::from(denominator),
       }
     }
 
-    scalar
+    Ok(scalar)
   }
 
   fn compute_scalar_f32_for_axis(
@@ -175,22 +162,18 @@ pub struct VarcGlyph<'a> {
 
 impl<'a> VarcGlyph<'a> {
   #[must_use = "iterators are lazy and must be consumed"]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `VarcGlyph::components` method returns its iterator or trait value directly for existing callers to compose"
-    )
-  )]
   pub fn components(
     &self,
-  ) -> impl Iterator<Item = Result<VarcComponent<'a>, ReadError>> + use<'a> {
+  ) -> Result<
+    impl Iterator<Item = Result<VarcComponent<'a>, ReadError>> + use<'a>,
+    console_core_never::Never,
+  > {
     let Ok(value_9) = self.data.cursor();
 
-    VarcComponentIter {
+    Ok(VarcComponentIter {
       table: self.table,
       cursor: value_9,
-    }
+    })
   }
 }
 
@@ -237,7 +220,8 @@ fn read_component_deltas<'a>(
   let Ok(remaining) = cursor.remaining();
   let data = remaining.ok_or(ReadError::OutOfBounds)?;
   let Ok(deltas) = PackedDeltas::new(data, count);
-  let Ok(end) = deltas.iter().end();
+  let Ok(parsed_iter) = deltas.iter();
+  let Ok(end) = parsed_iter.end();
   *cursor = end;
 
   Ok(Some(deltas))
@@ -269,7 +253,7 @@ impl<'a> VarcComponent<'a> {
             console_core_number_conversion::wrapped::<_, u64>(axis_indices_index);
           migrated_value
         })?;
-        let num_axis_values = axis_indices.count_or_compute();
+        let Ok(num_axis_values) = axis_indices.count_or_compute();
 
         let deltas = read_component_deltas(cursor, num_axis_values)?;
         (Some(axis_indices_index), deltas)
@@ -524,134 +508,49 @@ impl<'a> VarcComponent<'a> {
     Ok(())
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `VarcComponent::flags` method returns `VarcFlags` directly in the existing parser interface"
-    )
-  )]
-  pub fn flags(&self) -> VarcFlags {
-    self.flags
+  pub fn flags(&self) -> Result<VarcFlags, console_core_never::Never> {
+    Ok(self.flags)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `VarcComponent::gid` method returns `GlyphId` directly in the existing parser interface"
-    )
-  )]
-  pub fn gid(&self) -> GlyphId {
-    self.gid
+  pub fn gid(&self) -> Result<GlyphId, console_core_never::Never> {
+    Ok(self.gid)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `VarcComponent::condition_index` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn condition_index(&self) -> Option<u32> {
-    self.condition_index
+  pub fn condition_index(&self) -> Result<Option<u32>, console_core_never::Never> {
+    Ok(self.condition_index)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `VarcComponent::transform` method returns a borrow tied to the source lifetime directly"
-    )
-  )]
-  pub fn transform(&self) -> &DecomposedTransform {
-    &self.transform
+  pub fn transform(&self) -> Result<&DecomposedTransform, console_core_never::Never> {
+    Ok(&self.transform)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `VarcComponent::axis_indices_index` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn axis_indices_index(&self) -> Option<u32> {
-    self.axis_indices_index
+  pub fn axis_indices_index(&self) -> Result<Option<u32>, console_core_never::Never> {
+    Ok(self.axis_indices_index)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `VarcComponent::axis_values` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn axis_values(&self) -> Option<&PackedDeltas<'a>> {
-    self.axis_values.as_ref()
+  pub fn axis_values(&self) -> Result<Option<&PackedDeltas<'a>>, console_core_never::Never> {
+    Ok(self.axis_values.as_ref())
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `VarcComponent::axis_values_var_index` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn axis_values_var_index(&self) -> Option<u32> {
-    self.axis_values_var_index
+  pub fn axis_values_var_index(&self) -> Result<Option<u32>, console_core_never::Never> {
+    Ok(self.axis_values_var_index)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `VarcComponent::transform_var_index` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn transform_var_index(&self) -> Option<u32> {
-    self.transform_var_index
+  pub fn transform_var_index(&self) -> Result<Option<u32>, console_core_never::Never> {
+    Ok(self.transform_var_index)
   }
 }
 
 #[derive(Clone, Copy)]
 #[repr(transparent)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the transparent representation stores fractional OpenType design units in binary32"
-  )
-)]
 struct FontUnits(f32);
 
 #[derive(Clone, Copy)]
 #[repr(transparent)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the transparent representation stores angles as multiples of π without converting their precision"
-  )
-)]
 struct HalfTurns(f32);
 
 #[derive(Clone, Copy)]
 #[repr(transparent)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the scale factor is a dimensionless binary32 ratio"
-  )
-)]
 struct TransformScale(f32);
 
 #[derive(Clone, Copy)]
@@ -683,113 +582,91 @@ impl Default for DecomposedTransform {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "font-metrics applies VARC deltas through the existing scalar accessors and setters"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "font-metrics consumes the published raw VARC coordinate, half-turn, and scale accessors"
-  )
-)]
 impl DecomposedTransform {
-  #[must_use]
-  pub fn translate_x(&self) -> f32 {
-    self.translate_x.0
+  pub fn translate_x(&self) -> Result<f32, console_core_never::Never> {
+    Ok(self.translate_x.0)
   }
 
-  #[must_use]
-  pub fn translate_y(&self) -> f32 {
-    self.translate_y.0
+  pub fn translate_y(&self) -> Result<f32, console_core_never::Never> {
+    Ok(self.translate_y.0)
   }
 
-  #[must_use]
-  pub fn rotation(&self) -> f32 {
-    self.rotation.0
+  pub fn rotation(&self) -> Result<f32, console_core_never::Never> {
+    Ok(self.rotation.0)
   }
 
-  #[must_use]
-  pub fn scale_x(&self) -> f32 {
-    self.scale_x.0
+  pub fn scale_x(&self) -> Result<f32, console_core_never::Never> {
+    Ok(self.scale_x.0)
   }
 
-  #[must_use]
-  pub fn scale_y(&self) -> f32 {
-    self.scale_y.0
+  pub fn scale_y(&self) -> Result<f32, console_core_never::Never> {
+    Ok(self.scale_y.0)
   }
 
-  #[must_use]
-  pub fn skew_x(&self) -> f32 {
-    self.skew_x.0
+  pub fn skew_x(&self) -> Result<f32, console_core_never::Never> {
+    Ok(self.skew_x.0)
   }
 
-  #[must_use]
-  pub fn skew_y(&self) -> f32 {
-    self.skew_y.0
+  pub fn skew_y(&self) -> Result<f32, console_core_never::Never> {
+    Ok(self.skew_y.0)
   }
 
-  #[must_use]
-  pub fn center_x(&self) -> f32 {
-    self.center_x.0
+  pub fn center_x(&self) -> Result<f32, console_core_never::Never> {
+    Ok(self.center_x.0)
   }
 
-  #[must_use]
-  pub fn center_y(&self) -> f32 {
-    self.center_y.0
+  pub fn center_y(&self) -> Result<f32, console_core_never::Never> {
+    Ok(self.center_y.0)
   }
 
-  pub fn set_translate_x(&mut self, value: f32) {
+  pub fn set_translate_x(&mut self, value: f32) -> Result<(), console_core_never::Never> {
     self.translate_x = FontUnits(value);
+    Ok(())
   }
 
-  pub fn set_translate_y(&mut self, value: f32) {
+  pub fn set_translate_y(&mut self, value: f32) -> Result<(), console_core_never::Never> {
     self.translate_y = FontUnits(value);
+    Ok(())
   }
 
-  pub fn set_rotation(&mut self, value: f32) {
+  pub fn set_rotation(&mut self, value: f32) -> Result<(), console_core_never::Never> {
     self.rotation = HalfTurns(value);
+    Ok(())
   }
 
-  pub fn set_scale_x(&mut self, value: f32) {
+  pub fn set_scale_x(&mut self, value: f32) -> Result<(), console_core_never::Never> {
     self.scale_x = TransformScale(value);
+    Ok(())
   }
 
-  pub fn set_scale_y(&mut self, value: f32) {
+  pub fn set_scale_y(&mut self, value: f32) -> Result<(), console_core_never::Never> {
     self.scale_y = TransformScale(value);
+    Ok(())
   }
 
-  pub fn set_skew_x(&mut self, value: f32) {
+  pub fn set_skew_x(&mut self, value: f32) -> Result<(), console_core_never::Never> {
     self.skew_x = HalfTurns(value);
+    Ok(())
   }
 
-  pub fn set_skew_y(&mut self, value: f32) {
+  pub fn set_skew_y(&mut self, value: f32) -> Result<(), console_core_never::Never> {
     self.skew_y = HalfTurns(value);
+    Ok(())
   }
 
-  pub fn set_center_x(&mut self, value: f32) {
+  pub fn set_center_x(&mut self, value: f32) -> Result<(), console_core_never::Never> {
     self.center_x = FontUnits(value);
+    Ok(())
   }
 
-  pub fn set_center_y(&mut self, value: f32) {
+  pub fn set_center_y(&mut self, value: f32) -> Result<(), console_core_never::Never> {
     self.center_y = FontUnits(value);
+    Ok(())
   }
 }
 
 impl DecomposedTransform {
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published VARC transform API hands font-metrics its affine matrix directly"
-    )
-  )]
-  #[must_use]
-  pub fn matrix(&self) -> Matrix<f32> {
+  pub fn matrix(&self) -> Result<Matrix<f32>, console_core_never::Never> {
     let Self {
       translate_x: FontUnits(translate_x),
       translate_y: FontUnits(translate_y),
@@ -857,7 +734,7 @@ impl DecomposedTransform {
       Equality::Equal => {}
     }
 
-    transform
+    Ok(transform)
   }
 }
 
@@ -873,11 +750,13 @@ impl<'a> MultiItemVariationData<'a> {
   pub fn delta_set(&self, i: u64) -> Result<PackedDeltas<'a>, ReadError> {
     let index = self.delta_sets()?;
     let raw_deltas = index.get(i).map_err(|_| ReadError::OutOfBounds)?;
-    Ok(PackedDeltas::consume_all(
-      <crate::font_data::FontData<'_> as ::core::convert::From<&[::core::primitive::u8]>>::from(
-        raw_deltas,
-      ),
-    ))
+    Ok({
+      let Ok(parsed) =
+        PackedDeltas::consume_all(<crate::font_data::FontData<'_> as ::core::convert::From<
+          &[::core::primitive::u8],
+        >>::from(raw_deltas));
+      parsed
+    })
   }
 }
 
@@ -1236,7 +1115,14 @@ mod tests {
     let table = font.varc()?;
     assert_eq!(table.axis_indices_count(), ::core::result::Result::Ok(2));
     let sample = table.axis_indices(1)?;
-    assert_eq!(vec![2, 3, 4, 5, 6], sample.iter().collect::<Vec<_>>());
+    assert_eq!(
+      vec![2, 3, 4, 5, 6],
+      {
+        let Ok(parsed) = sample.iter();
+        parsed
+      }
+      .collect::<Vec<_>>()
+    );
     ::core::result::Result::Ok(())
   }
 
@@ -1258,48 +1144,29 @@ mod tests {
     let Ok(region_list) = regions.regions();
 
     let axis0_region = region_list.get(0)?;
-    let ::core::result::Result::Ok(()) = assert_close(self::AssertCloseArguments {
-      actual: TransformScale(axis0_region.compute_scalar_f32(&[({
-        let Ok(explicit_value) = F2Dot14::from_f32(1.0);
-        explicit_value
-      })])),
-      expected: TransformScale(1.0),
-    });
-    let ::core::result::Result::Ok(()) = assert_close(self::AssertCloseArguments {
-      actual: TransformScale(axis0_region.compute_scalar_f32(&[({
-        let Ok(explicit_value) = F2Dot14::from_f32(0.5);
-        explicit_value
-      })])),
-      expected: TransformScale(0.5),
-    });
-    let ::core::result::Result::Ok(()) = assert_close(self::AssertCloseArguments {
-      actual: TransformScale(axis0_region.compute_scalar_f32(&[F2Dot14::ZERO])),
-      expected: TransformScale(0.0),
-    });
-    let ::core::result::Result::Ok(()) = assert_close(self::AssertCloseArguments {
-      actual: TransformScale(axis0_region.compute_scalar_f32(&[])),
-      expected: TransformScale(0.0),
-    });
-    let ::core::result::Result::Ok(()) = assert_close(self::AssertCloseArguments {
-      actual: TransformScale(axis0_region.compute_scalar_f32(&[({
-        let Ok(explicit_value) = F2Dot14::from_f32(-0.25);
-        explicit_value
-      })])),
-      expected: TransformScale(0.0),
-    });
+    let Ok(one) = F2Dot14::from_f32(1.0);
+    let Ok(half) = F2Dot14::from_f32(0.5);
+    let Ok(quarter) = F2Dot14::from_f32(0.25);
+    let Ok(negative) = F2Dot14::from_f32(-0.25);
+
+    for (coords, expected) in [
+      ([one].as_slice(), 1.0),
+      (&[half], 0.5),
+      (&[F2Dot14::ZERO], 0.0),
+      (&[], 0.0),
+      (&[negative], 0.0),
+    ] {
+      let Ok(scalar) = axis0_region.compute_scalar_f32(coords);
+      let Ok(()) = assert_close(self::AssertCloseArguments {
+        actual: TransformScale(scalar),
+        expected: TransformScale(expected),
+      });
+    }
 
     let axis0_axis1_region = region_list.get(2)?;
-    let ::core::result::Result::Ok(()) = assert_close(self::AssertCloseArguments {
-      actual: TransformScale(axis0_axis1_region.compute_scalar_f32(&[
-        ({
-          let Ok(explicit_value) = F2Dot14::from_f32(0.5);
-          explicit_value
-        }),
-        ({
-          let Ok(explicit_value) = F2Dot14::from_f32(0.25);
-          explicit_value
-        }),
-      ])),
+    let Ok(product) = axis0_axis1_region.compute_scalar_f32(&[half, quarter]);
+    let Ok(()) = assert_close(self::AssertCloseArguments {
+      actual: TransformScale(product),
       expected: TransformScale(0.125),
     });
     ::core::result::Result::Ok(())
@@ -1423,7 +1290,8 @@ mod tests {
     };
 
     let component = super::VarcComponent::parse(&table, &mut cursor)?;
-    assert_eq!(component.transform().translate_x(), 7.0);
+    let Ok(transform) = component.transform();
+    assert_eq!(transform.translate_x(), Ok(7.0));
     assert_eq!((cursor).read::<u8>(), ::core::result::Result::Ok(0xAA));
     ::core::result::Result::Ok(())
   }
@@ -1486,7 +1354,11 @@ mod tests {
     let component = super::VarcComponent::parse(&table, &mut cursor)?;
     assert_eq!(
       ({
-        let Ok(value) = component.gid().to_u32();
+        let Ok(value) = {
+          let Ok(parsed) = component.gid();
+          parsed
+        }
+        .to_u32();
         value
       }),
       0x12_34_56
@@ -1529,7 +1401,7 @@ mod tests {
     let font = FontRef::new(&bytes)?;
     let table = font.varc()?;
     let sample = table.axis_indices(0)?;
-    assert_eq!(sample.count_or_compute(), 0);
+    assert_eq!(sample.count_or_compute(), Ok(0));
 
     let mut bytes_2 = Vec::new();
     bytes_2.extend_from_slice(
@@ -1554,7 +1426,8 @@ mod tests {
     };
 
     let component = super::VarcComponent::parse(&table, &mut cursor)?;
-    assert_eq!(component.transform().translate_x(), 5.0);
+    let Ok(transform) = component.transform();
+    assert_eq!(transform.translate_x(), Ok(5.0));
     assert_eq!((cursor).read::<u8>(), ::core::result::Result::Ok(0xAA));
     ::core::result::Result::Ok(())
   }
@@ -1565,7 +1438,7 @@ mod tests {
     let font = FontRef::new(console_core_font_fixtures::varc::CONDITIONALS)?;
     let table = font.varc()?;
     let sample = table.axis_indices(1)?;
-    assert_eq!(sample.count_or_compute(), 5);
+    assert_eq!(sample.count_or_compute(), Ok(5));
 
     let mut bytes = Vec::new();
     bytes.extend_from_slice(
@@ -1592,7 +1465,8 @@ mod tests {
     };
 
     let component = super::VarcComponent::parse(&table, &mut cursor)?;
-    assert_eq!(component.transform().translate_x(), 9.0);
+    let Ok(transform) = component.transform();
+    assert_eq!(transform.translate_x(), Ok(9.0));
     assert_eq!((cursor).read::<u8>(), ::core::result::Result::Ok(0xAA));
     ::core::result::Result::Ok(())
   }
@@ -1620,8 +1494,9 @@ mod tests {
     };
 
     let component = super::VarcComponent::parse(&table, &mut cursor)?;
-    assert_eq!(component.transform().scale_x(), 2.0);
-    assert_eq!(component.transform().scale_y(), 2.0);
+    let Ok(transform) = component.transform();
+    assert_eq!(transform.scale_x(), Ok(2.0));
+    assert_eq!(transform.scale_y(), Ok(2.0));
     assert_eq!((cursor).read::<u8>(), ::core::result::Result::Ok(0xAA));
     ::core::result::Result::Ok(())
   }
@@ -1652,8 +1527,9 @@ mod tests {
     };
 
     let component = super::VarcComponent::parse(&table, &mut cursor)?;
-    assert_eq!(component.transform().scale_x(), 2.0);
-    assert_eq!(component.transform().scale_y(), 3.0);
+    let Ok(transform) = component.transform();
+    assert_eq!(transform.scale_x(), Ok(2.0));
+    assert_eq!(transform.scale_y(), Ok(3.0));
     assert_eq!((cursor).read::<u8>(), ::core::result::Result::Ok(0xAA));
     ::core::result::Result::Ok(())
   }
@@ -1706,10 +1582,11 @@ mod tests {
     };
 
     let component = super::VarcComponent::parse(&table, &mut cursor)?;
-    assert_eq!(component.condition_index(), Some(0x2345));
-    assert_eq!(component.axis_values_var_index(), Some(0x0123));
-    assert_eq!(component.transform_var_index(), Some(0x0222));
-    assert_eq!(component.transform().translate_x(), 7.0);
+    assert_eq!(component.condition_index(), Ok(Some(0x2345)));
+    assert_eq!(component.axis_values_var_index(), Ok(Some(0x0123)));
+    assert_eq!(component.transform_var_index(), Ok(Some(0x0222)));
+    let Ok(transform) = component.transform();
+    assert_eq!(transform.translate_x(), Ok(7.0));
     assert_eq!((cursor).read::<u8>(), ::core::result::Result::Ok(0xAA));
     ::core::result::Result::Ok(())
   }
@@ -1782,10 +1659,17 @@ mod tests {
     };
 
     let component = super::VarcComponent::parse(&table, &mut cursor)?;
-    assert_eq!(component.axis_indices_index(), Some(0));
-    assert!(component.axis_values().is_none());
-    assert_eq!(component.axis_values_var_index(), Some(0x0123));
-    assert_eq!(component.transform().translate_x(), 6.0);
+    assert_eq!(component.axis_indices_index(), Ok(Some(0)));
+    assert!(
+      {
+        let Ok(parsed) = component.axis_values();
+        parsed
+      }
+      .is_none()
+    );
+    assert_eq!(component.axis_values_var_index(), Ok(Some(0x0123)));
+    let Ok(transform) = component.transform();
+    assert_eq!(transform.translate_x(), Ok(6.0));
     assert_eq!((cursor).read::<u8>(), ::core::result::Result::Ok(0xAA));
     ::core::result::Result::Ok(())
   }
@@ -1798,11 +1682,12 @@ mod tests {
     assert_eq!(
       match table.axis_indices(1) {
         ::core::result::Result::Ok(read_value) => read_value,
-        ::core::result::Result::Err(read_error) =>
-          return ::core::result::Result::Err(crate::test_support::Failure::from(read_error)),
+        ::core::result::Result::Err(read_error) => {
+          return ::core::result::Result::Err(crate::test_support::Failure::from(read_error));
+        }
       }
       .count_or_compute(),
-      5
+      Ok(5)
     );
 
     let mut bytes = Vec::new();
@@ -1830,10 +1715,14 @@ mod tests {
 
     let component = super::VarcComponent::parse(&table, &mut cursor)?;
     let mut out = [0.0; 5];
-    let fixture_value =
-      crate::test_support::fixture_value(component.axis_values(), "fixture value")?;
+    let Ok(parsed_axis_values) = component.axis_values();
+    let fixture_value = crate::test_support::fixture_value(parsed_axis_values, "fixture value")?;
     assert!(matches!(
-      fixture_value.fetcher().add_to_f32_scaled(&mut out, 1.0),
+      {
+        let Ok(parsed) = fixture_value.fetcher();
+        parsed
+      }
+      .add_to_f32_scaled(&mut out, 1.0),
       Err(ReadError::OutOfBounds)
     ));
     ::core::result::Result::Ok(())
@@ -1847,11 +1736,12 @@ mod tests {
     assert_eq!(
       match table.axis_indices(1) {
         ::core::result::Result::Ok(read_value) => read_value,
-        ::core::result::Result::Err(read_error) =>
-          return ::core::result::Result::Err(crate::test_support::Failure::from(read_error)),
+        ::core::result::Result::Err(read_error) => {
+          return ::core::result::Result::Err(crate::test_support::Failure::from(read_error));
+        }
       }
       .count_or_compute(),
-      5
+      Ok(5)
     );
 
     let mut bytes = Vec::new();
@@ -1879,10 +1769,15 @@ mod tests {
 
     let component = super::VarcComponent::parse(&table, &mut cursor)?;
     let mut out = [0.0; 5];
+    let Ok(parsed_axis_values_2) = component.axis_values();
     let fixture_value =
-      crate::test_support::fixture_value(component.axis_values(), "fixture value")?;
+      crate::test_support::fixture_value(parsed_axis_values_2, "fixture value")?;
     assert!(matches!(
-      fixture_value.fetcher().add_to_f32_scaled(&mut out, 1.0),
+      {
+        let Ok(parsed) = fixture_value.fetcher();
+        parsed
+      }
+      .add_to_f32_scaled(&mut out, 1.0),
       Err(ReadError::OutOfBounds)
     ));
     ::core::result::Result::Ok(())
@@ -1894,7 +1789,7 @@ mod tests {
     let font = FontRef::new(console_core_font_fixtures::varc::CONDITIONALS)?;
     let table = font.varc()?;
     let sample = table.axis_indices(1)?;
-    assert_eq!(sample.count_or_compute(), 5);
+    assert_eq!(sample.count_or_compute(), Ok(5));
 
     let mut bytes = Vec::new();
     let Ok(bits) = super::VarcFlags::HAVE_AXES.bits();
@@ -1970,7 +1865,7 @@ mod tests {
         super::VarcComponent::parse(&table, &mut cursor),
         "fixture value",
       )?;
-      assert_eq!(component.condition_index(), Some(value));
+      assert_eq!(component.condition_index(), Ok(Some(value)));
       assert_eq!((cursor).read::<u8>(), ::core::result::Result::Ok(0xAA));
     }
 
@@ -1987,7 +1882,7 @@ mod tests {
     let table = crate::test_support::fixture_value(font.varc(), "fixture value")?;
     let fixture_value =
       crate::test_support::fixture_value(table.axis_indices(1), "fixture value")?;
-    assert_eq!(fixture_value.count_or_compute(), 5);
+    assert_eq!(fixture_value.count_or_compute(), Ok(5));
 
     let mut state = 0xA5A5_5A5A_u32;
 
@@ -2098,14 +1993,16 @@ mod tests {
         "fixture value",
       )?;
       let mut out = [0.0f32; 5];
+      let Ok(axis_values) = component.axis_values();
+      let values = crate::test_support::fixture_value(axis_values, "component axis values")?;
+      let Ok(mut fetcher) = values.fetcher();
       crate::test_support::fixture_value(
-        { crate::test_support::fixture_value(component.axis_values(), "fixture value")? }
-          .fetcher()
-          .add_to_f32_scaled(&mut out, 1.0),
-        "fixture value",
+        fetcher.add_to_f32_scaled(&mut out, 1.0),
+        "axis deltas",
       )?;
       assert_eq!(out, expected);
-      assert_eq!(component.transform().translate_x(), 7.0);
+      let Ok(transform) = component.transform();
+      assert_eq!(transform.translate_x(), Ok(7.0));
       assert_eq!((cursor).read::<u8>(), ::core::result::Result::Ok(0xAA));
     }
 
@@ -2159,13 +2056,16 @@ mod tests {
   fn read_glyph_6868() -> ::core::result::Result<(), crate::test_support::Failure> {
     let font = FontRef::new(console_core_font_fixtures::varc::CJK_6868)?;
     let gid = crate::test_support::fixture_value(
-      match font.cmap() {
-        ::core::result::Result::Ok(read_value) => read_value,
-        ::core::result::Result::Err(read_error) => {
-          return ::core::result::Result::Err(crate::test_support::Failure::from(read_error));
+      {
+        let Ok(parsed) = match font.cmap() {
+          ::core::result::Result::Ok(read_value) => read_value,
+          ::core::result::Result::Err(read_error) => {
+            return ::core::result::Result::Err(crate::test_support::Failure::from(read_error));
+          }
         }
-      }
-      .map_codepoint(0x6868_u32),
+        .map_codepoint(0x6868_u32);
+        parsed
+      },
       "fixture value",
     )?;
     let table = font.varc()?;
@@ -2178,13 +2078,16 @@ mod tests {
     table: &Varc<'_>,
   ) -> ::core::result::Result<(), crate::test_support::Failure> {
     let idx = crate::test_support::fixture_value(
-      match table.coverage() {
-        ::core::result::Result::Ok(read_value) => read_value,
-        ::core::result::Result::Err(read_error) => {
-          return ::core::result::Result::Err(crate::test_support::Failure::from(read_error));
+      {
+        let Ok(parsed) = match table.coverage() {
+          ::core::result::Result::Ok(read_value) => read_value,
+          ::core::result::Result::Err(read_error) => {
+            return ::core::result::Result::Err(crate::test_support::Failure::from(read_error));
+          }
         }
-      }
-      .get(gid),
+        .get(gid);
+        parsed
+      },
       "fixture value",
     )?;
 
@@ -2192,8 +2095,8 @@ mod tests {
       let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(idx);
       migrated_value
     })?;
-    let component_ids = glyph
-      .components()
+    let Ok(parsed_components) = glyph.components();
+    let component_ids = parsed_components
       .map(|entry| entry.map(|component| component.gid))
       .collect::<Result<Vec<_>, _>>()?;
     assert_eq!(
@@ -2224,14 +2127,15 @@ mod tests {
       [scale_x, 0.0, 0.0, scale_y, 0.0, 0.0],
       ({
         let Ok(value) = ({
-          let Ok(explicit_value) = rounded_matrix(
-            DecomposedTransform {
+          let Ok(explicit_value) = rounded_matrix({
+            let Ok(parsed) = DecomposedTransform {
               scale_x: TransformScale(scale_x),
               scale_y: TransformScale(scale_y),
               ..Default::default()
             }
-            .matrix(),
-          );
+            .matrix();
+            parsed
+          });
           explicit_value
         })
         .elements();
@@ -2246,13 +2150,14 @@ mod tests {
       [0.0, 1.0, -1.0, 0.0, 0.0, 0.0],
       ({
         let Ok(value) = ({
-          let Ok(explicit_value) = rounded_matrix(
-            DecomposedTransform {
+          let Ok(explicit_value) = rounded_matrix({
+            let Ok(parsed) = DecomposedTransform {
               rotation: HalfTurns(0.5),
               ..Default::default()
             }
-            .matrix(),
-          );
+            .matrix();
+            parsed
+          });
           explicit_value
         })
         .elements();
@@ -2279,14 +2184,15 @@ mod tests {
       expected_elements,
       ({
         let Ok(value) = ({
-          let Ok(explicit_value) = rounded_matrix(
-            DecomposedTransform {
+          let Ok(explicit_value) = rounded_matrix({
+            let Ok(parsed) = DecomposedTransform {
               skew_x: HalfTurns(skew_x),
               skew_y: HalfTurns(skew_y),
               ..Default::default()
             }
-            .matrix(),
-          );
+            .matrix();
+            parsed
+          });
           explicit_value
         })
         .elements();
@@ -2303,16 +2209,17 @@ mod tests {
       [0.0, scale_x, -scale_y, 0.0, 0.0, 0.0],
       ({
         let Ok(value) = ({
-          let Ok(explicit_value) = rounded_matrix(
-            DecomposedTransform {
+          let Ok(explicit_value) = rounded_matrix({
+            let Ok(parsed) = DecomposedTransform {
               scale_x: TransformScale(scale_x),
               scale_y: TransformScale(scale_y),
 
               rotation: HalfTurns(0.5),
               ..Default::default()
             }
-            .matrix(),
-          );
+            .matrix();
+            parsed
+          });
           explicit_value
         })
         .elements();
@@ -2327,8 +2234,8 @@ mod tests {
       [0.0, 2.0, -1.0, 0.0, 10.0, 20.0],
       ({
         let Ok(value) = ({
-          let Ok(explicit_value) = rounded_matrix(
-            DecomposedTransform {
+          let Ok(explicit_value) = rounded_matrix({
+            let Ok(parsed) = DecomposedTransform {
               scale_x: TransformScale(2.0),
 
               rotation: HalfTurns(0.5),
@@ -2336,8 +2243,9 @@ mod tests {
               translate_y: FontUnits(20.0),
               ..Default::default()
             }
-            .matrix(),
-          );
+            .matrix();
+            parsed
+          });
           explicit_value
         })
         .elements();
@@ -2352,8 +2260,8 @@ mod tests {
       [-0.866026, 5.5, -2.5, 2.020726, 10.0, 20.0],
       ({
         let Ok(value) = ({
-          let Ok(explicit_value) = rounded_matrix(
-            DecomposedTransform {
+          let Ok(explicit_value) = rounded_matrix({
+            let Ok(parsed) = DecomposedTransform {
               scale_x: TransformScale(2.0),
               scale_y: TransformScale(3.0),
 
@@ -2364,8 +2272,9 @@ mod tests {
               translate_y: FontUnits(20.0),
               ..Default::default()
             }
-            .matrix(),
-          );
+            .matrix();
+            parsed
+          });
           explicit_value
         })
         .elements();
@@ -2380,8 +2289,8 @@ mod tests {
       [1.732051, 1.0, -0.5, 0.866025, 10.267949, 19.267949],
       ({
         let Ok(value) = ({
-          let Ok(explicit_value) = rounded_matrix(
-            DecomposedTransform {
+          let Ok(explicit_value) = rounded_matrix({
+            let Ok(parsed) = DecomposedTransform {
               scale_x: TransformScale(2.0),
 
               rotation: HalfTurns(1.0 / 6.0),
@@ -2391,8 +2300,9 @@ mod tests {
               center_y: FontUnits(2.0),
               ..Default::default()
             }
-            .matrix(),
-          );
+            .matrix();
+            parsed
+          });
           explicit_value
         })
         .elements();
@@ -2526,22 +2436,25 @@ mod tests {
     assert_eq!(
       vec![-1, 33, 0, 0, 0, 0],
       {
-        crate::test_support::fixture_value(
-          {
-            crate::test_support::fixture_value(
-              ({
-                let Ok(explicit_value) = store.variation_data();
-                explicit_value
-              })
-              .get(0),
-              "fixture value",
-            )?
-          }
-          .delta_set(5),
-          "fixture value",
-        )?
+        let Ok(parsed) = {
+          crate::test_support::fixture_value(
+            {
+              crate::test_support::fixture_value(
+                ({
+                  let Ok(explicit_value) = store.variation_data();
+                  explicit_value
+                })
+                .get(0),
+                "fixture value",
+              )?
+            }
+            .delta_set(5),
+            "fixture value",
+          )?
+        }
+        .iter();
+        parsed
       }
-      .iter()
       .collect::<Vec<_>>()
     );
     Ok(())

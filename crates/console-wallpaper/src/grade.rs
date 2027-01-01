@@ -30,13 +30,6 @@ use crate::Unpainted;
 use crate::units::Fraction;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "these are the three dimensionless Cartesian coordinates of an Oklab color"
-  )
-)]
 pub struct Lab {
   pub lightness: f64,
   pub a: f64,

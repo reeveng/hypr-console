@@ -3,16 +3,17 @@
 
 use std::collections::BTreeMap;
 
-use console_core_internal_programs::InternalProgram;
 use console_core_iteration::Reject;
 use console_core_never::Never;
 use console_core_search::{Catalogue, Search, Term};
 use console_core_state_machine::Service;
-use console_launcher_search::{Entry, Matches, Provider, Source};
+use console_device_internal_programs::InternalProgram;
+use console_device_launcher_search::{Entry, Matches, Provider, Source};
 use console_panel_user_interface::page::Picture;
 use console_panel_user_interface::running::words_of;
 use console_program_contract::Command;
 
+use crate::sound::preferences::{Band, Leveling};
 use crate::{SettingsTab, defaults, power, rows};
 
 pub struct Settings {
@@ -56,6 +57,29 @@ impl Provider for Settings {
       groups.entry(tab).or_default().extend_from_slice(words);
     }
 
+    let sound = groups.entry(SettingsTab::Sound).or_default();
+    sound.extend(
+      Band::LABEL_SCHEMA_VARIANTS
+        .iter()
+        .map(|entry| entry.encoded),
+    );
+    sound.extend(
+      Leveling::LABEL_SCHEMA_VARIANTS
+        .iter()
+        .map(|entry| entry.encoded),
+    );
+    let display = groups.entry(SettingsTab::Display).or_default();
+    for field in console_night_light_client::Field::VARIANTS {
+      let Ok(label) = field.label();
+      display.push(label);
+    }
+    let general = groups.entry(SettingsTab::General).or_default();
+    for item in console_device_preferences::setup::Item::VARIANTS {
+      let Ok(key) = item.key();
+      let Ok(label) = item.label();
+      general.extend([key, label]);
+    }
+
     let actions = power::Request::VARIANTS.iter().map(|action| {
       let Ok(label) = action.label();
       label
@@ -75,7 +99,7 @@ impl Provider for Settings {
       .or_default()
       .extend(preferences);
 
-    for action in console_default_applications::keyboard::AutomaticAction::EVERY {
+    for action in console_device_default_applications::keyboard::AutomaticAction::EVERY {
       let Ok(schema) = action.schema();
       groups
         .entry(SettingsTab::Language)
@@ -148,11 +172,6 @@ const ALIASES: &[(SettingsTab, &[&str])] = &[
       "mute microphone",
       "sound effects",
       "equalizer",
-      "bass",
-      "midrange",
-      "treble",
-      "automatic leveling",
-      "night mode",
       "reset app volumes",
     ],
   ),
@@ -201,6 +220,12 @@ const ALIASES: &[(SettingsTab, &[&str])] = &[
     &[
       "screen",
       "auto-brightness",
+      "minimum brightness",
+      "maximum brightness",
+      "brightness step",
+      "hdr",
+      "adaptive sync",
+      "touchscreen",
       "scale",
       "rotation",
       "night light",
@@ -268,6 +293,7 @@ const ALIASES: &[(SettingsTab, &[&str])] = &[
       "default apps",
       "default browser",
       "device name",
+      "device setup",
       "search engine",
       "launcher search",
       "search sources",
@@ -334,6 +360,11 @@ mod tests {
       ("shutdown", SettingsTab::Battery),
       ("log out", SettingsTab::Battery),
       ("mute microphone", SettingsTab::Sound),
+      ("output leveling", SettingsTab::Sound),
+      ("night temperature", SettingsTab::Display),
+      ("brightness step", SettingsTab::Display),
+      ("device setup", SettingsTab::General),
+      ("zram", SettingsTab::General),
       ("forget this device", SettingsTab::Bluetooth),
       ("qr code", SettingsTab::Wifi),
       ("do not disturb", SettingsTab::Notifications),

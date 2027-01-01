@@ -10,13 +10,6 @@ use console_core_webp_files::{
   Receiver, Task, WebpError, decoded, decoded_in_bands, decoded_spread, measured,
 };
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "one fixture name pairs the WebP input with the libwebp RGBA reference through compile-time include paths"
-  )
-)]
 macro_rules! fixture {
   ($name:literal) => {
     fixture!($name, $name)

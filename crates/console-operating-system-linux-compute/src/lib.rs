@@ -62,7 +62,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, TryLockError};
 
 use console_core_never::Never;
-use console_waiting::{Schedule, until_some_handed};
+use console_operating_system_waiting::{Schedule, until_some_handed};
 
 pub mod effect;
 mod iteration;
@@ -180,7 +180,7 @@ impl Vulkan {
     let Ok(schedule) =
       Schedule::asking_every(worker::WORKER_IO_TIMEOUT, Duration::from_millis(10));
     let Ok(claimed) =
-      console_waiting::clock::LiveClock::run(until_some_handed(schedule, &mut (), |()| {
+      console_operating_system_waiting::clock::LiveClock::run(until_some_handed(schedule, &mut (), |()| {
         self.available_session()
       }));
 

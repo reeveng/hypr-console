@@ -32,7 +32,7 @@
 //!
 //! # Why it is a viewer and not pictures
 //!
-//! Because it is both halves. A crate called `console-pictures` would be a
+//! Because it is both halves. A crate called `console-media-pictures` would be a
 //! crate whose name is wrong about half of what it opens, and the day someone
 //! went looking for where a film is drawn they would not look here. *Viewer*
 //! is the one word that covers a photograph and a film without preferring
@@ -42,7 +42,7 @@
 //! There is a second reason and it is the weaker one, recorded so no one
 //! reintroduces the collision: `console-panel-user-interface` builds a binary that decodes
 //! the squares a list draws -- an application's icon, a photograph's thumbnail
-//! -- into the one file those lists read. It was called `console-pictures`
+//! -- into the one file those lists read. It was called `console-media-pictures`
 //! until this crate arrived, which put two unrelated meanings of the word one
 //! `cargo run --bin` apart. It is `panel-pictures` now, which is what
 //! `files-thumbnails` is called for doing the same job for the files panel.

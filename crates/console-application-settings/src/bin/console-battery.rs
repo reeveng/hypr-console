@@ -11,7 +11,7 @@
 //! console-battery alert STEP PERCENT             set one of those thresholds
 //! ```
 //! `console-bar` dispatches the command when a reading reaches a threshold.
-//! `console_battery` decides how to respond to each fresh reading and
+//! `console_core_battery` decides how to respond to each fresh reading and
 //! `console_application_settings::stopping` sets the available power actions and messages.
 
 use console_core_iteration::reject::*;
@@ -20,8 +20,8 @@ use std::process::ExitCode;
 use console_application_settings::stopping::{
   GRACE, LOOKING, Stop, card, for_the_journal, saved, stop,
 };
-use console_battery::protection::{Interruption, Response, Safeguard};
-use console_battery::{Action, charge_limit};
+use console_core_battery::protection::{Interruption, Response, Safeguard};
+use console_core_battery::{Action, charge_limit};
 use console_core_arguments::{Operands, Subcommand};
 use console_core_never::Never;
 use console_notifications_client::reading::DoNotDisturb;
@@ -30,9 +30,9 @@ use console_notifications_client::saying::{Content, StatePath, journal, raise_ke
 use console_operating_system::battery::LocalBattery;
 use console_operating_system_battery::charge;
 use console_operating_system_battery::charge_limit::set;
-use console_sound_effects::catalogue::Sound;
-use console_sound_effects::{Degree, SoundEffects};
-use console_waiting::{Schedule, until_some};
+use console_media_sound_effects::catalogue::Sound;
+use console_media_sound_effects::{Degree, SoundEffects};
+use console_operating_system_waiting::{Schedule, until_some};
 
 const NOTHING_SAID: i32 = 0;
 const EMERGENCY_CANCELED: u8 = 3;
@@ -164,7 +164,7 @@ fn act(action: Action) -> Result<ExitCode, Never> {
 }
 
 fn say_battery(action: Action, percent: i32) -> Result<Stop, Never> {
-  let Ok(stop) = console_core_atomic_writes::LocalFiles::run(stop(action));
+  let Ok(stop) = console_operating_system_atomic_writes::LocalFiles::run(stop(action));
   let Ok(()) = announce(action, percent, stop);
   let Ok(()) = play_warning();
 
@@ -172,8 +172,8 @@ fn say_battery(action: Action, percent: i32) -> Result<Stop, Never> {
 }
 
 fn show_alerts() -> Result<ExitCode, Never> {
-  let Ok(levels) = console_battery_alert_settings::LocalAlertSettings::run(
-    console_battery::alert_settings::levels(),
+  let Ok(levels) = console_device_battery_alert_settings::LocalAlertSettings::run(
+    console_core_battery::alert_settings::levels(),
   );
 
   println!("low {}", levels.low);
@@ -184,7 +184,7 @@ fn show_alerts() -> Result<ExitCode, Never> {
 }
 
 fn set_alert(alert: AlertWords<'_>) -> Result<ExitCode, Never> {
-  let Ok(found) = console_battery::Step::from_word(alert.step);
+  let Ok(found) = console_core_battery::Step::from_word(alert.step);
   let chosen = match found {
     Some(chosen) => chosen,
     None => {
@@ -204,11 +204,11 @@ fn set_alert(alert: AlertWords<'_>) -> Result<ExitCode, Never> {
       return Ok(ExitCode::FAILURE);
     }
   };
-  let Ok(current) = console_battery_alert_settings::LocalAlertSettings::run(
-    console_battery::alert_settings::levels(),
+  let Ok(current) = console_device_battery_alert_settings::LocalAlertSettings::run(
+    console_core_battery::alert_settings::levels(),
   );
-  let Ok(updated) = console_battery_alert_settings::LocalAlertSettings::run(
-    console_battery::alert_settings::set_level(current, chosen, level),
+  let Ok(updated) = console_device_battery_alert_settings::LocalAlertSettings::run(
+    console_core_battery::alert_settings::set_level(current, chosen, level),
   );
   let Ok(saved) = updated.at(chosen);
 
@@ -264,13 +264,13 @@ fn apply_charge_limit(battery: &str, percent: Option<u8>) -> Result<ExitCode, Ne
 
 fn announce(action: Action, percent: i32, stop: Stop) -> Result<(), Never> {
   let Ok(card) = card(action, percent, stop);
-  let Ok(kept) = console_core_places::LocalPlaces::run(StatePath::new("battery"));
+  let Ok(kept) = console_device_locations::LocalPlaces::run(StatePath::new("battery"));
 
   console_notifications_client::LocalNotifications::run(raise_kept(card, &kept))
 }
 
 fn play_warning() -> Result<(), Never> {
-  let Ok(effects) = console_sound_effects::LocalDefaults::run(SoundEffects::current());
+  let Ok(effects) = console_media_sound_effects::LocalDefaults::run(SoundEffects::current());
 
   match effects {
     SoundEffects::Off => return Ok(()),
@@ -291,7 +291,7 @@ fn hear_warning(quiet: DoNotDisturb) -> Result<(), Never> {
 
   let Ok(cue) = Sound::Warning.cue();
 
-  match console_sound_effects::LocalAudio::run(console_sound_effects::play(&cue, Degree(0))) {
+  match console_media_sound_effects::LocalAudio::run(console_media_sound_effects::play(&cue, Degree(0))) {
     Ok(()) => {}
     Err(fault) => eprintln!("console-battery: {fault}"),
   }
@@ -301,7 +301,7 @@ fn hear_warning(quiet: DoNotDisturb) -> Result<(), Never> {
 
 fn stopping(percent: i32, stop: Stop) -> Result<ExitCode, Never> {
   let Ok(patience) = Schedule::asking_every(GRACE, LOOKING);
-  let Ok(changed) = console_waiting::clock::LiveClock::run(until_some(patience, || {
+  let Ok(changed) = console_operating_system_waiting::clock::LiveClock::run(until_some(patience, || {
     power_change(Safeguard::Countdown)
   }));
   let result = match changed {
@@ -323,7 +323,7 @@ fn plugged_in(percent: i32, mode: Safeguard) -> Result<ExitCode, Never> {
     "battery at {percent}%: the cable went in, so nothing was stopped"
   )));
   let Ok(saved) = saved();
-  let Ok(kept) = console_core_places::LocalPlaces::run(StatePath::new("battery"));
+  let Ok(kept) = console_device_locations::LocalPlaces::run(StatePath::new("battery"));
   let Ok(()) = console_notifications_client::LocalNotifications::run(raise_kept(saved, &kept));
 
   Ok(match mode {
@@ -334,7 +334,7 @@ fn plugged_in(percent: i32, mode: Safeguard) -> Result<ExitCode, Never> {
 
 fn emergency(percent: i32) -> Result<ExitCode, Never> {
   let Ok(action) = Safeguard::Immediate.action();
-  let Ok(stop) = console_core_atomic_writes::LocalFiles::run(stop(action));
+  let Ok(stop) = console_operating_system_atomic_writes::LocalFiles::run(stop(action));
   let Ok(()) = announce(action, percent, stop);
 
   let Ok(result) = request_stop(Safeguard::Immediate, percent, stop);
@@ -422,7 +422,7 @@ fn try_stop(
       return Ok(None);
     }
   };
-  let Ok(mut command) = console_core_external_programs::command_for(program);
+  let Ok(mut command) = console_device_external_programs::command_for(program);
   command.args(rest);
 
   finished_stop(percent, doing, program, arguments, &mut command)
@@ -475,7 +475,7 @@ fn failed_stop(percent: i32) -> Result<Protection, Never> {
   });
   let Ok(notification_2) = notification.urgent();
   let Ok(notification_3) = notification_2.staying();
-  let Ok(kept) = console_core_places::LocalPlaces::run(StatePath::new("battery"));
+  let Ok(kept) = console_device_locations::LocalPlaces::run(StatePath::new("battery"));
 
   let Ok(()) = console_notifications_client::LocalNotifications::run(journal(&format!(
     "battery at {percent}%: nothing would stop the machine"

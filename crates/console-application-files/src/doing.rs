@@ -3,215 +3,39 @@
 use std::path::PathBuf;
 
 use console_core_never::Never;
-use console_core_words::Words;
+pub use console_device_file_actions::{Asks, EVERY, FileAction, Wants};
+use console_device_file_actions::{Editable, Target};
 
-use crate::listing::{Entry, Still};
+use crate::listing::Entry;
 use crate::paths;
-use crate::unzipping::Packed;
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Words)]
-pub enum FileAction {
-  #[words(says = "Copy")]
-  Copy,
-  #[words(says = "Delete")]
-  Delete,
-  #[words(says = "Edit")]
-  Edit,
-  #[words(says = "Edit with")]
-  EditWith,
-  #[words(says = "Move")]
-  Move,
-  #[words(says = "Open")]
-  Open,
-  #[words(says = "Open with")]
-  OpenWith,
-  #[words(says = "Rename")]
-  Rename,
-  #[words(says = "Select")]
-  Select,
-  #[words(says = "Send to device")]
-  SendToDevice,
-  #[words(says = "Unzip")]
-  Unzip,
-  #[words(says = "Use as wallpaper")]
-  Wallpaper,
-}
-
-impl FileAction {
-  pub fn wants(self) -> Result<Wants, Never> {
-    Ok(match self {
-      FileAction::Wallpaper => Wants::APicture,
-      FileAction::Unzip => Wants::AnArchive,
-      FileAction::Edit | FileAction::EditWith => Wants::AnEditor,
-      FileAction::Open | FileAction::OpenWith | FileAction::SendToDevice => Wants::AFile,
-      FileAction::Copy
-      | FileAction::Delete
-      | FileAction::Move
-      | FileAction::Rename
-      | FileAction::Select => Wants::Anything,
-    })
-  }
-
-  pub fn asks(self) -> Result<Asks, Never> {
-    Ok(match self {
-      FileAction::Delete => Asks::First,
-      FileAction::Copy
-      | FileAction::Edit
-      | FileAction::EditWith
-      | FileAction::Move
-      | FileAction::Open
-      | FileAction::OpenWith
-      | FileAction::Rename
-      | FileAction::Select
-      | FileAction::SendToDevice
-      | FileAction::Unzip
-      | FileAction::Wallpaper => Asks::None,
-    })
-  }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Wants {
-  APicture,
-  AnArchive,
-  AnEditor,
-  AFile,
-  Anything,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Asks {
-  First,
-  None,
-}
+use crate::places::Is;
 
 pub fn ways(entry: &Entry) -> Result<Vec<FileAction>, Never> {
+  let Ok(location) = entry.kind();
+
+  match location {
+    Is::AFolder => return Target::Folder.ways(),
+    Is::AFile => {}
+  }
+
   let still = entry.a_picture()?;
   let packed = entry.an_archive()?;
   let Ok(detected) = entry.mime();
   let Ok(editor) = match detected {
-    Some(mime) => console_default_applications::editors::Kind::of(mime),
+    Some(mime) => console_device_default_applications::editors::Kind::of(mime),
     None => Ok(None),
   };
-  let Ok(location) = entry.kind();
 
-  collect_ways(DeedFit {
+  Target::File {
     still,
     packed,
-    location,
-    editable: Editable::from(editor.is_some()),
-  })
-}
-
-struct DeedFit {
-  still: Still,
-  packed: Packed,
-  location: crate::places::Is,
-  editable: Editable,
-}
-
-#[derive(Clone, Copy)]
-enum Editable {
-  Yes,
-  No,
-}
-
-impl From<bool> for Editable {
-  fn from(present: bool) -> Self {
-    match present {
-      true => Self::Yes,
-      false => Self::No,
-    }
+    editable: match editor {
+      Some(_kind) => Editable::Yes,
+      None => Editable::No,
+    },
   }
+  .ways()
 }
-
-enum Keep {
-  Yes,
-  No,
-}
-
-fn collect_ways(fit: DeedFit) -> Result<Vec<FileAction>, Never> {
-  let mut ways: Vec<FileAction> = Vec::new();
-
-  for deed in EVERY {
-    let wants = deed.wants()?;
-    let Ok(kept) = kept(fit.location, wants, &fit);
-
-    match kept {
-      Keep::Yes => ways.push(deed),
-      Keep::No => {}
-    }
-  }
-
-  Ok(ways)
-}
-
-fn kept(location: crate::places::Is, wants: Wants, fit: &DeedFit) -> Result<Keep, Never> {
-  let Ok(file) = file_scope(location, wants);
-  let Ok(picture) = picture_scope(wants, fit.still);
-  let Ok(archive) = archive_scope(wants, fit.packed);
-  let Ok(editor) = editor_scope(wants, fit.editable);
-  let Ok(with_picture) = both(file, picture);
-  let Ok(with_archive) = both(with_picture, archive);
-
-  both(with_archive, editor)
-}
-
-fn file_scope(location: crate::places::Is, wants: Wants) -> Result<Keep, Never> {
-  Ok(match (location, wants) {
-    (crate::places::Is::AFile, _) | (_, Wants::Anything) => Keep::Yes,
-    (
-      crate::places::Is::AFolder,
-      Wants::APicture | Wants::AnArchive | Wants::AnEditor | Wants::AFile,
-    ) => Keep::No,
-  })
-}
-
-fn picture_scope(wants: Wants, still: Still) -> Result<Keep, Never> {
-  Ok(match (wants, still) {
-    (Wants::APicture, Still::APicture)
-    | (Wants::AnArchive | Wants::AnEditor | Wants::AFile | Wants::Anything, _) => Keep::Yes,
-    (Wants::APicture, Still::NotOne) => Keep::No,
-  })
-}
-
-fn archive_scope(wants: Wants, packed: Packed) -> Result<Keep, Never> {
-  Ok(match (wants, packed) {
-    (Wants::AnArchive, Packed::AnArchive)
-    | (Wants::APicture | Wants::AnEditor | Wants::AFile | Wants::Anything, _) => Keep::Yes,
-    (Wants::AnArchive, Packed::NotOne) => Keep::No,
-  })
-}
-
-fn editor_scope(wants: Wants, editable: Editable) -> Result<Keep, Never> {
-  Ok(match (wants, editable) {
-    (Wants::AnEditor, Editable::Yes)
-    | (Wants::APicture | Wants::AnArchive | Wants::AFile | Wants::Anything, _) => Keep::Yes,
-    (Wants::AnEditor, Editable::No) => Keep::No,
-  })
-}
-
-fn both(left: Keep, right: Keep) -> Result<Keep, Never> {
-  Ok(match (left, right) {
-    (Keep::Yes, Keep::Yes) => Keep::Yes,
-    (Keep::No, Keep::Yes | Keep::No) | (Keep::Yes, Keep::No) => Keep::No,
-  })
-}
-
-pub const EVERY: [FileAction; 12] = [
-  FileAction::Open,
-  FileAction::OpenWith,
-  FileAction::Edit,
-  FileAction::EditWith,
-  FileAction::SendToDevice,
-  FileAction::Unzip,
-  FileAction::Select,
-  FileAction::Rename,
-  FileAction::Copy,
-  FileAction::Move,
-  FileAction::Wallpaper,
-  FileAction::Delete,
-];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ProgramUse {
@@ -306,7 +130,7 @@ mod tests {
   }
 
   fn of_kind(entry: Entry, kind: &str) -> Result<Entry, Never> {
-    match console_content_types::MimeType::parse(kind) {
+    match console_device_content_types::MimeType::parse(kind) {
       Ok(Some(mime)) => entry.of_mime(mime),
       Ok(None) => Ok(entry),
     }
@@ -468,28 +292,6 @@ mod tests {
         .any(|deed| *deed == FileAction::Unzip),
       "unzipping is offered after the ways of carrying it about"
     );
-  }
-
-  #[test]
-  fn only_throwing_something_away_is_asked_about() {
-    assert_eq!(FileAction::Delete.asks(), Ok(Asks::First));
-
-    for deed in [
-      FileAction::Copy,
-      FileAction::Edit,
-      FileAction::EditWith,
-      FileAction::Move,
-      FileAction::Open,
-      FileAction::OpenWith,
-      FileAction::Rename,
-      FileAction::Select,
-      FileAction::SendToDevice,
-      FileAction::Unzip,
-    ] {
-      let Ok(word) = word(deed);
-
-      assert_eq!(deed.asks(), Ok(Asks::None), "{} asks and should not", word);
-    }
   }
 
   #[test]

@@ -1,16 +1,16 @@
 //! Host commands for the native ConsoleOS disk and disposable test machines.
 use super::{BoundToParent, Failure, FirmwareImage, Monitor, ovmf, resolver, workspace};
-use console_core_atomic_writes::{LocalFiles, filesystem, publish, whole};
+use console_operating_system_atomic_writes::{LocalFiles, filesystem, publish, whole};
 use console_core_checksums::sha256::{self, Sha256};
 use console_core_never::Never;
-use console_core_processes::commands::{COMMAND_BUDGET, capture_command, command_status};
+use console_operating_system_processes::commands::{COMMAND_BUDGET, capture_command, command_status};
 use console_core_randomness::{Randomness, SystemRandomness};
-use console_core_temporary_directories::{
+use console_operating_system_temporary_directories::{
   LocalTemporaryDirectories, configured_root, private_under,
 };
 use console_core_time::Duration;
 use console_operating_system::files::transactions;
-use console_waiting::clock::SystemMonotonicClock;
+use console_operating_system_waiting::clock::SystemMonotonicClock;
 use serde_json::{Value, json};
 #[cfg(test)]
 use std::fs;
@@ -19,7 +19,7 @@ use std::io::{self, Seek, Write};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use console_waiting::clock::Instant;
+use console_operating_system_waiting::clock::Instant;
 
 mod acceptance;
 mod checks;
@@ -46,7 +46,7 @@ fn digest(bytes: &[u8]) -> std::result::Result<String, Never> {
 }
 
 fn sync(mut file: &File) -> io::Result<()> {
-  console_core_atomic_writes::Effect::run(filesystem::sync_file(), &mut file)
+  console_operating_system_atomic_writes::Effect::run(filesystem::sync_file(), &mut file)
 }
 
 fn sync_directory(path: &Path) -> io::Result<()> {
@@ -57,7 +57,7 @@ fn sync_directory(path: &Path) -> io::Result<()> {
 fn checksum(path: &Path) -> Result<String> {
   let file = LocalFiles::run(filesystem::open_read_only(path))?;
   let mut reader = io::BufReader::with_capacity(65_536, file);
-  let hash = console_core_atomic_writes::Effect::run(hash_contents(), &mut reader)?;
+  let hash = console_operating_system_atomic_writes::Effect::run(hash_contents(), &mut reader)?;
   let Ok(bytes) = hash.finalize();
   let Ok(encoded) = hex(&bytes);
   Ok(encoded)
@@ -65,7 +65,7 @@ fn checksum(path: &Path) -> Result<String> {
 
 #[must_use = "the reader is consumed only when the checksum effect runs"]
 fn hash_contents<Reader: io::Read>()
--> impl console_core_atomic_writes::Effect<Sha256, Failure, io::BufReader<Reader>> {
+-> impl console_operating_system_atomic_writes::Effect<Sha256, Failure, io::BufReader<Reader>> {
   use console_core_iteration::{Step, iterate};
 
   |reader: &mut io::BufReader<Reader>| {
@@ -100,7 +100,7 @@ fn hash_block(input: &mut io::BufReader<impl io::Read>, hash: &mut Sha256) -> io
 
 fn checked(command: &mut Command) -> Result<()> {
   let limit = Duration::from_secs(7200);
-  let status = console_core_processes::Effect::run(command_status(limit), command)?;
+  let status = console_operating_system_processes::Effect::run(command_status(limit), command)?;
   status
     .success()
     .then_some(())
@@ -125,7 +125,7 @@ fn scratch<T>(use_dir: impl FnOnce(&Path) -> Result<T>) -> Result<T> {
 
 fn lock(path: &Path) -> Result<File> {
   let file = LocalFiles::run(filesystem::open_user_lock_file(path))?;
-  console_core_atomic_writes::Effect::run(filesystem::lock(), &mut &file)?;
+  console_operating_system_atomic_writes::Effect::run(filesystem::lock(), &mut &file)?;
   Ok(file)
 }
 
@@ -209,6 +209,7 @@ fn installed(name: &str, flags: &[&str], image: &Path) -> Result<()> {
 
 fn session(name: &str, flags: &[&str], image: &Path) -> Result<()> {
   match (name, flags) {
+    (action @ ("backup" | "restore"), [dir, path]) => disk::recovery::run(action, Path::new(dir), Path::new(path)),
     ("prepare", []) => vm::firmware::prebuild(image),
     (
       "boot" | "accounts" | "install" | "update" | "rollback" | "accounts-update"
@@ -224,7 +225,7 @@ fn suite(name: &str, flags: &[&str], image: &Path) -> Result<()> {
   match (name, flags) {
     (
       "check" | "accounts-check" | "awake" | "cycles" | "long-run" | "panels" | "checkpoint"
-      | "update-check",
+      | "update-check" | "recovery-check",
       [],
     ) => checks::suite(name, image),
     ("suite", [suite, path]) => checks::suite(suite, Path::new(path)),

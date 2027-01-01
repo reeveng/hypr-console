@@ -6,7 +6,7 @@
 
 use core::num::NonZeroU32;
 
-use console_concurrency::Cores;
+use console_operating_system_workers::Cores;
 use console_core_never::Never;
 use console_operating_system_processor_budget::{Effect, ProcessorBudget, worker_limit};
 
@@ -16,7 +16,7 @@ impl SystemProcessorBudget {
   pub fn run<Value, Failure>(
     effect: impl Effect<Value, Failure, Self>,
   ) -> Result<Value, Failure> {
-    effect.provide_service(Self).run(&mut ())
+    effect.provide(Self).run(&mut ())
   }
 }
 

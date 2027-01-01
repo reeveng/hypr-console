@@ -14,13 +14,13 @@
 //! has to be timed rather than only answered, and a recording that one press
 //! begins and the next one ends.
 
-use console_core_external_programs::{LocalPrograms, Programs};
+use console_device_external_programs::{LocalPrograms, Programs};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, ExitStatus, Stdio};
 
-use console_audio_streams::{Effect, LocalAudio, Recording};
-use console_core_atomic_writes::{LocalFiles, Reader, Stored, filesystem, read};
+use console_media_audio_streams::{Effect, LocalAudio, Recording};
+use console_operating_system_atomic_writes::{LocalFiles, Reader, Stored, filesystem, read};
 use console_core_never::Never;
 use console_core_time::{ElapsedTime, MonotonicClock, monotonic_time};
 use console_input_dictation::comparing::{
@@ -203,7 +203,7 @@ fn starting(arguments: &[String]) -> Result<Option<Command>, Never> {
     None => return Ok(None),
   };
 
-  let Ok(mut starting) = console_core_external_programs::command_for(first);
+  let Ok(mut starting) = console_device_external_programs::command_for(first);
 
   starting.args(arguments.iter().skip(1));
 
@@ -296,10 +296,10 @@ fn here(files: &mut impl Reader) -> Result<String, Never> {
 }
 
 fn stamped(programs: &mut impl Programs) -> Result<String, Never> {
-  let Ok(asking) = console_core_external_programs::Program::Date.arguments(&["+%Y-%m-%d-%H%M"]);
+  let Ok(asking) = console_device_external_programs::Program::Date.arguments(&["+%Y-%m-%d-%H%M"]);
 
   Ok(
-    match console_core_external_programs::capture_output(&asking).run(programs) {
+    match console_device_external_programs::capture_output(&asking).run(programs) {
       Ok(said) => said.trim().to_string(),
       Err(_unprinted) => String::new(),
     },

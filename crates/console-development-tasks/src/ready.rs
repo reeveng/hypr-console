@@ -25,8 +25,14 @@ use crate::reached::Scope;
 use crate::task::Suite;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TreeId {
+  pub git: String,
+  pub rules: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Checkout {
-  pub tree_id: String,
+  pub tree_id: TreeId,
   pub tree: Tree,
 }
 
@@ -228,14 +234,15 @@ fn checked(state: State, step: Step, result: Result<(), String>) -> Turn {
 
 fn inspected(before: Before, last_pass: Option<&str>) -> Turn {
   let Checkout { tree_id, tree } = &before.checkout;
-  let Ok(earlier) = earlier(*tree, tree_id, last_pass);
+  let Ok(earlier) = earlier(*tree, &tree_id.git, last_pass);
 
   match earlier {
     Earlier::Passed => Transition::new(
       State::Finished,
       vec![
         Effect::Print(format!(
-          "ready already passed on this tree ({tree_id}), nothing to ask again"
+          "ready already passed on this tree ({}), nothing to ask again",
+          tree_id.git
         )),
         Effect::Stop(Exit::Success),
       ],
@@ -279,14 +286,14 @@ fn reviewed(before: Before, after: Checkout) -> Turn {
       State::Recording,
       vec![Effect::Custom(ReadyEffect::RecordPass {
         path: before.pass_file,
-        tree_id: after.tree_id,
+        tree_id: after.tree_id.git,
       })],
     ),
     Record::Leave => Transition::new(
       State::Finished,
       vec![
         Effect::Print(
-          "ready passed, but the tree was not committed and still, so the pass is not written down"
+          "ready passed, but the tree had local edits or the tree, rules or baseline changed. No pass was recorded."
             .to_string(),
         ),
         Effect::Stop(Exit::Success),
@@ -382,7 +389,10 @@ mod tests {
     Ok(Event::Custom(ReadyEvent::Inspected {
       before: Before {
         checkout: Checkout {
-          tree_id: "tree-before".to_string(),
+          tree_id: TreeId {
+            git: "tree-before".to_string(),
+            rules: 1,
+          },
           tree: Tree::Committed,
         },
         pass_file: PathBuf::from(".git/console-ready"),
@@ -403,6 +413,16 @@ mod tests {
       [Effect::Print(_), Effect::Stop(Exit::Success)]
     ));
     assert_eq!(trace.state, State::Finished);
+  }
+
+  fn rechecked(git: &str, rules: u64) -> Result<Event<ReadyEvent>, Never> {
+    Ok(Event::Custom(ReadyEvent::TreeRechecked(Checkout {
+      tree_id: TreeId {
+        git: git.to_string(),
+        rules,
+      },
+      tree: Tree::Committed,
+    })))
   }
 
   #[test]
@@ -457,25 +477,22 @@ mod tests {
     );
     assert!(matches!(checked.state, State::Rechecking(_)));
 
-    let Ok(drifted) = Ready::transition(
-      checked.state.clone(),
-      Event::Custom(ReadyEvent::TreeRechecked(Checkout {
-        tree_id: "tree-after".to_string(),
-        tree: Tree::Committed,
-      })),
-    );
+    let Ok(changed_tree) = rechecked("tree-after", 1);
+    let Ok(drifted) = Ready::transition(checked.state.clone(), changed_tree);
     assert!(matches!(
       drifted.effects.as_slice(),
       [Effect::Print(_), Effect::Stop(Exit::Success)]
     ));
 
-    let Ok(writing) = Ready::transition(
-      checked.state,
-      Event::Custom(ReadyEvent::TreeRechecked(Checkout {
-        tree_id: "tree-before".to_string(),
-        tree: Tree::Committed,
-      })),
-    );
+    let Ok(new_policy) = rechecked("tree-before", 2);
+    let Ok(changed_rules) = Ready::transition(checked.state.clone(), new_policy);
+    assert!(matches!(
+      changed_rules.effects.as_slice(),
+      [Effect::Print(_), Effect::Stop(Exit::Success)]
+    ));
+
+    let Ok(unchanged) = rechecked("tree-before", 1);
+    let Ok(writing) = Ready::transition(checked.state, unchanged);
     assert_eq!(
       writing.effects,
       [Effect::Custom(ReadyEffect::RecordPass {

@@ -32,7 +32,7 @@
 //! `temp_dir` is the same fault and is asked about in tests as well, which
 //! nothing else here is. It is the machine's directory, shared with every
 //! other process on it, and a name joined to it by hand is a directory an
-//! earlier run may still be holding. `console-core-temporary-directories` is
+//! earlier run may still be holding. `console-operating-system-temporary-directories` is
 //! where that is made fresh and where a fault emptying it is said, and it was
 //! written to end the copies -- which went on being written, nearly all in
 //! tests, until this asked. A test is where a stale directory reads as a
@@ -64,7 +64,7 @@
 //! `OnceLock`s became one value `main` holds and hands to the callback that
 //! could not find it, the empty profile became a field, and the wallpaper's
 //! two say-it-once flags became a `Told` handed in, which is the shape
-//! `console-central-processing-unit-boost` already had. One was a fifth crate quietly deciding what
+//! `console-operating-system-linux-processor-boost` already had. One was a fifth crate quietly deciding what
 //! marks the top of this tree, and it now asks `console_repository` like the
 //! other four.
 //!
@@ -185,7 +185,7 @@ impl<'tcx> LateLintPass<'tcx> for Explicit044NoAmbientValue {
                 expr.span,
                 "`std::env::temp_dir` is the machine's directory, shared with every process on it",
                 None,
-                "ask `console_core_temporary_directories::fresh` for a directory of this process's own. \
+                "ask `console_operating_system_temporary_directories::fresh` for a directory of this process's own. \
                  It empties whatever an earlier run with the same id left and says so when it cannot, \
                  where a name joined here by hand hands the caller somebody else's files. Where the \
                  directory is meant to be shared -- a lock two runs queue on -- allow this rule here and \
@@ -207,7 +207,7 @@ impl<'tcx> LateLintPass<'tcx> for Explicit044NoAmbientValue {
             None,
             "the environment is read in the crate that owns what a name means, which is EXPLICIT026, and \
              writing one from somewhere else arranges that crate's answer behind its back. A path is \
-             joined to a root someone named -- `console_core_places` for a person's files, \
+             joined to a root someone named -- `console_device_locations` for a person's files, \
              `console_repository` for this tree -- rather than resolved against wherever the program was \
              started. Where a child really has to be handed a different environment, hand it to the \
              child: `Command::env` changes that process and not this one",

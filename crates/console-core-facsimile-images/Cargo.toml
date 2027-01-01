@@ -5,6 +5,9 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[package.metadata.console]
+freestanding = "alloc"
+
 [lib]
 name = "console_core_facsimile_images"
 path = "src/lib.rs"

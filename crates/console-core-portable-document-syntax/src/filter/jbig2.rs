@@ -8,13 +8,6 @@ use alloc::borrow::Cow;
 use alloc::vec::Vec;
 use core::iter;
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "An indirect JBIG2Globals reference resolves with the existing object ancestry and depth limit"
-  )
-)]
 pub(crate) fn decode(
   data: &[u8],
   params: &Dict<'_>,

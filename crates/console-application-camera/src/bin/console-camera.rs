@@ -8,7 +8,7 @@ use std::process::ExitCode;
 
 use console_core_color::palette::Wearing;
 use console_core_geometry::Size;
-use console_core_internal_programs::InternalProgram;
+use console_device_internal_programs::InternalProgram;
 use console_core_iteration::{Step, iterate};
 use console_core_number_conversion::{fitted, index};
 use console_core_time::{MonotonicClock, monotonic_time};

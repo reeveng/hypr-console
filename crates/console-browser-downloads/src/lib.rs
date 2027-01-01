@@ -6,7 +6,7 @@
 //! Keep the final inode outside the renderer's writable mount. An open
 //! handle to the incoming file must not permit edits after publication.
 
-use console_core_atomic_writes::filesystem::TemporaryPath;
+use console_operating_system_atomic_writes::filesystem::TemporaryPath;
 use console_core_schema::{Identity, Schema, Text};
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
@@ -15,12 +15,12 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub use console_core_atomic_writes::Effect;
-use console_core_atomic_writes::{LocalFiles, Writer, filesystem};
+pub use console_operating_system_atomic_writes::Effect;
+use console_operating_system_atomic_writes::{LocalFiles, Writer, filesystem};
 use console_core_filesystem_contract::{LinkResolution, open_nonblocking_read};
 use console_core_never::Never;
-use console_core_places::{Folder, LocalPlaces, Locations};
-use console_core_temporary_directories::{LocalTemporaryDirectories, TemporaryDirectories};
+use console_device_locations::{Folder, LocalPlaces, Locations};
+use console_operating_system_temporary_directories::{LocalTemporaryDirectories, TemporaryDirectories};
 use console_operating_system_unix::LocalFileDescriptors;
 use serde_json::value::RawValue;
 
@@ -91,7 +91,7 @@ impl DownloadServices for LocalDownloads {
   }
 
   fn create_private_directory(&mut self, at: &Path) -> io::Result<()> {
-    console_core_temporary_directories::create_private(at).run(self.temporary_directories())
+    console_operating_system_temporary_directories::create_private(at).run(self.temporary_directories())
   }
 
   fn open_without_following_links(&mut self, at: &Path) -> io::Result<File> {
@@ -99,7 +99,7 @@ impl DownloadServices for LocalDownloads {
   }
 
   fn rename_without_replacing(&mut self, from: &Path, to: &Path) -> io::Result<()> {
-    console_core_atomic_writes::rename_without_overwriting(from, to).run(self.files())
+    console_operating_system_atomic_writes::rename_without_overwriting(from, to).run(self.files())
   }
 }
 
@@ -132,7 +132,7 @@ impl Staging {
     label: &str,
   ) -> impl Effect<Self, io::Error, Dependency> {
     move |directories: &mut Dependency| {
-      let path = console_core_temporary_directories::private(label)
+      let path = console_operating_system_temporary_directories::private(label)
         .run(directories)
         .map_err(io::Error::other)?;
       let Ok(staging) = Self::owned(path);
@@ -182,7 +182,7 @@ impl Staging {
     label: &str,
     directories: &mut impl TemporaryDirectories,
   ) -> io::Result<Self> {
-    let path = console_core_temporary_directories::private_under(parent, label)
+    let path = console_operating_system_temporary_directories::private_under(parent, label)
       .run(directories)
       .map_err(io::Error::other)?;
     let Ok(staging) = Self::owned(path);
@@ -400,7 +400,7 @@ impl Details {
   }
 
   fn require_regular(file: &File) -> io::Result<()> {
-    let metadata = console_core_atomic_writes::run_shared(filesystem::file_metadata(), file)?;
+    let metadata = console_operating_system_atomic_writes::run_shared(filesystem::file_metadata(), file)?;
 
     match RegularFile::from(metadata.file_type()) {
       RegularFile::Regular => {}
@@ -815,7 +815,7 @@ fn write_details(
   }))?;
   let path = directory.join(DETAILS);
 
-  console_core_atomic_writes::whole_without_overwriting(&path, &data)
+  console_operating_system_atomic_writes::whole_without_overwriting(&path, &data)
     .run(files)
     .map_err(io::Error::other)
 }
@@ -846,22 +846,8 @@ fn copy_download(
   use std::io::Read;
   use std::os::unix::fs::OpenOptionsExt;
   let mut options = File::options();
-  #[cfg_attr(
-    dylint_lib = "explicit040_no_torn_write",
-    expect(
-      explicit040_no_torn_write,
-      reason = "This exclusively created file stays in a private staging directory until the synced directory is atomically renamed."
-    )
-  )]
   options.create_new(true).write(true).mode(0o600);
   let mut output = filesystem::open(destination, &options).run(files)?;
-  #[cfg_attr(
-    dylint_lib = "explicit088_no_arriving_length",
-    expect(
-      explicit088_no_arriving_length,
-      reason = "The local file length bounds a streaming copy with a fixed memory footprint"
-    )
-  )]
   let copied = io::copy(&mut source.take(metadata.len()), &mut output)?;
   (copied == metadata.len())
     .then_some(())
@@ -930,8 +916,8 @@ fn sync_directory(path: &Path, files: &mut impl filesystem::FileSystem) -> io::R
 }
 
 fn publish_download_metadata(file: &File) -> io::Result<Metadata> {
-  let metadata = console_core_atomic_writes::run_shared(
-    console_core_atomic_writes::filesystem::file_metadata(),
+  let metadata = console_operating_system_atomic_writes::run_shared(
+    console_operating_system_atomic_writes::filesystem::file_metadata(),
     file,
   )?;
 
@@ -964,7 +950,7 @@ mod tests {
   use super::*;
 
   fn fixture(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    LocalFiles::run(console_core_atomic_writes::whole_without_overwriting(
+    LocalFiles::run(console_operating_system_atomic_writes::whole_without_overwriting(
       path, bytes,
     ))
     .map_err(io::Error::other)
@@ -984,8 +970,8 @@ mod tests {
 
   #[cfg(test)]
   fn prepare_file(root: &Staging, id: &Id, directory: PathBuf) -> io::Result<PathBuf> {
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::create_directory(&directory),
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::create_directory(&directory),
     )?;
     let Ok(name) = Name::suggested("report.txt");
     let file = directory.join(&name);
@@ -1096,8 +1082,8 @@ mod tests {
     let root = LocalTemporaryDirectories::run(Staging::temporary("download-metadata-file"))?;
     let id = Id::parse("456789ab-cdef-4567-abcd-0123456789ab").map_err(io::Error::other)?;
     let directory = root.as_ref().join(&id);
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::create_directory(&directory),
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::create_directory(&directory),
     )?;
     let file = check_fixture(&root, &directory)?;
 
@@ -1187,13 +1173,6 @@ mod tests {
   fn publish_then_mutate(staging: &Staging, id: &Id, name: &Name) -> io::Result<()> {
     let source = staging.0.join(id);
     fixture(&source, b"first")?;
-    #[cfg_attr(
-      dylint_lib = "explicit040_no_torn_write",
-      expect(
-        explicit040_no_torn_write,
-        reason = "This test deliberately retains a writable handle to the original inode to check that later writes cannot affect the published copy."
-      )
-    )]
     let mut held = LocalFiles::run(filesystem::open(&source, File::options().write(true)))?;
     LocalDownloads::run(publish(
       &staging.0,

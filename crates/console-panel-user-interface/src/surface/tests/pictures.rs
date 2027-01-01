@@ -40,8 +40,8 @@ fn what_a_film_says_is_drawn_over_the_foot_of_its_picture_and_goes_when_it_stops
 fn a_picture_being_looked_at_is_drawn_across_the_card_with_its_rows_still_under_it()
 -> Result<(), Failure> {
   let Ok(_turn) = crate::frames::serial_fixture();
-  let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
-    console_core_temporary_directories::fresh("panel-looked-at"),
+  let folder = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+    console_operating_system_temporary_directories::fresh("panel-looked-at"),
   )?;
   let at = folder.join("panel-looked-at.png");
   crate::frames::a_red_picture(
@@ -69,10 +69,10 @@ fn a_picture_being_looked_at_is_drawn_across_the_card_with_its_rows_still_under_
 
 #[cfg(test)]
 fn check_patience(at: &Path, wearing: Wearing, card: Card, state: &State) -> Result<(), Failure> {
-  let Ok(patience) = console_waiting::Schedule::of(Duration::from_secs(20));
+  let Ok(patience) = console_operating_system_waiting::Schedule::of(Duration::from_secs(20));
 
   let Ok(looked_at) =
-    console_waiting::clock::LiveClock::run(console_waiting::until_some(patience, || {
+    console_operating_system_waiting::clock::LiveClock::run(console_operating_system_waiting::until_some(patience, || {
       let Ok(panelled) = drawn(state, &card, &wearing);
 
       Ok(panelled.shapes.iter().find_map(|shape| match shape {
@@ -87,7 +87,7 @@ fn check_patience(at: &Path, wearing: Wearing, card: Card, state: &State) -> Res
         | Shape::Clip(_) => None,
       }))
     }));
-  LocalFiles::run(console_core_atomic_writes::filesystem::remove_file(at))?;
+  LocalFiles::run(console_operating_system_atomic_writes::filesystem::remove_file(at))?;
 
   let drawn_picture = looked_at.ok_or("the picture being looked at was never drawn")?;
   let Ok(row_tall) = fitted::<i32, u32>(crate::fitting::ROW);

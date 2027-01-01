@@ -1,20 +1,6 @@
 use crate::{Error, Stream};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit065_checked_constructors",
-  expect(
-    explicit065_checked_constructors,
-    reason = "the public wrapper stores an SVG scalar while FromStr validates the lexical token"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the wrapped value is the unitless SVG number grammar production"
-  )
-)]
 pub struct Number(pub f64);
 
 impl core::str::FromStr for Number {

@@ -3,18 +3,18 @@ use crate::power_profile::Profile;
 use console_application_settings_controls::rows::{Offered, answer, choices, one_of};
 use console_application_settings_controls::words::Word;
 use console_application_settings_security::rows::lock_switch_with;
-use console_battery::charge_limit::Limit;
+use console_core_battery::charge_limit::Limit;
 use console_core_iteration::reject::*;
 use console_core_localization::{LocalLocale, text};
 use console_core_never::Never;
-use console_lock_screen::LockScreen;
-use console_lock_screen::idle::{self, Delay};
+use console_device_lock_configuration::LockScreen;
+use console_device_lock_configuration::idle::{self, Delay};
 use console_panel_user_interface::page::{Aside, Handler, Initial, Level, Row, Showing};
 use console_panel_user_interface::tasks::Task;
 
 pub fn threshold(level: i32) -> Result<String, Never> {
   Ok(match level {
-    console_battery::NEVER => {
+    console_core_battery::NEVER => {
       let Ok(never) = LocalLocale::run(text(&Word::Never));
 
       never
@@ -24,14 +24,14 @@ pub fn threshold(level: i32) -> Result<String, Never> {
 }
 
 pub fn dwindling(
-  levels: console_battery::Levels,
-  guard: impl Fn(console_battery::Step) -> Result<Level, Never>,
+  levels: console_core_battery::Levels,
+  guard: impl Fn(console_core_battery::Step) -> Result<Level, Never>,
 ) -> Result<Vec<Row>, Never> {
   let Ok(when_the_battery_gets_low) = LocalLocale::run(text(&Word::LowBattery));
   let Ok(naming) = Row::naming(&when_the_battery_gets_low, Aside(""));
   let mut rows = vec![naming];
 
-  rows.extend(console_battery::EVERY.into_iter().map(|step| {
+  rows.extend(console_core_battery::EVERY.into_iter().map(|step| {
     let Ok(word) = word_of(step);
     let Ok(level) = levels.at(step);
     let Ok(at) = threshold(level);
@@ -44,7 +44,7 @@ pub fn dwindling(
   }));
 
   let Ok(emergency) = LocalLocale::run(text(&Word::EmergencyProtectionAt));
-  let Ok(cutoff) = threshold(console_battery::EMERGENCY_PERCENT);
+  let Ok(cutoff) = threshold(console_core_battery::EMERGENCY_PERCENT);
   let Ok(row) = Row::text(&emergency, Aside(&cutoff));
 
   rows.push(row);
@@ -52,18 +52,18 @@ pub fn dwindling(
   Ok(rows)
 }
 
-fn word_of(step: console_battery::Step) -> Result<Word, Never> {
+fn word_of(step: console_core_battery::Step) -> Result<Word, Never> {
   Ok(match step {
-    console_battery::Step::Low => Word::AlertAt,
-    console_battery::Step::Lower => Word::AlertAgainAt,
-    console_battery::Step::Protect => Word::ShutDownAt,
+    console_core_battery::Step::Low => Word::AlertAt,
+    console_core_battery::Step::Lower => Word::AlertAgainAt,
+    console_core_battery::Step::Protect => Word::ShutDownAt,
   })
 }
 
 pub fn battery_rows(
   running: Option<&str>,
-  levels: console_battery::Levels,
-  guard: impl Fn(console_battery::Step) -> Result<Level, Never>,
+  levels: console_core_battery::Levels,
+  guard: impl Fn(console_core_battery::Step) -> Result<Level, Never>,
 ) -> Result<Vec<Row>, Never> {
   let Ok(mut rows) = power_rows();
   let Ok(selected) = running.map_or(Ok(None), Profile::known);
@@ -123,12 +123,12 @@ pub(crate) fn charge_limit_rows<P: crate::PowerSettings>(
 
 fn charge_limit_row<P: crate::PowerSettings>(
   label: &str,
-  limit: console_battery::charge_limit::Limit,
+  limit: console_core_battery::charge_limit::Limit,
 ) -> Result<Row, Never> {
   let Ok(edit) = Handler::and_stay(move |showing| {
     let battery = limit.battery.clone();
     let Ok(respond) = answer(move |showing_2, written| {
-      let Ok(parsed) = console_battery::charge_limit::percent(written);
+      let Ok(parsed) = console_core_battery::charge_limit::percent(written);
       let percent = match parsed {
         Some(percent) => percent,
         None => {
@@ -291,16 +291,16 @@ fn save_idle_delay<P: crate::PowerSettings>(
   Ok(())
 }
 
-pub fn inactivity_rows(power: console_battery::PowerSource) -> Result<Vec<Row>, Never> {
+pub fn inactivity_rows(power: console_core_battery::PowerSource) -> Result<Vec<Row>, Never> {
   inactivity_rows_with::<console_application_settings_controls::Linux>(power)
 }
 
 pub fn inactivity_rows_with<P: crate::PowerSettings>(
-  power: console_battery::PowerSource,
+  power: console_core_battery::PowerSource,
 ) -> Result<Vec<Row>, Never> {
   let profiles: &[idle::Profile] = match power {
-    console_battery::PowerSource::WithoutBattery => &[idle::Profile::General],
-    console_battery::PowerSource::OnBattery | console_battery::PowerSource::PluggedIn => {
+    console_core_battery::PowerSource::WithoutBattery => &[idle::Profile::General],
+    console_core_battery::PowerSource::OnBattery | console_core_battery::PowerSource::PluggedIn => {
       &[idle::Profile::OnBattery, idle::Profile::PluggedIn]
     }
   };
@@ -322,7 +322,7 @@ pub fn inactivity_rows_with<P: crate::PowerSettings>(
 
 fn inactivity_profile_rows<P: crate::PowerSettings>(
   profile: idle::Profile,
-  snapshot: &console_defaults::Profile,
+  snapshot: &console_device_preferences::Profile,
 ) -> Result<Vec<Row>, Never> {
   let mut rows = Vec::new();
 

@@ -14,7 +14,7 @@
 //! is written: a list that arrived and then grew pictures a moment later is a
 //! list that moves under a thumb already reaching for a row.
 
-use console_core_atomic_writes::LocalFiles;
+use console_operating_system_atomic_writes::LocalFiles;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -26,7 +26,7 @@ use console_application_downloads::looking::{self, Found, Looked};
 use console_application_downloads::standard_ebooks;
 use console_application_downloads::store::{self, Kind};
 use console_core_never::Never;
-use console_repository::RelativePath;
+use console_operating_system_relative_paths::RelativePath;
 
 const COMMAND: console_core_arguments::Command = console_core_arguments::Command {
   name: "downloads-find",
@@ -210,7 +210,7 @@ fn ran(search: Search<'_>) -> Result<Looked, Never> {
   let done = match console_program_lifetime::Effect::run(
     console_program_lifetime::capture_output(),
     {
-      let Ok(prepared_command) = console_core_external_programs::command_for(program);
+      let Ok(prepared_command) = console_device_external_programs::command_for(program);
       prepared_command
     }
     .args(rest),
@@ -271,7 +271,7 @@ fn ran_fault(done: &std::process::Output) -> Result<String, Never> {
 fn fill_covers(cache: &Path, report: Option<&Path>, found: &[Found]) -> Result<(), Never> {
   let Ok(pictures) = store::pictures(cache);
 
-  match LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+  match LocalFiles::run(console_operating_system_atomic_writes::filesystem::create_folders(
     &pictures,
   )) {
     Ok(()) => {}
@@ -334,7 +334,7 @@ fn cover_request<'a>(at: &Path, found: &'a Found) -> Result<Option<&'a str>, Nev
     [_, ..] => {}
   }
 
-  match LocalFiles::run(console_core_atomic_writes::read_prefix(at, 1)) {
+  match LocalFiles::run(console_operating_system_atomic_writes::read_prefix(at, 1)) {
     Ok(_prefix) => Ok(None),
     Err(fault) => {
       let Ok(()) = unreadable_cover(at, fault);

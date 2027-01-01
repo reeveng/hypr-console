@@ -16,7 +16,7 @@ mod pointer_constraint;
 pub mod floating;
 pub mod frame;
 pub mod input;
-pub use console_monitor::output;
+pub use console_core_display_modes::output;
 pub mod popup;
 pub mod rendering;
 pub mod session;

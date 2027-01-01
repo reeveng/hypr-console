@@ -130,43 +130,15 @@ impl<'a> Deref for TextStateFont<'a> {
 }
 
 #[derive(Clone, Copy, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "Distances retain the PDF text-space scalar representation through matrix calculations"
-  )
-)]
 pub(crate) struct TextSpace(pub(crate) f32);
 
 #[derive(Clone, Copy, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "The PDF text state stores horizontal scale as a percentage"
-  )
-)]
 pub(crate) struct TextScalePercent(pub(crate) f32);
 
 #[derive(Clone, Copy, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "TJ adjustments are expressed in thousandths of a text-space unit"
-  )
-)]
 pub(crate) struct TextAdjustment(pub(crate) f32);
 
 #[derive(Clone, Copy, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "PDF graphics state stores an unrounded opacity until the device applies it"
-  )
-)]
 pub(crate) struct Opacity(pub(crate) f32);
 
 #[derive(Clone, Debug)]

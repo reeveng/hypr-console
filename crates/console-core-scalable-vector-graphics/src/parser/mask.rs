@@ -7,51 +7,16 @@ use super::converter;
 use super::svgtree::{AId, EId, SvgNode};
 use crate::{Group, Mask, MaskType, Node, NonEmptyString, NonZeroRect, Transform, Units};
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "Groups and the resource cache share a single immutable mask definition when its coordinate system permits reuse"
-  )
-)]
 type SharedMask = Arc<Mask>;
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "Groups and the resource cache share a single immutable mask definition when its coordinate system permits reuse"
-  )
-)]
 fn share_mask(mask: Mask) -> Result<SharedMask, Never> {
   Ok(Arc::new(mask))
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "Groups and the resource cache share a single immutable mask definition when its coordinate system permits reuse"
-  )
-)]
 fn share_mask_again(mask: &SharedMask) -> Result<SharedMask, Never> {
   Ok(Arc::clone(mask))
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Every mask link enters the shared depth guard before resolving its children or following another mask"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "Groups and the resource cache share a single immutable mask definition when its coordinate system permits reuse"
-  )
-)]
 pub(crate) fn convert(
   node: SvgNode,
   state: &converter::State,
@@ -79,13 +44,6 @@ enum DefinedMask {
   Fresh(MaskAxes),
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Each mask link acquires a ConversionDepth guard in convert and mask children enter the same budget in convert_element"
-  )
-)]
 fn convert_mask(
   node: SvgNode,
   state: &converter::State,
@@ -144,13 +102,6 @@ fn cached_mask(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Each mask link acquires a ConversionDepth guard in convert and mask children enter the same budget in convert_element"
-  )
-)]
 fn build_mask(
   node: SvgNode,
   state: &converter::State,
@@ -202,13 +153,6 @@ struct MaskStore {
   content_units: Units,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Each mask link acquires a ConversionDepth guard in convert and mask children enter the same budget in convert_element"
-  )
-)]
 fn store_mask(
   node: SvgNode,
   state: &converter::State,
@@ -229,13 +173,6 @@ fn store_mask(
   Ok(Some(mask_2))
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Each mask link acquires a ConversionDepth guard in convert and mask children enter the same budget in convert_element"
-  )
-)]
 fn mask_definition(
   node: SvgNode,
   state: &converter::State,
@@ -345,13 +282,6 @@ enum LinkedMask {
   Ready(SharedMask),
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Mask links reenter convert under its shared depth guard"
-  )
-)]
 fn linked_mask(
   node: SvgNode,
   state: &converter::State,
@@ -403,13 +333,6 @@ fn place_mask_content(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Each mask link acquires a ConversionDepth guard in convert and mask children enter the same budget in convert_element"
-  )
-)]
 fn mask_root(
   node: SvgNode,
   units: Units,
@@ -447,13 +370,6 @@ fn finish_mask_root(mut group: Group, units: Units) -> Result<Option<Group>, Nev
   }))
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Each mask link acquires a ConversionDepth guard in convert and mask children enter the same budget in convert_element"
-  )
-)]
 fn render_mask(
   draw: MaskDraw<'_>,
   state: &converter::State,

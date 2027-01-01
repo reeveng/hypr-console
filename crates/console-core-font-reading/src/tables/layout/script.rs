@@ -18,30 +18,24 @@ pub struct SelectedScript {
 }
 
 impl<'a> ScriptList<'a> {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `ScriptList::index_for_tag` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn index_for_tag(&self, tag: Tag) -> Option<u16> {
+  pub fn index_for_tag(&self, tag: Tag) -> Result<Option<u16>, console_core_never::Never> {
     let Ok(script_records) = self.script_records();
 
-    match script_records
-      .binary_search_by_key(&tag, |rec| {
-        let Ok(script_tag) = rec.script_tag();
+    Ok(
+      match script_records
+        .binary_search_by_key(&tag, |rec| {
+          let Ok(script_tag) = rec.script_tag();
 
-        script_tag
-      })
-      .map(|index| {
-        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u16>(index);
-        migrated_value
-      }) {
-      Ok(value) => Some(value),
-      Err(_insertion_position) => None,
-    }
+          script_tag
+        })
+        .map(|index| {
+          let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u16>(index);
+          migrated_value
+        }) {
+        Ok(value) => Some(value),
+        Err(_insertion_position) => None,
+      },
+    )
   }
 
   pub fn get(&self, index: u16) -> Result<TaggedElement<Script<'a>>, ReadError> {
@@ -62,29 +56,25 @@ impl<'a> ScriptList<'a> {
 
         let script = rec.script(value_1)?;
 
-        Ok(TaggedElement::new(script_tag, script))
+        let Ok(parsed_new) = TaggedElement::new(script_tag, script);
+        Ok(parsed_new)
       })
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `ScriptList::select` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn select(&self, tags: &[Tag]) -> Option<SelectedScript> {
+  pub fn select(
+    &self,
+    tags: &[Tag],
+  ) -> Result<Option<SelectedScript>, console_core_never::Never> {
     for &tag in tags {
       match self.index_for_tag(tag) {
-        Some(index) => {
-          return Some(SelectedScript {
+        Ok(Some(index)) => {
+          return Ok(Some(SelectedScript {
             tag,
             index,
             source: ScriptSource::Requested,
-          });
+          }));
         }
-        None => {}
+        Ok(None) => {}
       }
     }
 
@@ -96,48 +86,45 @@ impl<'a> ScriptList<'a> {
       let value_2 = tag;
 
       match self.index_for_tag(value_2) {
-        Some(index) => {
+        Ok(Some(index)) => {
           let value_3 = tag;
 
-          return Some(SelectedScript {
+          return Ok(Some(SelectedScript {
             tag: value_3,
             index,
             source: ScriptSource::Fallback,
-          });
+          }));
         }
-        None => {}
+        Ok(None) => {}
       }
     }
 
-    None
+    Ok(None)
   }
 }
 
 impl<'a> Script<'a> {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Script::lang_sys_index_for_tag` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn lang_sys_index_for_tag(&self, tag: Tag) -> Option<u16> {
+  pub fn lang_sys_index_for_tag(
+    &self,
+    tag: Tag,
+  ) -> Result<Option<u16>, console_core_never::Never> {
     let Ok(lang_sys_records) = self.lang_sys_records();
 
-    match lang_sys_records
-      .binary_search_by_key(&tag, |rec| {
-        let Ok(lang_sys_tag) = rec.lang_sys_tag();
+    Ok(
+      match lang_sys_records
+        .binary_search_by_key(&tag, |rec| {
+          let Ok(lang_sys_tag) = rec.lang_sys_tag();
 
-        lang_sys_tag
-      })
-      .map(|index| {
-        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u16>(index);
-        migrated_value
-      }) {
-      Ok(value) => Some(value),
-      Err(_insertion_position) => None,
-    }
+          lang_sys_tag
+        })
+        .map(|index| {
+          let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u16>(index);
+          migrated_value
+        }) {
+        Ok(value) => Some(value),
+        Err(_insertion_position) => None,
+      },
+    )
   }
 
   pub fn lang_sys(&self, index: u16) -> Result<TaggedElement<LangSys<'a>>, ReadError> {
@@ -158,25 +145,22 @@ impl<'a> Script<'a> {
 
         let lang_sys = rec.lang_sys(value_4)?;
 
-        Ok(TaggedElement::new(lang_sys_tag, lang_sys))
+        let Ok(parsed_new_2) = TaggedElement::new(lang_sys_tag, lang_sys);
+        Ok(parsed_new_2)
       })
   }
 }
 
 impl LangSys<'_> {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `LangSys::feature_index_for_tag` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn feature_index_for_tag(&self, list: &FeatureList, tag: Tag) -> Option<u16> {
+  pub fn feature_index_for_tag(
+    &self,
+    list: &FeatureList,
+    tag: Tag,
+  ) -> Result<Option<u16>, console_core_never::Never> {
     let Ok(records) = list.feature_records();
     let Ok(feature_indices) = self.feature_indices();
 
-    feature_indices.iter().find_map(|ix| {
+    Ok(feature_indices.iter().find_map(|ix| {
       let Ok(feature_index) = ix.get();
       let Ok(position) = console_core_number_conversion::index(feature_index);
       let record = records.get(position)?;
@@ -184,7 +168,7 @@ impl LangSys<'_> {
       let Ok(found) =
         Identity::<Tag>::SCHEMA.when_equivalent(&feature_tag, &tag, || feature_index);
       found
-    })
+    }))
   }
 }
 
@@ -195,20 +179,12 @@ pub struct ScriptTags {
 }
 
 impl ScriptTags {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `ScriptTags::from_unicode` method supports direct construction or chaining with its existing Self return"
-    )
-  )]
-  pub fn from_unicode(unicode_script: Tag) -> Self {
+  pub fn from_unicode(unicode_script: Tag) -> Result<Self, console_core_never::Never> {
     let Ok(old_tag) = old_tag_from_unicode(unicode_script);
     let Ok(new_tag) = new_tag_from_unicode(unicode_script);
     let Ok(myanmar) = Tag::new(b"mym2");
 
-    match new_tag {
+    Ok(match new_tag {
       Some(tag) => match ::core::cmp::Ord::cmp(
         &::core::convert::identity(tag),
         &::core::convert::identity(myanmar),
@@ -230,24 +206,16 @@ impl ScriptTags {
         tags: [old_tag, Tag::default(), Tag::default()],
         len: 1,
       },
-    }
+    })
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `ScriptTags::as_slice` method returns a borrow tied to the source lifetime directly"
-    )
-  )]
-  pub fn as_slice(&self) -> &[Tag] {
+  pub fn as_slice(&self) -> Result<&[Tag], console_core_never::Never> {
     let Ok(range) = console_core_number_conversion::indices_to(..self.len);
 
-    match self.tags.get(range) {
+    Ok(match self.tags.get(range) {
       ::core::option::Option::Some(present) => present,
       ::core::option::Option::None => &[],
-    }
+    })
   }
 }
 
@@ -255,13 +223,17 @@ impl Deref for ScriptTags {
   type Target = [Tag];
 
   fn deref(&self) -> &Self::Target {
-    self.as_slice()
+    let Ok(parsed_as_slice) = self.as_slice();
+    parsed_as_slice
   }
 }
 
 impl core::fmt::Debug for ScriptTags {
   fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-    write!(f, "{:?}", self.as_slice())
+    write!(f, "{:?}", {
+      let Ok(parsed) = self.as_slice();
+      parsed
+    })
   }
 }
 
@@ -422,10 +394,10 @@ mod tests {
       let Ok(tag_2) = Tag::new(tag);
       assert_eq!(
         gsub_scripts.index_for_tag(tag_2),
-        Some({
+        Ok(Some({
           let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u16>(index);
           migrated_value
-        })
+        }))
       );
     }
 
@@ -449,7 +421,7 @@ mod tests {
         let Ok(value) = Tag::new(&bytes);
         value
       };
-      let result = ScriptTags::from_unicode({
+      let Ok(result) = ScriptTags::from_unicode({
         let Ok(explicit_value) = Tag::new(unicode_tag);
         explicit_value
       });
@@ -467,7 +439,7 @@ mod tests {
       (b"Vaii", b"vai "),
     ];
     for (unicode_tag, ot_tag) in cases {
-      let result = ScriptTags::from_unicode({
+      let Ok(result) = ScriptTags::from_unicode({
         let Ok(explicit_value) = Tag::new(unicode_tag);
         explicit_value
       });
@@ -490,7 +462,7 @@ mod tests {
       (b"Mymr", &[b"mym2", b"mymr"]),
     ];
     for (unicode_tag, ot_tags) in cases {
-      let result = ScriptTags::from_unicode({
+      let Ok(result) = ScriptTags::from_unicode({
         let Ok(explicit_value) = Tag::new(unicode_tag);
         explicit_value
       });
@@ -536,10 +508,16 @@ mod tests {
     gsub_scripts: &ScriptList<'_>,
   ) -> ::core::result::Result<SelectedScript, crate::test_support::Failure> {
     let hebr = crate::test_support::fixture_value(
-      gsub_scripts.select(&ScriptTags::from_unicode({
-        let Ok(explicit_value) = Tag::new(b"Hebr");
-        explicit_value
-      })),
+      {
+        let Ok(parsed) = gsub_scripts.select(&{
+          let Ok(parsed) = ScriptTags::from_unicode({
+            let Ok(explicit_value) = Tag::new(b"Hebr");
+            explicit_value
+          });
+          parsed
+        });
+        parsed
+      },
       "fixture value",
     )?;
     assert_eq!(
@@ -555,10 +533,16 @@ mod tests {
     );
 
     let beng = crate::test_support::fixture_value(
-      gsub_scripts.select(&ScriptTags::from_unicode({
-        let Ok(explicit_value) = Tag::new(b"Beng");
-        explicit_value
-      })),
+      {
+        let Ok(parsed) = gsub_scripts.select(&{
+          let Ok(parsed) = ScriptTags::from_unicode({
+            let Ok(explicit_value) = Tag::new(b"Beng");
+            explicit_value
+          });
+          parsed
+        });
+        parsed
+      },
       "fixture value",
     )?;
     Ok(beng)
@@ -573,8 +557,9 @@ mod tests {
     let font = FontRef::new(console_core_font_fixtures::CANTARELL_VF_TRIMMED)?;
     let gsub = font.gsub()?;
     let script_list = gsub.script_list()?;
+    let Ok(parsed_index_for_tag) = script_list.index_for_tag(LATN);
     let latn_script_index =
-      crate::test_support::fixture_value(script_list.index_for_tag(LATN), "fixture value")?;
+      crate::test_support::fixture_value(parsed_index_for_tag, "fixture value")?;
     assert_eq!(latn_script_index, 1);
     let script = script_list.get(latn_script_index)?;
     assert_eq!(script.tag, LATN);
@@ -591,8 +576,9 @@ mod tests {
     let gsub = font.gsub()?;
     let script_list = gsub.script_list()?;
     let script = script_list.get(1)?;
+    let Ok(parsed_lang_sys_index_for_tag) = script.lang_sys_index_for_tag(TRK);
     let lang_sys_index =
-      crate::test_support::fixture_value(script.lang_sys_index_for_tag(TRK), "fixture value")?;
+      crate::test_support::fixture_value(parsed_lang_sys_index_for_tag, "fixture value")?;
     assert_eq!(lang_sys_index, 0);
     assert_eq!(
       match script.lang_sys(lang_sys_index) {
@@ -632,14 +618,14 @@ mod tests {
         let Ok(explicit_value) = Tag::new(b"rclt");
         explicit_value
       }),
-      Some(0)
+      Ok(Some(0))
     );
     assert_eq!(
       lang_sys.feature_index_for_tag(&feature_list, {
         let Ok(explicit_value) = Tag::new(b"rlig");
         explicit_value
       }),
-      Some(1)
+      Ok(Some(1))
     );
 
     for tag in [b"locl", b"abvs", b"liga"] {
@@ -648,7 +634,7 @@ mod tests {
           let Ok(explicit_value) = Tag::new(tag);
           explicit_value
         }),
-        None
+        Ok(None)
       );
     }
 

@@ -9,13 +9,6 @@ const PICTURE: Size<u32> = Size {
   height: 17,
 };
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "the paired GIF fixture and its expected RGBA share a stem so the test cannot accidentally compare two separately named pictures"
-  )
-)]
 macro_rules! fixture {
   ($name:literal) => {
     (

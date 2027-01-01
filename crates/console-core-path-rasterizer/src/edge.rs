@@ -179,13 +179,6 @@ impl LineSpan {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the float stores the number of fixed-point sampling units per raster pixel"
-  )
-)]
 struct GridScale(f32);
 
 impl GridScale {

@@ -328,23 +328,8 @@ pub struct BitmapLocation {
 }
 
 impl BitmapLocation {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `BitmapLocation::is_empty` method returns `bool` directly in the existing parser interface"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit007_no_bool_return",
-    expect(
-      explicit007_no_bool_return,
-      reason = "the published `BitmapLocation::is_empty` method retains the Boolean result used by existing predicate callers and implementations"
-    )
-  )]
-  pub fn is_empty(&self) -> bool {
-    self.data_size == 0
+  pub fn is_empty(&self) -> Result<crate::Emptiness, console_core_never::Never> {
+    crate::Emptiness::of_count(self.data_size)
   }
 }
 
@@ -657,16 +642,8 @@ pub enum IndexSubtable<'a> {
 }
 
 impl<'a> IndexSubtable<'a> {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `IndexSubtable::offset_data` method returns `FontData` directly in the existing parser interface"
-    )
-  )]
-  pub fn offset_data(&self) -> FontData<'a> {
-    match self {
+  pub fn offset_data(&self) -> Result<FontData<'a>, console_core_never::Never> {
+    Ok(match self {
       Self::Format1(item) => {
         let Ok(value_20) = item.offset_data();
 
@@ -692,19 +669,11 @@ impl<'a> IndexSubtable<'a> {
 
         value_28
       }
-    }
+    })
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `IndexSubtable::index_format` method returns `u16` directly in the existing parser interface"
-    )
-  )]
-  pub fn index_format(&self) -> u16 {
-    match self {
+  pub fn index_format(&self) -> Result<u16, console_core_never::Never> {
+    Ok(match self {
       Self::Format1(item) => {
         let Ok(index_format) = item.index_format();
 
@@ -730,19 +699,11 @@ impl<'a> IndexSubtable<'a> {
 
         index_format
       }
-    }
+    })
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `IndexSubtable::image_format` method returns `u16` directly in the existing parser interface"
-    )
-  )]
-  pub fn image_format(&self) -> u16 {
-    match self {
+  pub fn image_format(&self) -> Result<u16, console_core_never::Never> {
+    Ok(match self {
       Self::Format1(item) => {
         let Ok(image_format) = item.image_format();
 
@@ -768,19 +729,11 @@ impl<'a> IndexSubtable<'a> {
 
         image_format
       }
-    }
+    })
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `IndexSubtable::image_data_offset` method returns `u32` directly in the existing parser interface"
-    )
-  )]
-  pub fn image_data_offset(&self) -> u32 {
-    match self {
+  pub fn image_data_offset(&self) -> Result<u32, console_core_never::Never> {
+    Ok(match self {
       Self::Format1(item) => {
         let Ok(image_data_offset) = item.image_data_offset();
 
@@ -806,7 +759,7 @@ impl<'a> IndexSubtable<'a> {
 
         image_data_offset
       }
-    }
+    })
   }
 }
 

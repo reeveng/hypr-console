@@ -49,13 +49,6 @@ pub(crate) fn is_valid(
   )))
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Marker resolution tracks ancestor markers and child nodes enter the conversion depth guard"
-  )
-)]
 pub(crate) fn convert(
   node: SvgNode,
   path: &console_core_paths::Path,
@@ -82,13 +75,6 @@ pub(crate) fn convert(
   Ok(())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Marker resolution tracks ancestor markers and child nodes enter the conversion depth guard"
-  )
-)]
 fn convert_marker_link(
   request: MarkerRequest,
   attribute: AId,
@@ -134,13 +120,6 @@ struct MarkerCall<'a, 'input> {
   kind: MarkerKind,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Marker resolution tracks ancestor markers and child nodes enter the conversion depth guard"
-  )
-)]
 fn follow_marker(
   call: MarkerCall,
   path: &console_core_paths::Path,
@@ -180,13 +159,6 @@ enum MarkerOrientation {
   Angle(MarkerAngle),
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "The marker keeps its ancestry while each converted child consumes a level of the shared conversion budget"
-  )
-)]
 fn resolve(
   call: MarkerCall,
   path: &console_core_paths::Path,
@@ -252,13 +224,6 @@ fn marker_view_box(
   Ok(Some(ViewBox { rect, aspect }))
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "A marker's published clip and its path outline are immutable and reused by marker instances"
-  )
-)]
 fn marker_clip(
   marker_node: SvgNode,
   region: NonZeroRect,
@@ -273,13 +238,6 @@ fn marker_clip(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "A marker's published clip and its path outline are immutable and reused by marker instances"
-  )
-)]
 fn hidden_marker_clip(
   region: NonZeroRect,
   view_box: Option<ViewBox>,
@@ -438,13 +396,6 @@ fn scaled_marker_view(
   Ok(Some(console_core_paths::ScaleFactors { x, y }))
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "Every instance references the same immutable marker viewport clip"
-  )
-)]
 struct MarkerDrawing<'a, 'svg> {
   path: &'a [Segment],
   orientation: MarkerOrientation,
@@ -456,13 +407,6 @@ struct MarkerDrawing<'a, 'svg> {
 }
 
 impl MarkerDrawing<'_, '_> {
-  #[cfg_attr(
-    dylint_lib = "explicit049_no_recursion",
-    expect(
-      explicit049_no_recursion,
-      reason = "Marker children each enter the bounded element conversion"
-    )
-  )]
   fn draw(
     &self,
     point: Point,
@@ -515,13 +459,6 @@ fn stroke_scale(
   })
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Each marker instance reenters guarded element conversion"
-  )
-)]
 fn draw_markers(
   drawing: &MarkerDrawing,
   kind: MarkerKind,
@@ -537,13 +474,6 @@ fn draw_markers(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Each marker instance reenters guarded element conversion"
-  )
-)]
 fn draw_start_marker(
   drawing: &MarkerDrawing,
   path: &[Segment],
@@ -556,13 +486,6 @@ fn draw_start_marker(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Each marker instance reenters guarded element conversion"
-  )
-)]
 fn draw_middle_markers(
   drawing: &MarkerDrawing,
   path: &[Segment],
@@ -586,13 +509,6 @@ fn draw_middle_markers(
   Ok(())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Each marker instance reenters guarded element conversion"
-  )
-)]
 fn draw_end_marker(
   drawing: &MarkerDrawing,
   path: &[Segment],
@@ -644,13 +560,6 @@ fn rotate_marker(transform: Transform, angle: MarkerAngle) -> Result<Transform, 
 }
 
 #[derive(Clone, Copy)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "The newtype stores degrees used by the marker rotation transform"
-  )
-)]
 struct MarkerAngle(f32);
 
 impl MarkerAngle {
@@ -924,13 +833,6 @@ struct Tangent {
   end: Point,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "The newtype stores radians for tangent arithmetic"
-  )
-)]
 struct Radians(f32);
 
 impl Tangent {

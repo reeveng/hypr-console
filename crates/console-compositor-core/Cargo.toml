@@ -6,12 +6,13 @@ rust-version.workspace = true
 license.workspace = true
 
 [package.metadata.console]
+freestanding = "alloc"
 portable = true
 
 [dependencies]
 console-core-iteration.workspace = true
 console-core-arithmetic.workspace = true
-console-monitor.workspace = true
+console-core-display-modes.workspace = true
 console-core-computer-concepts.workspace = true
 console-core-geometry.workspace = true
 console-core-number-conversion.workspace = true

@@ -28,13 +28,6 @@ use std::sync::Arc;
   )
 )]
 #[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "one strong reference is handed to the C owner until it returns the same handle"
-  )
-)]
-#[cfg_attr(
   dylint_lib = "explicit058_contain_unsafe",
   expect(
     explicit058_contain_unsafe,
@@ -55,13 +48,6 @@ pub fn arc_into_raw<T: ?Sized>(
 #[cfg(not(feature = "c-ffi"))]
 #[derive(Debug)]
 pub struct CArc<T: ?Sized> {
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "clones retain the same immutable packet backing instead of copying every decoded subrange"
-    )
-  )]
   owner: Arc<Box<T>>,
 
   view: Option<Range<u64>>,
@@ -70,13 +56,6 @@ pub struct CArc<T: ?Sized> {
 #[cfg(feature = "c-ffi")]
 #[derive(Debug)]
 pub struct CArc<T: ?Sized> {
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "cloned C packet views share an immutable allocation and retain the C release callback until the last view closes"
-    )
-  )]
   owner: Arc<Pin<CBox<T>>>,
 
   stable_ref: StableRef<T>,
@@ -98,13 +77,6 @@ impl<T: ?Sized> Copy for StableRef<T> {}
 
 #[cfg(feature = "c-ffi")]
 #[cfg_attr(
-  dylint_lib = "explicit069_lock_discipline",
-  expect(
-    explicit069_lock_discipline,
-    reason = "the pointer lends a shared reference to a stable allocation, and T: Sync permits that reference to be sent"
-  )
-)]
-#[cfg_attr(
   dylint_lib = "explicit058_contain_unsafe",
   expect(
     explicit058_contain_unsafe,
@@ -115,13 +87,6 @@ impl<T: ?Sized> Copy for StableRef<T> {}
 unsafe impl<T: Sync + ?Sized> Send for StableRef<T> {}
 
 #[cfg(feature = "c-ffi")]
-#[cfg_attr(
-  dylint_lib = "explicit069_lock_discipline",
-  expect(
-    explicit069_lock_discipline,
-    reason = "the pointer gives only shared access to T, and T: Sync permits it to be shared"
-  )
-)]
 #[cfg_attr(
   dylint_lib = "explicit058_contain_unsafe",
   expect(
@@ -175,13 +140,6 @@ impl Deref for CArc<u8> {
 impl<T> Deref for CArc<[T]> {
   type Target = [T];
 
-  #[cfg_attr(
-    dylint_lib = "explicit014_no_index_slice",
-    expect(
-      explicit014_no_index_slice,
-      reason = "slice_in_place establishes that every stored subrange is within the backing allocation"
-    )
-  )]
   fn deref(&self) -> &[T] {
     let full: &[T] = &self.owner;
 
@@ -197,13 +155,6 @@ impl<T> Deref for CArc<[T]> {
 
 #[cfg(not(feature = "c-ffi"))]
 impl<T: ?Sized> Clone for CArc<T> {
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "the packet subrange shares the immutable backing allocation with the original view"
-    )
-  )]
   fn clone(&self) -> Self {
     Self {
       owner: self.owner.clone(),
@@ -214,13 +165,6 @@ impl<T: ?Sized> Clone for CArc<T> {
 
 #[cfg(feature = "c-ffi")]
 impl<T: ?Sized> Clone for CArc<T> {
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "the borrowed pointer remains valid for this clone because the same backing allocation is retained"
-    )
-  )]
   fn clone(&self) -> Self {
     Self {
       owner: Arc::clone(&self.owner),
@@ -231,13 +175,6 @@ impl<T: ?Sized> Clone for CArc<T> {
 
 #[cfg(not(feature = "c-ffi"))]
 impl<T: ?Sized> CArc<T> {
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "a packet can hold multiple independently released immutable views of this same allocation"
-    )
-  )]
   pub fn wrap(owner: CBox<T>) -> Rav1dResult<Self> {
     let CBox::Rust(boxed) = owner;
     Ok(Self {
@@ -248,13 +185,6 @@ impl<T: ?Sized> CArc<T> {
 }
 
 #[cfg(feature = "c-ffi")]
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "constructing a view consumes an existing strong reference and reuses the pinned shared allocation"
-  )
-)]
 impl<T: ?Sized> From<Arc<Pin<CBox<T>>>> for CArc<T> {
   fn from(owner: Arc<Pin<CBox<T>>>) -> Self {
     let stable_ref = StableRef(NonNull::from((*owner).as_ref().get_ref()));
@@ -264,13 +194,6 @@ impl<T: ?Sized> From<Arc<Pin<CBox<T>>>> for CArc<T> {
 
 #[cfg(feature = "c-ffi")]
 impl<T: ?Sized> CArc<T> {
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "a C-owned packet keeps its release callback alive while independent decoded views are in use"
-    )
-  )]
   pub fn wrap(owner: CBox<T>) -> Rav1dResult<Self> {
     let Ok(pin) = owner.into_pin();
     let owner_2 = Arc::new(pin);
@@ -310,13 +233,6 @@ impl<T> RawArc<T> {
       reason = "the retained strong reference is reconstructed immediately while the original C token stays live"
     )
   )]
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "C and Rust independently own references to the same picture buffer or metadata during the borrow"
-    )
-  )]
   pub(crate) unsafe fn borrow_clone(
     &self,
   ) -> core::result::Result<Arc<T>, console_core_never::Never> {
@@ -331,13 +247,6 @@ impl<T> RawArc<T> {
     Ok(retained)
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "C handles carry one transferred strong reference returned by into_arc"
-    )
-  )]
   pub fn from_arc(arc: Arc<T>) -> core::result::Result<Self, console_core_never::Never> {
     Ok({
       Self(
@@ -377,13 +286,6 @@ impl<T> RawArc<T> {
     expect(
       explicit058_contain_unsafe,
       reason = "the raw C token represents one outstanding Arc strong reference"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "the C handle returns its one transferred strong reference to Rust"
     )
   )]
   pub unsafe fn into_arc(self) -> core::result::Result<Arc<T>, console_core_never::Never> {
@@ -502,13 +404,6 @@ where
   T: Default + 'static,
 {
   #[cfg(feature = "c-ffi")]
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "native counts here describe the Vec allocator's address-space limit and allocation request"
-    )
-  )]
   pub fn zeroed_slice(size: u64) -> Rav1dResult<Self> {
     use crate::src::error::Rav1dError::ENOMEM;
 

@@ -10,7 +10,7 @@ description = "Request durable storage synchronization on Apple filesystems."
 host-services = ["FileSystem"]
 
 [target.'cfg(target_vendor = "apple")'.dependencies]
-rustix.workspace = true
+console-operating-system-unix-files = { workspace = true, features = ["transactions"] }
 
 [lints]
 workspace = true

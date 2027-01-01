@@ -12,7 +12,6 @@
 //! leaves the output intact on a size error. [`checksum_sum`] uses one
 //! temporary workspace word per block to compute the wrapping sum.
 
-use console_core_application_programming_interface_compatibility::NativeSize;
 use console_core_arithmetic::WithinLimitsMultiply;
 use console_core_checksums::fnv1a;
 use console_core_number_conversion::index;
@@ -21,7 +20,7 @@ use console_core_number_conversion::index;
 #[path = "../proofs/compute.rs"]
 mod proofs;
 
-pub const BLOCK_BYTES: NativeSize = 256;
+pub const BLOCK_BYTES: usize = 256;
 pub const MAX_BLOCKS: u32 = 65_536;
 
 pub type Block = [u8; BLOCK_BYTES];

@@ -3,7 +3,8 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-pub use console_core_effect_configuration_provider::{Error, File};
+mod record;
+pub use record::{Error, File};
 
 use console_core_state_machine::{
   EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,

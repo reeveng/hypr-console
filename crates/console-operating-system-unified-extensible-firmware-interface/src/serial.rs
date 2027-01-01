@@ -68,7 +68,7 @@ impl PrimarySerialPort {
   pub fn run<Value, Failure>(
     effect: impl Effect<Value, Failure, Self>,
   ) -> Result<Value, Failure> {
-    effect.provide_service(Self).run(&mut ())
+    effect.provide(Self).run(&mut ())
   }
 }
 
@@ -182,7 +182,7 @@ fn read_status() -> Result<u8, Never> {
   read_register(LINE_STATUS)
 }
 
-#[cfg(feature = "native-session")]
+#[cfg(any(feature = "native-session", feature = "driver-network"))]
 impl PrimarySerialPort {
   pub(crate) fn discard_input(&mut self) -> Result<(), Never> {
     for _ in 0..16 {

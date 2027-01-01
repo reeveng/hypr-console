@@ -90,21 +90,53 @@ pub trait Source {
   fn lanes(&self, period: Period, kind: Kind, view: LaneView) -> Result<Vec<Lane<'_>>, Never>;
 }
 
-console_core_state_machine::message_groups! {
-  #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-  pub enum Action => pub enum Command {
-    Navigation {
-      Page(page: Page),
-      PageArrow(page: Page),
-      Scope(scope: Scope),
-      Kind(kind: Kind),
-    },
-    Timeline {
-      Chart { day: u32, slot: u32 },
-      Step(by: i32),
-      Segment { lane: u32, period: Period },
-    },
-    WindowCommand { Close },
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Action {
+  Page(Page),
+  PageArrow(Page),
+  Scope(Scope),
+  Kind(Kind),
+  Chart { day: u32, slot: u32 },
+  Step(i32),
+  Segment { lane: u32, period: Period },
+  Close,
+}
+
+pub enum Command {
+  Navigation(Navigation),
+  Timeline(Timeline),
+  WindowCommand(WindowCommand),
+}
+
+pub enum Navigation {
+  Page(Page),
+  PageArrow(Page),
+  Scope(Scope),
+  Kind(Kind),
+}
+
+pub enum Timeline {
+  Chart { day: u32, slot: u32 },
+  Step(i32),
+  Segment { lane: u32, period: Period },
+}
+
+pub enum WindowCommand {
+  Close,
+}
+
+impl From<Action> for Command {
+  fn from(message: Action) -> Self {
+    match message {
+      Action::Page(page) => Self::Navigation(Navigation::Page(page)),
+      Action::PageArrow(page) => Self::Navigation(Navigation::PageArrow(page)),
+      Action::Scope(scope) => Self::Navigation(Navigation::Scope(scope)),
+      Action::Kind(kind) => Self::Navigation(Navigation::Kind(kind)),
+      Action::Chart { day, slot } => Self::Timeline(Timeline::Chart { day, slot }),
+      Action::Step(by) => Self::Timeline(Timeline::Step(by)),
+      Action::Segment { lane, period } => Self::Timeline(Timeline::Segment { lane, period }),
+      Action::Close => Self::WindowCommand(WindowCommand::Close),
+    }
   }
 }
 

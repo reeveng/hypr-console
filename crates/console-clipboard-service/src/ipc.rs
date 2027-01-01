@@ -8,11 +8,11 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 
-use console_core_atomic_writes::{
+use console_operating_system_atomic_writes::{
   LocalFiles,
   filesystem::{self, FileSystem},
 };
-use console_core_places::{LocalPlaces, Locations};
+use console_device_locations::{LocalPlaces, Locations};
 pub use console_operating_system::Effect;
 use console_operating_system::unix_stream::{self, Connector, Listeners, LocalSocket, connect};
 
@@ -136,13 +136,6 @@ fn remove_pause_marker(flag: &Path, files: &mut impl FileSystem) -> io::Result<(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit040_no_torn_write",
-  expect(
-    explicit040_no_torn_write,
-    reason = "exclusive creation publishes an empty marker whose presence is the entire record"
-  )
-)]
 fn create_pause_marker(flag: &Path, files: &mut impl FileSystem) -> io::Result<()> {
   let created = filesystem::open(
     flag,

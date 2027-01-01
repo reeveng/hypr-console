@@ -1,5 +1,5 @@
 //! How long this panel took to appear, stamped as it appears.
-//! `console_response_times` is where the numbers go and what they mean. This is
+//! `console_program_response_times` is where the numbers go and what they mean. This is
 //! the one panel's stopwatch, and it is here rather than passed from hand to
 //! hand because the moments worth stamping are spread across five places that
 //! have nothing else to do with each other: `show` knows when GTK came up,
@@ -25,7 +25,7 @@ use console_core_time::Duration;
 use std::cell::Cell;
 
 use console_core_never::Never;
-use console_response_times::{LocalTiming, Note, Wait, Waiting};
+use console_program_response_times::{LocalTiming, Note, Wait, Waiting};
 
 thread_local! {
     static OPENING: Cell<Option<Waiting>> = const { Cell::new(None) };
@@ -77,7 +77,7 @@ pub fn start(
   Ok(())
 }
 
-pub(crate) fn launch() -> Result<Option<console_response_times::Launch>, Never> {
+pub(crate) fn launch() -> Result<Option<console_program_response_times::Launch>, Never> {
   let mut launch = None;
   let Ok(()) = with(|waiting| {
     let Ok(stamp) = waiting.launch();

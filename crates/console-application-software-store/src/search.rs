@@ -1,7 +1,7 @@
 //! Debounces queries and keeps one worker outstanding per package manager.
 
 use console_core_operation_slots::{InsertError, ReplyStatus, SerialOperation};
-use console_waiting::clock::Instant;
+use console_operating_system_waiting::clock::Instant;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 
@@ -413,7 +413,7 @@ mod tests {
   #[test]
   fn disabling_a_running_source_immediately_revokes_its_results() -> io::Result<()> {
     let Ok(now) =
-      console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
+      console_operating_system_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
     let (state, id) = start(now)?;
     let Ok(disabled) = disable(state, now);
     assert!(disabled.status() == Ok(SearchStatus::Ready));
@@ -429,7 +429,7 @@ mod tests {
   fn re_enabling_a_busy_source_waits_for_the_old_reply_but_discards_its_failure() -> io::Result<()>
   {
     let Ok(now) =
-      console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
+      console_operating_system_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
     let (state, old) = start(now)?;
     let Ok(disabled) = disable(state, now);
     let Ok(enabled) = enable(disabled, now);
@@ -447,7 +447,7 @@ mod tests {
   #[test]
   fn re_enabling_a_completed_source_never_reuses_its_attempt() -> io::Result<()> {
     let Ok(now) =
-      console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
+      console_operating_system_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
     let (state, old) = start(now)?;
     let Ok(success) = reply(old, now, Ok(Matches::default()));
     let Ok(done) = Search::transition(state, success);
@@ -482,7 +482,7 @@ mod tests {
   #[test]
   fn releasing_a_busy_manager_does_not_skip_debounce_for_a_new_query() -> io::Result<()> {
     let Ok(now) =
-      console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
+      console_operating_system_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
     let (state, previous) = start(now)?;
     let Ok(edit) = Search::transition(
       state,
@@ -514,7 +514,7 @@ mod tests {
   #[test]
   fn removing_the_last_source_cancels_the_debounce() {
     let Ok(now) =
-      console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
+      console_operating_system_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
     let Ok(edit) = Search::transition(
       Schedule::default(),
       Request::Edit {
@@ -558,7 +558,7 @@ mod tests {
   #[test]
   fn an_old_reply_releases_only_its_manager_and_never_presents_results() -> io::Result<()> {
     let Ok(now) =
-      console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
+      console_operating_system_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
     let (state, previous) = start(now)?;
     let Ok(edit) = Search::transition(
       state,

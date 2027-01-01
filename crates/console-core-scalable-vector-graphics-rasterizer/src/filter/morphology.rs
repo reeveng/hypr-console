@@ -9,13 +9,6 @@ use console_core_number_conversion::{index, nearest_f32_from_u64, toward_zero_u3
 use console_core_pixel_buffers::Rgba8;
 use console_core_scalable_vector_graphics::filter::MorphologyOperator;
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "The horizontal and vertical morphology radii are in output pixels"
-  )
-)]
 pub(super) struct Radii {
   pub x: f32,
   pub y: f32,
@@ -60,13 +53,6 @@ pub(super) fn apply(
   Ok(())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "The radius is measured in output pixels"
-  )
-)]
 struct Radius(f32);
 
 struct Neighborhood {

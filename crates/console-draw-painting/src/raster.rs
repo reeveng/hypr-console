@@ -617,13 +617,6 @@ pub fn buffer_pixel(color: ColorU8) -> Result<[u8; 4], Never> {
   Ok(bytes)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the existing rasterizer entry point accepts a radius in the same logical pixels as Rect"
-  )
-)]
 pub fn rounded(rect: FloatRectangle, radius: f32) -> Result<Option<Path>, Never> {
   let radius_2 = radius.max(0.0).min(
     ({

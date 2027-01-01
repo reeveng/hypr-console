@@ -51,20 +51,21 @@ use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_iteration::reject::*;
 mod panel_cycles;
 
-use console_core_atomic_writes::LocalFiles;
 use console_core_computer_concepts::Equality;
-use console_core_external_programs::LocalPrograms;
-use console_core_external_programs::Program;
 use console_core_finite_numbers::FiniteF64;
 use console_core_geometry::{Point, Size};
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_core_time::Duration;
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::LocalPrograms;
+use console_device_external_programs::Program;
 use console_operating_system::systemd::LocalSystemd;
 use console_operating_system::systemd::{Wrapped, in_a_scope_of_its_own, nothing_left_in};
+use console_operating_system_atomic_writes::LocalFiles;
+use console_operating_system_waiting::clock::{Clock, LiveClock};
+use console_operating_system_waiting::{Ready, Schedule, until_handed};
 use console_program_lifetime::{Detached, LocalChildren, let_go};
-use console_waiting::clock::{Clock, LiveClock};
-use console_waiting::{Ready, Schedule, until_handed};
 use std::num::NonZeroU64;
 use std::path::PathBuf;
 use std::process::{ChildStderr, ExitCode, ExitStatus, Stdio};
@@ -81,13 +82,6 @@ use console_test_stages::picture::{Picture, where_};
 
 const KILLED_BY_A_SIGNAL: i32 = -1;
 
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  allow(
-    explicit048_no_unreal_state,
-    reason = "what someone typed, one field per word: a window and a file and a number of seconds are asked for together or not at all, and the combinations are the command lines rather than states"
-  )
-)]
 struct Arguments {
   command: Verb,
   file: Option<PathBuf>,
@@ -612,13 +606,6 @@ fn heard_press(
   press_result(again, at, command)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit082_no_built_shell_line",
-  expect(
-    explicit082_no_built_shell_line,
-    reason = "the test driver accepts a shell program explicitly from its command-line input and executes that program as supplied"
-  )
-)]
 fn run_press_command(command: &str) -> Result<std::process::ExitStatus, Unnested> {
   let Ok(mut asking) = Program::Sh.command();
 
@@ -660,7 +647,7 @@ fn press_result(
 }
 
 fn out_of_the_way() -> Result<(), Never> {
-  let Ok(instance) = console_core_places::LocalPlaces::run(console_compositor::instance());
+  let Ok(instance) = console_device_locations::LocalPlaces::run(console_compositor::instance());
 
   match instance {
     None => return Ok(()),
@@ -824,7 +811,7 @@ fn spawn_compositor(
 ) -> Result<(Detached, Option<session::Came>), Unnested> {
   let Ok(_held) = session::Starting::now();
   let Ok(running) = session::instances();
-  let Ok(mut asking) = console_core_external_programs::command_for(program);
+  let Ok(mut asking) = console_device_external_programs::command_for(program);
   asking
     .args(rest)
     .env_remove(console_compositor::session::SIGNATURE);
@@ -923,7 +910,7 @@ struct SessionRun<'a> {
   here: PathBuf,
   where_: Vec<(String, String)>,
   named: Option<String>,
-  go: console_screen::Screen,
+  go: console_device_screen::Screen,
   compositor: Detached,
   came: session::Came,
 }
@@ -1160,13 +1147,6 @@ fn open_requested(
 ) -> Result<Vec<(String, Detached)>, Never> {
   let Ok(was) = LocalPrograms::run(inside.surfaces());
 
-  #[cfg_attr(
-    dylint_lib = "explicit029_no_asking_per_item",
-    allow(
-      explicit029_no_asking_per_item,
-      reason = "each is a different program the check asked to be opened, so there was never one process that could have opened all of them"
-    )
-  )]
   let mut opened: Vec<(String, Detached)> = asked
     .open
     .iter()
@@ -1181,13 +1161,6 @@ fn open_requested(
   Ok(opened)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit082_no_built_shell_line",
-  expect(
-    explicit082_no_built_shell_line,
-    reason = "each --open argument explicitly contains a shell program for the test driver"
-  )
-)]
 #[must_use]
 fn start_open(inside: &Inside, command: &str) -> Result<Option<(String, Detached)>, Never> {
   let Ok(mut asking) = inside.command("sh");
@@ -1270,13 +1243,6 @@ fn one_press(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit082_no_built_shell_line",
-  expect(
-    explicit082_no_built_shell_line,
-    reason = "the explicit --press script argument is code supplied by the caller and is passed verbatim without interpolation"
-  )
-)]
 fn press_command(press: &Press) -> Result<(&str, Vec<&str>), Never> {
   Ok(match press {
     Press::Script(script) => {
@@ -1456,7 +1422,7 @@ fn write_optional(at: &Option<PathBuf>, bytes: &[u8]) -> Result<(), Never> {
 }
 
 fn write_whole(at: &std::path::Path, bytes: &[u8]) -> Result<(), Never> {
-  match LocalFiles::run(console_core_atomic_writes::whole(at, bytes)) {
+  match LocalFiles::run(console_operating_system_atomic_writes::whole(at, bytes)) {
     Ok(()) => Ok(()),
     Err(cause) => {
       eprintln!("console-desktop: {}: {cause}", at.display());
@@ -1478,7 +1444,7 @@ fn screenshot(
   inside: &Inside,
   file: &std::path::Path,
   monitors: &str,
-  go: &console_screen::Screen,
+  go: &console_device_screen::Screen,
 ) -> Result<(), Unnested> {
   let Ok(looked_at) = looked_at(asked);
   let Ok(mut asking) = inside.command("grim");
@@ -1564,8 +1530,11 @@ fn nothing_left_running(opened: Vec<(String, Detached)>) -> Result<(), Never> {
   }
 
   let Ok(patience) = Schedule::asking_every(GOING, Duration::from_millis(100));
-  let Ok(all_gone) =
-    console_waiting::clock::LiveClock::run(until_handed(patience, &mut going, still_going));
+  let Ok(all_gone) = console_operating_system_waiting::clock::LiveClock::run(until_handed(
+    patience,
+    &mut going,
+    still_going,
+  ));
 
   reap_stragglers(all_gone, going)
 }
@@ -1657,13 +1626,16 @@ fn stop(
   );
 
   let Ok(patience) = Schedule::asking_every(Duration::from_secs(10), Duration::from_millis(100));
-  let Ok(ended) =
-    console_waiting::clock::LiveClock::run(until_handed(patience, compositor, |compositor_2| {
+  let Ok(ended) = console_operating_system_waiting::clock::LiveClock::run(until_handed(
+    patience,
+    compositor,
+    |compositor_2| {
       Ok(Ready::from(matches!(
         LocalChildren::run(compositor_2.try_wait()),
         Ok(Some(_))
       )))
-    }));
+    },
+  ));
 
   match ended {
     Outcome::Happened => {
@@ -1734,10 +1706,13 @@ fn read_excerpt(voice: &ChildStderr) -> Result<String, Never> {
   let mut excerpt = [0u8; 65_536];
 
   match console_operating_system_descriptors::read_available(voice, &mut excerpt) {
-    Ok(length) => match excerpt.get(..length) {
-      Some(bytes) => process_text(bytes, "child stderr"),
-      None => Ok(String::from("invalid stderr length")),
-    },
+    Ok(length) => {
+      let Ok(end) = console_core_number_conversion::index(length);
+      match excerpt.get(..end) {
+        Some(bytes) => process_text(bytes, "child stderr"),
+        None => Ok(String::from("invalid stderr length")),
+      }
+    }
     Err(fault) => stderr_read_failure(fault),
   }
 }
@@ -1756,7 +1731,7 @@ fn stderr_read_failure(fault: std::io::Error) -> Result<String, Never> {
   )
 }
 
-fn live(monitors: &str, go: &console_screen::Screen) -> Result<Size<u32>, Never> {
+fn live(monitors: &str, go: &console_device_screen::Screen) -> Result<Size<u32>, Never> {
   let Ok(declared) = go.logical();
 
   let monitors_3 = match console_compositor::read(console_compositor::Monitors, monitors) {
@@ -1780,7 +1755,7 @@ fn say_the_colors(
   shot: &std::path::Path,
   sample: &[String],
   monitors: &str,
-  go: &console_screen::Screen,
+  go: &console_device_screen::Screen,
 ) -> Result<(), Never> {
   match sample.len() {
     0 => Ok(()),
@@ -1792,7 +1767,7 @@ fn sample_colors(
   shot: &std::path::Path,
   sample: &[String],
   monitors: &str,
-  go: &console_screen::Screen,
+  go: &console_device_screen::Screen,
 ) -> Result<(), Never> {
   let Ok(logical) = live(monitors, go);
   let picture = match Picture::read(shot) {
@@ -1860,13 +1835,6 @@ mod tests {
   use std::os::unix::process::ExitStatusExt;
 
   #[test]
-  #[cfg_attr(
-    dylint_lib = "explicit096_no_unchecked_memory",
-    expect(
-      explicit096_no_unchecked_memory,
-      reason = "these test inputs are Linux wait status words, and ExitStatus owns no descriptor or pointer"
-    )
-  )]
   fn desktop_completion_preserves_the_cli_exit_codes() {
     let clean_exit = ExitStatus::from_raw(0);
     let rejected = ExitStatus::from_raw(0x0700);

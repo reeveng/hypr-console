@@ -29,6 +29,7 @@ use console_operating_system_consoleos::software::{Kind, Name, Object, StorePath
 use super::{
   AddressSpace, Error,
   filesystem::{ResultOfCall, damaged},
+  providers::Pool,
   storage::{Permissions, Storage},
 };
 #[cfg(feature = "native-network")]
@@ -47,10 +48,9 @@ use console_operating_system_consoleos::interprocess_communication::document_sto
 
 pub(super) struct Host<'a, 'cpu> {
   pub(super) kernel: &'a mut Kernel,
-  pub(super) owner: ProcessId,
-  pub(super) driver_job: HandleValue,
-  pub(super) provider_job: HandleValue,
-  pub(super) spaces: &'a mut [AddressSpace; 2],
+  pub(super) storage: Pool<'a>,
+  #[cfg(feature = "native-network")]
+  pub(super) network: Pool<'a>,
   pub(super) turn: Turn<'cpu>,
 }
 
@@ -62,9 +62,9 @@ struct Mount<'a> {
 pub(super) struct Devices<'a> {
   pub(super) owner: ProcessId,
   pub(super) reader_job: HandleValue,
-  pub(super) driver_job: HandleValue,
-  pub(super) provider_job: HandleValue,
-  pub(super) spaces: &'a mut [AddressSpace; 2],
+  storage: Pool<'a>,
+  #[cfg(feature = "native-network")]
+  network: Pool<'a>,
 }
 
 impl Devices<'_> {
@@ -75,20 +75,19 @@ impl Devices<'_> {
   ) -> Result<Host<'a, 'cpu>, Never> {
     Ok(Host {
       kernel,
-      owner: self.owner,
-      driver_job: self.driver_job,
-      provider_job: self.provider_job,
-      spaces: self.spaces,
+      storage: self.storage.borrow(),
+      #[cfg(feature = "native-network")]
+      network: self.network.borrow(),
       turn,
     })
   }
 
   pub(super) fn release(&self, kernel: &mut Kernel) -> Result<(), Error> {
-    for job in [self.reader_job, self.driver_job, self.provider_job] {
-      kernel.kill(self.owner, job)?;
-      kernel.close(self.owner, job)?;
-    }
-
+    #[cfg(feature = "native-network")]
+    self.network.release(kernel)?;
+    self.storage.release(kernel)?;
+    kernel.kill(self.owner, self.reader_job)?;
+    kernel.close(self.owner, self.reader_job)?;
     Ok(())
   }
 }
@@ -174,8 +173,15 @@ pub(crate) fn check(
     let reserved = Parent::reserve(&mut kernel, root, root_job).map_err(Cause::Fail)?;
     #[cfg(feature = "native-ipc-benchmark")]
     let Ok(ring_frame) = memory.prepare_benchmark_ring();
-    let mut devices = Devices::reserve(&mut kernel, root, root_job, &mut memory.providers)
-      .map_err(Cause::Fail)?;
+    let mut devices = Devices::reserve(
+      &mut kernel,
+      root,
+      root_job,
+      &mut memory.providers,
+      #[cfg(feature = "native-network")]
+      &mut memory.network,
+    )
+    .map_err(Cause::Fail)?;
     let mut installed = install(
       &mut kernel,
       &mut devices,
@@ -215,16 +221,15 @@ impl<'a> Devices<'a> {
     owner: ProcessId,
     root_job: HandleValue,
     spaces: &'a mut [AddressSpace; 2],
+    #[cfg(feature = "native-network")] network: &'a mut [AddressSpace; 2],
   ) -> Result<Self, Error> {
     let reader_job = kernel.create_job(owner, root_job, TASK_SHARE)?;
-    let driver_job = kernel.create_job(owner, root_job, TASK_SHARE)?;
-    let provider_job = kernel.create_job(owner, root_job, TASK_SHARE)?;
     Ok(Self {
       owner,
       reader_job,
-      driver_job,
-      provider_job,
-      spaces,
+      storage: Pool::reserve(kernel, owner, root_job, spaces)?,
+      #[cfg(feature = "native-network")]
+      network: Pool::reserve(kernel, owner, root_job, network)?,
     })
   }
 }
@@ -287,13 +292,6 @@ pub(super) struct Installed {
   transfer: Option<Transfer>,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit066_no_heap_after_init",
-  expect(
-    explicit066_no_heap_after_init,
-    reason = "Store labels are owned by the generation prepared before the session starts."
-  )
-)]
 fn add(
   software: &mut console_operating_system_consoleos::software::Store<Content>,
   label: &str,
@@ -328,13 +326,6 @@ fn admit(
   start_generation(software, files, root, path, editor)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit066_no_heap_after_init",
-  expect(
-    explicit066_no_heap_after_init,
-    reason = "The empty root object is created during generation assembly before either program starts."
-  )
-)]
 fn session_root(
   software: &mut console_operating_system_consoleos::software::Store<Content>,
   path: &StorePath,
@@ -364,13 +355,6 @@ fn start_generation(
   Ok((programs, path, editor))
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit066_no_heap_after_init",
-  expect(
-    explicit066_no_heap_after_init,
-    reason = "Initial paths and file contents are owned by the file store before the session begins serving requests."
-  )
-)]
 fn documents(record: [u8; 16]) -> Result<Files<Content>, Fault> {
   let Ok(empty) = Files::new(Content);
   empty

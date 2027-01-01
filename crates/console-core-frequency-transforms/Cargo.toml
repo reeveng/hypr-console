@@ -6,6 +6,14 @@ rust-version.workspace = true
 license.workspace = true
 description = "Transforms sample blocks between time and frequency representations."
 
+[package.metadata.console]
+freestanding = "alloc"
+portable = true
+
+[features]
+default = ["std"]
+std = []
+
 [dependencies]
 console-core-arithmetic.workspace = true
 console-core-never.workspace = true

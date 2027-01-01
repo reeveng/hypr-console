@@ -142,13 +142,6 @@ impl<'a> FormXObject<'a> {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Every form enters the context's depth and paint budgets before interpreting an embedded stream"
-  )
-)]
 pub(crate) fn draw_xobject<'a>(
   x_object: &XObject<'a>,
   resources: &Resources<'a>,
@@ -161,13 +154,6 @@ pub(crate) fn draw_xobject<'a>(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "An embedded form consumes one level of the context's fixed depth and nested paint budgets before dispatch"
-  )
-)]
 pub(crate) fn draw_form_xobject<'a>(
   resources: &Resources<'a>,
   form: &FormXObject<'a>,
@@ -202,13 +188,6 @@ pub(crate) fn draw_form_xobject<'a>(
   context.end_nested_interpretation()
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "This private renderer only runs inside draw_form_xobject after its nested stream guard"
-  )
-)]
 fn draw_form_contents<'a>(
   resources: &Resources<'a>,
   form: &FormXObject<'a>,
@@ -405,13 +384,6 @@ pub(crate) struct ImageXObject<'a> {
 }
 
 impl<'a> ImageXObject<'a> {
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "The deferred image retains the caller's warning callback through asynchronous device decoding"
-    )
-  )]
   pub(crate) fn new(
     stream: &Stream<'a>,
     resolve_cs: impl FnOnce(&Name<'_>) -> Option<ColorSpace>,
@@ -1229,13 +1201,6 @@ fn alpha_plane(
   })
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit056_no_hidden_panic_api",
-  expect(
-    explicit056_no_hidden_panic_api,
-    reason = "The stride passed to the slice is an exact native conversion of a NonZeroU8 channel count"
-  )
-)]
 fn color_key_alpha(
   context: &DecodeContext<'_>,
   image: &ImageData,
@@ -1555,13 +1520,6 @@ fn read_packed_samples(
   Ok(samples)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit056_no_hidden_panic_api",
-  expect(
-    explicit056_no_hidden_panic_api,
-    reason = "The stride passed to the slice is an exact native conversion of a NonZeroU8 channel count"
-  )
-)]
 fn apply_decode_array(
   components: &[u16],
   color_space: &ColorSpace,
@@ -1593,13 +1551,6 @@ fn apply_decode_array(
   Ok(Some(samples))
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit024_no_swappable_params",
-  expect(
-    explicit024_no_swappable_params,
-    reason = "The public bounds check keeps the width and height order used by image-producing callers"
-  )
-)]
 pub fn image_size_ok(
   width: u32,
   height: u32,

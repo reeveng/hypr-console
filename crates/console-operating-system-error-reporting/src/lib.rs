@@ -11,11 +11,14 @@ cfg_select! {
     pub use orbit::keep;
 
     pub mod outbox {
+      pub const OUTBOX_SUPPORTED: bool = true;
       pub use super::orbit::{Destination, LocalOrbit, OrbitServices, Outbox};
     }
   }
   _ => {
-    pub mod outbox {}
+    pub mod outbox {
+      pub const OUTBOX_SUPPORTED: bool = false;
+    }
 
     use console_core_never::Never;
     use std::fmt;

@@ -8,15 +8,15 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use console_core_arguments::{CommandLine, NoSubcommand, Presence, read};
-use console_core_atomic_writes::Reader;
-use console_core_external_programs::Effect;
+use console_operating_system_atomic_writes::Reader;
+use console_device_external_programs::Effect;
 use console_core_never::Never;
 use console_core_time::monotonic_time;
-use console_location::timezone::CachedLocation;
+use console_device_geolocation::timezone::CachedLocation;
 use console_operating_system::program_runtime::{self, Clock, Interpreter};
 use console_operating_system::run_shared;
 use console_operating_system_wall_clock::UnixTime;
-use console_paper_client::{Motion, Request};
+use console_wallpaper_client::{Motion, Request};
 use console_program_contract::{Answer, Elapsed, Event, ExitStatus, JobId};
 use console_repository::WorkingDirectory;
 use console_wallpaper::choose::{Selection, Set, Wanted};
@@ -293,7 +293,7 @@ impl<'host, Dependency: Host> Desktop<'host, Dependency> {
   fn paint(&mut self, picture: &Path, motion: Motion) -> Result<WallpaperEvent, Never> {
     let displayed = match self.host.absolute(picture) {
       Ok(path) => {
-        console_paper_client::ask(&Request::Show(path, motion)).run(self.host.renderer())
+        console_wallpaper_client::ask(&Request::Show(path, motion)).run(self.host.renderer())
       }
       Err(fault) => Err(fault),
     };
@@ -494,7 +494,7 @@ fn carried(request: &console_wallpaper::command::Request) -> Result<ExitCode, Ne
 fn read_table(files: &mut (impl WorkingDirectory + Reader)) -> Result<Set, Untabled> {
   let Ok(at) = place::table().run(files);
 
-  let held = console_core_atomic_writes::read_text(&at)
+  let held = console_operating_system_atomic_writes::read_text(&at)
     .run(files)
     .map_err(|fault| Untabled::Read(at.clone(), fault))?;
 

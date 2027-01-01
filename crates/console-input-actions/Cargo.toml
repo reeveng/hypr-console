@@ -1,0 +1,28 @@
+[package]
+name = "console-input-actions"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+console-compositor.workspace = true
+console-core-never.workspace = true
+console-core-schema.workspace = true
+console-core-shells.workspace = true
+console-core-state-machine.workspace = true
+console-core-time.workspace = true
+console-core-words.workspace = true
+console-device-internal-programs.workspace = true
+console-device-visibility.workspace = true
+console-input-bindings.workspace = true
+console-input-configuration = { workspace = true, features = ["bindings"] }
+console-input-event-devices.workspace = true
+console-input-home-screen.workspace = true
+console-input-language.workspace = true
+
+[dev-dependencies]
+console-input-gamepad.workspace = true
+
+[lints]
+workspace = true

@@ -9,6 +9,8 @@ extern crate rustc_middle;
 extern crate rustc_span;
 
 mod private_helpers;
+#[path = "../../shared/machine_contract.rs"]
+mod machine_contract;
 
 use clippy_utils::diagnostics::span_lint_and_then;
 use rustc_abi::ExternAbi;
@@ -167,7 +169,7 @@ fn declares_outcome<'tcx>(cx: &LateContext<'tcx>, def_id: rustc_hir::def_id::Loc
                     ty::ClauseKind::Trait(bound) => {
                         let definition = bound.trait_ref.def_id;
                         is_root_item(cx, definition, "console_core_effect_layer", "Layer")
-                            || (cx.tcx.crate_name(definition.krate).as_str() == "console_core_state_machine"
+                            || (machine_contract::is_owner(cx.tcx.crate_name(definition.krate).as_str())
                                 && cx.tcx.item_name(definition).as_str() == "Effect"
                                 && cx.tcx.item_name(cx.tcx.parent(definition)).as_str() == "portable")
                     }

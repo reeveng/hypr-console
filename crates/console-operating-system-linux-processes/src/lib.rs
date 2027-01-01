@@ -9,11 +9,12 @@
 
 pub mod exposure;
 pub mod sandbox;
+pub use console_operating_system_linux_process_execution::{observe_exit, pipe, require_live};
 
 use std::io;
 use std::path::PathBuf;
 
-use console_core_atomic_writes::filesystem::{self, FileSystem};
+use console_operating_system_atomic_writes::filesystem::{self, FileSystem};
 use console_core_never::Never;
 
 use console_core_effect::portable::Effect;
@@ -143,23 +144,12 @@ fn process_groups(raw: &str) -> Result<Option<ProcessGroups>, Never> {
   )
 }
 
-pub fn observe_exit(process: std::num::NonZeroI32) -> io::Result<std::os::fd::OwnedFd> {
-  use rustix::process::{Pid, PidfdFlags, pidfd_open};
-  let pid = Pid::from_raw(process.get()).ok_or(io::ErrorKind::InvalidInput)?;
-  pidfd_open(pid, PidfdFlags::empty()).map_err(io::Error::from)
-}
-
 pub fn current_number() -> Result<std::num::NonZeroI32, Never> {
   Ok(rustix::process::getpid().as_raw_nonzero())
 }
 
 pub fn parent_number() -> Result<Option<i32>, Never> {
   Ok(rustix::process::getppid().map(|process| process.as_raw_pid()))
-}
-
-pub fn require_live(process: std::num::NonZeroI32) -> io::Result<()> {
-  let pid = rustix::process::Pid::from_raw(process.get()).ok_or(io::ErrorKind::InvalidInput)?;
-  rustix::process::test_kill_process(pid).map_err(io::Error::from)
 }
 
 pub fn when_present<T>(result: io::Result<T>) -> io::Result<Option<T>> {

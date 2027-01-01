@@ -253,13 +253,6 @@ const fn split_children(first: u8, kind: EdgeKind) -> Result<[EdgeIndex; 4], Nev
 }
 
 impl<const N_BRANCH: usize, const N_TIP: usize> IntraEdge<N_BRANCH, N_TIP> {
-  #[cfg_attr(
-    dylint_lib = "explicit004_no_panic",
-    expect(
-      explicit004_no_panic,
-      reason = "the two intra edge tables are generated in static initialization, where an inconsistent topology is a compile-time error"
-    )
-  )]
   const fn new(superblock: SuperblockSize) -> Result<Self, Never> {
     let mut nodes = Self {
       branch: [EdgeBranch::DEFAULT; N_BRANCH],

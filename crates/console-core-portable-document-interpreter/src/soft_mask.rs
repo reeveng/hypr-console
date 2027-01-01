@@ -31,13 +31,6 @@ pub struct TransferFunction(Function);
 
 impl TransferFunction {
   #[inline]
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "The public mask transfer function accepts a normalized alpha or luminosity sample"
-    )
-  )]
   pub fn apply(&self, val: f32) -> core::result::Result<f32, console_core_never::Never> {
     let Ok(eval) = self.0.eval(vec![val]);
 
@@ -74,13 +67,6 @@ impl Hash for Repr<'_> {
 }
 
 #[derive(Clone, Hash)]
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "Saved graphics states and deferred device groups retain a single parsed mask and its resources"
-  )
-)]
 pub struct SoftMask<'a>(Rc<Repr<'a>>);
 
 impl Debug for SoftMask<'_> {
@@ -107,13 +93,6 @@ impl CacheKey for SoftMask<'_> {
 }
 
 impl<'a> SoftMask<'a> {
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "Cloned graphics states and deferred groups share the parsed immutable form for the mask"
-    )
-  )]
   pub(crate) fn new(
     dict: &Dict<'a>,
     context: &Context<'a>,

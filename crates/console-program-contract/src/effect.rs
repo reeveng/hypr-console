@@ -53,8 +53,8 @@ use crate::message_storage::{self, Owned, Words};
 use alloc::string::{String, ToString};
 
 use console_core_bytes::Bytes;
-use console_core_external_programs::Program;
-use console_core_internal_programs::InternalProgram;
+use console_program_executables::external::Program;
+use console_program_executables::internal::InternalProgram;
 use console_core_never::Never;
 use console_core_state_machine::portable;
 use console_core_state_machine::{EffectDependencies, Service};
@@ -419,7 +419,6 @@ mod tests {
         Effect::Subscribe(Subscription::Once(timer)),
         Effect::Unsubscribe(Subscription::Timer(timer)),
         Effect::Subscribe(Subscription::EventGroup(EventGroup::Compositor)),
-        #[cfg(feature = "std")]
         Effect::Write(FileWrite {
           path: FilePath::from("example"),
           contents: Bytes::default(),
@@ -436,7 +435,6 @@ mod tests {
         Service::Console,
         Service::Clock,
         Service::Events,
-        #[cfg(feature = "std")]
         Service::FileSystem,
         Service::Display,
       ]

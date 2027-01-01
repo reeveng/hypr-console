@@ -2,27 +2,27 @@
 
 use std::path::PathBuf;
 
-use console_bus::cli;
-use console_bus::messages::{Message, Whom};
+use console_bus_freedesktop::cli;
+use console_bus_freedesktop::messages::{Message, Whom};
 use console_core_iteration::reject::*;
 use console_core_never::Never;
-use console_core_places::Locations;
+use console_device_locations::Locations;
 use console_program_contract::Command;
 
 use crate::reading::Inbox;
 use crate::saying::{Effect, NotificationServices};
 
-pub use console_events_client::bus::{
+pub use console_device_events_client::bus::{
   APPLICATION, INBOX_CHANGED, INBOX_PATH as AT, INBOX_VERSION, InboxSummary, NOTIFICATIONS,
 };
 
 pub const GET_SUMMARY: &str = "GetInboxSummary";
 
 #[must_use = "query the service on admission or after a subscription gap"]
-pub fn current_summary<C: console_bus::connection::Connector>()
--> impl Effect<crate::reading::Waiting, console_bus::connection::ConnectionError, C> {
-  use console_bus::connection::{Bus, ConnectionError};
-  use console_bus::messages::Kind;
+pub fn current_summary<C: console_bus_freedesktop::connection::Connector>()
+-> impl Effect<crate::reading::Waiting, console_bus_freedesktop::connection::ConnectionError, C> {
+  use console_bus_freedesktop::connection::{Bus, ConnectionError};
+  use console_bus_freedesktop::messages::Kind;
   move |connector: &mut C| {
     let mut bus = Bus::session().run(connector)?;
     let Ok(request) = Message::call(&Whom {
@@ -93,12 +93,12 @@ pub fn inbox_path<LocationService: Locations>() -> impl Effect<PathBuf, Never, L
 pub fn load_inbox<Services: NotificationServices>() -> impl Effect<Inbox, Never, Services> {
   |services: &mut Services| {
     let Ok(at) = inbox_path().run(services.locations());
-    let Ok(read) = console_core_atomic_writes::read(&at).run(services.files());
+    let Ok(read) = console_operating_system_atomic_writes::read(&at).run(services.files());
 
     let value = match read {
-      console_core_atomic_writes::Stored::Text(text) => text,
-      console_core_atomic_writes::Stored::Absent => return Ok(Inbox::default()),
-      console_core_atomic_writes::Stored::Failed(why) => {
+      console_operating_system_atomic_writes::Stored::Text(text) => text,
+      console_operating_system_atomic_writes::Stored::Absent => return Ok(Inbox::default()),
+      console_operating_system_atomic_writes::Stored::Failed(why) => {
         console_core_logging::warn!("{}: {why}", at.display());
 
         return Ok(Inbox::default());

@@ -31,8 +31,18 @@ pub fn reopen_directory(directory: &File) -> io::Result<File> {
   Ok(File::from(opened))
 }
 
-pub fn entries(directory: &File) -> rustix::io::Result<rustix::fs::Dir> {
-  rustix::fs::Dir::read_from(directory)
+/// Lend each name for the duration of the visit, including non-UTF-8 names.
+pub fn entries(
+  directory: &File,
+  mut visit: impl FnMut(&OsStr) -> io::Result<()>,
+) -> io::Result<()> {
+  use std::os::unix::ffi::OsStrExt;
+
+  for result in rustix::fs::Dir::read_from(directory)? {
+    let entry = result?;
+    visit(OsStr::from_bytes(entry.file_name().to_bytes()))?;
+  }
+  Ok(())
 }
 
 pub struct Name<'a>(&'a OsStr);

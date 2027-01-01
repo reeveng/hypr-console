@@ -4,13 +4,13 @@ use std::cmp::Ordering;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use console_core_atomic_writes::{
+use console_operating_system_atomic_writes::{
   Effect,
   filesystem::{self, FileSystem},
 };
 use console_core_never::Never;
 
-use console_battery::{CHARGING, FULL};
+use console_core_battery::{CHARGING, FULL};
 
 use crate::{BATTERY, MAINS, PowerSource};
 
@@ -241,18 +241,18 @@ fn reading_path(at: &Path, which: Attribute) -> Result<PathBuf, Never> {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use console_core_atomic_writes::LocalFiles;
+  use console_operating_system_atomic_writes::LocalFiles;
 
   fn add_wireless_mouse(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let peripheral = root.join("mouse");
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::create_directory(&peripheral),
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::create_directory(&peripheral),
     )?;
-    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+    console_operating_system_atomic_writes::LocalFiles::run(console_operating_system_atomic_writes::whole(
       &peripheral.join("type"),
       b"Battery\n",
     ))?;
-    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+    console_operating_system_atomic_writes::LocalFiles::run(console_operating_system_atomic_writes::whole(
       &peripheral.join("scope"),
       b"Device\n",
     ))?;
@@ -263,18 +263,18 @@ mod tests {
   #[test]
   fn only_present_system_batteries_enable_power_profiles()
   -> Result<(), Box<dyn std::error::Error>> {
-    let root = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("console-power-source"),
+    let root = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("console-power-source"),
     )?;
     let read_source = || LocalFiles::run(source_at(&root));
     let battery = prepare_battery(&root)?;
     assert_eq!(read_source(), Ok(PowerSource::WithoutBattery));
 
-    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+    console_operating_system_atomic_writes::LocalFiles::run(console_operating_system_atomic_writes::whole(
       &battery.join("present"),
       b"1\n",
     ))?;
-    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+    console_operating_system_atomic_writes::LocalFiles::run(console_operating_system_atomic_writes::whole(
       &battery.join("status"),
       b"Discharging\n",
     ))?;
@@ -284,19 +284,19 @@ mod tests {
     check_battery(&battery, &dock)?;
     assert_eq!(read_source(), Ok(PowerSource::PluggedIn));
 
-    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+    console_operating_system_atomic_writes::LocalFiles::run(console_operating_system_atomic_writes::whole(
       &dock.join("online"),
       b"0\n",
     ))?;
     assert_eq!(read_source(), Ok(PowerSource::OnBattery));
 
-    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+    console_operating_system_atomic_writes::LocalFiles::run(console_operating_system_atomic_writes::whole(
       &dock.join("online"),
       b"unknown\n",
     ))?;
     assert_eq!(read_source(), Ok(PowerSource::PluggedIn));
 
-    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+    console_operating_system_atomic_writes::LocalFiles::run(console_operating_system_atomic_writes::whole(
       &battery.join("status"),
       b"Discharging\n",
     ))?;
@@ -309,14 +309,14 @@ mod tests {
     add_wireless_mouse(root)?;
 
     let battery = root.join("platform-battery");
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::create_directory(&battery),
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::create_directory(&battery),
     )?;
-    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+    console_operating_system_atomic_writes::LocalFiles::run(console_operating_system_atomic_writes::whole(
       &battery.join("type"),
       b"Battery\n",
     ))?;
-    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+    console_operating_system_atomic_writes::LocalFiles::run(console_operating_system_atomic_writes::whole(
       &battery.join("present"),
       b"0\n",
     ))?;
@@ -325,18 +325,18 @@ mod tests {
 
   #[cfg(test)]
   fn check_battery(battery: &PathBuf, dock: &PathBuf) -> Result<(), Box<dyn std::error::Error>> {
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::create_directory(dock),
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::create_directory(dock),
     )?;
-    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+    console_operating_system_atomic_writes::LocalFiles::run(console_operating_system_atomic_writes::whole(
       &dock.join("type"),
       b"USB_PD\n",
     ))?;
-    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+    console_operating_system_atomic_writes::LocalFiles::run(console_operating_system_atomic_writes::whole(
       &dock.join("online"),
       b"1\n",
     ))?;
-    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+    console_operating_system_atomic_writes::LocalFiles::run(console_operating_system_atomic_writes::whole(
       &battery.join("status"),
       b"Not charging\n",
     ))?;
@@ -345,8 +345,8 @@ mod tests {
 
   #[test]
   fn battery_readings_use_the_present_system_battery() -> Result<(), Box<dyn std::error::Error>> {
-    let root = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("console-battery-reading"),
+    let root = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("console-battery-reading"),
     )?;
     let mouse = root.join("BAT0");
     let empty_bay = root.join("BAT1");
@@ -360,11 +360,11 @@ mod tests {
       add_discharging_battery(supply, capacity)?;
     }
 
-    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+    console_operating_system_atomic_writes::LocalFiles::run(console_operating_system_atomic_writes::whole(
       &mouse.join("scope"),
       b"Device\n",
     ))?;
-    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+    console_operating_system_atomic_writes::LocalFiles::run(console_operating_system_atomic_writes::whole(
       &empty_bay.join("present"),
       b"0\n",
     ))?;
@@ -375,9 +375,9 @@ mod tests {
     );
     assert_eq!(
       crate::charge_at(&root, &mut LocalFiles),
-      Ok(console_battery::Charge {
+      Ok(console_core_battery::Charge {
         percent: Some(62),
-        filling: console_battery::Filling::No,
+        filling: console_core_battery::Filling::No,
       })
     );
 
@@ -392,28 +392,28 @@ mod tests {
     );
     let adapter = root.join("ac");
     LocalFiles::run(filesystem::create_directory(&adapter))?;
-    LocalFiles::run(console_core_atomic_writes::whole(
+    LocalFiles::run(console_operating_system_atomic_writes::whole(
       &adapter.join("type"),
       b"Mains\n",
     ))?;
 
     for (reading, expected) in [(b"0\n", crate::Mains::Off), (b"1\n", crate::Mains::On)] {
-      LocalFiles::run(console_core_atomic_writes::whole(
+      LocalFiles::run(console_operating_system_atomic_writes::whole(
         &adapter.join("online"),
         reading,
       ))?;
       assert_eq!(crate::mains_at(&root, &mut LocalFiles), Ok(expected));
     }
 
-    LocalFiles::run(console_core_atomic_writes::whole(
+    LocalFiles::run(console_operating_system_atomic_writes::whole(
       &battery.join("status"),
       b"Not charging\n",
     ))?;
     assert_eq!(
       crate::charge_at(&root, &mut LocalFiles),
-      Ok(console_battery::Charge {
+      Ok(console_core_battery::Charge {
         percent: Some(62),
-        filling: console_battery::Filling::Charged,
+        filling: console_core_battery::Filling::Charged,
       })
     );
 
@@ -427,15 +427,15 @@ mod tests {
     capacity: &[u8],
   ) -> Result<(), Box<dyn std::error::Error>> {
     LocalFiles::run(filesystem::create_directory(supply))?;
-    LocalFiles::run(console_core_atomic_writes::whole(
+    LocalFiles::run(console_operating_system_atomic_writes::whole(
       &supply.join("type"),
       b"Battery\n",
     ))?;
-    LocalFiles::run(console_core_atomic_writes::whole(
+    LocalFiles::run(console_operating_system_atomic_writes::whole(
       &supply.join("capacity"),
       capacity,
     ))?;
-    LocalFiles::run(console_core_atomic_writes::whole(
+    LocalFiles::run(console_operating_system_atomic_writes::whole(
       &supply.join("status"),
       b"Discharging\n",
     ))?;

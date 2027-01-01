@@ -31,6 +31,9 @@ categories = ["rendering"]
 license = "AGPL-3.0-or-later"
 repository = "https://github.com/linebender/tiny-skia"
 
+[package.metadata.console]
+freestanding = "alloc"
+
 [features]
 default = [
     "std",
@@ -41,7 +44,7 @@ no-std-float = ["console-core-paths/no-std-float"]
 png-format = [
     "std",
     "dep:console-core-portable-network-graphics-files",
-    "dep:console-core-atomic-writes",
+    "dep:console-operating-system-atomic-writes",
 ]
 simd = ["console-core-single-instruction-multiple-data/portable-lanes"]
 std = ["console-core-logging/std", "console-core-paths/std", "console-core-single-instruction-multiple-data/std"]
@@ -55,9 +58,6 @@ console-core-iteration.workspace = true
 console-core-arithmetic.workspace = true
 console-core-computer-concepts.workspace = true
 console-core-geometry.workspace = true
-
-[dependencies.console-core-application-programming-interface-compatibility]
-workspace = true
 
 [dependencies.console-core-curve-geometry]
 workspace = true
@@ -92,6 +92,6 @@ workspace = true
 [dependencies.console-core-number-conversion]
 workspace = true
 
-[dependencies.console-core-atomic-writes]
+[dependencies.console-operating-system-atomic-writes]
 workspace = true
 optional = true

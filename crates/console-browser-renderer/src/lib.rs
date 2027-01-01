@@ -118,7 +118,7 @@ impl LocalRenderer {
   pub fn run<Value, Failure>(
     effect: impl Effect<Value, Failure, Self>,
   ) -> Result<Value, Failure> {
-    effect.provide_service(Self).run(&mut ())
+    effect.provide(Self).run(&mut ())
   }
 }
 
@@ -192,16 +192,10 @@ fn send_packet(socket: BorrowedFd<'_>, line: &str, frame: Option<&OwnedFd>) -> i
 
 fn receive_packet(socket: BorrowedFd<'_>) -> io::Result<Packet> {
   let mut bytes: PacketBytes = [0; _];
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "The received byte count is a native slice index into this packet."
-    )
-  )]
   let (length, frame) = packets::receive(socket, &mut bytes)?;
+  let Ok(end) = console_core_number_conversion::index(length);
   let payload = bytes
-    .get(..length)
+    .get(..end)
     .ok_or_else(|| invalid("invalid engine message length"))?;
   let line = std::str::from_utf8(payload).map_err(io::Error::other)?;
 
@@ -225,19 +219,12 @@ fn validate_frame(frame: &OwnedFd, layout: FrameLayout) -> io::Result<()> {
     .then_some(())
     .ok_or_else(|| invalid("frame memory must be immutable"))?;
   let stat = descriptor_metadata(frame)?;
-  (u64::try_from(stat.st_size) == Ok(layout.bytes))
+  (u64::try_from(stat.size) == Ok(layout.bytes))
     .then_some(())
     .ok_or_else(|| invalid("frame memory must match its dimensions"))
 }
 
 #[must_use]
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "the renderer projects use this constructor to supply an io::Error to map_err and ok_or_else"
-  )
-)]
 pub fn invalid(message: &'static str) -> io::Error {
   io::Error::new(io::ErrorKind::InvalidData, message)
 }

@@ -9,9 +9,9 @@
 
 use console_core_bytes::Bytes;
 use console_core_state_machine::{
-  Decoder, EffectCollector, EffectDependencies, Encoder, MultiEffectMachine, Never, Observation,
-  ParseError, Queue, Serializable, SerializableMachine, Service, Version, restore, run, snapshot,
-  verify,
+  Decoder, EffectCollector, EffectDependencies, Encoder, Fit, MultiEffectMachine, Never,
+  Observation, ParseError, Queue, Serializable, SerializableMachine, Service, Version, restore,
+  run, snapshot, verify,
 };
 
 type Failure = Box<dyn std::error::Error>;
@@ -185,7 +185,7 @@ fn verification_includes_quiet_turns_and_stops_at_the_first_violation() {
   ];
   let initial = verify::<ButtonGuide, _>(&(), &presses, |turn| match turn {
     Observation::Initialized { state, effects } => {
-      assert!(effects.is_empty());
+      assert_eq!(effects, []);
       Err(*state)
     }
     Observation::Handled { .. } => Ok(()),
@@ -202,7 +202,7 @@ fn verification_includes_quiet_turns_and_stops_at_the_first_violation() {
     } => {
       assert_eq!(*before, Mode::Closed);
       assert_eq!(*after, Mode::Closed);
-      assert!(effects.is_empty());
+      assert_eq!(effects, []);
       Err(*request)
     }
   });
@@ -248,9 +248,11 @@ impl SerializableMachine for LaterGuide {
   const VERSION: Version = Version(2);
 
   fn migrate(from: Version, decoder: &mut Decoder<'_>) -> Result<Mode, ParseError> {
-    match from.0.cmp(&ButtonGuide::VERSION.0) {
-      std::cmp::Ordering::Equal => Mode::decode(decoder),
-      std::cmp::Ordering::Less | std::cmp::Ordering::Greater => Err(ParseError::Version(from)),
+    let Ok(fit) = Fit::between(&from, &ButtonGuide::VERSION);
+
+    match fit {
+      Fit::Same => Mode::decode(decoder),
+      Fit::Different => Err(ParseError::Version(from)),
     }
   }
 }
@@ -300,6 +302,8 @@ fn what_was_decided_is_kept_with_the_request_that_decided_it() {
     said.on(2),
     Ok(Some([Effect::Highlight(Row::Second)].as_slice()))
   );
+  assert_eq!(said.on(3), Ok(None));
+  assert_eq!(said.on(u32::MAX), Ok(None));
 }
 
 #[test]
@@ -311,9 +315,10 @@ fn turned_off_and_on_it_is_where_it_was() -> Result<(), Failure> {
   let Ok(state) = ButtonGuide::initialize(&(), Some(previous), &mut effects);
 
   assert_eq!(state, Mode::Open(Row::Second));
+  let Ok(restored) = effects.take_all();
   assert_eq!(
-    effects.take_all(),
-    Ok(vec![Effect::ShowGuide, Effect::Highlight(Row::Second)]),
+    restored,
+    vec![Effect::ShowGuide, Effect::Highlight(Row::Second)],
     "the overlay was not put back on screen"
   );
 
@@ -340,7 +345,9 @@ fn a_flipped_byte_is_met_as_corrupt() {
   let Ok(snapshot) = snapshot::<ButtonGuide>(&Mode::Open(Row::Second));
   let Ok(mut saved) = snapshot.into_vec();
 
-  match saved.get_mut(5) {
+  let payload = saved.get_mut(5);
+
+  match payload {
     Some(byte) => *byte = byte.wrapping_add(1),
     None => {}
   }
@@ -457,9 +464,15 @@ fn one_wrong_row_denies_the_entire_display_batch() {
   let allowed = turn.authorize(|mode, effect| match (mode, effect) {
     (Mode::Open(_), Effect::ShowGuide) | (Mode::Closed, Effect::HideGuide) => Ok(()),
     (Mode::Open(current), Effect::Highlight(row)) => {
-      (current == row).then_some(()).ok_or(*effect)
+      let Ok(fit) = Fit::between(current, row);
+
+      match fit {
+        Fit::Same => Ok(()),
+        Fit::Different => Err(*effect),
+      }
     }
-    _ => Err(*effect),
+    (Mode::Open(_), Effect::HideGuide)
+    | (Mode::Closed, Effect::ShowGuide | Effect::Highlight(_)) => Err(*effect),
   });
 
   assert_eq!(allowed, Err(Effect::Highlight(Row::Second)));

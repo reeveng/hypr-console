@@ -2,22 +2,22 @@
 
 | Dependency | Implementation to replace |
 | --- | --- |
-| `xdg-open`, `xdg-mime`, `xdg-settings` | `console-default-applications`. Installed Syncthing and indexed bookmarks enter through `console-open`. Opening the browser and launching a specific desktop entry are separate operations. |
-| `gio` | `console_operating_system::gio` implements the launch and recoverable trash services defined by `console-applications::service`. |
+| `xdg-open`, `xdg-mime`, `xdg-settings` | `console-device-default-applications`. Installed Syncthing and indexed bookmarks enter through `console-open`. Opening the browser and launching a specific desktop entry are separate operations. |
+| `gio` | `console_operating_system::gio` implements the launch and recoverable trash services defined by `console-device-applications::service`. |
 | Hyprland IPC and launch | `console-compositor`. The installed Wayland session and NixOS bootstrap call `console-compositor start`. The idle unit and Hypridle call its display power commands. |
-| Wayland client and server protocols | `console-wayland` owns the bindings, including optional Hyprland thumbnail, lock notification and color transform protocols. Hosted callers enable the corresponding feature on `console-operating-system`. |
+| Wayland client and server protocols | `console-operating-system-linux-wayland` owns the bindings, including optional Hyprland thumbnail, lock notification and color transform protocols. Hosted callers enable the corresponding feature on `console-operating-system`. |
 | Night Light | `console-night-light-service` builds `console-warm` and sends per-output color transforms to Hyprland. |
 | Steam Game Mode switching | `console-session-cachyos` implements `console-session::SwitchBackend`. It builds the installed session buttons and the Steam compatibility switcher. The handheld profile in `machines.conf` supplies the Gamescope configuration and systemd units. |
 | Next login session | The login window enables the `plasma` feature of `console-session` and reads the autologin entry through `LoginBackend`. |
 | `pacman` | `console-package-manager-pacman` through `console-package-manager::system`. The package list and handheld policy live in the deployment manifests. |
 | `nix` | `console-package-manager-nix` through `console-package-manager::user`. The Console Store supplies the path to its per-user profile. |
 | `mise` | `console-package-manager-mise` through `console-package-manager::tools`. `just dev-tools` uses the checkout's `mise.toml` and `mise.lock`. |
-| Selecting the next boot entry | `console-boot-entries` owns `bootctl set-oneshot`. The boot-complete and recovery units use `bootctl set-timeout-oneshot` separately to manage boot-menu visibility. |
+| Selecting the next boot entry | `console-operating-system-limine-boot-entries` owns `bootctl set-oneshot`. The boot-complete and recovery units use `bootctl set-timeout-oneshot` separately to manage boot-menu visibility. |
 | `notify-send` | `console_operating_system::notification`. The notifications integration check exercises the external client separately. |
-| D-Bus | `console-bus` owns the native transport and the remaining `busctl` commands. The notifications integration check uses `gdbus` as an external peer. |
+| D-Bus | `console-bus-freedesktop` owns the native transport and the remaining `busctl` commands. The notifications integration check uses `gdbus` as an external peer. |
 | InputPlumber | `console-input-gamepad::front` owns profile queries and changes, device queries, and button chord commands. The Legion Go device override and game profile are installed by `machines.conf`. |
 
-The ownership tests in `crates/console-architecture/tests/dependencies` read the current source and configuration. They check named Rust program variants, common literal executable arguments, and direct Cargo Wayland dependencies. They also check commands in systemd units and drop-ins, desktop entries, Hypridle and Lua hooks, and Nix bootstrap configuration. Run `just map-check` to check the saved map and its rules in a NixOS guest.
+The ownership tests in `crates/console-development-architecture/tests/dependencies` read the current source and configuration. They check named Rust program variants, common literal executable arguments, and direct Cargo Wayland dependencies. They also check commands in systemd units and drop-ins, desktop entries, Hypridle and Lua hooks, and Nix bootstrap configuration. Run `just map-check` to check the saved map and its rules in a NixOS guest.
 
 ## Crate dependency policy
 
@@ -33,12 +33,20 @@ selector below the facade to avoid depending on their own runtime.
 Clients send requests without linking resident executables. Notifications,
 the keyboard, wallpaper rendering and night light each have separate
 `-client` and `-service` packages. The notification command-line tools live
-in `console-notification-commands`. Music playback control belongs to
+in `console-notifications-commands`. The `console-device-error-upload-service`
+package builds `console-upload-errors` for both one-shot delivery and the
+network watcher. The watcher requests a retry through the user systemd
+manager. `console-operating-system-error-upload` supplies the transport.
+Music playback control belongs to
 `console-music-client`, and pairing requests belong to `console-bluetooth-client`.
 
-Only the platform adapters listed in `RUSTIX_ADAPTERS` may depend on Rustix.
-Only `console-wayland` may depend on `wayland-*`. Portable contracts use
-domain types and keep both libraries out of signatures and re-exports.
+Only Linux and Unix implementation crates may declare Rustix, under the
+corresponding target condition. Selectors choose a provider without importing
+Rustix. Public contracts use portable types such as `std::fs::File`,
+`std::io::PipeReader` and `std::io::PipeWriter`, or a shared domain type.
+Keep Rustix types private, including in error variants and re-exports.
+Only `console-operating-system-linux-wayland` may depend on `wayland-*`. Portable contracts also keep
+Wayland types out of signatures and re-exports.
 The manifest checks cover renamed, optional, development and build dependencies.
 The compiler facts check resolved definitions, including imports through facades.
 
@@ -57,14 +65,14 @@ the networking API. A local process exchanging messages with the service
 uses the local IPC contract.
 
 Before adding a package, look for the responsibility in
-[homes.json](../../crates/console-architecture/tests/dependencies/homes.json).
+[homes.json](../../crates/console-development-architecture/tests/dependencies/homes.json).
 
 1. Reuse an existing home when it already promises the outcome. Register new
-   component prefixes in [`CRATE_FACADES`](../../crates/console-architecture/tests/dependencies/responsibilities.rs).
+   component prefixes in [`CRATE_FACADES`](../../crates/console-development-architecture/tests/dependencies/responsibilities.rs).
 2. For a distinct responsibility, add a `[package, intent]` entry to the catalogue.
    Describe what callers can rely on. Review whether an existing entry promises
    the same thing in different words.
-3. Run `cargo test -p console-architecture --no-default-features --test the_rules responsibilities`.
+3. Run `cargo test -p console-development-architecture --test the_rules responsibilities`.
    It checks the workspace and standalone Cargo packages under `crates`, `forks`
    and `tools`. Every package must be either a declared home or a component of
    exactly one family. Checks include optional, target, development and build
@@ -144,9 +152,9 @@ machine when it runs.
 
 ## POSIX shell use
 
-- `console-core-external-programs::shell` builds quoted command text for SSH and other interfaces that take a command line. `console-session::reaching`, `console-device`, and device stage checks use it. Hyprland binding generation uses it when the compositor takes a command string.
+- `console-device-external-programs::shell` builds quoted command text for SSH and other interfaces that take a command line. `console-session::reaching`, `console-deployment-device`, and device stage checks use it. Hyprland binding generation uses it when the compositor takes a command string.
 - The boot-started, boot-complete, and recovery units ask the Rust `console` command to distinguish the installed root from a snapshot boot. `nix/nixos-module.nix` uses a shell script to initialize and clean up the login session. `nix/runtime.nix` supplies Bash for the NixOS runtime environment.
-- `console-awake` retains a shell heartbeat for older remote Console installations. Wallpaper tooling can read the shipped `palette.sh` with `sh`. Test stages and build recipes also use shell commands to prepare and inspect their environments.
+- `console-operating-system-sleep-inhibition` retains a shell heartbeat for older remote Console installations. Wallpaper tooling can read the shipped `palette.sh` with `sh`. Test stages and build recipes also use shell commands to prepare and inspect their environments.
 
 ## AMD graphics baseline
 

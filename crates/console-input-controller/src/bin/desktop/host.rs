@@ -1,15 +1,15 @@
 //! Host services used by the desktop controller turn and its wait.
 
+use console_operating_system_waiting::clock::Instant;
 use std::io;
 use std::os::fd::OwnedFd;
 use std::path::Path;
-use console_waiting::clock::Instant;
 
-use console_central_processing_unit_boost::{BoostServices, LocalBoost};
+use console_operating_system::processor_boost::{BoostServices, LocalBoost};
 use console_compositor::{LocalCompositor, socket::Connection};
-use console_core_atomic_writes::{LocalFiles, Reader, filesystem::FileSystem};
+use console_operating_system_atomic_writes::{LocalFiles, Reader, filesystem::FileSystem};
 use console_core_never::Never;
-use console_core_places::{LocalPlaces, Locations};
+use console_device_locations::{LocalPlaces, Locations};
 use console_core_time::{Duration, MonotonicClock};
 use console_input_controller::clock::{self, LocalTime};
 use console_input_controller::mode::WakeState;
@@ -19,7 +19,7 @@ use console_operating_system::input::{self, LocalInput};
 use console_operating_system::latch::{self, Activity, LocalWakeups, Wakeups};
 use console_operating_system::run_shared;
 use console_operating_system_descriptors::WatchSource;
-use console_waiting::clock::SystemMonotonicClock;
+use console_operating_system_waiting::clock::SystemMonotonicClock;
 
 pub(super) trait Notifications: Polling {
   fn drain(&mut self, from: &OwnedFd) -> Result<Activity, Never>;
@@ -163,11 +163,11 @@ impl Host for LocalHost {
 
     let Ok(()) = watch_bindings(&listening, folder);
 
-    Ok(Some(listening))
+    Ok(Some(OwnedFd::from(listening)))
   }
 }
 
-fn watch_bindings(listening: &OwnedFd, folder: Option<&Path>) -> Result<(), Never> {
+fn watch_bindings(listening: &std::fs::File, folder: Option<&Path>) -> Result<(), Never> {
   match folder.map(|directory| {
     (
       directory,

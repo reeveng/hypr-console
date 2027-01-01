@@ -62,16 +62,38 @@ mod tests {
 
     let mut mock = MockEngine::default();
     let Ok(mut engine) = mock.engine();
-    let byte_args = MockInlineOperands::from_bytes(&[2, 4, 6, 8]);
-    let word_args = MockInlineOperands::from_words(&[-2000, 4000, -6000, 8000]);
-    let initial_stack = byte_args
-      .operands()
-      .values()
-      .chain(word_args.operands().values())
-      .collect::<Vec<_>>();
+    let Ok(byte_args) = MockInlineOperands::from_bytes(&[2, 4, 6, 8]);
+    let Ok(word_args) = MockInlineOperands::from_words(&[-2000, 4000, -6000, 8000]);
+    let initial_stack = {
+      let Ok(parsed) = {
+        let Ok(parsed) = byte_args.operands();
+        parsed
+      }
+      .values();
+      parsed
+    }
+    .chain({
+      let Ok(parsed) = {
+        let Ok(parsed) = word_args.operands();
+        parsed
+      }
+      .values();
+      parsed
+    })
+    .collect::<Vec<_>>();
 
-    engine.op_push(&byte_args.operands()).required()?;
-    engine.op_push(&word_args.operands()).required()?;
+    engine
+      .op_push(&{
+        let Ok(parsed) = byte_args.operands();
+        parsed
+      })
+      .required()?;
+    engine
+      .op_push(&{
+        let Ok(parsed) = word_args.operands();
+        parsed
+      })
+      .required()?;
     let required = engine.value_stack.values().required()?;
     assert_eq!(required, initial_stack);
 

@@ -5,27 +5,6 @@
 
 use crate::{BezPath, Circle, Line, PathEl, Point, Rect, RoundedRect, Segments, segments};
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  allow(
-    explicit002_infallible_result,
-    reason = "Shape preserves its signature because Kurbo clients use its return values directly"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit007_no_bool_return",
-  allow(
-    explicit007_no_bool_return,
-    reason = "Shape preserves its signature because Kurbo callers use these predicates directly in iterator adapters and geometric tests"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  allow(
-    explicit067_no_unit_less_quantity,
-    reason = "Kurbo clients supply Shape coordinates and curve parameters as f64"
-  )
-)]
 pub trait Shape {
   type PathElementsIter<'iter>: Iterator<Item = PathEl> + 'iter
   where

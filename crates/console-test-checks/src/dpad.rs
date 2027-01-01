@@ -33,13 +33,6 @@ fn there(stage: &mut Device) -> CheckResult {
     let Ok(()) = stage.press(way);
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit022_no_settling",
-    allow(
-      explicit022_no_settling,
-      reason = "what is being checked is that nothing happened, and nothing happening has no question to ask: the number is how long the desktop is given to do the wrong thing before the check believes it did not"
-    )
-  )]
   let Ok(()) = stage.settle(A_MOMENT);
 
   let Ok(now) = stage.workspace();

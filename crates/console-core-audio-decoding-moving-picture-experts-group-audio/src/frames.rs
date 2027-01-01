@@ -67,13 +67,6 @@ pub fn read_mpeg_frame(reader: &mut MediaSourceStream) -> Result<(FrameHeader, V
   }
 
   let Ok(body_len) = index(header.frame_size);
-  #[cfg_attr(
-    dylint_lib = "explicit088_no_arriving_length",
-    expect(
-      explicit088_no_arriving_length,
-      reason = "the complete MPEG audio packet, including its header, was checked against MAX_MPEG_FRAME_SIZE before allocating its body"
-    )
-  )]
   let mut body = vec![0u8; body_len];
 
   reader.read_buf_exact(&mut body)?;

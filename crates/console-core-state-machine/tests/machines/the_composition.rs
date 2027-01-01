@@ -5,14 +5,14 @@ use console_core_state_machine::confirmed::{self, Confirmed, Outcome};
 use console_core_state_machine::deadline::{self, Deadline};
 use console_core_state_machine::identity::Tagged;
 use console_core_state_machine::latest::{self, Latest};
-use console_core_state_machine::{Never, SingleEffectMachine, effect_services};
+use console_core_state_machine::{EffectDependencies, Never, Service, SingleEffectMachine};
 
 #[derive(Debug, PartialEq, Eq)]
 struct Level(u8);
 
-effect_services! {
-  Level {
-    Self(_) => [Display],
+impl EffectDependencies for Level {
+  fn services(&self) -> Result<&'static [Service], Never> {
+    Ok(&[Service::Display])
   }
 }
 
@@ -83,29 +83,46 @@ impl Slider {
 fn a_burst_during_a_write_rechecks_the_new_baseline() {
   let mut slider = Slider::default();
   let write = |id, level| {
-    Ok(Some(Tagged {
+    Some(Tagged {
       id,
       value: Level(level),
-    }))
+    })
   };
-  assert_eq!(slider.edit(1, 10, 20), Ok(None));
-  assert_eq!(slider.edit(2, 15, 30), Ok(None));
-  assert_eq!(slider.poll(10), Ok(None));
-  assert_eq!(slider.poll(15), write(2, 30));
-  assert_eq!(slider.edit(3, 25, 40), Ok(None));
-  assert_eq!(slider.poll(25), Ok(None));
-  assert_eq!(slider.edit(4, 35, 30), Ok(None));
-  assert_eq!(slider.poll(35), Ok(None));
-  assert_eq!(slider.finished(2, Outcome::Applied), Ok(None));
+
+  let Ok(first) = slider.edit(1, 10, 20);
+  assert_eq!(first, None);
+  let Ok(replacement) = slider.edit(2, 15, 30);
+  assert_eq!(replacement, None);
+  let Ok(early) = slider.poll(10);
+  assert_eq!(early, None);
+  let Ok(due) = slider.poll(15);
+  assert_eq!(due, write(2, 30));
+
+  for (id, at, level) in [(3, 25, 40), (4, 35, 30)] {
+    let Ok(armed) = slider.edit(id, at, level);
+    assert_eq!(armed, None);
+    let Ok(queued) = slider.poll(at);
+    assert_eq!(queued, None);
+  }
+
+  let Ok(applied) = slider.finished(2, Outcome::Applied);
+  assert_eq!(applied, None);
   assert_eq!(slider.worker, latest::State::Idle);
   assert_eq!(slider.display, confirmed::State::Current(30));
 
-  assert_eq!(slider.edit(5, 50, 40), Ok(None));
-  assert_eq!(slider.poll(50), write(5, 40));
-  assert_eq!(slider.edit(6, 60, 40), Ok(None));
-  assert_eq!(slider.poll(60), Ok(None));
-  assert_eq!(slider.finished(5, Outcome::Rejected), write(6, 40));
-  assert_eq!(slider.finished(5, Outcome::Applied), Ok(None));
-  assert_eq!(slider.finished(6, Outcome::Applied), Ok(None));
+  let Ok(changed) = slider.edit(5, 50, 40);
+  assert_eq!(changed, None);
+  let Ok(next) = slider.poll(50);
+  assert_eq!(next, write(5, 40));
+  let Ok(repeated) = slider.edit(6, 60, 40);
+  assert_eq!(repeated, None);
+  let Ok(pending) = slider.poll(60);
+  assert_eq!(pending, None);
+  let Ok(retry) = slider.finished(5, Outcome::Rejected);
+  assert_eq!(retry, write(6, 40));
+  let Ok(late) = slider.finished(5, Outcome::Applied);
+  assert_eq!(late, None);
+  let Ok(finished) = slider.finished(6, Outcome::Applied);
+  assert_eq!(finished, None);
   assert_eq!(slider.display, confirmed::State::Current(40));
 }

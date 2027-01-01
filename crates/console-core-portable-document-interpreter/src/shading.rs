@@ -141,13 +141,6 @@ pub enum ShadingType {
 pub struct Shading {
   cache_key: u128,
 
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "Cached shadings and deferred device operations independently retain this public immutable mesh"
-    )
-  )]
   pub shading_type: Arc<ShadingType>,
 
   pub color_space: ColorSpace,
@@ -158,13 +151,6 @@ pub struct Shading {
 }
 
 impl Shading {
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "The public shading field holds immutable geometry shared with deferred device operations"
-    )
-  )]
   pub(crate) fn new(
     dict: &Dict<'_>,
     stream: Option<&Stream<'_>>,

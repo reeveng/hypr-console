@@ -362,13 +362,6 @@ impl fmt::Display for InternetSubnet {
 }
 
 #[derive(Debug, Hash, PartialEq, Eq, PartialOrd, Ord, Clone, Copy)]
-#[cfg_attr(
-  dylint_lib = "explicit065_checked_constructors",
-  allow(
-    explicit065_checked_constructors,
-    reason = "Every address and port pair is representable on the wire. Parsing validates the textual spelling and the socket checks whether it can connect."
-  )
-)]
 pub struct InternetEndpoint {
   pub addr: InternetAddress,
   pub port: u16,

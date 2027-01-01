@@ -23,13 +23,6 @@ impl fmt::Display for EthernetProtocol {
 }
 
 #[derive(Debug, Hash, PartialEq, Eq, PartialOrd, Ord, Clone, Copy, Default)]
-#[cfg_attr(
-  dylint_lib = "explicit065_checked_constructors",
-  allow(
-    explicit065_checked_constructors,
-    reason = "All six-octet patterns including zero are valid wire values. The parser rejects malformed text and assigns no further invariant."
-  )
-)]
 pub struct EthernetAddress(pub [u8; 6]);
 
 impl EthernetAddress {

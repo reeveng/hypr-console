@@ -152,13 +152,6 @@ pub struct BitRate {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "this is the representation of a rate measured in hertz, and QuickTime can store a fractional sample rate"
-  )
-)]
 pub struct SampleRateHertz(pub f64);
 
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -340,13 +333,6 @@ pub struct HevcNalArray {
   pub nalus: Vec<Vec<u8>>,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  allow(
-    explicit048_no_unreal_state,
-    reason = "each field is a field of the hvcC record as the file wrote it; the tier and the temporal nesting are two separate bits of it, and every pair of them is one a file can say"
-  )
-)]
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct HevcConfig {
   pub general_profile_space: u8,
@@ -505,13 +491,6 @@ fn nal_arrays(cursor: &mut Cursor<'_>, count: u8) -> Result<Vec<HevcNalArray>, E
   Ok(arrays)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  allow(
-    explicit048_no_unreal_state,
-    reason = "each field is a bit of the av1C record as the file wrote it; which combinations make a legal stream is the sequence header's question, and the container reads what it was given"
-  )
-)]
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct Av1Config {
   pub seq_profile: u8,
@@ -939,13 +918,6 @@ fn dropped_frames_restored(frame: u64, rate: NonZeroU64) -> Result<u64, Never> {
   )
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  allow(
-    explicit048_no_unreal_state,
-    reason = "each flag is a bit of the APV decoder configuration record as the file wrote it, and every combination of them is one a file can say"
-  )
-)]
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct ApvConfig {
   pub profile_idc: u8,

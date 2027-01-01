@@ -9,11 +9,11 @@ license.workspace = true
 host-services = ["Configuration", "FileSystem"]
 
 [target.'cfg(target_os = "linux")'.dependencies]
-console-defaults.workspace = true
-console-core-atomic-writes.workspace = true
+console-device-preferences.workspace = true
+console-operating-system-atomic-writes.workspace = true
 console-core-iteration.workspace = true
 console-core-never.workspace = true
-console-core-places.workspace = true
+console-device-locations.workspace = true
 console-input-alphabets.workspace = true
 console-operating-system-keyboard.workspace = true
 

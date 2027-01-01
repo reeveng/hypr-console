@@ -20,7 +20,7 @@ use std::error::Error;
 use std::path::{Path, PathBuf};
 
 use console_manifest_publish::tree::{FORKS, Fork, VENDORED, binary_forks, is_fork, manifest};
-use console_repository::RelativePath;
+use console_operating_system_relative_paths::{InvalidRelativePath, RelativePath};
 
 const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 
@@ -30,8 +30,8 @@ enum Checkout {
 }
 
 fn checkout() -> Result<Checkout, std::io::Error> {
-  match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::open_read_only(Path::new(ROOT).join("docs/forks.md")),
+  match console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::open_read_only(Path::new(ROOT).join("docs/forks.md")),
   ) {
     Ok(_marker) => Ok(Checkout::Published),
     Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
@@ -41,18 +41,18 @@ fn checkout() -> Result<Checkout, std::io::Error> {
   }
 }
 
-fn in_the_tree(fork: &str) -> Result<PathBuf, console_repository::InvalidRelativePath> {
+fn in_the_tree(fork: &str) -> Result<PathBuf, InvalidRelativePath> {
   let relative = RelativePath::new(Path::new(fork.trim_start_matches('/')))?;
 
   Ok(Path::new(ROOT).join("files").join(relative))
 }
 
 fn as_tracked(path: &Path) -> Result<String, std::io::Error> {
-  let root = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::canonicalize(&Path::new(ROOT)),
+  let root = console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::canonicalize(&Path::new(ROOT)),
   )?;
-  let path_2 = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::canonicalize(&path),
+  let path_2 = console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::canonicalize(&path),
   )?;
 
   let relative = match path_2.strip_prefix(&root) {
@@ -116,13 +116,13 @@ fn every_compiled_program_in_the_tree_is_a_fork_the_list_names() -> Result<(), B
 
 #[cfg(test)]
 fn prepare_programs() -> Result<Vec<PathBuf>, console_core_never::Never> {
-  let Ok(under) = console_core_directory_listing::LocalDirectories::run(
-    console_core_directory_listing::files(&Path::new(ROOT).join("files")),
+  let Ok(under) = console_operating_system_directory_listing::LocalDirectories::run(
+    console_operating_system_directory_listing::files(&Path::new(ROOT).join("files")),
   );
   let programs: Vec<PathBuf> = under
     .into_iter()
-    .reject(|path| !match console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read(path),
+    .reject(|path| !match console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read(path),
     ) {
       Ok(held) => held.starts_with(b"\x7fELF"),
       Err(_unread) => false,
@@ -133,8 +133,8 @@ fn prepare_programs() -> Result<Vec<PathBuf>, console_core_never::Never> {
 
 fn present(checkout: &Checkout, fork: &str) -> Result<(), Box<dyn Error>> {
   let at = in_the_tree(fork)?;
-  let opened = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::open_read_only(&at),
+  let opened = console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::open_read_only(&at),
   );
 
   match (checkout, opened) {
@@ -174,8 +174,8 @@ fn every_vendored_crate_the_list_names_is_a_directory_with_something_in_it()
   for source in VENDORED {
     let relative = RelativePath::new(Path::new(source))?;
     let at = Path::new(ROOT).join(relative);
-    let mut under = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_directory(&at),
+    let mut under = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read_directory(&at),
     )?;
     let first = under.next().transpose()?;
 
@@ -194,19 +194,12 @@ fn a_vendored_fork_keeps_the_licence_it_came_with() -> Result<(), Box<dyn Error>
     let crate_name = Path::new(source)
       .file_name()
       .ok_or("vendored source path has no crate name")?;
-    #[cfg_attr(
-      dylint_lib = "explicit086_no_climbing_join",
-      expect(
-        explicit086_no_climbing_join,
-        reason = "file_name yields the final normal component of a path from the fixed VENDORED list"
-      )
-    )]
     let license = Path::new(ROOT)
       .join("docs/third-party")
       .join(crate_name)
       .with_extension("txt");
-    let terms = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(&license),
+    let terms = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read_text(&license),
     )?;
 
     assert!(!terms.trim().is_empty(), "{} is empty", license.display());
@@ -218,8 +211,8 @@ fn a_vendored_fork_keeps_the_licence_it_came_with() -> Result<(), Box<dyn Error>
 #[test]
 fn the_real_manifest_names_every_fork_in_a_form_the_exporter_recognises()
 -> Result<(), Box<dyn Error>> {
-  let held = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_text(Path::new(ROOT).join("desktop.conf")),
+  let held = console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_text(Path::new(ROOT).join("desktop.conf")),
   )?;
   let checkout = checkout()?;
 

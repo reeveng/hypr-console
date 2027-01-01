@@ -3,8 +3,8 @@ use std::path::Path;
 #[cfg(test)]
 use std::path::PathBuf;
 
-use console_core_atomic_writes::Effect;
-use console_core_atomic_writes::filesystem::{self, FileSystem};
+use console_operating_system_atomic_writes::Effect;
+use console_operating_system_atomic_writes::filesystem::{self, FileSystem};
 use console_core_never::Never;
 
 pub(crate) struct Name<'a>(&'a OsStr);
@@ -59,7 +59,7 @@ pub(crate) fn fixture(name: &str) -> Result<PathBuf, Never> {
     Some(parent) => parent,
     None => return Ok(crate_directory.to_path_buf()),
   };
-  let clips = parent.join("console-film-decoding/tests/films");
+  let clips = parent.join("console-media-film-decoding/tests/films");
   let Ok(name_2) = Name::new(OsStr::new(name));
 
   Ok(match name_2 {

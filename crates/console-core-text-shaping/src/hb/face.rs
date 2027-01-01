@@ -67,7 +67,7 @@ impl ShaperData {
   fn from_font(
     font: &crate::font::Font,
   ) -> core::result::Result<Self, console_core_never::Never> {
-    let tables = font.tables();
+    let Ok(tables) = font.tables();
     let Ok(ot_cache) = OtCache::new(&tables);
     let Ok(aat_cache) = AatCache::new(&tables);
     let Ok(table_ranges) = TableRanges::from_tables(&tables);
@@ -149,7 +149,7 @@ impl ShaperInstance {
   #[must_use]
   pub fn from_named_instance(
     font: &FontRef,
-    index: ::console_core_application_programming_interface_compatibility::NativeSize,
+    index: u64,
   ) -> core::result::Result<Self, console_core_never::Never> {
     let mut this = Self::default();
     let Ok(()) = this.set_named_instance(font, index);
@@ -180,7 +180,7 @@ impl ShaperInstance {
         let Ok(count) = fvar.axis_count();
         let Ok(axis_count) = console_core_number_conversion::index(count);
         self.coords.resize(axis_count.min(65_535), F2Dot14::ZERO);
-        fvar.user_to_normalized(
+        let Ok(()) = fvar.user_to_normalized(
           match font.avar() {
             Ok(value) => Some(value),
             Err(_missing_avar_table) => None,
@@ -246,7 +246,7 @@ impl ShaperInstance {
   pub fn set_named_instance(
     &mut self,
     font: &FontRef,
-    index: ::console_core_application_programming_interface_compatibility::NativeSize,
+    index: u64,
   ) -> core::result::Result<(), console_core_never::Never> {
     self.coords.clear();
 
@@ -256,10 +256,7 @@ impl ShaperInstance {
           let Ok(arrays_axes) = arrays.axes();
           let Ok(instances) = arrays.instances();
 
-          let instance = instances.get({
-            let Ok(value) = console_core_number_conversion::fitted::<_, u64>(index);
-            value
-          })?;
+          let instance = instances.get(index)?;
           Ok((arrays_axes, instance))
         }) {
           Ok((axes, instance)) => {
@@ -774,7 +771,7 @@ pub fn shape(
 
   match crate::explicit_answers::Presence::from(options.scale.is_some()) {
     crate::explicit_answers::Presence::Absent => match font.size() {
-      Some(ppem) => {
+      Ok(Some(ppem)) => {
         options = {
           let Ok(explicit_value) = options.scale(Some({
             let Ok(migrated_value) =
@@ -784,7 +781,7 @@ pub fn shape(
           explicit_value
         };
       }
-      None => {}
+      Ok(None) => {}
     },
     crate::explicit_answers::Presence::Present => {}
   }
@@ -833,12 +830,15 @@ impl<'a> crate::Shaper<'a> {
   pub(crate) fn from_font(
     font: &'a crate::font::FontInstance,
   ) -> core::result::Result<Option<Self>, console_core_never::Never> {
-    let data = match crate::font::interop::_get_or_init_shaping_data(font, || {
-      Box::new({
-        let Ok(explicit_value) = ShaperData::from_font(font);
-        explicit_value
-      })
-    })
+    let data = match {
+      let Ok(parsed) = crate::font::interop::_get_or_init_shaping_data(font, || {
+        Box::new({
+          let Ok(explicit_value) = ShaperData::from_font(font);
+          explicit_value
+        })
+      });
+      parsed
+    }
     .downcast_ref::<ShaperData>()
     {
       Some(explicit_value) => explicit_value,
@@ -850,10 +850,19 @@ impl<'a> crate::Shaper<'a> {
       ascent: data.table_ranges.ascent,
       descent: data.table_ranges.descent,
     };
-    let coords = font.normalized_coords();
-    let feature_variations = font.feature_variations();
-    let feature_variations_2 = [feature_variations.gsub(), feature_variations.gpos()];
-    let tables = font.tables();
+    let Ok(coords) = font.normalized_coords();
+    let Ok(feature_variations) = font.feature_variations();
+    let feature_variations_2 = [
+      {
+        let Ok(parsed) = feature_variations.gsub();
+        parsed
+      },
+      {
+        let Ok(parsed) = feature_variations.gpos();
+        parsed
+      },
+    ];
+    let Ok(tables) = font.tables();
     let Ok(ot_tables) =
       OtTables::from_tables(&tables, &data.ot_cache, coords, feature_variations_2);
     let Ok(aat_tables) = AatTables::from_tables(&tables, &ot_tables, &data.aat_cache);
@@ -999,7 +1008,8 @@ impl<'a> crate::Shaper<'a> {
     Ok(match &self.font {
       FontKind::FontRef(data) => data.glyph_metrics.clone(),
       FontKind::FontInstance(instance, metrics) => {
-        let Ok(explicit_value) = GlyphMetrics::from_tables(&instance.tables(), metrics);
+        let Ok(parsed_tables) = instance.tables();
+        let Ok(explicit_value) = GlyphMetrics::from_tables(&parsed_tables, metrics);
         explicit_value
       }
     })
@@ -1085,31 +1095,10 @@ mod tests {
 }
 
 #[derive(Clone, Copy, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "FontUnits is the newtype for fractional design grid measurements"
-  )
-)]
 pub(crate) struct FontUnits(pub(crate) f32);
 
 #[derive(Clone, Copy, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "The scale factor is a dimensionless multiplier"
-  )
-)]
 struct ScaleFactor(f32);
 
 #[derive(Clone, Copy, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "ScaledPosition distinguishes fractional output coordinates from the design grid"
-  )
-)]
 struct ScaledPosition(f32);

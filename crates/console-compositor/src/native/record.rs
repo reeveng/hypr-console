@@ -2,7 +2,7 @@
 //! A missing record can be distinguished from an unreadable or malformed one.
 
 use crate::Effect;
-use console_core_atomic_writes::{Reader, Writer, read_bounded_text, whole};
+use console_operating_system_atomic_writes::{Reader, Writer, read_bounded_text, whole};
 use console_core_never::Never;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -64,8 +64,8 @@ fn validate(control: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use console_core_atomic_writes::{LocalFiles, filesystem};
-  use console_core_temporary_directories::{LocalTemporaryDirectories, private};
+  use console_operating_system_atomic_writes::{LocalFiles, filesystem};
+  use console_operating_system_temporary_directories::{LocalTemporaryDirectories, private};
 
   #[test]
   fn both_processes_use_the_same_launch_record() -> Result<(), Box<dyn std::error::Error>> {

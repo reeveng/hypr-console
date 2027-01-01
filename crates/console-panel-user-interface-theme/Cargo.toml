@@ -9,7 +9,7 @@ license.workspace = true
 console-core-color.workspace = true
 console-core-never.workspace = true
 console-operating-system-palette.workspace = true
-console-palette.workspace = true
+console-device-palette.workspace = true
 
 [lints]
 workspace = true

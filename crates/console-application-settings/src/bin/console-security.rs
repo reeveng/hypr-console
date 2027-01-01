@@ -25,15 +25,17 @@ use std::process::{ExitCode, ExitStatus};
 use console_application_settings_controls::Linux;
 use console_application_settings_security::Security;
 use console_core_arguments::{Operand, Operands, Reason, Subcommand, ValidationError, read_with};
-use console_core_external_programs::Program;
-use console_core_internal_programs::{InternalProgram, LocalInternalPrograms};
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::Program;
+use console_device_internal_programs::InternalCommand as _;
+use console_device_internal_programs::{InternalProgram, LocalInternalPrograms};
 use console_core_never::Never;
 use console_core_schema::Codec;
 use console_core_words::Words;
-use console_lock_screen::idle::SERVICE;
-use console_lock_screen::{LOCK, LockScreen, METHOD, Method};
+use console_device_lock_configuration::idle::SERVICE;
+use console_device_lock_configuration::{LOCK, LockScreen, METHOD, Method};
 use console_login_window::stored_pattern::{PatternStoreError, StoredPattern};
-use console_response_times::measuring::{MEASURING, Measuring};
+use console_program_response_times::measuring::{MEASURING, Measuring};
 
 const COMMAND: console_core_arguments::Command = console_core_arguments::Command {
   name: "console-security",
@@ -459,14 +461,14 @@ fn launch_replace_process(
   };
   launch.prepare(&mut command)?;
   command.args(arguments);
-  console_core_external_programs::replace_process().run(&mut command)
+  console_device_external_programs::replace_process().run(&mut command)
 }
 
 fn wayland_socket() -> std::io::Result<PathBuf> {
-  use console_core_places::{self, LocalPlaces};
-  let Ok(display) = LocalPlaces::run(console_core_places::wayland_display());
+  use console_device_locations::{self, LocalPlaces};
+  let Ok(display) = LocalPlaces::run(console_device_locations::wayland_display());
   let name = display.ok_or(std::io::ErrorKind::NotFound)?;
-  let Ok(directory) = LocalPlaces::run(console_core_places::runtime());
+  let Ok(directory) = LocalPlaces::run(console_device_locations::runtime());
   let runtime = directory.ok_or(std::io::ErrorKind::NotFound)?;
   display_path(&runtime, Path::new(&name))
 }
@@ -496,7 +498,7 @@ fn display_path(runtime: &Path, display: &Path) -> std::io::Result<PathBuf> {
 fn review_access(notice: &str) -> std::io::Result<Never> {
   let review_required =
     || std::io::Error::other("review application permissions in Settings → Security, then retry");
-  let Ok(display) = console_core_places::LocalPlaces::run(console_core_places::wayland_display());
+  let Ok(display) = console_device_locations::LocalPlaces::run(console_device_locations::wayland_display());
   let _display = display.ok_or_else(review_required)?;
   let Ok(mut settings) = LocalInternalPrograms::run(InternalProgram::SettingsPanel.command());
   settings.arg("Security");
@@ -568,18 +570,17 @@ fn set_fingerprint() -> Result<Vec<String>, SecurityFault> {
 
 fn show() -> Result<Vec<String>, SecurityFault> {
   let Ok(stored) = Linux::pattern();
-  let Ok(preferred) = Linux::preferred();
-  let Ok(lock) = Linux::lock(&stored, preferred);
+  let Ok(settings) = Linux::lock_settings(&stored);
   let Ok(measuring) = Linux::measurements();
-  let Ok(lock_word) = lock.key();
+  let Ok(lock_word) = settings.lock.key();
   let Ok(measuring_word) = measuring.key();
-  let method = match preferred {
+  let method = match settings.preferred {
     Some(method) => {
       let Ok(key) = method.key();
 
       key
     }
-    None => "automatic",
+    None => METHOD.schema.none,
   };
 
   Ok(vec![

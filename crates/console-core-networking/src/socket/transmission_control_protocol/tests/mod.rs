@@ -212,13 +212,6 @@ fn recv_nothing(
 }
 
 #[collapse_debuginfo(yes)]
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  allow(
-    explicit080_macro_budget,
-    reason = "The packet traces specify optional delivery time and reply inline while sharing the same socket injection and assertion."
-  )
-)]
 macro_rules! send {
         ($socket:ident, $repr:expr) =>
             (send!($socket, time 0, $repr));
@@ -235,13 +228,6 @@ macro_rules! send {
     }
 
 #[collapse_debuginfo(yes)]
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  allow(
-    explicit080_macro_budget,
-    reason = "A trace can expect a packet sequence at a given instant and assert that no additional packet was sent."
-  )
-)]
 macro_rules! receive {
         ($socket:ident, [$( $repr:expr ),*]) => ({
             $( receive!($socket, Ok($repr)); )*
@@ -273,13 +259,6 @@ macro_rules! receive {
     }
 
 #[collapse_debuginfo(yes)]
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  allow(
-    explicit080_macro_budget,
-    reason = "The same silence check supports implicit and explicit timestamps in the packet traces."
-  )
-)]
 macro_rules! recv_nothing {
         ($socket:ident) => (recv_nothing!($socket, time 0));
         ($socket:ident, time $time:expr) => ({
@@ -289,13 +268,6 @@ macro_rules! recv_nothing {
     }
 
 #[collapse_debuginfo(yes)]
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  allow(
-    explicit080_macro_budget,
-    reason = "Compare the connection and timer fields separately so a trace failure names the first divergent field."
-  )
-)]
 macro_rules! sanity {
   ($socket1:expr, $socket2:expr) => {{
     let (s1, s2) = ($socket1, $socket2);

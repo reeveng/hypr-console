@@ -3,16 +3,8 @@
 include!("../../../../generated/console-core-font-reading/generated_stat.rs");
 
 impl AxisValue<'_> {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `AxisValue::value` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn value(&self) -> Option<Fixed> {
-    match self {
+  pub fn value(&self) -> Result<Option<Fixed>, console_core_never::Never> {
+    Ok(match self {
       Self::Format1(item) => Some({
         let Ok(explicit_value) = item.value();
         explicit_value
@@ -27,38 +19,22 @@ impl AxisValue<'_> {
         explicit_value
       }),
       Self::Format4(_) => None,
-    }
+    })
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `AxisValue::linked_value` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn linked_value(&self) -> Option<Fixed> {
-    match self {
+  pub fn linked_value(&self) -> Result<Option<Fixed>, console_core_never::Never> {
+    Ok(match self {
       Self::Format3(item) => {
         let Ok(linked_value) = item.linked_value();
 
         Some(linked_value)
       }
       Self::Format1(_) | Self::Format2(_) | Self::Format4(_) => None,
-    }
+    })
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `AxisValue::axis_index` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn axis_index(&self) -> Option<u16> {
-    match self {
+  pub fn axis_index(&self) -> Result<Option<u16>, console_core_never::Never> {
+    Ok(match self {
       Self::Format1(item) => {
         let Ok(axis_index) = item.axis_index();
 
@@ -75,7 +51,7 @@ impl AxisValue<'_> {
         Some(axis_index)
       }
       Self::Format4(_) => None,
-    }
+    })
   }
 }
 

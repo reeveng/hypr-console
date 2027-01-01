@@ -1,0 +1,11 @@
+[Unit]
+Description=Check the enrolled backup drive hourly
+PartOf=console.target
+
+[Timer]
+OnCalendar=hourly
+Persistent=yes
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=console.target

@@ -15,13 +15,6 @@ impl Default for f32x16 {
 }
 
 impl f32x16 {
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "the generic SIMD broadcast preserves the units of its caller's lane value"
-    )
-  )]
   pub fn splat(n: f32) -> core::result::Result<Self, console_core_never::Never> {
     let Ok(splat) = f32x8::splat(n);
 

@@ -18,7 +18,7 @@ impl<'a> Cvar<'a> {
     let (shared_point_numbers, serialized_data) =
       match Presence::from(count.shared_point_numbers()) {
         Presence::Present => {
-          let (packed, remaining) = PackedPointNumbers::split_off_front(data);
+          let Ok((packed, remaining)) = PackedPointNumbers::split_off_front(data);
           (Some(packed), remaining)
         }
         Presence::Absent => (None, data),
@@ -42,8 +42,12 @@ impl<'a> Cvar<'a> {
   ) -> Result<(), ReadError> {
     let var_data = self.variation_data(axis_count)?;
 
-    for (tuple, scalar) in var_data.active_tuples_at(coords) {
-      for delta in tuple.deltas() {
+    let Ok(parsed_active_tuples_at) = var_data.active_tuples_at(coords);
+
+    for (tuple, scalar) in parsed_active_tuples_at {
+      let Ok(parsed_deltas) = tuple.deltas();
+
+      for delta in parsed_deltas {
         let ix = {
           let Ok(migrated_value) =
             console_core_number_conversion::wrapped::<_, u64>(delta.position);
@@ -53,7 +57,8 @@ impl<'a> Cvar<'a> {
 
         match deltas.get_mut(value_2) {
           Some(value) => {
-            let Ok(bits) = delta.apply_scalar(scalar).to_bits();
+            let Ok(parsed_apply_scalar) = delta.apply_scalar(scalar);
+            let Ok(bits) = parsed_apply_scalar.to_bits();
             *value = value.wrapping_add(bits);
           }
           None => {}
@@ -79,18 +84,10 @@ pub struct CvtDelta {
 }
 
 impl CvtDelta {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `CvtDelta::apply_scalar` method returns `Fixed` directly in the existing parser interface"
-    )
-  )]
-  pub fn apply_scalar(self, scalar: Fixed) -> Fixed {
+  pub fn apply_scalar(self, scalar: Fixed) -> Result<Fixed, console_core_never::Never> {
     let Ok(value_1) = Fixed::from_i32(self.value);
 
-    value_1 * scalar
+    Ok(value_1 * scalar)
   }
 }
 
@@ -214,16 +211,20 @@ mod tests {
       });
       let mut deltas = vec![0i32; expected_deltas.len()];
 
-      'over_tuple_2: for tuple in cvar_data.tuples() {
+      let Ok(parsed_tuples) = cvar_data.tuples();
+
+      'over_tuple_2: for tuple in parsed_tuples {
         let scalar = match tuple.compute_scalar(&coords_2) {
-          Some(scalar) => scalar,
-          None => {
+          Ok(Some(scalar)) => scalar,
+          Ok(None) => {
             continue 'over_tuple_2;
           }
         };
 
-        for delta in tuple.deltas() {
-          let scaled_delta = delta.apply_scalar(scalar);
+        let Ok(parsed_deltas_2) = tuple.deltas();
+
+        for delta in parsed_deltas_2 {
+          let Ok(scaled_delta) = delta.apply_scalar(scalar);
 
           let Ok(position) = console_core_number_conversion::index(u64::from(delta.position));
           let slot = crate::test_support::fixture_value(
@@ -278,10 +279,12 @@ mod tests {
     ];
     let mut count = 0u64;
 
-    for (tuple, expected_2) in cvar_data.tuples().zip(&expected) {
+    let Ok(parsed_tuples_2) = cvar_data.tuples();
+
+    for (tuple, expected_2) in parsed_tuples_2.zip(&expected) {
       count = count.wrapping_add(1);
-      let deltas = tuple
-        .deltas()
+      let Ok(parsed_deltas_3) = tuple.deltas();
+      let deltas = parsed_deltas_3
         .map(|delta| (delta.position, delta.value))
         .collect::<Vec<_>>();
       assert_eq!(&deltas, expected_2);

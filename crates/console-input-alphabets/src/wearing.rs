@@ -26,7 +26,7 @@
 //! When someone chooses a layout in Settings, the screen and all remembered
 //! keyboards use it. The compositor also uses that choice for new keyboards.
 
-use console_core_atomic_writes::{Effect, Reader, Writer, filesystem};
+use console_operating_system_atomic_writes::{Effect, Reader, Writer, filesystem};
 use console_core_schema::first_by_key;
 use std::collections::BTreeMap;
 use std::fmt;
@@ -43,7 +43,7 @@ pub const SCREEN: &str = "screen";
 const PHYSICAL_LAYOUT: &str = "physical-layout";
 
 pub fn path_in(home: &Path) -> Result<PathBuf, Never> {
-  let Ok(ours) = console_core_places::Base::State.application_under(home);
+  let Ok(ours) = console_device_locations::Base::State.application_under(home);
 
   Ok(ours.join(NAMED))
 }
@@ -89,7 +89,7 @@ pub fn every<Dependency: Reader>(
 ) -> impl Effect<BTreeMap<String, String>, Never, Dependency> {
   move |files: &mut Dependency| {
     let Ok(at) = path_in(home);
-    let Ok(held) = console_core_atomic_writes::read(&at).run(files);
+    let Ok(held) = console_operating_system_atomic_writes::read(&at).run(files);
     let Ok(text) = held.text();
 
     match text {
@@ -143,7 +143,7 @@ pub fn among(
 pub fn read<Dependency: Reader>(
   home: &Path,
   whose: &str,
-  settings: &mut impl console_defaults::Store,
+  settings: &mut impl console_device_preferences::Store,
 ) -> impl Effect<&'static Alphabet, Never, Dependency> {
   move |files: &mut Dependency| {
     let Ok(worn) = every(home).run(files);
@@ -157,7 +157,7 @@ pub fn read<Dependency: Reader>(
 pub enum Unremembered {
   Rootless,
   Holding(PathBuf, std::io::Error),
-  Writing(console_core_atomic_writes::Unwritten),
+  Writing(console_operating_system_atomic_writes::Unwritten),
 }
 
 impl fmt::Display for Unremembered {
@@ -172,8 +172,8 @@ impl fmt::Display for Unremembered {
 
 impl std::error::Error for Unremembered {}
 
-impl From<console_core_atomic_writes::Unwritten> for Unremembered {
-  fn from(fault: console_core_atomic_writes::Unwritten) -> Self {
+impl From<console_operating_system_atomic_writes::Unwritten> for Unremembered {
+  fn from(fault: console_operating_system_atomic_writes::Unwritten) -> Self {
     Unremembered::Writing(fault)
   }
 }
@@ -314,7 +314,7 @@ fn save(
 ) -> Result<(), Unremembered> {
   let Ok(text) = serialize(every);
 
-  console_core_atomic_writes::whole(at, text.as_bytes())
+  console_operating_system_atomic_writes::whole(at, text.as_bytes())
     .run(files)
     .map_err(Unremembered::Writing)
 }
@@ -322,7 +322,7 @@ fn save(
 #[cfg(test)]
 mod tests {
   use super::*;
-  use console_core_atomic_writes::LocalFiles;
+  use console_operating_system_atomic_writes::LocalFiles;
   use std::error::Error;
 
   use crate::LATIN;
@@ -418,8 +418,8 @@ mod tests {
 
   #[test]
   fn what_is_remembered_is_what_comes_back() -> Result<(), Box<dyn Error>> {
-    let home = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh(
+    let home = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh(
         "alphabets-what_is_remembered_is_what_comes_back",
       ),
     )?;
@@ -440,8 +440,8 @@ mod tests {
   #[test]
   fn selecting_a_layout_updates_the_default_for_new_keyboards_and_can_be_retried()
   -> Result<(), Box<dyn Error>> {
-    let home = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("selected-layout"),
+    let home = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("selected-layout"),
     )?;
     let Ok(walk) = crate::read("greek,thai");
     let Ok(thai) = crate::one("thai");

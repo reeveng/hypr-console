@@ -1,11 +1,30 @@
 use super::*;
 use crate::recovery::draft::MAX_BYTES;
 use crate::recovery::{LIMIT, Preparation, Reason, tests::with_runtime};
+use console_core_state_machine::{Decoder, Encoder, ParseError, RecoveryRecord, Serializable};
 
-console_core_state_machine::recovery_record! {
-  struct Example("example", 1) {
-    cursor: u32,
-    body: String,
+#[derive(Clone, PartialEq, Eq)]
+struct Example {
+  pub cursor: u32,
+  pub body: String,
+}
+
+impl RecoveryRecord for Example {
+  const APPLICATION: &'static str = "example";
+  const VERSION: u8 = 1;
+}
+
+impl Serializable for Example {
+  fn encode(&self, out: &mut Encoder) -> Result<(), Never> {
+    let Ok(()) = self.cursor.encode(out);
+    let Ok(()) = self.body.encode(out);
+    Ok(())
+  }
+
+  fn decode(input: &mut Decoder<'_>) -> Result<Self, ParseError> {
+    let cursor = Serializable::decode(input)?;
+    let body = Serializable::decode(input)?;
+    Ok(Self { cursor, body })
   }
 }
 
@@ -14,6 +33,19 @@ fn edit(cursor: u32) -> Result<Example, Never> {
     cursor,
     body: "draft".to_owned(),
   })
+}
+
+#[test]
+fn recovery_layout_preserves_version_cursor_and_counted_text() {
+  let Ok(original) = edit(42);
+  let expected = b"\x01\x00\x00\x00\x2a\x00\x00\x00\x00\x00\x00\x00\x05draft";
+  let Ok(bytes) = original.to_bytes();
+  assert_eq!(bytes.as_slice(), expected);
+  let decoded = Example::from_bytes(expected);
+  assert_eq!(
+    decoded.map(|record| (record.cursor, record.body)),
+    Ok((42, "draft".to_owned()))
+  );
 }
 
 #[test]
@@ -98,7 +130,7 @@ fn an_unreadable_version_is_never_offered_for_discard_or_overwritten() -> io::Re
 
 #[test]
 fn a_failed_clear_never_republishes_the_cleared_value() -> io::Result<()> {
-  use console_core_atomic_writes::{LocalFiles, filesystem};
+  use console_operating_system_atomic_writes::{LocalFiles, filesystem};
   with_runtime(|base| {
     let Ok(mut item) = Recovery::<Example>::under(base);
     let Ok(first) = edit(1);

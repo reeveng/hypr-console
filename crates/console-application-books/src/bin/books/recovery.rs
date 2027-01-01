@@ -1,15 +1,40 @@
 //! A book owns the meaning of its annotations. The window owns checkpoints.
 //! Match a live book by path. Never use a saved path to open a book.
 
+use console_core_state_machine::{Decoder, Encoder, ParseError, RecoveryRecord, Serializable};
 use super::{Edits, Never, Note, Path, Reader, notes, window};
 use std::io;
 use std::os::unix::ffi::OsStrExt;
 
-console_core_state_machine::recovery_record! {
-  pub(super) struct Draft("books", 1) {
-    book: Vec<u8>,
-    base: Option<[u8; 32]>,
-    markdown: String,
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct Draft {
+  pub book: Vec<u8>,
+  pub base: Option<[u8; 32]>,
+  pub markdown: String,
+}
+
+impl RecoveryRecord for Draft {
+  const APPLICATION: &'static str = "books";
+  const VERSION: u8 = 1;
+}
+
+impl Serializable for Draft {
+  fn encode(&self, out: &mut Encoder) -> Result<(), Never> {
+    let Ok(()) = self.book.encode(out);
+    let Ok(()) = self.base.encode(out);
+    let Ok(()) = self.markdown.encode(out);
+    Ok(())
+  }
+
+  fn decode(input: &mut Decoder<'_>) -> Result<Self, ParseError> {
+    let book = Serializable::decode(input)?;
+    let base = Serializable::decode(input)?;
+    let markdown = Serializable::decode(input)?;
+    Ok(Self {
+      book,
+      base,
+      markdown,
+    })
   }
 }
 

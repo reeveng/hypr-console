@@ -62,49 +62,25 @@ pub enum PositionSubtables<'a> {
 }
 
 impl<'a> PositionLookup<'a> {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `PositionLookup::lookup_flag` method returns `LookupFlag` directly in the existing parser interface"
-    )
-  )]
-  pub fn lookup_flag(&self) -> LookupFlag {
+  pub fn lookup_flag(&self) -> Result<LookupFlag, console_core_never::Never> {
     let Ok(of_unit_type) = self.of_unit_type();
     let Ok(lookup_flag) = of_unit_type.lookup_flag();
 
-    lookup_flag
+    Ok(lookup_flag)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `PositionLookup::lookup_type` method returns `u16` directly in the existing parser interface"
-    )
-  )]
-  pub fn lookup_type(&self) -> u16 {
+  pub fn lookup_type(&self) -> Result<u16, console_core_never::Never> {
     let Ok(of_unit_type) = self.of_unit_type();
     let Ok(lookup_type) = of_unit_type.lookup_type();
 
-    lookup_type
+    Ok(lookup_type)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `PositionLookup::mark_filtering_set` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn mark_filtering_set(&self) -> Option<u16> {
+  pub fn mark_filtering_set(&self) -> Result<Option<u16>, console_core_never::Never> {
     let Ok(of_unit_type) = self.of_unit_type();
     let Ok(mark_filtering_set) = of_unit_type.mark_filtering_set();
 
-    mark_filtering_set
+    Ok(mark_filtering_set)
   }
 
   pub fn subtables(&self) -> Result<PositionSubtables<'a>, ReadError> {
@@ -233,13 +209,6 @@ impl<'a> PositionLookup<'a> {
 
 impl PairPosFormat2<'_> {
   #[inline]
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "the published `PairPosFormat2::values` method retains the positional argument order for `class1`, `class2`, `context`"
-    )
-  )]
   pub fn values(
     &self,
     class1: u16,
@@ -247,10 +216,12 @@ impl PairPosFormat2<'_> {
     context: &ValueContext,
   ) -> Result<[Value; 2], ReadError> {
     let Ok(format1) = self.value_format1();
-    let format1_len = format1.record_byte_len();
+    let Ok(format1_len) = format1.record_byte_len();
     let Ok(format2) = self.value_format2();
-    let record_size =
-      ::core::primitive::u64::wrapping_add(format1_len, format2.record_byte_len());
+    let record_size = ::core::primitive::u64::wrapping_add(format1_len, {
+      let Ok(parsed) = format2.record_byte_len();
+      parsed
+    });
     let Ok(data) = self.offset_data();
 
     let record_offset = ::core::primitive::u64::wrapping_add(

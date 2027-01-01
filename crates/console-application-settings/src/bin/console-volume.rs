@@ -44,7 +44,7 @@ fn show_volume(sink: &str) -> io::Result<()> {
 
   let Ok(()) = rocker::LocalPreview::run(rocker::preview(sink, report, value));
 
-  let Ok(kept) = console_core_places::LocalPlaces::run(StatePath::new("volume"));
+  let Ok(kept) = console_device_locations::LocalPlaces::run(StatePath::new("volume"));
   let Ok(()) =
     console_notifications_client::LocalNotifications::run(raise_kept(notification_2, &kept));
 
@@ -60,7 +60,7 @@ fn show_microphone(source: &str) -> io::Result<()> {
   };
   let Ok(notification) = Notification::new(Content { summary, body: "" });
   let Ok(notification_2) = notification.lasting(1500);
-  let Ok(kept) = console_core_places::LocalPlaces::run(StatePath::new("microphone"));
+  let Ok(kept) = console_device_locations::LocalPlaces::run(StatePath::new("microphone"));
   let Ok(()) =
     console_notifications_client::LocalNotifications::run(raise_kept(notification_2, &kept));
 

@@ -42,8 +42,8 @@ use std::io;
 use std::num::NonZeroU32;
 use std::path::PathBuf;
 
-use console_core_atomic_writes::{LocalFiles, filesystem};
-use console_core_external_programs::Program;
+use console_operating_system_atomic_writes::{LocalFiles, filesystem};
+use console_device_external_programs::Program;
 use console_core_never::Never;
 
 use crate::generations::SnapshotNumber;

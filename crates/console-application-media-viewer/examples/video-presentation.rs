@@ -4,24 +4,24 @@ use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsDivide, WithinLimitsS
 use console_core_time::Duration;
 use console_core_time::DurationArithmetic;
 use console_operating_system::processor_budget::{SystemProcessorBudget, cores};
-use console_waiting::clock::Instant;
+use console_operating_system_waiting::clock::Instant;
 use std::cmp::Ordering;
 use std::os::fd::AsFd;
 use std::path::{Path, PathBuf};
 
-use console_concurrency::Cores;
+use console_operating_system_workers::Cores;
 use console_core_geometry::Point;
 use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
-use console_film_decoding::{Effect, Film, Picture, Pictures, Seconds};
+use console_media_film_decoding::{Effect, Film, Picture, Pictures, Seconds};
 use console_operating_system::program_runtime::compute::Vulkan;
 use console_panel_user_interface::ui::painting::{Frame, over_picture};
 use console_panel_user_interface::ui::surface::standing::DmaBufSupport;
 use console_panel_user_interface::ui::surface::{
   Anchor, DmaBufView, Keyboard, Margin, Part, Room, Surface, Under, Visible, Wanted,
 };
-use console_waiting::clock::SystemMonotonicClock;
+use console_operating_system_waiting::clock::SystemMonotonicClock;
 
 type Failure = Box<dyn std::error::Error>;
 
@@ -113,7 +113,7 @@ fn wait_until(surface: &mut Surface, until: Instant) -> Result<(), Failure> {
   iterate(surface, |surface_2| {
     match until.checked_duration_since({
       let Ok(now) =
-        console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
+        console_operating_system_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
       now
     }) {
       Some(left) => match surface_2.perform(Surface::wait(&[], Some(left))) {
@@ -161,11 +161,11 @@ impl Presentation<'_> {
       }
       Ordering::Less | Ordering::Equal => {
         let Ok(preparing) =
-          console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
+          console_operating_system_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
         self.output.submit(surface, picture)?;
         measurement.ready.push({
           let Ok(elapsed) =
-            console_waiting::clock::SystemMonotonicClock::elapsed_since(preparing);
+            console_operating_system_waiting::clock::SystemMonotonicClock::elapsed_since(preparing);
           elapsed
         });
       }
@@ -222,7 +222,7 @@ impl Output<'_> {
     let video = film.pictures(Seconds(0.0), &self.cores)?;
     let mut pictures = video.ok_or("clip has no video")?;
     let measured = self.measure(surface, &mut pictures);
-    let Ok(()) = console_film_decoding::run_shared(pictures.close(), &self.cores);
+    let Ok(()) = console_media_film_decoding::run_shared(pictures.close(), &self.cores);
     let (measurement, before) = measured?;
     settle(surface)?;
     let Ok(after) = surface.presentations();
@@ -358,8 +358,8 @@ impl Counts {
 
 fn run_film(
   clip: &Path,
-) -> Result<(console_film_decoding::Film, console_film_decoding::Facts), Failure> {
-  let opened = console_film_decoding::LocalFilmFiles::run(console_film_decoding::open(clip))?;
+) -> Result<(console_media_film_decoding::Film, console_media_film_decoding::Facts), Failure> {
+  let opened = console_media_film_decoding::LocalFilmFiles::run(console_media_film_decoding::open(clip))?;
   let film = opened.ok_or("unsupported clip")?;
   let Ok(timing) = film.facts();
   let facts = timing.ok_or("clip has no timing")?;
@@ -404,7 +404,7 @@ fn main() -> Result<(), Failure> {
 }
 
 fn emit_shader() -> Result<(), Failure> {
-  let glsl = console_film_decoding::colour_glsl()?;
+  let glsl = console_media_film_decoding::colour_glsl()?;
   print!("{glsl}");
   Ok(())
 }
@@ -486,7 +486,7 @@ fn main_wait_until(surface: &mut Surface) -> Result<(), Failure> {
   let until = deadline(
     {
       let Ok(now) =
-        console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
+        console_operating_system_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
       now
     },
     Duration::from_millis(250),

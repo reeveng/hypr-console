@@ -14,8 +14,6 @@ use console_core_effect::{
   semaphore::Semaphore,
   sink::Demand,
   stream::{Stop, pump},
-  subscription_reference::Subscription,
-  take::Take,
   transaction::atomic,
 };
 
@@ -25,7 +23,7 @@ fn committed_actions_resume_after_an_empty_queue_and_a_failed_delivery()
   use console_core_effect::portable::{
     Service,
     bounded::{EffectCredits, Transitions},
-    refresh::{self, Policy, Publish, Refresh, Request},
+    refresh::{self, Policy, Publish, ReadId, Refresh, Request},
   };
   use console_core_effect::stream::Failure;
 
@@ -47,14 +45,14 @@ fn committed_actions_resume_after_an_empty_queue_and_a_failed_delivery()
     pump(&mut turns, &mut send, 1).run(&mut delivered),
     Ok(Stop::Pending)
   );
-  turns.dispatch_multi::<Reader>(Request::Refresh, &mut credits)?;
+  turns.dispatch_multi::<Reader>(Request::Refresh(ReadId(1)), &mut credits)?;
   drop(pump(&mut turns, &mut send, 1));
   assert_eq!(
     pump(&mut turns, &mut send, 1).run(&mut delivered),
     Ok(Stop::Budget)
   );
-  turns.dispatch_multi::<Reader>(Request::Refresh, &mut credits)?;
-  turns.dispatch_multi::<Reader>(Request::Completed(7), &mut credits)?;
+  turns.dispatch_multi::<Reader>(Request::Refresh(ReadId(2)), &mut credits)?;
+  turns.dispatch_multi::<Reader>(Request::Completed(ReadId(1), 7), &mut credits)?;
 
   let mut refuse = |action, _: &mut ()| Err(action);
   assert_eq!(
@@ -68,8 +66,8 @@ fn committed_actions_resume_after_an_empty_queue_and_a_failed_delivery()
   assert_eq!(
     delivered,
     [
-      refresh::Effect::Read(policy.reading),
-      refresh::Effect::Read(policy.reading)
+      refresh::Effect::Read(ReadId(1), policy.reading),
+      refresh::Effect::Read(ReadId(2), policy.reading)
     ]
   );
   assert_eq!(credits, EffectCredits(0));
@@ -127,29 +125,6 @@ fn the_pipeline_resumes_without_read_ahead() {
   );
   assert_eq!(pump(&mut source, &mut more, 2).run(&mut log), Ok(Stop::End));
   assert_eq!(log, [0, 3, 0, 4, 0, 5]);
-}
-
-#[test]
-fn a_slow_subscriber_preserves_the_previous_value_and_all_cursors() -> Result<(), Refused<u8>> {
-  type Current = Subscription<u8, 2, 1>;
-  let mut state = Current::new(1)?;
-  let read = |subscription: &mut Current, reader| {
-    let Ok(receive) = subscription.receive(reader);
-    receive.map(|work| {
-      let Ok(take) = work.run(&mut ());
-      take
-    })
-  };
-  assert_eq!(read(&mut state, 0), Some(Take::Item(1)));
-  assert_eq!(Current::set(2).run(&mut state), Err(Refused::Full(2)));
-  assert_eq!(Current::get().run(&mut state), Ok(1));
-  assert_eq!(read(&mut state, 0), Some(Take::Pending));
-  assert_eq!(read(&mut state, 1), Some(Take::Item(1)));
-  assert_eq!(Current::set(2).run(&mut state), Ok(()));
-  assert_eq!(read(&mut state, 0), Some(Take::Item(2)));
-  assert_eq!(read(&mut state, 1), Some(Take::Item(2)));
-  assert_eq!(read(&mut state, 2), None);
-  Ok(())
 }
 
 #[test]

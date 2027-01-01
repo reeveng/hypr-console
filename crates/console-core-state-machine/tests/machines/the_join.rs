@@ -66,12 +66,14 @@ fn a_new_attempt_cannot_pair_with_a_saved_or_late_result() {
     id: 2,
     value: Request::Right(()),
   };
-  assert_eq!(Join::apply_to(&mut turn.state, ready()), Ok(None));
+  let Ok(waiting) = Join::apply_to(&mut turn.state, ready());
+  assert_eq!(waiting, None);
   let number = |id, n| Tagged {
     id,
     value: Request::Left(Number(n)),
   };
-  assert_eq!(Join::apply_to(&mut turn.state, number(1, 7)), Ok(None));
+  let Ok(stale) = Join::apply_to(&mut turn.state, number(1, 7));
+  assert_eq!(stale, None);
   let Ok(result) = Join::apply_to(&mut turn.state, number(2, 8));
   assert_eq!(
     result,
@@ -88,5 +90,6 @@ fn a_new_attempt_cannot_pair_with_a_saved_or_late_result() {
     Some(Ok([].as_slice()))
   );
   assert_eq!(turn.state, Join::Closed);
-  assert_eq!(Join::apply_to(&mut turn.state, ready()), Ok(None));
+  let Ok(duplicate) = Join::apply_to(&mut turn.state, ready());
+  assert_eq!(duplicate, None);
 }

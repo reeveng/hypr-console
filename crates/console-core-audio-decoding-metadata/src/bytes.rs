@@ -23,13 +23,6 @@ pub(crate) fn length(bytes: &[u8]) -> Result<u64, Never> {
   fitted::<_, u64>(bytes.len())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit057_no_unbounded_wait",
-  expect(
-    explicit057_no_unbounded_wait,
-    reason = "the public read call takes a caller-provided seekable reader, so any I/O deadline belongs to that reader and this call bounds the byte count"
-  )
-)]
 pub(crate) fn read_into(reader: &mut impl Read, bytes: &mut [u8]) -> Result<(), std::io::Error> {
   reader.read_exact(bytes)
 }

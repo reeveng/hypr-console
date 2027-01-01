@@ -238,13 +238,6 @@ impl Claim {
 impl Drop for Claim {
   fn drop(&mut self) {
     for taken in self.held.iter_mut().flatten() {
-      #[cfg_attr(
-        dylint_lib = "explicit060_no_reasonless_discard",
-        expect(
-          explicit060_no_reasonless_discard,
-          reason = "drop cannot report a failed ungrab; the owned device descriptor is closed immediately afterward"
-        )
-      )]
       let _ = run_shared(Device::ungrab(), &taken.device);
     }
   }

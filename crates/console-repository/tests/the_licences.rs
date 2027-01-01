@@ -26,11 +26,12 @@ use std::path::{Path, PathBuf};
 
 use console_core_never::Never;
 use console_repository::tracked::tracked;
-use console_repository::{LocalFiles, RelativePath, root};
+use console_operating_system_relative_paths::RelativePath;
+use console_repository::{LocalFiles, root};
 
 const COPYLEFT: [&str; 2] = ["AGPL-3.0-or-later", "AGPL-3.0-only"];
 
-const NOT_OURS: [(&str, &str); 4] = [
+const NOT_OURS: [(&str, &str); 5] = [
   (
     "crates/console-input-keyboard-client/Cargo.toml",
     "GPL-3.0-or-later",
@@ -39,7 +40,8 @@ const NOT_OURS: [(&str, &str); 4] = [
     "crates/console-input-keyboard-service/Cargo.toml",
     "GPL-3.0-or-later",
   ),
-  ("crates/console-resume/Cargo.toml", "GPL-3.0"),
+  ("crates/console-session-restore/Cargo.toml", "GPL-3.0"),
+  ("crates/console-session-restore-service/Cargo.toml", "GPL-3.0"),
   (
     "crates/console-kernel-paravirtual-devices/Cargo.toml",
     "AGPL-3.0-or-later AND MIT",
@@ -144,8 +146,8 @@ fn every_crate_in_the_tree_is_offered_under_a_copyleft_licence() -> Result<(), B
 
   for path in &manifests {
     let relative = RelativePath::new(path)?;
-    let read = match console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(root.join(relative)),
+    let read = match console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read_text(root.join(relative)),
     ) {
       Ok(read) => read,
       Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {

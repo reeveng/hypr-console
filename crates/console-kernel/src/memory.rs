@@ -489,13 +489,6 @@ mod tests {
     }
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit066_no_heap_after_init",
-    expect(
-      explicit066_no_heap_after_init,
-      reason = "this hosted fixture emulates a firmware memory map inside a buffer owned by the test harness"
-    )
-  )]
   fn map(regions: &[(u32, Region)]) -> Result<Vec<u8>, Missed> {
     let mut bytes = Vec::new();
 
@@ -676,13 +669,6 @@ mod tests {
   }
 
   #[test]
-  #[cfg_attr(
-    dylint_lib = "explicit066_no_heap_after_init",
-    expect(
-      explicit066_no_heap_after_init,
-      reason = "this hosted test supplies the simulated physical storage before exercising the allocator"
-    )
-  )]
   fn the_heap_reuses_freed_blocks_after_growing_and_exhausting_its_frames() -> Result<(), Missed>
   {
     let mut memory = alloc::vec![0_u8; 0x80_1000];

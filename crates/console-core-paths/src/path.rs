@@ -52,13 +52,8 @@ impl Path {
     clippy::len_without_is_empty,
     reason = "is_empty answers Emptiness rather than a bool, which is the shape every answer in this crate has"
   )]
-  pub fn len(
-    &self,
-  ) -> core::result::Result<
-    ::console_core_application_programming_interface_compatibility::NativeSize,
-    console_core_never::Never,
-  > {
-    Ok(self.verbs.len())
+  pub fn len(&self) -> core::result::Result<u64, console_core_never::Never> {
+    console_core_number_conversion::fixed_index(self.verbs.len())
   }
 
   pub fn is_empty(&self) -> core::result::Result<crate::Emptiness, console_core_never::Never> {

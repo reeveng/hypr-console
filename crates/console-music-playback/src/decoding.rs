@@ -180,21 +180,21 @@ pub fn soundtrack(
 }
 
 #[must_use = "this effect does nothing until it is run"]
-pub fn opened<Dependency: console_core_atomic_writes::filesystem::FileSystem>(
+pub fn opened<Dependency: console_operating_system_atomic_writes::filesystem::FileSystem>(
   song: &Path,
   position: crate::Seconds,
-) -> impl console_core_atomic_writes::Effect<Decoding, Undecoded, Dependency> {
+) -> impl console_operating_system_atomic_writes::Effect<Decoding, Undecoded, Dependency> {
   move |files: &mut Dependency| open_song(song, position, files)
 }
 
 fn open_song(
   song: &Path,
   from: crate::Seconds,
-  files: &mut impl console_core_atomic_writes::filesystem::FileSystem,
+  files: &mut impl console_operating_system_atomic_writes::filesystem::FileSystem,
 ) -> Result<Decoding, Undecoded> {
-  use console_core_atomic_writes::Effect;
+  use console_operating_system_atomic_writes::Effect;
 
-  let file = console_core_atomic_writes::filesystem::open_read_only(song)
+  let file = console_operating_system_atomic_writes::filesystem::open_read_only(song)
     .run(files)
     .map_err(Undecoded::Unopened)?;
   let Ok(source) = MediaSourceStream::new(Box::new(file), MediaSourceStreamOptions::default());
@@ -278,7 +278,7 @@ fn sought(reader: &mut dyn FormatReader, track: u32, start: Start) -> Result<(),
 
 impl Decoding {
   #[must_use = "this effect does nothing until it is run"]
-  pub fn decoded() -> impl console_core_atomic_writes::Effect<Option<Block>, Never, Self> {
+  pub fn decoded() -> impl console_operating_system_atomic_writes::Effect<Option<Block>, Never, Self> {
     Self::read_block
   }
 
@@ -460,7 +460,7 @@ mod tests {
   fn every(decoding: &mut Decoding) -> Result<Vec<Block>, Never> {
     let gathered =
       console_core_iteration::iterate((decoding, Vec::new()), |(decoding_2, mut blocks)| {
-        let Ok(next) = console_core_atomic_writes::Effect::run(Decoding::decoded(), decoding_2);
+        let Ok(next) = console_operating_system_atomic_writes::Effect::run(Decoding::decoded(), decoding_2);
 
         Ok(match next {
           Some(block) => {
@@ -516,8 +516,8 @@ mod tests {
     named: &str,
     bytes: &[u8],
   ) -> Result<std::path::PathBuf, Box<dyn std::error::Error>> {
-    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh(named),
+    let folder = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh(named),
     )?;
     let sample = folder.join("sample");
     let at = match Path::new(named).extension() {
@@ -525,7 +525,7 @@ mod tests {
       None => sample,
     };
 
-    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(&at, bytes))?;
+    console_operating_system_atomic_writes::LocalFiles::run(console_operating_system_atomic_writes::whole(&at, bytes))?;
 
     Ok(at)
   }
@@ -538,7 +538,7 @@ mod tests {
       include_bytes!("../fixtures/a-tone.opus"),
     )?;
     let mut decoding =
-      console_core_atomic_writes::LocalFiles::run(opened(&song, crate::Seconds(0.0)))?;
+      console_operating_system_atomic_writes::LocalFiles::run(opened(&song, crate::Seconds(0.0)))?;
     let Ok(blocks) = every(&mut decoding);
     let Ok(heard) = frames(&blocks);
     let Ok(peak) = peak(&blocks);
@@ -571,7 +571,7 @@ mod tests {
       include_bytes!("../fixtures/a-tone.webm"),
     )?;
     let mut decoding =
-      console_core_atomic_writes::LocalFiles::run(opened(&film, crate::Seconds(0.0)))?;
+      console_operating_system_atomic_writes::LocalFiles::run(opened(&film, crate::Seconds(0.0)))?;
     let Ok(blocks) = every(&mut decoding);
     let Ok(heard) = frames(&blocks);
     let Ok(peak) = peak(&blocks);
@@ -594,7 +594,7 @@ mod tests {
     let Ok(rising) = a_rising_wave();
     let song = written("music-player-rising.wav", &rising)?;
     let mut decoding =
-      console_core_atomic_writes::LocalFiles::run(opened(&song, crate::Seconds(0.5)))?;
+      console_operating_system_atomic_writes::LocalFiles::run(opened(&song, crate::Seconds(0.5)))?;
     let Ok(blocks) = every(&mut decoding);
     let Ok(heard) = frames(&blocks);
     let first = blocks
@@ -617,7 +617,7 @@ mod tests {
     let song = written("music-player-not-a-song.opus", b"<html>not found</html>")?;
 
     assert!(matches!(
-      console_core_atomic_writes::LocalFiles::run(opened(&song, crate::Seconds(0.0))),
+      console_operating_system_atomic_writes::LocalFiles::run(opened(&song, crate::Seconds(0.0))),
       Err(Undecoded::Unrecognized(_))
     ));
 

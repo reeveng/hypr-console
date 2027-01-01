@@ -52,7 +52,7 @@ use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
 use console_core_state_machine::{EffectDependencies, Service};
 pub use console_draw_surface::Keysym;
-use console_events_client::again::Worth;
+use console_device_events_client::again::Worth;
 use console_program_contract::{Command, EventGroup};
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
@@ -81,13 +81,6 @@ pub trait Showing {
 
   fn toggle_full_screen(&self);
 
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "the callback takes a dimensionless multiplicative zoom factor"
-    )
-  )]
   fn zoom_by(&self, factor: f64);
 
   fn framed(&self) -> Result<Option<crate::zoom::Framed>, Never> {
@@ -155,22 +148,8 @@ impl Showing for Nowhere {
   fn turn_to(&self, _tab: u32) {}
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "the panel's public declarative callback fields are thread-safe Arc traits, allowing a page and its retained row snapshots to call the same immutable closure even when its captures cannot be cloned"
-  )
-)]
 pub(crate) type Retained<F> = Arc<F>;
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "this constructs the existing public callback handle without requiring Clone on the captures supplied by panel callers"
-  )
-)]
 pub(crate) fn retained<F: Send + Sync + 'static>(callback: F) -> Result<Retained<F>, Never> {
   Ok(Arc::new(callback))
 }
@@ -307,13 +286,6 @@ pub fn fraction(slider: Slider) -> Result<f64, Never> {
 pub type Seek = Retained<dyn Fn(&dyn Showing, f64) + Send + Sync>;
 
 #[derive(Clone, Default)]
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  allow(
-    explicit048_no_unreal_state,
-    reason = "these are the ways one row draws rather than the kinds of row there are: `naming` with `middle` and `stacked` is one row, and so is `nothing` on its own, so no enum here would have fewer states than the combinations do"
-  )
-)]
 pub struct Row {
   pub says: String,
   pub aside: String,
@@ -1358,13 +1330,6 @@ pub fn shown_or_selected(
   let key = at.to_str().map(str::to_owned);
 
   Ok(move |showing: &dyn Showing| {
-    #[cfg_attr(
-      dylint_lib = "explicit081_no_shared_ownership",
-      expect(
-        explicit081_no_shared_ownership,
-        reason = "the same repeatable Show in Files action must remain callable after handing one invocation to the separately owned confirmation dialog"
-      )
-    )]
     let show_in_files = show.clone();
     let selection = key.clone();
     let choices: &[&str] = selection

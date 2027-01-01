@@ -2,7 +2,7 @@
 
 use std::io;
 
-use console_core_atomic_writes::{LocalFiles, filesystem};
+use console_operating_system_atomic_writes::{LocalFiles, filesystem};
 use console_core_initialization_files::{Key, Under, field};
 use console_core_never::Never;
 use console_session_contract::{DESKTOP_ENTRY, LoginBackend};

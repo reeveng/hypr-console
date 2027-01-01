@@ -1,5 +1,6 @@
 //! Console Browser and the toolbar workload used by its benchmark.
 
+mod chooser;
 mod clipboard;
 mod download_catalogue;
 mod download_refresh;

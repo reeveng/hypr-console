@@ -36,16 +36,16 @@ default = [
     "memmap-fonts",
     "writer",
 ]
-memmap-fonts = ["console-core-font-database/memmap"]
+memmap-fonts = ["console-operating-system-font-database/memmap"]
 svgz = ["dep:console-core-deflate"]
 system-fonts = [
-    "console-core-font-database/fs",
-    "console-core-font-database/fontconfig",
+    "console-operating-system-font-database/fs",
+    "console-operating-system-font-database/fontconfig",
 ]
 unicode-bidi = ["dep:console-core-text-direction"]
 unicode-script = ["dep:console-core-writing-scripts"]
 text = [
-    "console-core-font-database",
+    "console-operating-system-font-database",
     "console-core-text-shaping",
     "console-core-font-metrics",
     "unicode-bidi",
@@ -62,10 +62,7 @@ writer = [
 name = "console_core_scalable_vector_graphics"
 path = "src/lib.rs"
 
-[dependencies.console-core-application-programming-interface-compatibility]
-workspace = true
-
-[dependencies.console-core-atomic-writes]
+[dependencies.console-operating-system-atomic-writes]
 workspace = true
 
 [dependencies.console-core-bytes]
@@ -80,8 +77,8 @@ path = "../console-core-uniform-resource-locators"
 workspace = true
 optional = true
 
-[dependencies.console-core-font-database]
-path = "../console-core-font-database"
+[dependencies.console-operating-system-font-database]
+path = "../console-operating-system-font-database"
 optional = true
 default-features = false
 

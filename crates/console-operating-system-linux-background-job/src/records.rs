@@ -2,12 +2,12 @@ use std::fs::{File, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
 
-use console_core_atomic_writes::{
+use console_operating_system_atomic_writes::{
   Effect, LocalFiles, filesystem, open_lock_file, publish, read_bounded_text,
 };
 use console_core_iteration::reject::*;
 use console_core_never::Never;
-use console_core_places::{LocalPlaces, application_runtime};
+use console_device_locations::{LocalPlaces, application_runtime};
 use console_program_contract::background_job::lifecycle::{
   Exit, Lifecycle, Observation, Receipt, Run, Update,
 };
@@ -89,7 +89,7 @@ impl Records {
 
     match filesystem::try_lock().run(&mut &file) {
       Ok(()) => Ok(file),
-      Err(TryLockError::WouldBlock) => Err(io::Error::from(rustix::io::Errno::WOULDBLOCK)),
+      Err(TryLockError::WouldBlock) => Err(io::Error::from(io::ErrorKind::WouldBlock)),
       Err(TryLockError::Error(fault)) => Err(fault),
     }
   }
@@ -325,11 +325,11 @@ mod tests {
     Ok(())
   }
 
-  use console_core_atomic_writes::filesystem::TemporaryPath;
+  use console_operating_system_atomic_writes::filesystem::TemporaryPath;
 
   fn active_records(name: &str) -> Result<(TemporaryPath, Records), Box<dyn std::error::Error>> {
-    let runtime = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh(name),
+    let runtime = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh(name),
     )?;
     let Ok(owner) = TemporaryPath::directory(runtime, |_, fault| {
       console_core_logging::warn!("cleaning up job records: {fault}")

@@ -5,17 +5,20 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[package.metadata.console]
+freestanding = "core"
+
 [features]
 panel = ["bindings", "dep:console-input-key-symbols", "dep:console-input-event-devices"]
-bindings = ["dep:console-core-places", "dep:console-core-atomic-writes", "dep:console-core-logging", "dep:console-input-bindings"]
+bindings = ["dep:console-device-locations", "dep:console-operating-system-atomic-writes", "dep:console-core-logging", "dep:console-input-bindings"]
 
 [dependencies]
 console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
 console-operating-system-keyboard.workspace = true
 console-core-never.workspace = true
-console-core-atomic-writes = { workspace = true, optional = true }
+console-operating-system-atomic-writes = { workspace = true, optional = true }
 console-core-logging = { workspace = true, optional = true, features = ["std"] }
-console-core-places = { workspace = true, optional = true }
+console-device-locations = { workspace = true, optional = true }
 console-input-bindings = { workspace = true, optional = true }
 console-input-key-symbols = { workspace = true, optional = true }
 console-input-event-devices = { workspace = true, optional = true }

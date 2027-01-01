@@ -1,14 +1,14 @@
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
-use console_core_atomic_writes::Effect;
-use console_core_atomic_writes::filesystem::{self, FileSystem};
+use console_operating_system_atomic_writes::Effect;
+use console_operating_system_atomic_writes::filesystem::{self, FileSystem};
 use console_core_color::Oklch;
 use console_core_finite_numbers::FiniteF64;
 use console_core_fonts::{Font, TextStyle, Weight};
 use console_core_geometry::{Point, Size};
 use console_core_initialization_files::{Key, Under, field};
 use console_core_never::Never;
-use console_core_places::Base;
-use console_core_places::Locations;
+use console_device_locations::Base;
+use console_device_locations::Locations;
 use console_core_schema::{Equivalence, Identity, Schema};
 use console_panel_user_interface::ui::browsing::{Movement, ReaderAction};
 use console_panel_user_interface::ui::painting::{self, Frame, Run};

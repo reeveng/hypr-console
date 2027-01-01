@@ -160,13 +160,6 @@ pub fn reinterpret_ref<Src: IntoBytes + Immutable, Dst: FromBytes + KnownLayout 
 
 #[cfg(all(target_arch = "x86_64", not(feature = "unchecked")))]
 #[inline]
-#[cfg_attr(
-  dylint_lib = "explicit004_no_panic",
-  expect(
-    explicit004_no_panic,
-    reason = "the SIMD slice-form macro requires exactly one complete lane and returns the intrinsic vector or unit directly"
-  )
-)]
 pub(crate) fn simd_lane_view<Width, Slice>(
   slice: Slice,
 ) -> Result<Width, console_core_never::Never>
@@ -177,13 +170,6 @@ where
 }
 
 #[cfg(target_arch = "x86_64")]
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "retains the fixed-array and slice forms at the caller’s active SIMD target features and selects the checked or unchecked implementation at compile time"
-  )
-)]
 macro_rules! loadu_256 {
   ($src:expr) => {{
     #[cfg(not(feature = "unchecked"))]
@@ -229,13 +215,6 @@ macro_rules! loadu_256 {
 pub(crate) use loadu_256;
 
 #[cfg(target_arch = "x86_64")]
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "retains the fixed-array and slice forms at the caller’s active SIMD target features and selects the checked or unchecked implementation at compile time"
-  )
-)]
 macro_rules! storeu_256 {
   ($dst:expr, $val:expr) => {{
     #[cfg(not(feature = "unchecked"))]
@@ -281,13 +260,6 @@ macro_rules! storeu_256 {
 pub(crate) use storeu_256;
 
 #[cfg(target_arch = "x86_64")]
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "retains the fixed-array and slice forms at the caller’s active SIMD target features and selects the checked or unchecked implementation at compile time"
-  )
-)]
 macro_rules! loadu_512 {
   ($src:expr) => {{
     #[cfg(not(feature = "unchecked"))]
@@ -333,13 +305,6 @@ macro_rules! loadu_512 {
 pub(crate) use loadu_512;
 
 #[cfg(target_arch = "x86_64")]
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "retains the fixed-array and slice forms at the caller’s active SIMD target features and selects the checked or unchecked implementation at compile time"
-  )
-)]
 macro_rules! storeu_512 {
   ($dst:expr, $val:expr) => {{
     #[cfg(not(feature = "unchecked"))]
@@ -385,13 +350,6 @@ macro_rules! storeu_512 {
 pub(crate) use storeu_512;
 
 #[cfg(target_arch = "x86_64")]
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "retains the fixed-array and slice forms at the caller’s active SIMD target features and selects the checked or unchecked implementation at compile time"
-  )
-)]
 macro_rules! loadu_128 {
   ($src:expr) => {{
     #[cfg(not(feature = "unchecked"))]
@@ -437,13 +395,6 @@ macro_rules! loadu_128 {
 pub(crate) use loadu_128;
 
 #[cfg(target_arch = "x86_64")]
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "keeps each eight-byte memory load at the caller’s active SIMD target features and selects the checked or unchecked implementation at compile time"
-  )
-)]
 macro_rules! loadu_64 {
   ($src:expr) => {{
     #[cfg(not(feature = "unchecked"))]
@@ -468,13 +419,6 @@ macro_rules! loadu_64 {
 pub(crate) use loadu_64;
 
 #[cfg(target_arch = "x86_64")]
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "retains the fixed-array and slice forms at the caller’s active SIMD target features and selects the checked or unchecked implementation at compile time"
-  )
-)]
 macro_rules! storeu_128 {
   ($dst:expr, $val:expr) => {{
     #[cfg(not(feature = "unchecked"))]
@@ -520,13 +464,6 @@ macro_rules! storeu_128 {
 pub(crate) use storeu_128;
 
 #[cfg(target_arch = "x86_64")]
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "loads the four-byte low lane at the caller's active x86 target features, with one slice evaluation"
-  )
-)]
 macro_rules! loadi32 {
   ($src:expr) => {{
     let bytes: &[u8] = $src;
@@ -538,13 +475,6 @@ macro_rules! loadi32 {
 pub(crate) use loadi32;
 
 #[cfg(target_arch = "x86_64")]
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "stores the four-byte low lane at the caller's active x86 target features, with one destination and vector evaluation"
-  )
-)]
 macro_rules! storei32 {
   ($dst:expr, $val:expr) => {{
     let val = core::arch::x86_64::_mm_cvtsi128_si32($val);
@@ -560,13 +490,6 @@ macro_rules! storei32 {
 pub(crate) use storei32;
 
 #[cfg(target_arch = "x86_64")]
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "loads the eight-byte low lane at the caller's active x86 target features, with one slice evaluation"
-  )
-)]
 macro_rules! loadi64 {
   ($src:expr) => {{
     let bytes: &[u8] = $src;
@@ -580,13 +503,6 @@ macro_rules! loadi64 {
 pub(crate) use loadi64;
 
 #[cfg(target_arch = "x86_64")]
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "stores the eight-byte low lane at the caller's active x86 target features, with one destination and vector evaluation"
-  )
-)]
 macro_rules! storei64 {
   ($dst:expr, $val:expr) => {{
     let val = core::arch::x86_64::_mm_cvtsi128_si64($val);

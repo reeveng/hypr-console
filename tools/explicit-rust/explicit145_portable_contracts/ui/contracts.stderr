@@ -1,0 +1,115 @@
+warning: public contract exposes a platform-specific definition from `Rustix`
+  --> $DIR/contracts.rs:25:9
+   |
+LL | pub use rustix::io::Errno as Reexported;
+   |         ^^^^^^^^^^^^^^^^^
+   |
+   = help: expose a portable type such as `File` or `io::Error`, or wrap the native value in a private field
+   = note: `#[warn(explicit145_portable_contracts)]` on by default
+
+warning: public contract exposes a platform-specific definition from `Rustix`
+  --> $DIR/contracts.rs:26:9
+   |
+LL | pub use rustix::fd::OwnedFd as RawHandle;
+   |         ^^^^^^^^^^^^^^^^^^^
+   |
+   = help: expose a portable type such as `File` or `io::Error`, or wrap the native value in a private field
+
+warning: public contract exposes a platform-specific definition from `std::os`
+  --> $DIR/contracts.rs:9:16
+   |
+LL | pub fn open(_: Number) -> Nested { Ok(None) }
+   |                ^^^^^^
+   |
+   = help: expose a portable type such as `File` or `io::Error`, or wrap the native value in a private field
+
+warning: public contract exposes a platform-specific definition from `std::os`
+  --> $DIR/contracts.rs:9:27
+   |
+LL | pub fn open(_: Number) -> Nested { Ok(None) }
+   |                           ^^^^^^
+   |
+   = help: expose a portable type such as `File` or `io::Error`, or wrap the native value in a private field
+
+warning: public contract exposes a platform-specific definition from `Rustix`
+  --> $DIR/contracts.rs:10:37
+   |
+LL | pub fn callback(_: impl FnOnce() -> Native) {}
+   |                                     ^^^^^^
+   |
+   = help: expose a portable type such as `File` or `io::Error`, or wrap the native value in a private field
+
+warning: public contract exposes a platform-specific definition from `std::os`
+  --> $DIR/contracts.rs:13:34
+   |
+LL |     fn watch(&self, source: impl AsFd);
+   |                                  ^^^^
+   |
+   = help: expose a portable type such as `File` or `io::Error`, or wrap the native value in a private field
+
+warning: public contract exposes a platform-specific definition from `std::os`
+  --> $DIR/contracts.rs:16:17
+   |
+LL |     pub stream: UnixStream,
+   |                 ^^^^^^^^^^
+   |
+   = help: expose a portable type such as `File` or `io::Error`, or wrap the native value in a private field
+
+warning: public contract exposes a platform-specific definition from `std::os`
+  --> $DIR/contracts.rs:20:27
+   |
+LL |     pub fn lend(&self) -> BorrowedFd<'_> { self.private.as_fd() }
+   |                           ^^^^^^^^^^^^^^
+   |
+   = help: expose a portable type such as `File` or `io::Error`, or wrap the native value in a private field
+
+warning: public contract exposes a platform-specific definition from `Rustix`
+  --> $DIR/contracts.rs:22:27
+   |
+LL | pub enum Failure { System(NativeError) }
+   |                           ^^^^^^^^^^^
+   |
+   = help: expose a portable type such as `File` or `io::Error`, or wrap the native value in a private field
+
+warning: public contract exposes a platform-specific definition from `Rustix`
+  --> $DIR/contracts.rs:24:42
+   |
+LL | impl Operation for Record { type Error = NativeError; }
+   |                                          ^^^^^^^^^^^
+   |
+   = help: expose a portable type such as `File` or `io::Error`, or wrap the native value in a private field
+
+warning: public contract exposes a platform-specific definition from `std::os`
+  --> $DIR/contracts.rs:28:27
+   |
+LL | pub mod exposed { pub use super::bridge::*; }
+   |                           ^^^^^^^^^^^^^
+   |
+   = help: expose a portable type such as `File` or `io::Error`, or wrap the native value in a private field
+
+warning: public contract exposes a platform-specific definition from `Rustix`
+  --> $DIR/contracts.rs:29:21
+   |
+LL | pub type Exported = rustix::fs::OFlags;
+   |                     ^^^^^^^^^^^^^^^^^^
+   |
+   = help: expose a portable type such as `File` or `io::Error`, or wrap the native value in a private field
+
+warning: public contract exposes a platform-specific definition from `std::os`
+  --> $DIR/contracts.rs:30:34
+   |
+LL | pub fn bounded<T>(_: T) where T: AsFd {}
+   |                                  ^^^^
+   |
+   = help: expose a portable type such as `File` or `io::Error`, or wrap the native value in a private field
+
+warning: public contract exposes a platform-specific definition from `std::os`
+  --> $DIR/contracts.rs:31:23
+   |
+LL | pub struct Packet(pub Handle);
+   |                       ^^^^^^
+   |
+   = help: expose a portable type such as `File` or `io::Error`, or wrap the native value in a private field
+
+warning: 14 warnings emitted
+

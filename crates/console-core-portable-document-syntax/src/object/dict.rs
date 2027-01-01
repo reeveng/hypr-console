@@ -20,23 +20,9 @@ use core::ops::Deref;
 #[cfg(feature = "std")]
 use std::sync::Arc;
 
-#[cfg_attr(
-  dylint_lib = "explicit065_checked_constructors",
-  expect(
-    explicit065_checked_constructors,
-    reason = "Default is an empty valid PDF dictionary, while TryFrom checks that an Object has dictionary syntax"
-  )
-)]
 #[derive(Clone)]
 pub struct Dict<'a>(Inner<'a>);
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "Cloned dictionaries share the immutable bytes and key index while retaining their single-pointer layout"
-  )
-)]
 #[derive(Clone)]
 enum Inner<'a> {
   Empty,
@@ -81,15 +67,10 @@ impl<'a> Dict<'a> {
     clippy::len_without_is_empty,
     reason = "is_empty answers an Emptiness, which is not the bool clippy looks for"
   )]
-  pub fn len(
-    &self,
-  ) -> core::result::Result<
-    ::console_core_application_programming_interface_compatibility::NativeSize,
-    console_core_never::Never,
-  > {
+  pub fn len(&self) -> core::result::Result<u64, console_core_never::Never> {
     let Ok(offsets) = self.offsets();
 
-    Ok(offsets.map_or(0, |index| index.len()))
+    console_core_number_conversion::fixed_index(offsets.map_or(0, |index| index.len()))
   }
 
   pub fn is_empty(&self) -> core::result::Result<crate::Emptiness, console_core_never::Never> {
@@ -114,13 +95,6 @@ impl<'a> Dict<'a> {
   #[allow(
     private_bounds,
     reason = "users shouldn't be able to implement `ObjectLike` for custom objects."
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit049_no_recursion",
-    expect(
-      explicit049_no_recursion,
-      reason = "Dictionary references advance the underlying indirect-object reader's ancestry and depth"
-    )
   )]
   pub fn get<T>(
     &self,
@@ -273,8 +247,7 @@ impl Debug for Dict<'_> {
         entries.sort_by_key(|(_key, offset)| **offset);
 
         for (key, offset) in entries {
-          let Ok(position) = index(*offset);
-          let Ok(()) = reader.jump(position);
+          let Ok(()) = reader.jump(*offset);
           let Ok(name) = key.as_str();
           let shown = format!("{name:?}");
 
@@ -348,13 +321,6 @@ impl<'a> Readable<'a> for Dict<'a> {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "The dictionary index and read context are immutable and can then be cloned without copying entries"
-  )
-)]
 fn read_inner<'a>(
   r: &mut Reader<'a>,
   ctx: &ReaderContext<'a>,
@@ -456,7 +422,7 @@ where
     Some(data) => data,
     None => return Ok(None),
   };
-  let Ok(start_offset) = r.fixed_offset();
+  let Ok(start_offset) = r.offset();
 
   match start_tag {
     Some(tag) => {
@@ -479,7 +445,7 @@ where
 
     match closed {
       Advance::Complete => {
-        let Ok(end) = r.fixed_offset();
+        let Ok(end) = r.offset();
         let length = match end.checked_sub(start_offset) {
           Some(length) => length,
           None => return Ok(None),
@@ -503,7 +469,7 @@ where
 
     r.skip_white_spaces_and_comments();
 
-    let Ok(position) = r.fixed_offset();
+    let Ok(position) = r.offset();
     let offset = match position.checked_sub(start_offset) {
       Some(offset) => offset,
       None => return Ok(None),
@@ -553,13 +519,6 @@ impl<'a> Readable<'a> for InlineImageDict<'a> {
 
 #[doc = "PDF names used as dictionary keys."]
 pub mod keys {
-  #[cfg_attr(
-    dylint_lib = "explicit080_macro_budget",
-    expect(
-      explicit080_macro_budget,
-      reason = "Each declaration maps a Rust identifier to its exact PDF byte name without repeating the visibility and type"
-    )
-  )]
   macro_rules! key {
     ($i:ident, $e:expr) => {
       #[doc = concat!("PDF key ", stringify!($i), ".")]

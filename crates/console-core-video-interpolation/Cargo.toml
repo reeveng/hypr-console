@@ -6,11 +6,11 @@ rust-version.workspace = true
 license.workspace = true
 description = "Fixed-point convolution for video subpixel interpolation."
 
+[package.metadata.console]
+freestanding = "core"
+
 [lints]
 workspace = true
-[dependencies.console-core-application-programming-interface-compatibility]
-workspace = true
-
 [dependencies.console-core-number-conversion]
 workspace = true
 

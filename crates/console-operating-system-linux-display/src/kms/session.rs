@@ -1,6 +1,6 @@
 //! Keep broker device grants tied to the session that opened them.
 
-use console_core_atomic_writes::{LocalFiles, filesystem};
+use console_operating_system_atomic_writes::{LocalFiles, filesystem};
 use console_core_iteration::reject::*;
 use console_operating_system_linux_input::{Device, device};
 use std::cell::{Cell, RefCell};
@@ -17,13 +17,6 @@ pub enum SessionEvent {
   Disabled,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "libseat owns its callback while the session drains its mailbox, and each live lease retains the seat to return its device"
-  )
-)]
 pub struct Session {
   seat: Rc<RefCell<libseat::Seat>>,
   events: Rc<Cell<Vec<SessionEvent>>>,
@@ -45,13 +38,6 @@ impl From<bool> for InputNode {
 }
 
 impl Session {
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "libseat stores a static callback and returns grants that must be released through this seat even if the session drops first"
-    )
-  )]
   pub fn open() -> io::Result<Self> {
     let events = Rc::new(Cell::new(Vec::new()));
     let notifications = Rc::clone(&events);
@@ -122,13 +108,6 @@ impl Session {
       .map_err(|fault| io::Error::from_raw_os_error(fault.0))
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "the grant must return its device id through the original libseat connection on drop"
-    )
-  )]
   pub(crate) fn lease(&self, path: &Path) -> io::Result<DeviceLease> {
     let valid_path = path.to_str().reject(|name| name.as_bytes().contains(&0));
     let path_text = valid_path.ok_or_else(|| {
@@ -193,13 +172,6 @@ impl AsFd for Session {
 }
 
 pub struct DeviceLease {
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "the original libseat connection must remain live until this device id is returned"
-    )
-  )]
   seat: Rc<RefCell<libseat::Seat>>,
   device: Option<libseat::Device>,
 }
@@ -268,13 +240,12 @@ mod tests {
     assert_eq!(device_path, Path::new("/dev/null"));
 
     drop(lease);
-    let observed = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_link(&path),
+    let observed = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read_link(&path),
     );
     assert!(matches!(observed, Err(fault) if fault.kind() == io::ErrorKind::NotFound));
-    let duplicate_stat =
-      console_operating_system_files_local::transactions::descriptor_metadata(&duplicate)?;
-    assert_eq!(rustix::fs::major(duplicate_stat.st_rdev), 1);
+    let duplicate_stat = console_operating_system_files_local::transactions::device(&duplicate)?;
+    assert_eq!(duplicate_stat.major, 1);
 
     Ok(())
   }

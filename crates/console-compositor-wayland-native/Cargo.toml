@@ -1,0 +1,47 @@
+[package]
+name = "console-compositor-wayland-native"
+version = "0.1.0"
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Linux display and input backends for the Wayland compositor."
+
+[package.metadata.console]
+host-services = []
+
+[features]
+default = ["kms"]
+kms = [
+  "dep:console-compositor-graphics",
+  "dep:console-core-display-modes",
+  "console-operating-system/kms",
+  "console-compositor-wayland-desktop/kms",
+  "console-compositor-wayland-buffers/kms",
+]
+
+[dependencies]
+console-compositor-core.workspace = true
+console-compositor-graphics = { path = "../console-compositor-graphics", optional = true }
+console-compositor-wayland-buffers = { path = "../console-compositor-wayland-buffers", optional = true, default-features = false }
+console-compositor-wayland-desktop = { path = "../console-compositor-wayland-desktop", default-features = false }
+console-compositor-wayland-seat = { path = "../console-compositor-wayland-seat" }
+console-core-arithmetic.workspace = true
+console-core-computer-concepts.workspace = true
+console-core-display-modes = { workspace = true, optional = true }
+console-core-effect-hosted.workspace = true
+console-core-geometry.workspace = true
+console-core-iteration.workspace = true
+console-core-logging = { workspace = true, features = ["std"] }
+console-core-never.workspace = true
+console-core-number-conversion.workspace = true
+console-core-schema.workspace = true
+console-core-time.workspace = true
+console-device-preferences.workspace = true
+console-input-event-devices.workspace = true
+console-operating-system = { workspace = true, features = ["wayland-server", "direct-display", "raw-input"] }
+console-operating-system-descriptors.workspace = true
+console-operating-system-signals = { path = "../console-operating-system-signals" }
+
+[lints]
+workspace = true

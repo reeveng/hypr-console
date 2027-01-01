@@ -34,8 +34,8 @@
 //! every rule can be asked of a machine that is not in the room -- including
 //! the machine this desktop has never run on, which is the one that matters.
 
-use console_bus::cli;
-use console_bus::messages::{Message, Value, Whom};
+use console_bus_freedesktop::cli;
+use console_bus_freedesktop::messages::{Message, Value, Whom};
 use console_core_never::Never;
 use console_program_contract::Command;
 

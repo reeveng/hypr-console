@@ -3,7 +3,8 @@ use std::process::ExitCode;
 use console_application_clipboard::{
   COMMAND, LocalClipboard, WHO, card, copy_png, copy_text, door,
 };
-use console_core_internal_programs::{
+use console_device_internal_programs::InternalCommand as _;
+use console_device_internal_programs::{
   CLIPBOARD_COPY_PNG, CLIPBOARD_COPY_TEXT, CLIPBOARD_READ_TEXT, CLIPBOARD_WATCH, InternalProgram,
   LocalInternalPrograms,
 };
@@ -38,7 +39,7 @@ fn run_mode(flag: &str, asked: &[String]) -> Result<ExitCode, Never> {
     READ | WATCH_SESSION => {
       let Ok(mut command) =
         LocalInternalPrograms::run(InternalProgram::ClipboardService.command());
-      let Err(fault) = console_core_processes::replace_process().run(command.arg(flag));
+      let Err(fault) = console_operating_system_processes::replace_process().run(command.arg(flag));
       console_core_logging::error!("starting the clipboard service: {fault}");
 
       Ok(ExitCode::FAILURE)

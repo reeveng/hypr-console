@@ -9,8 +9,8 @@
 //! is asked of the radio rather than of the device, because what is removed is
 //! the radio's memory of it.
 
-use console_bus::messages::{Message, Truth, Value, Whom};
-use console_bus::properties::{self, InterfaceName, ObjectPath, PropertyName, Setting};
+use console_bus_freedesktop::messages::{Message, Truth, Value, Whom};
+use console_bus_freedesktop::properties::{self, InterfaceName, ObjectPath, PropertyName, Setting};
 use console_core_never::Never;
 
 use crate::SERVICE;

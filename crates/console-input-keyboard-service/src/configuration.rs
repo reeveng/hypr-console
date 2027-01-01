@@ -22,7 +22,7 @@
 use console_core_arithmetic::WithinLimits;
 use console_core_iteration::Step;
 use console_core_never::Never;
-use console_core_places::Locations;
+use console_device_locations::Locations;
 use console_core_schema::{Codec, Schema, Unknown};
 use console_core_state_machine::portable::Effect;
 
@@ -117,7 +117,7 @@ impl Default for Configuration {
 }
 
 fn bundled_schemes() -> Result<[Scheme; 2], Never> {
-  let Ok(colors) = console_palette::bundled_colors();
+  let Ok(colors) = console_device_palette::bundled_colors();
   let Ok(background) = bundled_background(&colors);
   let blank = Scheme {
     background,
@@ -540,7 +540,7 @@ mod tests {
   #[test]
   fn defaults_match_the_bundled_keyboard_palette() -> Result<(), Error> {
     let configuration = given(&["console-keyboard"])?;
-    let Ok(colors) = console_palette::bundled_colors();
+    let Ok(colors) = console_device_palette::bundled_colors();
     let Ok(arguments) = crate::palette::arguments(&colors, &[]);
     let mut supplied = configuration.clone();
     parse_args(&mut supplied, &arguments)?;

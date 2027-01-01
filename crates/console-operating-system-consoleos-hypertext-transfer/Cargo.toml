@@ -5,8 +5,17 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[package.metadata.console]
+freestanding = "alloc"
+
 [dependencies]
-console-hypertext-transfer-client = { path = "../console-hypertext-transfer-client" }
+console-network-hypertext-transfer-client = { path = "../console-network-hypertext-transfer-client" }
+rustls = { version = "=0.23.46", default-features = false }
+
+[target.'cfg(not(target_os = "uefi"))'.dev-dependencies]
+console-network-service = { path = "../console-network-service" }
+console-core-networking.workspace = true
+rustls = { version = "=0.23.46", default-features = false, features = ["std", "ring"] }
 
 [lints]
 workspace = true

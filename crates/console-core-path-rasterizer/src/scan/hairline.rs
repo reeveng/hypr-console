@@ -583,13 +583,6 @@ impl StrokeRasterizer<'_> {
 }
 
 #[derive(Clone, Copy)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the cap extension is measured in device pixels"
-  )
-)]
 struct CapOutset(f32);
 
 fn extend_caps(points: &mut [Point], cap: LineCap, ends: Ends) -> Result<(), Never> {

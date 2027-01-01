@@ -8,11 +8,11 @@ use super::{
 };
 use console_core_geometry::Point;
 use console_core_iteration::reject::*;
-use console_core_places::{LocalPlaces, Locations};
-use console_core_temporary_directories::{LocalTemporaryDirectories, private};
+use console_device_locations::{LocalPlaces, Locations};
+use console_operating_system_temporary_directories::{LocalTemporaryDirectories, private};
 use console_core_time::Duration;
 use console_program_lifetime::{Detached, let_go};
-use console_waiting::Effect;
+use console_operating_system_waiting::Effect;
 use host::Event;
 use std::path::Path;
 
@@ -38,7 +38,7 @@ const CONTROLS: Panel = Panel {
 fn launch(server: &Server, panel: &Panel) -> Result<Detached> {
   let bin = server.directory.join("usr/local/bin");
   LocalFiles::run(filesystem::create_folders(&bin))?;
-  LocalFiles::run(console_core_atomic_writes::whole_with_folders(
+  LocalFiles::run(console_operating_system_atomic_writes::whole_with_folders(
     &server.directory.join("usr/local/lib/console/palette.sh"),
     include_bytes!("../../../../files/usr/local/lib/console/palette.sh"),
   ))?;

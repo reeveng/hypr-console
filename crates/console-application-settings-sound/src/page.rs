@@ -1,3 +1,4 @@
+use crate::preferences::Leveling;
 use crate::rows::{microphone_rows, playback_switch, sound_effects_with, sound_rows};
 use crate::{Playback, Sound};
 use console_application_settings_controls::{
@@ -96,12 +97,14 @@ fn push_leveling<P: Sound>(
   now: Switch,
   night: Option<Switch>,
 ) -> Result<(), Never> {
-  let Ok(row) = playback_switch("Automatic Leveling", now, P::automatic_leveling);
+  let Ok(label) = Leveling::Automatic.label();
+  let Ok(row) = playback_switch(label, now, P::automatic_leveling);
   rows.push(row);
 
   match (now, night) {
     (Switch::On, Some(night_switch)) => {
-      let Ok(night_row) = playback_switch("Night Mode", night_switch, P::night_mode);
+      let Ok(night_label) = Leveling::Night.label();
+      let Ok(night_row) = playback_switch(night_label, night_switch, P::night_mode);
       rows.push(night_row);
     }
     (Switch::Off, _) | (Switch::On, None) => {}
@@ -123,16 +126,18 @@ pub fn page_with<P: Sound, M: crate::MicrophoneSettings>(title: &str) -> Result<
     page.with_subscription(console_program_contract::EventGroup::Sound, P::changed);
   playback.with_subscription(
     console_program_contract::EventGroup::Default(
-      console_sound_effects::SoundEffects::SWITCH.key.to_owned(),
+      console_media_sound_effects::SoundEffects::SWITCH
+        .key
+        .to_owned(),
     ),
-    console_events_client::again::always,
+    console_device_events_client::again::always,
   )
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
-  use console_events_client::again::Worth;
+  use console_device_events_client::again::Worth;
 
   #[test]
   fn the_sound_tab_refreshes_for_playback_and_microphone_changes() -> Result<(), &'static str> {

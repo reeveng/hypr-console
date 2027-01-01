@@ -7,21 +7,21 @@ license.workspace = true
 
 [dependencies]
 console-core-schema.workspace = true
-console-events-client.workspace = true
+console-device-events-client.workspace = true
 console-core-iteration.workspace = true
 console-core-arithmetic.workspace = true
 console-core-computer-concepts.workspace = true
 console-application-settings-controls = { path = "../console-application-settings-controls" }
 console-application-settings-general = { path = "../console-application-settings-general" }
 console-application-settings-navigation = { path = "../console-application-settings-navigation" }
-console-core-atomic-writes.workspace = true
+console-operating-system-atomic-writes.workspace = true
 console-core-controls.workspace = true
-console-core-external-programs.workspace = true
+console-device-external-programs.workspace = true
 console-core-localization.workspace = true
 console-core-logging.workspace = true
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true
-console-default-applications.workspace = true
+console-device-default-applications.workspace = true
 console-input-alphabets.workspace = true
 console-input-dictation.workspace = true
 console-input-language.workspace = true

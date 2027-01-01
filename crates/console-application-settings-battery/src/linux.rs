@@ -3,17 +3,16 @@ use crate::{power::Request, power_profile::Profile};
 use console_application_settings_controls::Linux;
 use console_application_settings_controls::level::apply_step;
 use console_application_settings_controls::{Freshness, Reading, level::Step};
-use console_battery::PowerSource;
-use console_battery::alert_settings::{AlertSettings, levels, set_level};
-use console_battery_alert_settings::LocalAlertSettings;
-use console_core_atomic_writes::Effect;
-use console_core_external_programs::Program;
-use console_core_internal_programs::InternalProgram;
+use console_core_battery::PowerSource;
+use console_core_battery::alert_settings::{AlertSettings, levels, set_level};
+use console_device_battery_alert_settings::LocalAlertSettings;
+use console_operating_system_atomic_writes::Effect;
+use console_device_external_programs::Program;
+use console_device_internal_programs::InternalProgram;
 use console_core_never::Never;
 use console_core_schema::Codec;
-use console_lock_screen::LocalPreferences;
-use console_lock_screen::{
-  LockScreen,
+use console_device_lock_configuration::{
+  LocalPreferences, LockScreen,
   idle::{self, Delay},
 };
 use console_operating_system::battery::LocalBattery;
@@ -54,7 +53,7 @@ impl PowerSettings for Linux {
     battery_status().run(&mut (LocalAlertSettings, LocalBattery))
   }
 
-  fn guard(step: console_battery::Step, direction: Step) -> Result<(), Never> {
+  fn guard(step: console_core_battery::Step, direction: Step) -> Result<(), Never> {
     LocalAlertSettings::run(adjust_guard(step, direction))
   }
 
@@ -62,7 +61,7 @@ impl PowerSettings for Linux {
     Command::internal(
       InternalProgram::Battery,
       &[
-        console_battery::charge_limit::COMMAND,
+        console_core_battery::charge_limit::COMMAND,
         battery,
         &percent.to_string(),
       ],
@@ -73,16 +72,12 @@ impl PowerSettings for Linux {
     crate::power::row(request)
   }
 
-  fn lock_screen() -> Result<LockScreen, Never> {
-    LocalPreferences::run(console_lock_screen::current())
-  }
-
   fn adaptive_sleep(source: PowerSource) -> Result<Vec<Row>, Never> {
     crate::adaptive_sleep::rows(source)
   }
 
-  fn timing() -> Result<console_defaults::Profile, Never> {
-    LocalPreferences::run(console_defaults::snapshot())
+  fn timing() -> Result<console_device_preferences::Profile, Never> {
+    LocalPreferences::run(console_device_preferences::snapshot())
   }
 
   fn set_delay(action: idle::Action, profile: idle::Profile, delay: Delay) -> Result<(), Never> {
@@ -96,7 +91,7 @@ impl PowerSettings for Linux {
 
 #[must_use = "this effect does nothing until it is run"]
 fn adjust_guard<Dependency: AlertSettings>(
-  step: console_battery::Step,
+  step: console_core_battery::Step,
   direction: Step,
 ) -> impl Effect<(), Never, Dependency> {
   move |service: &mut Dependency| {

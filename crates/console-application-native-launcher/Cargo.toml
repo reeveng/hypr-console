@@ -6,10 +6,11 @@ rust-version.workspace = true
 license.workspace = true
 
 [package.metadata.console]
+freestanding = "alloc"
 portable = true
 
 [dependencies]
-console-program-contract = { path = "../console-program-contract", default-features = false }
+console-program-contract.workspace = true
 console-application-calculator-configuration.workspace = true
 console-core-arithmetic.workspace = true
 console-core-geometry.workspace = true

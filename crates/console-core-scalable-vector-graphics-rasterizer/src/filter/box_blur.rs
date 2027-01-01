@@ -52,13 +52,6 @@ pub(super) fn apply(deviation: BlurDeviation, source: ImageRefMut<'_>) -> Result
   Ok(())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "The Gaussian deviation is measured in output pixels"
-  )
-)]
 struct PixelDeviation(f64);
 
 fn box_radii(PixelDeviation(deviation): PixelDeviation) -> Result<Radii, Never> {
@@ -141,13 +134,6 @@ fn blur_axis(
 }
 
 #[derive(Clone, Copy)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "A box sample has the dimensionless weight one over the window size"
-  )
-)]
 struct BoxWeight(f32);
 
 struct LineWindow {

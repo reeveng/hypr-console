@@ -45,8 +45,7 @@ use crate::src::lib::rav1d_open;
 use crate::src::lib::rav1d_send_data;
 use crate::src::obu::rav1d_parse_sequence_header;
 use crate::src::send_sync_non_null::Dav1dOpaquePointer;
-use console_concurrency::HostWorkers;
-use console_core_application_programming_interface_compatibility::NativeSize;
+use console_operating_system_workers::HostWorkers;
 use std::ffi::c_char;
 use std::ffi::c_uint;
 use std::mem;
@@ -57,14 +56,7 @@ use std::slice;
 use crate::include::dav1d::data::Rav1dData;
 use crate::include::dav1d::dav1d::Rav1dSettings;
 
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "a slice borrowed from a C pointer cannot span more than the address space's signed offset limit"
-  )
-)]
-const MAX_C_BUFFER_BYTES: NativeSize = isize::MAX.cast_unsigned();
+const MAX_C_BUFFER_BYTES: usize = isize::MAX.cast_unsigned();
 
 #[cfg_attr(feature = "dav1d-compat", unsafe(export_name = "dav1d_version"))]
 #[cfg_attr(not(feature = "dav1d-compat"), unsafe(export_name = "rav1d_version"))]
@@ -223,7 +215,7 @@ pub unsafe extern "C" fn dav1d_open(
 pub unsafe extern "C" fn dav1d_parse_sequence_header(
   output: Option<NonNull<Dav1dSequenceHeader>>,
   input: Option<NonNull<u8>>,
-  size: NativeSize,
+  size: usize,
 ) -> Dav1dResult {
   Dav1dResult::from((|| {
     let output_slot = validate_input!(output.ok_or(EINVAL))?;
@@ -546,7 +538,7 @@ pub unsafe extern "C" fn dav1d_picture_unref(picture: Option<NonNull<Dav1dPictur
 )]
 pub unsafe extern "C" fn dav1d_data_create(
   output: Option<NonNull<Dav1dData>>,
-  size: NativeSize,
+  size: usize,
 ) -> *mut u8 {
   let allocated = (|| -> Rav1dResult<*mut u8> {
     let output_slot = validate_input!(output.ok_or(EINVAL))?;
@@ -584,7 +576,7 @@ pub unsafe extern "C" fn dav1d_data_create(
 pub unsafe extern "C" fn dav1d_data_wrap(
   output: Option<NonNull<Dav1dData>>,
   input: Option<NonNull<u8>>,
-  size: NativeSize,
+  size: usize,
   free_callback: Option<FnFree>,
   user_data: Option<Dav1dOpaquePointer>,
 ) -> Dav1dResult {
@@ -760,13 +752,6 @@ mod tests {
   }
 
   #[test]
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "the fixture observes the extra header reference transferred through the C allocation callback and reclaimed once"
-    )
-  )]
   fn picture_allocation_failure_releases_each_transferred_owner_once() -> Rav1dResult {
     let stream = include_bytes!("../tests/crash_vectors/tile_threading_cdef_lpf_race.obu");
     let parsed = rav1d_parse_sequence_header(stream)?;

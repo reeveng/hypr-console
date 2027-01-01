@@ -22,9 +22,9 @@
 //! The panel still uses short tasks to keep disk access off the drawing thread.
 
 use console_core_arithmetic::WithinLimitsAdd;
-use console_core_atomic_writes::LocalFiles;
-use console_core_external_programs::LocalPrograms;
-use console_core_external_programs::Program;
+use console_operating_system_atomic_writes::LocalFiles;
+use console_device_external_programs::LocalPrograms;
+use console_device_external_programs::Program;
 use console_core_never::Never;
 use console_core_synchronization::nonpoison::{try_guard, unpoison};
 use console_core_time::DurationArithmetic;
@@ -49,13 +49,13 @@ use console_program_contract::background_job::{FileOperation, Work};
 use console_program_contract::message_storage::{self, Owned, Storage};
 const FILES_APP: console_notifications_client::Application =
   console_notifications_client::Application("Files");
-use console_actor::Actor;
+use console_core_concurrency_actors::Actor;
 mod positions;
 mod search;
-use console_core_internal_programs::InternalProgram;
-use console_core_places::Folder;
-use console_core_places::LocalPlaces;
-use console_default_applications::editors::{self, Application};
+use console_device_internal_programs::InternalProgram;
+use console_device_locations::Folder;
+use console_device_locations::LocalPlaces;
+use console_device_default_applications::editors::{self, Application};
 use console_panel_user_interface::card::Card;
 use console_panel_user_interface::icons::Icon;
 use console_panel_user_interface::page::{
@@ -200,7 +200,7 @@ fn look(
 }
 
 fn home() -> Result<Vec<Place>, Never> {
-  let Ok(hers) = LocalPlaces::run(console_core_places::home());
+  let Ok(hers) = LocalPlaces::run(console_device_locations::home());
 
   match hers {
     Some(home) => listed(&home),
@@ -231,7 +231,7 @@ fn listed(home: &Path) -> Result<Vec<Place>, Never> {
   let wanted = places::wanted_at(home, &said)?;
 
   places::existing(wanted, |path| {
-    match LocalFiles::run(console_core_atomic_writes::filesystem::metadata(path)) {
+    match LocalFiles::run(console_operating_system_atomic_writes::filesystem::metadata(path)) {
       Ok(metadata) => metadata.is_dir(),
       Err(_unavailable) => false,
     }
@@ -239,7 +239,7 @@ fn listed(home: &Path) -> Result<Vec<Place>, Never> {
 }
 
 fn cache_store() -> Result<PathBuf, Never> {
-  let Ok(cache) = LocalPlaces::run(console_core_places::Base::Cache.user());
+  let Ok(cache) = LocalPlaces::run(console_device_locations::Base::Cache.user());
 
   match cache {
     Some(cache_2) => thumbnails::store(&cache_2),
@@ -318,7 +318,7 @@ fn proposed_work(place: &ArchivePlace<'_>, proposed: &str) -> Result<Option<Work
   };
   let destination = place.folder.join(child);
 
-  match LocalFiles::run(console_core_atomic_writes::filesystem::link_metadata(
+  match LocalFiles::run(console_operating_system_atomic_writes::filesystem::link_metadata(
     &destination,
   )) {
     Err(fault) => missing_destination(&destination, place.source, fault),
@@ -680,8 +680,8 @@ fn search_back(held: &ActorAddress, tab: u32, folder: &str) -> Result<Row, Never
   })
 }
 
-fn timing(what: &'static str) -> Result<console_response_times::Waiting, Never> {
-  use console_response_times::{LocalTiming, Wait, Waiting, observation};
+fn timing(what: &'static str) -> Result<console_program_response_times::Waiting, Never> {
+  use console_program_response_times::{LocalTiming, Wait, Waiting, observation};
 
   let Ok(context) = LocalTiming::run(observation::here());
   let Ok(mut timing) = LocalTiming::run(Waiting::here(Wait { who: "files", what }));
@@ -696,7 +696,7 @@ fn filled_results(
   rows: Vec<Row>,
   found: Vec<Found>,
 ) -> Result<Vec<Row>, Never> {
-  use console_response_times::LocalTiming;
+  use console_program_response_times::LocalTiming;
 
   match found.as_slice() {
     [] => return Ok(rows),
@@ -797,7 +797,7 @@ fn timed_picture(
   thumbnails: &mut console_core_time::Duration,
 ) -> Result<Picture, Never> {
   use console_core_time::MonotonicClock;
-  use console_response_times::LocalTiming;
+  use console_program_response_times::LocalTiming;
 
   let Ok(started) = LocalTiming.now();
   let picture = picture(draw.store, holding, &one.thing, draw.room)?;
@@ -807,8 +807,8 @@ fn timed_picture(
   Ok(picture)
 }
 
-fn finish_search_timing(mut timing: console_response_times::Waiting) -> Result<(), Never> {
-  use console_response_times::{LocalTiming, monotonic_now};
+fn finish_search_timing(mut timing: console_program_response_times::Waiting) -> Result<(), Never> {
+  use console_program_response_times::{LocalTiming, monotonic_now};
 
   let Ok(finished) = LocalTiming::run(monotonic_now());
 
@@ -824,7 +824,7 @@ fn finish_search_timing(mut timing: console_response_times::Waiting) -> Result<(
 }
 
 fn search_notes(
-  timing: &mut console_response_times::Waiting,
+  timing: &mut console_program_response_times::Waiting,
   searched: &looking::Searched,
 ) -> Result<(), Never> {
   use console_core_number_conversion::fitted;
@@ -854,7 +854,7 @@ fn search_notes(
     looking::Limit::Both => "both",
   };
 
-  timing.add_note(console_response_times::Note {
+  timing.add_note(console_program_response_times::Note {
     name: "limit",
     said,
   })
@@ -908,7 +908,7 @@ fn file_found(one: &Found, path: &Path, aside: &str) -> Result<Row, Never> {
     Ok(said) => said,
     Err(_unavailable) => return Row::placeholder("This file name cannot be opened"),
   };
-  let Ok(opens) = console_default_applications::opening::arguments(said);
+  let Ok(opens) = console_device_default_applications::opening::arguments(said);
   let Ok(row) = Row::new(&one.thing.name, Aside(aside), Handler::Run(opens));
 
   Ok(row)
@@ -1049,7 +1049,7 @@ fn opening_row(row: &ThingRow<'_>, key: &str) -> Result<Row, Never> {
       folder.opening()
     }
     places::Is::AFile => {
-      let Ok(opens) = console_default_applications::opening::arguments(key);
+      let Ok(opens) = console_device_default_applications::opening::arguments(key);
       Row::new(&thing.name, Aside(&aside), Handler::Run(opens))
     }
   }
@@ -1096,7 +1096,7 @@ fn paste_job<'a, S: Storage<'a>>(
 }
 
 fn paste_jobs<'a>(holding: &'a Holding, here: &'a Path) -> Result<Vec<Work>, NonTextPath<'a>> {
-  let request = portable::Effect::provide_service(plan_paste(holding, here), Owned);
+  let request = portable::Effect::provide(plan_paste(holding, here), Owned);
 
   match portable::Effect::run(request, &mut ()) {
     Ok(jobs) => Ok(jobs),
@@ -1354,7 +1354,7 @@ fn way_rows(
 }
 
 fn preferred_editor<'a>(
-  detected: Option<&console_content_types::MimeType>,
+  detected: Option<&console_device_content_types::MimeType>,
   editors: &'a [Application],
 ) -> Result<Option<&'a Application>, Never> {
   let mime = match detected {
@@ -1387,11 +1387,11 @@ fn action_row(
 
 fn way_rows_detected(
   thing: &Entry,
-) -> Result<(Option<&console_content_types::MimeType>, Vec<Application>), Never> {
+) -> Result<(Option<&console_device_content_types::MimeType>, Vec<Application>), Never> {
   let Ok(detected) = thing.mime();
   let editors = match detected {
     Some(mime) => {
-      console_default_applications::LocalDesktopPreferences::run(editors::choices(mime))?
+      console_device_default_applications::LocalDesktopPreferences::run(editors::choices(mime))?
     }
     None => Vec::new(),
   };
@@ -1472,12 +1472,12 @@ fn program_rows_going_back(
 
 fn program_rows_use(
   use_: ProgramUse,
-  detected: Option<&console_content_types::MimeType>,
+  detected: Option<&console_device_content_types::MimeType>,
 ) -> Result<Vec<Application>, Never> {
   Ok(match (use_, detected) {
     (ProgramUse::Open, Some(mime)) => crate::open_with::programs(mime)?,
     (ProgramUse::Edit, Some(mime)) => {
-      console_default_applications::LocalDesktopPreferences::run(editors::choices(mime))?
+      console_device_default_applications::LocalDesktopPreferences::run(editors::choices(mime))?
     }
     (_, None) => Vec::new(),
   })
@@ -1512,11 +1512,11 @@ fn send_row(thing: &Entry, path: &Path, says: &str) -> Result<Row, Never> {
     Err(fault) => return Row::placeholder(&fault.to_string()),
   };
   let Ok(program) = Program::LocalSend.name();
-  let Ok(installed) = LocalPrograms::run(console_core_external_programs::installed(program));
+  let Ok(installed) = LocalPrograms::run(console_device_external_programs::installed(program));
 
   match installed {
-    console_core_external_programs::Installed::Yes => {}
-    console_core_external_programs::Installed::No => {
+    console_device_external_programs::Installed::Yes => {}
+    console_device_external_programs::Installed::No => {
       return Row::naming(says, Aside("LocalSend unavailable"));
     }
   }
@@ -1546,7 +1546,7 @@ fn open_row(path: &Path, says: &str) -> Result<Row, Never> {
     Ok(target) => target,
     Err(_unavailable) => return Row::placeholder("This file name cannot be opened"),
   };
-  let Ok(opens) = console_default_applications::opening::arguments(target);
+  let Ok(opens) = console_device_default_applications::opening::arguments(target);
   Row::new(says, Aside(""), Handler::Run(opens))
 }
 
@@ -1800,13 +1800,6 @@ fn went_up(held: &ActorAddress, tab: u32, showing: &dyn Showing) -> Result<(), N
   )
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "the panel owns the Answer callback and its API requires a shareable handler for redrawing the prompt"
-  )
-)]
 fn answer(then: impl Fn(&dyn Showing, &str) + Send + Sync + 'static) -> Result<Answer, Never> {
   Ok(Arc::new(then))
 }
@@ -2051,7 +2044,7 @@ fn folder_page(page: Page, held: &ActorAddress, tab: u32) -> Result<Page, Never>
 fn went_to(standing: &mut Standing, said: &str) -> Result<Option<String>, Never> {
   let path = Path::new(said);
 
-  let metadata = match LocalFiles::run(console_core_atomic_writes::filesystem::metadata(&path)) {
+  let metadata = match LocalFiles::run(console_operating_system_atomic_writes::filesystem::metadata(&path)) {
     Ok(metadata) => metadata,
     Err(_unavailable) => return Ok(None),
   };
@@ -2102,8 +2095,8 @@ fn restore(
       None => continue,
     };
 
-    match console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_directory(folder),
+    match console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read_directory(folder),
     ) {
       Ok(_contents) => {}
       Err(fault) => {
@@ -2199,13 +2192,6 @@ impl MountTabs {
   }
 
   fn restore_snapshot(&self, previous: Vec<Mount>) -> Result<(), Never> {
-    #[cfg_attr(
-      dylint_lib = "explicit057_no_unbounded_wait",
-      expect(
-        explicit057_no_unbounded_wait,
-        reason = "only the snapshot handoff takes this mutex and a concurrent refresh immediately returns while the slot is empty"
-      )
-    )]
     let mut slot = unpoison(self.known.lock());
     *slot = Some(previous);
 
@@ -2417,15 +2403,15 @@ mod tests {
     let folder = Path::new("/media/fixture files");
     let Ok(place) = Place::new("Fixture", folder.to_path_buf());
     let Ok(standing) = Standing::of(vec![place]);
-    let console_actor::Booted { actor, scope, .. } =
-      console_actor::HostWorkers::run(console_actor::boot::<Files, _>(standing))?;
+    let console_core_concurrency_actors::Booted { actor, scope, .. } =
+      console_operating_system_workers::HostWorkers::run(console_core_concurrency_actors::boot::<Files, _>(standing))?;
     let address = ActorAddress {
       actor,
       saving: positions::Address::default(),
     };
     let Ok(row) = one_format_row(&address, 0, folder, Line(LINE));
     let result = exercise_confirmation(row);
-    let Ok(()) = console_actor::HostWorkers::run(scope.close());
+    let Ok(()) = console_operating_system_workers::HostWorkers::run(scope.close());
 
     result
   }
@@ -2492,8 +2478,8 @@ mod tests {
 
   #[test]
   fn paste_copies_and_moves_the_link_itself() -> Result<(), Box<dyn Error>> {
-    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::private("files-paste"),
+    let folder = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::private("files-paste"),
     )?;
     let copies = folder.join("copies and spaces");
     let moves = folder.join("moves");
@@ -2502,8 +2488,8 @@ mod tests {
     let Ok(copy) = Holding::many(vec![source.clone()], Carrying::ToCopy);
     pasted(&copy, &copies)?;
     let copied = copies.join("source link");
-    let copied_link = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_link(&copied),
+    let copied_link = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read_link(&copied),
     )?;
     assert_eq!(copied_link, Path::new("original.txt"));
 
@@ -2511,7 +2497,7 @@ mod tests {
     let moved_link = prepare_moved_link(&moves, &moving)?;
     assert_eq!(moved_link, Path::new("original.txt"));
     assert!(
-      matches!(console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::filesystem::link_metadata(copied)), Err(fault) if fault.kind() == std::io::ErrorKind::NotFound)
+      matches!(console_operating_system_atomic_writes::LocalFiles::run(console_operating_system_atomic_writes::filesystem::link_metadata(copied)), Err(fault) if fault.kind() == std::io::ErrorKind::NotFound)
     );
     check_folder(folder, &target, source)
   }
@@ -2522,20 +2508,20 @@ mod tests {
     copies: &Path,
     moves: &Path,
   ) -> Result<(PathBuf, PathBuf), Box<dyn Error>> {
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::create_directory(copies),
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::create_directory(copies),
     )?;
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::create_directory(moves),
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::create_directory(moves),
     )?;
     let target = folder.join("original.txt");
     let source = folder.join("source link");
-    LocalFiles::run(console_core_atomic_writes::whole(
+    LocalFiles::run(console_operating_system_atomic_writes::whole(
       &target,
       b"original fixture",
     ))?;
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::symbolic_link("original.txt", &source),
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::symbolic_link("original.txt", &source),
     )?;
     Ok((target, source))
   }
@@ -2543,23 +2529,23 @@ mod tests {
   #[cfg(test)]
   fn prepare_moved_link(moves: &Path, moving: &Holding) -> Result<PathBuf, Box<dyn Error>> {
     pasted(moving, moves)?;
-    let moved_link = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_link(moves.join("source link")),
+    let moved_link = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read_link(moves.join("source link")),
     )?;
     Ok(moved_link)
   }
 
   #[cfg(test)]
   fn check_folder(folder: PathBuf, target: &Path, source: PathBuf) -> Result<(), Box<dyn Error>> {
-    let original = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read(target),
+    let original = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read(target),
     )?;
-    let source_link = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_link(source),
+    let source_link = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read_link(source),
     )?;
     assert_eq!(original, b"original fixture");
     assert_eq!(source_link, Path::new("original.txt"));
-    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+    LocalFiles::run(console_operating_system_atomic_writes::filesystem::remove_folder_tree(
       folder,
     ))?;
 
@@ -2569,9 +2555,9 @@ mod tests {
   #[test]
   fn transfers_reject_replaced_inputs_and_never_overwrite_a_collision()
   -> Result<(), Box<dyn Error>> {
-    use console_core_atomic_writes::filesystem;
-    let path = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::private("transfer-check"),
+    use console_operating_system_atomic_writes::filesystem;
+    let path = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::private("transfer-check"),
     )?;
     let Ok(owner) = filesystem::TemporaryPath::directory(path, |_, fault| {
       console_core_logging::warn!("cleaning up transfer test: {fault}")
@@ -2587,10 +2573,10 @@ mod tests {
   }
 
   fn move_work(source: &Path, output: &Path) -> Result<Work, Box<dyn Error>> {
-    LocalFiles::run(console_core_atomic_writes::filesystem::create_directory(
+    LocalFiles::run(console_operating_system_atomic_writes::filesystem::create_directory(
       output,
     ))?;
-    LocalFiles::run(console_core_atomic_writes::whole(source, b"first"))?;
+    LocalFiles::run(console_operating_system_atomic_writes::whole(source, b"first"))?;
     let from = source.to_str().ok_or("source")?;
     let into = output.to_str().ok_or("output")?;
     let work = Work::File {
@@ -2605,7 +2591,7 @@ mod tests {
   fn check_replaced_input(work: Work, source: &Path) -> Result<(), Box<dyn Error>> {
     use console_operating_system::program_runtime::background_job::queue::Entry;
     let original = Entry::capture(work)?;
-    LocalFiles::run(console_core_atomic_writes::whole(source, b"replacement"))?;
+    LocalFiles::run(console_operating_system_atomic_writes::whole(source, b"replacement"))?;
     assert!(
       matches!(crate::transfer::perform(&original),Err(fault) if fault.kind() == std::io::ErrorKind::Other)
     );
@@ -2613,7 +2599,7 @@ mod tests {
   }
 
   fn check_collision(work: Work, source: &Path, target: &Path) -> Result<(), Box<dyn Error>> {
-    use console_core_atomic_writes::{filesystem, whole};
+    use console_operating_system_atomic_writes::{filesystem, whole};
     use console_operating_system::program_runtime::background_job::queue::Entry;
     let next = Entry::capture(work)?;
     LocalFiles::run(whole(target, b"unrelated"))?;
@@ -2637,12 +2623,12 @@ mod tests {
       Carrying::ToCopy,
     );
     let into = Path::new("target");
-    let small = plan_paste(&holding, into).provide_service(Inline::<1>);
+    let small = plan_paste(&holding, into).provide(Inline::<1>);
     assert!(matches!(
       small.run(&mut ()),
       Err(PasteFailure::Storage(Full))
     ));
-    let exact = plan_paste(&holding, into).provide_service(Inline::<2>);
+    let exact = plan_paste(&holding, into).provide(Inline::<2>);
     let expected = ["a", "b"].map(|path| Work::File {
       path,
       operation: FileOperation::Copy { into: "target" },

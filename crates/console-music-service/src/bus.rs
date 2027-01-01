@@ -30,7 +30,7 @@
 //!
 //! It was gio's before, and gio is glib, and glib is a main loop and a type
 //! system and an object system carried on a device for one program that draws
-//! nothing. `console-bus` is the wire this desktop already wrote to hold the
+//! nothing. `console-bus-freedesktop` is the wire this desktop already wrote to hold the
 //! notification name, and a player is the second thing on it: what a service
 //! needs beyond what a daemon needed is properties and introspection, which
 //! are two more members rather than another library.
@@ -38,16 +38,16 @@
 use console_core_arithmetic::WithinLimitsAdd;
 mod services;
 
-use console_bus::connection::{ConnectionError, Effect, Sender};
-use console_bus::messages::{Message, Signal, Truth, ValidationError, Value};
-use console_core_atomic_writes::filesystem::{self, FileSystem};
-use console_core_atomic_writes::{Reader, Writer};
+use console_bus_freedesktop::connection::{ConnectionError, Effect, Sender};
+use console_bus_freedesktop::messages::{Message, Signal, Truth, ValidationError, Value};
+use console_operating_system_atomic_writes::filesystem::{self, FileSystem};
+use console_operating_system_atomic_writes::{Reader, Writer};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
-use console_core_places::Locations;
+use console_device_locations::Locations;
 use console_core_randomness::Randomness;
 use console_operating_system::recovery::Outcome;
-use console_response_times::{Wait, Waiting};
+use console_program_response_times::{Wait, Waiting};
 use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 
@@ -814,7 +814,7 @@ fn filename_title(song: &Path) -> Result<String, Never> {
 fn stem_title(stem: &std::ffi::OsStr) -> Result<String, Never> {
   match stem.to_str() {
     Some(text) => Ok(text.to_string()),
-    None => console_core_file_uniform_resource_locators::escaped(Path::new(stem)),
+    None => console_operating_system_file_uniform_resource_locators::escaped(Path::new(stem)),
   }
 }
 
@@ -1261,7 +1261,7 @@ fn long(values: &[Value], at: u32) -> Result<i64, Never> {
 const NO_NUMBER_THERE: i64 = 0;
 
 fn local(said: &str) -> Result<PathBuf, Never> {
-  let Ok(read) = console_core_file_uniform_resource_locators::path(said);
+  let Ok(read) = console_operating_system_file_uniform_resource_locators::path(said);
 
   Ok(match read {
     Some(path) => path,
@@ -1719,9 +1719,9 @@ mod tests {
   use super::*;
   use crate::bookmark::BookmarkStorage;
   use crate::sounding::LocalPlayback;
-  use console_bus::messages::Whom;
-  use console_core_atomic_writes::{LocalFiles, Stored};
-  use console_response_times::LocalTiming;
+  use console_bus_freedesktop::messages::Whom;
+  use console_operating_system_atomic_writes::{LocalFiles, Stored};
+  use console_program_response_times::LocalTiming;
   use std::ffi::{OsStr, OsString};
   use std::io;
   use std::os::unix::ffi::OsStrExt;

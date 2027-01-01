@@ -14,30 +14,9 @@ pub mod pixel_access;
 mod itx_block;
 
 #[cfg(test)]
-#[cfg_attr(
-  dylint_lib = "explicit057_no_unbounded_wait",
-  expect(
-    explicit057_no_unbounded_wait,
-    reason = "parallel fixture cases must wait for the previous case to restore the process-wide SIMD probe before overriding it"
-  )
-)]
 pub(crate) fn token_test_lock()
 -> core::result::Result<std::sync::MutexGuard<'static, ()>, console_core_never::Never> {
   Ok({
-    #[cfg_attr(
-      dylint_lib = "explicit044_no_ambient_value",
-      expect(
-        explicit044_no_ambient_value,
-        reason = "the test harness runs separate cases in parallel, so the lock lives with the process-wide SIMD probe override it guards"
-      )
-    )]
-    #[cfg_attr(
-      dylint_lib = "explicit068_no_global_mutable_state",
-      expect(
-        explicit068_no_global_mutable_state,
-        reason = "a single lock serializes tests that temporarily override the process-wide SIMD probe"
-      )
-    )]
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     match LOCK.lock() {

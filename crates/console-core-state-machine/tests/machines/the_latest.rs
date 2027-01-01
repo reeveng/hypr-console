@@ -1,15 +1,13 @@
 use console_core_state_machine::identity::Tagged;
 use console_core_state_machine::latest::{Effect, Latest, Request, State};
-use console_core_state_machine::{
-  EffectDependencies, Service, SingleEffectMachine, effect_services,
-};
+use console_core_state_machine::{EffectDependencies, Service, SingleEffectMachine};
 
 #[derive(Debug, PartialEq, Eq)]
 struct Render(u8);
 
-effect_services! {
-  Render {
-    Self(_) => [Compute],
+impl EffectDependencies for Render {
+  fn services(&self) -> Result<&'static [Service], console_core_state_machine::Never> {
+    Ok(&[Service::Compute])
   }
 }
 
@@ -33,10 +31,8 @@ fn bursts_move_only_the_last_job_to_the_worker() {
   );
 
   for id in [2, 3, 1] {
-    assert_eq!(
-      Worker::apply_to(&mut state, Request::Submit(job(id))),
-      Ok(None)
-    );
+    let Ok(queued) = Worker::apply_to(&mut state, Request::Submit(job(id)));
+    assert_eq!(queued, None);
   }
 
   assert_eq!(
@@ -49,14 +45,10 @@ fn bursts_move_only_the_last_job_to_the_worker() {
 
   for id in [2, 3] {
     let reply = Tagged { id, value: Ok(9) };
-    assert_eq!(
-      Worker::apply_to(&mut state, Request::Completed(reply)),
-      Ok(None)
-    );
-    assert_eq!(
-      Worker::apply_to(&mut state, Request::Rejected(id)),
-      Ok(None)
-    );
+    let Ok(completed) = Worker::apply_to(&mut state, Request::Completed(reply));
+    assert_eq!(completed, None);
+    let Ok(rejected) = Worker::apply_to(&mut state, Request::Rejected(id));
+    assert_eq!(rejected, None);
   }
 
   let old = Request::Completed(Tagged {

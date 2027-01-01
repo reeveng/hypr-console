@@ -1,6 +1,6 @@
 //! Search completions interleaved while the real downloads machine is running.
 
-use console_core_atomic_writes::LocalFiles;
+use console_operating_system_atomic_writes::LocalFiles;
 use console_core_iteration::reject::*;
 use std::error::Error;
 
@@ -395,11 +395,11 @@ fn a_failed_search_clears_progress_and_can_be_retried() -> Result<(), Box<dyn Er
 #[test]
 fn the_scoped_finder_returns_its_result_without_touching_the_shared_cache()
 -> Result<(), Box<dyn Error>> {
-  let area = console_core_temporary_directories::LocalTemporaryDirectories::run(
-    console_core_temporary_directories::fresh("finder-reply"),
+  let area = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+    console_operating_system_temporary_directories::fresh("finder-reply"),
   )?;
   let result = check_finder(&area);
-  LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+  LocalFiles::run(console_operating_system_atomic_writes::filesystem::remove_folder_tree(
     &area,
   ))?;
   result
@@ -408,12 +408,12 @@ fn the_scoped_finder_returns_its_result_without_touching_the_shared_cache()
 fn prepare_finder(area: &std::path::Path) -> Result<(), Box<dyn Error>> {
   use std::{fs, os::unix::fs::PermissionsExt};
   let stub = area.join("yt-dlp");
-  LocalFiles::run(console_core_atomic_writes::whole_with_permissions(
+  LocalFiles::run(console_operating_system_atomic_writes::whole_with_permissions(
     &stub,
     b"#!/bin/sh\nprintf '%s\\n' '{\"entries\":[]}'\n",
     fs::Permissions::from_mode(0o700),
   ))?;
-  LocalFiles::run(console_core_atomic_writes::filesystem::create_directory(
+  LocalFiles::run(console_operating_system_atomic_writes::filesystem::create_directory(
     &area.join("scratch"),
   ))?;
   Ok(())
@@ -424,8 +424,8 @@ fn check_finder(area: &std::path::Path) -> Result<(), Box<dyn Error>> {
   let cache = area.join("cache");
   let Ok(cached) = console_application_downloads::store::found_at(&cache, Kind::Sound);
   let _initial = finder_output(area, &cache, &["--audio", "--", "old"])?;
-  let before = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_text(&cached),
+  let before = console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_text(&cached),
   )?;
 
   let scratch = area.join("scratch");
@@ -448,7 +448,7 @@ fn finder_output(
     console_program_lifetime::capture_output(),
     {
       let Ok(prepared_command) =
-        console_core_external_programs::command_for(env!("CARGO_BIN_EXE_downloads-find"));
+        console_device_external_programs::command_for(env!("CARGO_BIN_EXE_downloads-find"));
       prepared_command
     }
     .env("PATH", area)
@@ -472,8 +472,8 @@ fn check_scoped_result(
   let text = String::from_utf8(stdout)?;
   let Ok(looked) = console_application_downloads::looking::parse(&text);
   assert_eq!(looked.asked, "new");
-  let after = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_text(cached),
+  let after = console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_text(cached),
   )?;
   assert_eq!(after, before);
 

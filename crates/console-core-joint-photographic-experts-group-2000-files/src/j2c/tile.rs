@@ -765,13 +765,6 @@ impl<'a> ResolutionTile<'a> {
     })
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit014_no_index_slice",
-    expect(
-      explicit014_no_index_slice,
-      reason = "COD and COC supply a precinct exponent pair for each valid resolution"
-    )
-  )]
   fn precinct_exponents(&self) -> core::result::Result<(u8, u8), console_core_never::Never> {
     let Ok(resolution) = console_core_number_conversion::index(self.resolution);
     Ok(

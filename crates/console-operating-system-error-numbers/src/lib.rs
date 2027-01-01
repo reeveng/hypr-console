@@ -3,22 +3,12 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-use core::ffi::c_int;
-
 cfg_select! {
   any(all(unix, not(any(target_os = "l4re", target_os = "qurt"))), target_os = "wasi") => {
-    use rustix::io::Errno;
-
-    pub const ENOENT: c_int = Errno::NOENT.raw_os_error();
-    pub const EIO: c_int = Errno::IO.raw_os_error();
-    pub const EAGAIN: c_int = Errno::AGAIN.raw_os_error();
-    pub const ENOMEM: c_int = Errno::NOMEM.raw_os_error();
-    pub const EINVAL: c_int = Errno::INVAL.raw_os_error();
-    pub const ERANGE: c_int = Errno::RANGE.raw_os_error();
-    pub const ENOPROTOOPT: c_int = Errno::NOPROTOOPT.raw_os_error();
-    pub const ECANCELED: c_int = Errno::CANCELED.raw_os_error();
+    pub use console_operating_system_unix_error_numbers::*;
   }
   _ => {
+    use core::ffi::c_int;
     pub const ENOENT: c_int = 2;
     pub const EIO: c_int = 5;
     pub const EAGAIN: c_int = 11;

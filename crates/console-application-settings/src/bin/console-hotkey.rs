@@ -4,7 +4,8 @@ use std::{io, process::ExitCode};
 
 use console_application_settings::power_profile::Profile;
 use console_core_arguments::{Operands, Subcommand};
-use console_core_external_programs::{Effect, LocalPrograms, Program, Programs};
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::{Effect, LocalPrograms, Program, Programs};
 use console_core_never::Never;
 use console_core_words::Words;
 

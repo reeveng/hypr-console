@@ -3,18 +3,10 @@
 include!("../../../../generated/console-core-font-reading/generated_post.rs");
 
 impl<'a> Post<'a> {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Post::num_names` method returns `u64` directly in the existing parser interface"
-    )
-  )]
-  pub fn num_names(&self) -> u64 {
+  pub fn num_names(&self) -> Result<u64, console_core_never::Never> {
     let Ok(read_version) = self.version();
 
-    match read_version {
+    Ok(match read_version {
       Version16Dot16::VERSION_1_0 => {
         let Ok(value_11) =
           console_core_number_conversion::fitted::<_, u64>(DEFAULT_GLYPH_NAMES.len());
@@ -31,73 +23,44 @@ impl<'a> Post<'a> {
         migrated_value
       }
       _ => 0,
+    })
+  }
+
+  pub fn glyph_name(
+    &self,
+    glyph_id: GlyphId16,
+  ) -> Result<Option<&str>, console_core_never::Never> {
+    let Ok(gid) = glyph_id.to_u16();
+    let Ok(position) = console_core_number_conversion::index(gid);
+
+    match self.version() {
+      Ok(Version16Dot16::VERSION_1_0) => Ok(DEFAULT_GLYPH_NAMES.get(position).copied()),
+      Ok(Version16Dot16::VERSION_2_0) => {
+        let Ok(indices) = self.glyph_name_index();
+        let name_index = match indices.and_then(|table| table.get(position)) {
+          Some(index) => index,
+          None => return Ok(None),
+        };
+        let Ok(index) = name_index.get();
+        self.indexed_glyph_name(index)
+      }
+      Ok(_) => Ok(None),
     }
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Post::glyph_name` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn glyph_name(&self, glyph_id: GlyphId16) -> Option<&str> {
-    let Ok(value_1) = glyph_id.to_u16();
-
-    let glyph_id_2 = {
-      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(value_1);
-      migrated_value
+  fn indexed_glyph_name(&self, index: u16) -> Result<Option<&str>, Never> {
+    let Ok(position) = console_core_number_conversion::index(index);
+    let Ok(standard_count) =
+      console_core_number_conversion::fixed_index(DEFAULT_GLYPH_NAMES.len());
+    let custom_index = match u64::from(index).checked_sub(standard_count) {
+      Some(offset) => offset,
+      None => return Ok(DEFAULT_GLYPH_NAMES.get(position).copied()),
     };
-    let Ok(read_version) = self.version();
-
-    match read_version {
-      Version16Dot16::VERSION_1_0 => {
-        let Ok(value_5) = console_core_number_conversion::index(glyph_id_2);
-
-        DEFAULT_GLYPH_NAMES.get(value_5).copied()
-      }
-      Version16Dot16::VERSION_2_0 => {
-        let Ok(value_6) = console_core_number_conversion::index(glyph_id_2);
-
-        let Ok(glyph_name_index) = self.glyph_name_index();
-        let glyph_name_index_2 = glyph_name_index?;
-        let name_index = glyph_name_index_2.get(value_6)?;
-        let Ok(value_2) = name_index.get();
-
-        let idx = {
-          let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(value_2);
-          migrated_value
-        };
-        let Ok(value_7) =
-          console_core_number_conversion::fitted::<_, u64>(DEFAULT_GLYPH_NAMES.len());
-
-        match ::core::cmp::Ord::cmp(
-          &::core::convert::identity(idx),
-          &::core::convert::identity(value_7),
-        ) {
-          ::core::cmp::Ordering::Less => {
-            let Ok(value_8) = console_core_number_conversion::index(idx);
-
-            return DEFAULT_GLYPH_NAMES.get(value_8).copied();
-          }
-          ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {}
-        }
-
-        let Ok(value_9) =
-          console_core_number_conversion::fitted::<_, u64>(DEFAULT_GLYPH_NAMES.len());
-
-        let idx_2 = ::core::primitive::u64::wrapping_sub(idx, value_9);
-        let Ok(string_data) = self.string_data();
-        let string_data_2 = string_data?;
-        let name = string_data_2
-          .get(idx_2)
-          .map_or_else(|_unreadable_font_data| None, Some)?;
-
-        name.map(|s| s.0)
-      }
-      _ => None,
-    }
+    let Ok(strings) = self.string_data();
+    Ok(strings.and_then(|table| match table.get(custom_index) {
+      Ok(name) => name.map(|entry| entry.0),
+      Err(_unreadable_name) => None,
+    }))
   }
 
   #[cfg(feature = "experimental_traverse")]
@@ -113,16 +76,8 @@ impl<'a> Post<'a> {
 pub struct PString<'a>(&'a str);
 
 impl<'a> PString<'a> {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `PString::as_str` method returns a borrow tied to the source lifetime directly"
-    )
-  )]
-  pub fn as_str(&self) -> &'a str {
-    self.0
+  pub fn as_str(&self) -> Result<&'a str, console_core_never::Never> {
+    Ok(self.0)
   }
 }
 
@@ -236,35 +191,35 @@ mod tests {
         let Ok(explicit_value) = GlyphId16::new(1);
         explicit_value
       }),
-      Some(".notdef")
+      Ok(Some(".notdef"))
     );
     assert_eq!(
       table.glyph_name({
         let Ok(explicit_value) = GlyphId16::new(2);
         explicit_value
       }),
-      Some("space")
+      Ok(Some("space"))
     );
     assert_eq!(
       table.glyph_name({
         let Ok(explicit_value) = GlyphId16::new(7);
         explicit_value
       }),
-      Some("hello")
+      Ok(Some("hello"))
     );
     assert_eq!(
       table.glyph_name({
         let Ok(explicit_value) = GlyphId16::new(8);
         explicit_value
       }),
-      Some("hi")
+      Ok(Some("hi"))
     );
     assert_eq!(
       table.glyph_name({
         let Ok(explicit_value) = GlyphId16::new(9);
         explicit_value
       }),
-      Some("hola")
+      Ok(Some("hola"))
     );
     ::core::result::Result::Ok(())
   }
@@ -336,7 +291,7 @@ mod tests {
       &[::core::primitive::u8],
     >>::from(&*buf))?;
 
-    assert_eq!(post.num_names(), 0);
+    assert_eq!(post.num_names(), Ok(0));
     ::core::result::Result::Ok(())
   }
 
@@ -353,7 +308,7 @@ mod tests {
         let Ok(explicit_value) = GlyphId16::new(0);
         explicit_value
       }),
-      None
+      Ok(None)
     );
     ::core::result::Result::Ok(())
   }

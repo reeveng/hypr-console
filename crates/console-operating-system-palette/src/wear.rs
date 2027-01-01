@@ -14,12 +14,12 @@ use std::collections::BTreeMap;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use console_core_atomic_writes::LocalFiles;
-use console_core_atomic_writes::Stored;
+use console_operating_system_atomic_writes::LocalFiles;
+use console_operating_system_atomic_writes::Stored;
 use console_core_color::Short;
 use console_core_color::palette::{ThemeSettings, WearingError};
 use console_core_never::Never;
-use console_core_places::LocalPlaces;
+use console_device_locations::LocalPlaces;
 
 use crate::configuration::Configuration;
 use crate::palette::Palette;
@@ -54,7 +54,7 @@ pub enum WearError {
   Undeclared(PathBuf, std::io::Error),
   Read(PathBuf, std::io::Error),
   NoRegion(PathBuf),
-  Writing(console_core_atomic_writes::Unwritten),
+  Writing(console_operating_system_atomic_writes::Unwritten),
 }
 
 impl std::fmt::Display for WearError {
@@ -91,7 +91,7 @@ impl From<WearingError> for WearError {
 }
 
 pub fn here() -> Result<(), WearError> {
-  let home = match LocalPlaces::run(console_core_places::home()) {
+  let home = match LocalPlaces::run(console_device_locations::home()) {
     Ok(Some(home)) => home,
     Ok(None) => return Err(WearError::Source(ThemeSourceError::Home)),
   };
@@ -144,9 +144,9 @@ fn for_target(home: &Path, target: spend::Target<'_>) -> Result<Vec<Written>, We
 }
 
 pub fn settings_in(home: &Path) -> Result<ThemeSettings, Never> {
-  let Ok(ours) = console_core_places::Base::Configuration.application_under(home);
+  let Ok(ours) = console_device_locations::Base::Configuration.application_under(home);
   let at = ours.join("color-theme");
-  let Ok(stored) = LocalFiles::run(console_core_atomic_writes::read(&at));
+  let Ok(stored) = LocalFiles::run(console_operating_system_atomic_writes::read(&at));
 
   match stored {
     Stored::Text(written) => {
@@ -176,7 +176,7 @@ fn tree() -> Result<PathBuf, Never> {
 
 fn worn_palette(tree: &Path, settings: &ThemeSettings) -> Result<(Palette, Terminal), WearError> {
   let declared = tree.join("theme/palette.toml");
-  let held = LocalFiles::run(console_core_atomic_writes::read_text(&declared));
+  let held = LocalFiles::run(console_operating_system_atomic_writes::read_text(&declared));
   let text = held.map_err(|fault| WearError::Undeclared(declared, fault))?;
   let configuration: Configuration = toml::from_str(&text)
     .map_err(|fault| WearError::Source(ThemeSourceError::Unparsed(fault)))?;
@@ -232,7 +232,7 @@ fn write_one(written: &Written) -> Result<(), WearError> {
     }
   };
 
-  LocalFiles::run(console_core_atomic_writes::whole_with_folders(
+  LocalFiles::run(console_operating_system_atomic_writes::whole_with_folders(
     &written.path,
     body.as_bytes(),
   ))
@@ -240,7 +240,7 @@ fn write_one(written: &Written) -> Result<(), WearError> {
 }
 
 fn read_existing(path: &Path) -> Result<Option<String>, WearError> {
-  match LocalFiles::run(console_core_atomic_writes::filesystem::read_text(path)) {
+  match LocalFiles::run(console_operating_system_atomic_writes::filesystem::read_text(path)) {
     Ok(held) => Ok(Some(held)),
     Err(fault) => match fault.kind().cmp(&ErrorKind::NotFound) {
       std::cmp::Ordering::Equal => Ok(None),

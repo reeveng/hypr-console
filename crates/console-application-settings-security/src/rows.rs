@@ -2,10 +2,10 @@ use console_application_settings_controls::rows::{OFF, ON, choices, turned};
 use console_core_controls::Switch;
 use console_core_never::Never;
 
-use console_lock_screen::{LockScreen, Method};
+use console_device_lock_configuration::{LockScreen, Method};
 use console_login_window::stored_pattern::{PatternStoreError, StoredPattern};
 use console_panel_user_interface::page::{Aside, Handler, Row};
-use console_response_times::measuring::Measuring;
+use console_program_response_times::measuring::Measuring;
 
 use crate::enrollment::Enrollment;
 
@@ -49,36 +49,29 @@ pub fn lock_switch_with<P: crate::LockTiming>(
 pub use crate::linux::apply_lock_timing;
 
 fn unlock_method<P: crate::Security>(preferred: Option<Method>) -> Result<Row, Never> {
-  const OPTIONS: [Option<Method>; 4] = [
-    None,
-    Some(Method::Fingerprint),
-    Some(Method::Pattern),
-    Some(Method::Password),
-  ];
+  let Ok(options) = Method::choices();
   let Ok(chosen) = console_core_number_conversion::fitted::<_, u32>(
-    match OPTIONS.iter().position(|method| *method == preferred) {
-      ::core::option::Option::Some(present) => present,
-      ::core::option::Option::None => 0,
+    match options.clone().position(|method| method == preferred) {
+      Some(present) => present,
+      None => 0,
     },
   );
-  let labels = OPTIONS
-    .into_iter()
+  let labels = options
+    .clone()
     .map(|method| {
       let Ok(label) = method.map_or(Ok("Automatic"), |choice| choice.label());
       label.to_owned()
     })
     .collect();
-  let Ok(control) = choices(labels, chosen, |showing, which| {
+  let Ok(control) = choices(labels, chosen, move |showing, which| {
     let Ok(index) = console_core_number_conversion::index(which);
 
-    {
-      match OPTIONS.get(index) {
-        Some(method) => {
-          let Ok(()) = P::prefer(*method);
-          let Ok(()) = P::apply_timing(showing);
-        }
-        ::core::option::Option::None => {}
-      };
+    match options.clone().nth(index) {
+      Some(method) => {
+        let Ok(()) = P::prefer(method);
+        let Ok(()) = P::apply_timing(showing);
+      }
+      None => {}
     }
   });
   Row::picking("Default Unlock Method", control)
@@ -138,10 +131,9 @@ pub(super) fn security_rows<P: crate::Security>(
   enrollment: &Enrollment,
 ) -> Result<Vec<Row>, Never> {
   let Ok(pattern) = P::pattern();
-  let Ok(preferred) = P::preferred();
-  let Ok(chosen) = P::lock(&pattern, preferred);
-  let Ok(lock) = lock_screen_with::<P>(chosen);
-  let Ok(method) = unlock_method::<P>(preferred);
+  let Ok(settings) = P::lock_settings(&pattern);
+  let Ok(lock) = lock_screen_with::<P>(settings.lock);
+  let Ok(method) = unlock_method::<P>(settings.preferred);
   let Ok(pattern_rows) = login_rows::<P>(pattern);
   let Ok(fingerprint) = enrollment.row::<P>();
   let Ok(password) = P::password();

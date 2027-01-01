@@ -16,8 +16,8 @@
 use console_bluetooth_client::adapter::{self, Power};
 use console_bluetooth_client::device;
 use console_bluetooth_client::objects::Objects;
-use console_bus::messages::Message;
-use console_bus::properties::ObjectPath;
+use console_bus_freedesktop::messages::Message;
+use console_bus_freedesktop::properties::ObjectPath;
 use console_core_never::Never;
 
 use crate::agent::{self, Went};

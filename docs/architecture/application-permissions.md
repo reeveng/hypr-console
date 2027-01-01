@@ -34,6 +34,9 @@ untouched. **Forget All Network Permissions** and **Forget All Folder
 Permissions** are independent. Changes apply to future launches.
 Ordinary desktop launches keep their existing access.
 
+The [Task Manager network proposal](network-activity.md) covers observation
+of ordinary apps and services, including what a privacy snapshot can miss.
+
 Run `just privacy-check` to test the Linux launcher, permissions, browser
 and process snapshots locally. The launcher checks use private test settings,
 two successive disposable homes, a local TCP listener and a stand-in display

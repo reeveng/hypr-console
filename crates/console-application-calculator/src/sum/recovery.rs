@@ -3,14 +3,42 @@
 
 use super::{Failed, FiniteF64, Never, Operator, Sum, Typing, apply_key};
 use console_core_schema::{Effect, Identity, Schema};
+use console_core_state_machine::{Decoder, Encoder, ParseError, RecoveryRecord, Serializable};
 use std::io;
 
-console_core_state_machine::recovery_record! {
-  pub(crate) struct Calculation("calculator", 1) {
-    entry: String,
-    typing: u8,
-    operator: u8,
-    operand: u64,
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct Calculation {
+  pub entry: String,
+  pub typing: u8,
+  pub operator: u8,
+  pub operand: u64,
+}
+
+impl RecoveryRecord for Calculation {
+  const APPLICATION: &'static str = "calculator";
+  const VERSION: u8 = 1;
+}
+
+impl Serializable for Calculation {
+  fn encode(&self, out: &mut Encoder) -> Result<(), Never> {
+    let Ok(()) = self.entry.encode(out);
+    let Ok(()) = self.typing.encode(out);
+    let Ok(()) = self.operator.encode(out);
+    let Ok(()) = self.operand.encode(out);
+    Ok(())
+  }
+
+  fn decode(input: &mut Decoder<'_>) -> Result<Self, ParseError> {
+    let entry = Serializable::decode(input)?;
+    let typing = Serializable::decode(input)?;
+    let operator = Serializable::decode(input)?;
+    let operand = Serializable::decode(input)?;
+    Ok(Self {
+      entry,
+      typing,
+      operator,
+      operand,
+    })
   }
 }
 

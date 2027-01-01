@@ -16,13 +16,6 @@ extern crate proc_macro;
 
 use proc_macro::TokenStream;
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  allow(
-    explicit002_infallible_result,
-    reason = "a macro answers the compiler in token streams, and a `Result` does not cross that boundary any more than it crosses an `extern` one"
-  )
-)]
 #[proc_macro_derive(CloneWithDelta)]
 pub fn clone_with_delta(input: TokenStream) -> TokenStream {
   let written = clone_with_delta::derive(input);
@@ -33,13 +26,6 @@ pub fn clone_with_delta(input: TokenStream) -> TokenStream {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  allow(
-    explicit002_infallible_result,
-    reason = "a macro answers the compiler in token streams, and a `Result` does not cross that boundary any more than it crosses an `extern` one"
-  )
-)]
 #[proc_macro]
 pub fn ad_hoc_display(input: TokenStream) -> TokenStream {
   let written = ad_hoc_display::expand(input);
@@ -50,13 +36,6 @@ pub fn ad_hoc_display(input: TokenStream) -> TokenStream {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  allow(
-    explicit002_infallible_result,
-    reason = "a macro answers the compiler in token streams, and a `Result` does not cross that boundary any more than it crosses an `extern` one"
-  )
-)]
 #[proc_macro_attribute]
 pub fn diagnostic_kind(_args: TokenStream, input: TokenStream) -> TokenStream {
   let written = diagnostic_kind::expand(input);

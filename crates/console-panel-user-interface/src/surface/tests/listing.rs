@@ -3,10 +3,10 @@ use crate::surface;
 
 #[test]
 fn a_tabs_watch_runs_while_the_tab_is_in_front_and_not_after() -> Result<(), Failure> {
-  use console_waiting::{Outcome, Schedule, clock::LiveClock, until};
+  use console_operating_system_waiting::{Outcome, Schedule, clock::LiveClock, until};
 
-  let room = console_core_temporary_directories::LocalTemporaryDirectories::run(
-    console_core_temporary_directories::fresh("panel-tab-watch"),
+  let room = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+    console_operating_system_temporary_directories::fresh("panel-tab-watch"),
   )?;
   let Ok(owner) = fixture_room(room);
   let pid_file = owner.join("pid");
@@ -21,10 +21,10 @@ fn a_tabs_watch_runs_while_the_tab_is_in_front_and_not_after() -> Result<(), Fai
   Ok(())
 }
 
-fn watch_gone(at: &std::path::Path) -> Result<console_waiting::Ready, Never> {
-  use console_waiting::Ready;
+fn watch_gone(at: &std::path::Path) -> Result<console_operating_system_waiting::Ready, Never> {
+  use console_operating_system_waiting::Ready;
   Ok(
-    match LocalFiles::run(console_core_atomic_writes::filesystem::metadata(at)) {
+    match LocalFiles::run(console_operating_system_atomic_writes::filesystem::metadata(at)) {
       Err(fault) => Ready::from(fault.kind() == std::io::ErrorKind::NotFound),
       Ok(_running) => Ready::NotYet,
     },
@@ -34,8 +34,8 @@ fn watch_gone(at: &std::path::Path) -> Result<console_waiting::Ready, Never> {
 fn selected_watch(
   pid_file: &std::path::Path,
 ) -> Result<(crate::watch::Watches, PathBuf), Failure> {
-  use console_core_atomic_writes::filesystem;
-  use console_waiting::{Schedule, clock::LiveClock, until_some};
+  use console_operating_system_atomic_writes::filesystem;
+  use console_operating_system_waiting::{Schedule, clock::LiveClock, until_some};
 
   let argument = pid_file.to_str().ok_or("the test directory is not UTF-8")?;
   let Ok(watch) = crate::page::Watch::command(&[
@@ -64,21 +64,24 @@ fn selected_watch(
   Ok((watching, at))
 }
 
-type TestRelay =
-  console_program_lifetime::threads::Fiber<std::fs::File, (), console_events_service::Unserved>;
+type TestRelay = console_program_lifetime::threads::Fiber<
+  std::fs::File,
+  (),
+  console_device_events_service::Unserved,
+>;
 
 fn with_watched_pool(
   folder: &str,
-  worth: console_events_client::again::Worthwhile,
+  worth: console_device_events_client::again::Worthwhile,
 ) -> Result<crate::frames::FrameReceived, Failure> {
   use console_program_lifetime::threads::{Cause, Exit};
 
-  let socket = console_core_temporary_directories::LocalTemporaryDirectories::run(
-    console_core_temporary_directories::fresh(&format!("panel-{folder}-socket")),
+  let socket = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+    console_operating_system_temporary_directories::fresh(&format!("panel-{folder}-socket")),
   )?;
   let at = socket.join("panel.sock");
-  let into = console_core_temporary_directories::LocalTemporaryDirectories::run(
-    console_core_temporary_directories::fresh(&format!("panel-{folder}")),
+  let into = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+    console_operating_system_temporary_directories::fresh(&format!("panel-{folder}")),
   )?;
 
   let relay = start_test_relay(at.clone())?;
@@ -97,17 +100,17 @@ fn start_test_relay(serving: PathBuf) -> std::io::Result<TestRelay> {
 
   let stop = latch::LocalWakeups::run(latch::pipe())?;
   LocalThreads::run(Fiber::start(stop.saying, move || {
-    let Ok(clock) = console_waiting::clock::LiveClock::started();
+    let Ok(clock) = console_operating_system_waiting::clock::LiveClock::started();
 
-    match console_events_service::serving::LocalRelay::run(
-      console_events_service::serving::serve_until(
+    match console_device_events_service::serving::LocalRelay::run(
+      console_device_events_service::serving::serve_until(
         &serving,
         |group, say| {
-          console_events_service::sources::LocalSources::run(
-            console_events_service::sources::hold(group, say),
+          console_device_events_service::sources::LocalSources::run(
+            console_device_events_service::sources::hold(group, say),
           )
         },
-        console_events_client::ipc::Trace::Disabled,
+        console_device_events_client::ipc::Trace::Disabled,
         &clock,
         stop.waiting.as_fd(),
       ),
@@ -121,22 +124,22 @@ fn start_test_relay(serving: PathBuf) -> std::io::Result<TestRelay> {
 fn observe_relay(
   at: &std::path::Path,
   into: &std::path::Path,
-  worth: console_events_client::again::Worthwhile,
+  worth: console_device_events_client::again::Worthwhile,
 ) -> Result<crate::frames::FrameReceived, Failure> {
-  let Ok(patience) = console_waiting::Schedule::of(Duration::from_secs(5));
+  let Ok(patience) = console_operating_system_waiting::Schedule::of(Duration::from_secs(5));
   let Ok(ready) =
-    console_waiting::clock::LiveClock::run(console_waiting::until(patience, || {
+    console_operating_system_waiting::clock::LiveClock::run(console_operating_system_waiting::until(patience, || {
       Ok(
-        match LocalFiles::run(console_core_atomic_writes::filesystem::metadata(at)) {
-          Ok(_socket_is_named) => console_waiting::Ready::Yes,
-          Err(_the_listener_is_starting) => console_waiting::Ready::NotYet,
+        match LocalFiles::run(console_operating_system_atomic_writes::filesystem::metadata(at)) {
+          Ok(_socket_is_named) => console_operating_system_waiting::Ready::Yes,
+          Err(_the_listener_is_starting) => console_operating_system_waiting::Ready::NotYet,
         },
       )
     }));
 
   match ready {
-    console_waiting::Outcome::Happened => told_after_writing(at, into, worth),
-    console_waiting::Outcome::RanOut => Err(Failure::from(
+    console_operating_system_waiting::Outcome::Happened => told_after_writing(at, into, worth),
+    console_operating_system_waiting::Outcome::RanOut => Err(Failure::from(
       "the test event relay did not open its socket",
     )),
   }
@@ -148,12 +151,11 @@ fn finish_observation(
   into: &std::path::Path,
   socket: &std::path::Path,
 ) -> Result<crate::frames::FrameReceived, Failure> {
-  let files = LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
-    into,
-  ));
-  let listener = LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
-    socket,
-  ));
+  let files =
+    LocalFiles::run(console_operating_system_atomic_writes::filesystem::remove_folder_tree(into));
+  let listener = LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::remove_folder_tree(socket),
+  );
 
   match (observed, stopped, files, listener) {
     (Ok(told), Ok(()), Ok(()), Ok(())) => Ok(told),
@@ -206,7 +208,7 @@ fn write_and_check(
   waking: &crate::frames::WakeReceiver,
   into: &std::path::Path,
 ) -> Result<Option<crate::frames::FrameReceived>, Failure> {
-  LocalFiles::run(console_core_atomic_writes::whole(
+  LocalFiles::run(console_operating_system_atomic_writes::whole(
     &into.join("changed"),
     b"",
   ))?;
@@ -214,19 +216,23 @@ fn write_and_check(
   let Ok(change) = front.changed(Some(page));
 
   Ok(match change {
-    console_events_client::again::Worth::Querying => Some(crate::frames::FrameReceived::Yes),
-    console_events_client::again::Worth::Ignoring => None,
+    console_device_events_client::again::Worth::Querying => {
+      Some(crate::frames::FrameReceived::Yes)
+    }
+    console_device_events_client::again::Worth::Ignoring => None,
   })
 }
 
 fn told_after_writing(
   at: &std::path::Path,
   into: &std::path::Path,
-  worth: console_events_client::again::Worthwhile,
+  worth: console_device_events_client::again::Worthwhile,
 ) -> Result<crate::frames::FrameReceived, Failure> {
-  let Ok(mut front) =
-    surface::InFront::on(console_events_client::subscription::Endpoint::Path(at));
-  let event_group = console_program_contract::EventGroup::Path(into.to_path_buf());
+  let Ok(mut front) = surface::InFront::on(
+    console_device_events_client::subscription::Endpoint::Path(at),
+  );
+  let Ok(path) = console_operating_system::files::file_paths::encode(into);
+  let event_group = console_program_contract::EventGroup::Path(path);
   let Ok(looking) = page("Sound", &["Speakers"]);
   let Ok(looking_2) = looking.with_subscription(event_group, worth);
   let Ok(looking_3) =
@@ -239,13 +245,13 @@ fn told_after_writing(
   assert_eq!(joined, crate::frames::FrameReceived::Yes);
   assert_eq!(
     front.changed(Some(&looking_3)),
-    Ok(console_events_client::again::Worth::Querying),
+    Ok(console_device_events_client::again::Worth::Querying),
     "getting into the pool did not wake the loop to read the tab again"
   );
 
   let _replayed = woke_within(&waking, console_core_time::Duration::new(0, 100_000_000))?;
-  let Ok(patience) = console_waiting::Schedule::of(Duration::from_secs(2));
-  let told = console_waiting::clock::LiveClock::run(console_waiting::until_some_handed_result(
+  let Ok(patience) = console_operating_system_waiting::Schedule::of(Duration::from_secs(2));
+  let told = console_operating_system_waiting::clock::LiveClock::run(console_operating_system_waiting::until_some_handed_result(
     patience,
     &mut (&front, &looking_3, &waking, into),
     |(session, tab, receiver, path)| write_and_check(session, tab, receiver, path),
@@ -259,8 +265,8 @@ fn told_after_writing(
 
 #[test]
 fn a_subscription_forwards_the_observation_and_invalidates_it_on_reconnect() {
-  use console_events_client::again::Worth;
-  use console_events_client::subscription::Received;
+  use console_device_events_client::again::Worth;
+  use console_device_events_client::subscription::Received;
   use console_program_contract::{Change, EventGroup};
 
   let (observed, events) = mpsc::sync_channel(2);
@@ -292,7 +298,7 @@ fn a_subscription_forwards_the_observation_and_invalidates_it_on_reconnect() {
 fn a_tab_in_front_is_read_again_when_the_pool_says_its_event_group_changed() -> Result<(), Failure>
 {
   let Ok(_turn) = crate::frames::serial_fixture();
-  let told = with_watched_pool("listening", console_events_client::again::always)?;
+  let told = with_watched_pool("listening", console_device_events_client::again::always)?;
 
   assert_eq!(
     told,
@@ -305,8 +311,8 @@ fn a_tab_in_front_is_read_again_when_the_pool_says_its_event_group_changed() -> 
 
 #[test]
 fn a_change_the_tab_does_not_care_about_does_not_read_it_again() -> Result<(), Failure> {
-  fn ignore_all(_line: &str) -> Result<console_events_client::again::Worth, Never> {
-    Ok(console_events_client::again::Worth::Ignoring)
+  fn ignore_all(_line: &str) -> Result<console_device_events_client::again::Worth, Never> {
+    Ok(console_device_events_client::again::Worth::Ignoring)
   }
 
   let Ok(_turn) = crate::frames::serial_fixture();

@@ -12,7 +12,7 @@ use console_core_state_machine::observation::Observation;
 use crate::background_work::Pool;
 use console_core_never::Never;
 use console_core_state_machine::portable::Effect;
-use console_events_client::again::Worth;
+use console_device_events_client::again::Worth;
 use console_notifications_client::Application;
 use console_operating_system::program_runtime::background_job::{
   BackgroundJobs, DirectoryChange, active_names, changed, changes, queue,
@@ -31,7 +31,7 @@ pub struct LocalJobs;
 
 impl LocalJobs {
   pub fn run<Value, Fault>(effect: impl Effect<Value, Fault, Self>) -> Result<Value, Fault> {
-    effect.provide_service(Self).run(&mut ())
+    effect.provide(Self).run(&mut ())
   }
 }
 
@@ -110,7 +110,7 @@ pub fn watch<Source: JobSource>(page: Page) -> impl Effect<Page, Never, Source> 
   move |source: &mut Source| {
     let observing = match source.queue_changes() {
       Ok(group) => {
-        let Ok(watching) = page.with_subscription(group, console_events_client::again::always);
+        let Ok(watching) = page.with_subscription(group, console_device_events_client::again::always);
 
         watching
       }

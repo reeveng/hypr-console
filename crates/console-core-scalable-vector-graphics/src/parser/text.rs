@@ -97,13 +97,6 @@ struct CharacterPosition {
   dy: Option<f32>,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Text chunks and generated glyph documents each enter their corresponding conversion limits"
-  )
-)]
 pub(crate) fn convert(
   text_node: SvgNode,
   state: &converter::State,
@@ -207,13 +200,6 @@ struct IterState {
   chunks: Vec<TextChunk>,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Nested text spans consume the shared conversion budget in collect_text_chunks_impl"
-  )
-)]
 fn collect_text_chunks(
   text_node: SvgNode,
   pos_list: &[CharacterPosition],
@@ -232,13 +218,6 @@ fn collect_text_chunks(
   Ok(iter_state.chunks)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Every nested span consumes a level of the shared conversion budget before resolving its content"
-  )
-)]
 fn collect_text_chunks_impl(
   parent: SvgNode,
   positions: &[CharacterPosition],
@@ -270,13 +249,6 @@ fn collect_text_chunks_impl(
   Ok(())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "The text conversion guard remains active while the leaf's paint attributes resolve"
-  )
-)]
 fn append_text_leaf(
   parent: SvgNode,
   text: &str,
@@ -304,13 +276,6 @@ fn append_text_leaf(
   append_span_characters(text, &span, anchor, positions, iter)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Each referenced or nested text child reenters collect_text_chunks_impl under Cache::descend"
-  )
-)]
 fn collect_child_chunks(
   child: SvgNode,
   parent: SvgNode,
@@ -368,13 +333,6 @@ fn collect_child_chunks_with_tag(iter: &mut IterState, tag: Option<EId>) -> Resu
   Ok(())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Text paint and decoration lookup is enclosed by the text child conversion depth guard"
-  )
-)]
 fn resolve_authored_span(
   node: SvgNode,
   state: &converter::State,
@@ -593,13 +551,6 @@ fn extend_text_chunk(
   Ok(())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "Text chunks reuse a normalized path and its immutable outline without duplicating coordinates per span"
-  )
-)]
 fn resolve_text_flow(node: SvgNode, state: &converter::State) -> Result<Option<TextFlow>, Never> {
   let Ok(attribute) = node.attribute::<SvgNode>(AId::Href);
   Ok(attribute.and_then(|linked_node| {
@@ -896,13 +847,6 @@ fn resolve_node(weight: u16) -> Result<u16, Never> {
   })
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit088_no_arriving_length",
-  expect(
-    explicit088_no_arriving_length,
-    reason = "The parser measures actual decoded Unicode scalars before reserving and initializing exactly that many entries"
-  )
-)]
 fn character_storage<T: Clone>(text_node: SvgNode, initial: T) -> Result<Vec<T>, Never> {
   let Ok(count) = count_chars(text_node);
   let Ok(length) = console_core_number_conversion::index(count);
@@ -1039,13 +983,6 @@ fn resolve_rotate_list(text_node: SvgNode) -> Result<Vec<f32>, Never> {
   Ok(rotations)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "The enclosing text-span guard bounds paint server conversion for decorations"
-  )
-)]
 fn resolve_decoration(
   tspan: SvgNode,
   state: &converter::State,
@@ -1062,13 +999,6 @@ fn resolve_decoration(
   })
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Decoration paints are resolved with the enclosing text conversion depth guard held"
-  )
-)]
 fn decoration_style(
   tspan: SvgNode,
   decoration: &str,
@@ -1235,13 +1165,6 @@ fn convert_attribute(attribute: Option<&str>) -> Result<&str, Never> {
   })
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "The newtype stores arc length in the SVG user coordinate system"
-  )
-)]
 struct TextPathLength(f64);
 
 fn path_length(path: &console_core_paths::Path) -> Result<TextPathLength, Never> {

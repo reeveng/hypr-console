@@ -39,8 +39,8 @@
 //!
 //! [`Input::SCHEMA`] gives this file and `buttons.toml` the same spelling.
 
-use console_core_atomic_writes::filesystem::{FileSystem, create_folders};
-use console_core_atomic_writes::{Effect, Reader, Writer};
+use console_operating_system_atomic_writes::filesystem::{FileSystem, create_folders};
+use console_operating_system_atomic_writes::{Effect, Reader, Writer};
 use std::path::{Path, PathBuf};
 
 use console_core_never::Never;
@@ -54,7 +54,7 @@ pub const NAMED: &str = "input";
 pub const FIRST: Input = Input::Pad;
 
 pub fn path_in(home: &Path) -> Result<PathBuf, Never> {
-  let Ok(ours) = console_core_places::Base::State.application_under(home);
+  let Ok(ours) = console_device_locations::Base::State.application_under(home);
 
   Ok(ours.join(NAMED))
 }
@@ -70,7 +70,7 @@ pub fn of(text: &str) -> Result<Input, Never> {
 pub fn read<Files: Reader>(home: &Path) -> impl Effect<Input, Never, Files> {
   move |files: &mut Files| {
     let Ok(at) = path_in(home);
-    let Ok(held) = console_core_atomic_writes::read(&at).run(files);
+    let Ok(held) = console_operating_system_atomic_writes::read(&at).run(files);
     let Ok(text) = held.text();
 
     match text {
@@ -96,7 +96,7 @@ pub fn remember<Files: FileSystem + Writer>(
       .run(files)
       .map_err(|fault| Unbound::Holding(under.to_path_buf(), fault))?;
 
-    console_core_atomic_writes::whole(&at, word.as_bytes())
+    console_operating_system_atomic_writes::whole(&at, word.as_bytes())
       .run(files)
       .map_err(Unbound::Writing)
   }
@@ -105,15 +105,15 @@ pub fn remember<Files: FileSystem + Writer>(
 #[cfg(test)]
 mod tests {
   use super::*;
-  use console_core_atomic_writes::LocalFiles;
+  use console_operating_system_atomic_writes::LocalFiles;
   use std::error::Error;
   use std::io;
 
   fn scratch(
     test: &str,
-  ) -> Result<std::path::PathBuf, console_core_temporary_directories::Unmade> {
-    console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh(&format!("bindings-{test}")),
+  ) -> Result<std::path::PathBuf, console_operating_system_temporary_directories::Unmade> {
+    console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh(&format!("bindings-{test}")),
     )
   }
 
@@ -198,7 +198,7 @@ mod tests {
     LocalFiles::run(remember(&home, Input::Keyboard))?;
 
     let Ok(at) = path_in(&home);
-    let text = LocalFiles::run(console_core_atomic_writes::filesystem::read_text(&at))?;
+    let text = LocalFiles::run(console_operating_system_atomic_writes::filesystem::read_text(&at))?;
 
     assert_eq!(text, "keyboard");
 

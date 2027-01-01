@@ -126,13 +126,6 @@ fn decoded_pixels(mut read: chunks::Read, reduction: Reduction) -> Result<Pictur
   let rgba_bytes = affordable(&read.header, filtered)?;
   let unpacked = unpacked(core::mem::take(&mut read.packed), filtered)?;
   let Ok(length) = index(rgba_bytes);
-  #[cfg_attr(
-    dylint_lib = "explicit088_no_arriving_length",
-    expect(
-      explicit088_no_arriving_length,
-      reason = "affordable checks the combined byte count of the RGBA output and inflated rows against MOST_BYTES and returns the checked RGBA length"
-    )
-  )]
   let mut rgba = vec![0u8; length];
 
   pixels::painted(&read, unpacked, &mut rgba, reduction)?;

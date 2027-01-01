@@ -126,13 +126,6 @@ impl From<ReadError> for PaintError {
 #[derive(Copy, Clone, PartialEq, Debug, Default)]
 #[cfg_attr(test, derive(Serialize, Deserialize))]
 #[repr(C)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "Offset and alpha are dimensionless fractions along a gradient"
-  )
-)]
 pub struct ColorStop {
   pub offset: f32,
   #[doc = " Specifies a color from the `CPAL` table."]

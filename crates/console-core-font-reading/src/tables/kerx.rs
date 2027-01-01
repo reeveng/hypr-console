@@ -1,6 +1,7 @@
 //! The [Extended Kerning (kerx)](https://developer.apple.com/fonts/TrueType-Reference-Manual/RM06/Chap6kerx.html) table.
 
 use super::aat::{ExtendedStateTable, LookupU16, LookupU32, safe_read_array_to_end};
+use super::kern::{KerningAxis, Orientation};
 
 include!("../../../../generated/console-core-font-reading/generated_kerx.rs");
 
@@ -15,112 +16,40 @@ impl VarSize for Subtable<'_> {
 impl<'a> Subtable<'a> {
   pub const HEADER_LEN: u64 = u32::RAW_BYTE_LEN * 3;
 
-  #[inline]
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Subtable::is_vertical` method returns `bool` directly in the existing parser interface"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit007_no_bool_return",
-    expect(
-      explicit007_no_bool_return,
-      reason = "the published `Subtable::is_vertical` method retains the Boolean result used by existing predicate callers and implementations"
-    )
-  )]
-  pub fn is_vertical(&self) -> bool {
+  pub fn orientation(&self) -> Result<Orientation, Never> {
     let Ok(coverage) = self.coverage();
 
-    coverage & 0x80000000 != 0
+    Ok(match coverage & 0x8000_0000 {
+      0 => Orientation::Horizontal,
+      _ => Orientation::Vertical,
+    })
   }
 
-  #[inline]
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Subtable::is_horizontal` method returns `bool` directly in the existing parser interface"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit007_no_bool_return",
-    expect(
-      explicit007_no_bool_return,
-      reason = "the published `Subtable::is_horizontal` method retains the Boolean result used by existing predicate callers and implementations"
-    )
-  )]
-  pub fn is_horizontal(&self) -> bool {
-    !self.is_vertical()
-  }
-
-  #[inline]
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Subtable::is_cross_stream` method returns `bool` directly in the existing parser interface"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit007_no_bool_return",
-    expect(
-      explicit007_no_bool_return,
-      reason = "the published `Subtable::is_cross_stream` method retains the Boolean result used by existing predicate callers and implementations"
-    )
-  )]
-  pub fn is_cross_stream(&self) -> bool {
+  pub fn kerning_axis(&self) -> Result<KerningAxis, Never> {
     let Ok(coverage) = self.coverage();
 
-    coverage & 0x40000000 != 0
+    Ok(match coverage & 0x4000_0000 {
+      0 => KerningAxis::Along,
+      _ => KerningAxis::Across,
+    })
   }
 
-  #[inline]
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Subtable::is_variable` method returns `bool` directly in the existing parser interface"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit007_no_bool_return",
-    expect(
-      explicit007_no_bool_return,
-      reason = "the published `Subtable::is_variable` method retains the Boolean result used by existing predicate callers and implementations"
-    )
-  )]
-  pub fn is_variable(&self) -> bool {
+  pub fn variation_presence(&self) -> Result<crate::Presence, Never> {
     let Ok(coverage) = self.coverage();
 
-    coverage & 0x20000000 != 0
+    Ok(match coverage & 0x2000_0000 {
+      0 => crate::Presence::Absent,
+      _ => crate::Presence::Present,
+    })
   }
 
-  #[inline]
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Subtable::process_direction` method returns `bool` directly in the existing parser interface"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit007_no_bool_return",
-    expect(
-      explicit007_no_bool_return,
-      reason = "the published `Subtable::process_direction` method retains the Boolean result used by existing predicate callers and implementations"
-    )
-  )]
-  pub fn process_direction(&self) -> bool {
+  pub fn process_direction(&self) -> Result<crate::Presence, Never> {
     let Ok(coverage) = self.coverage();
 
-    coverage & 0x10000000 != 0
+    Ok(match coverage & 0x1000_0000 {
+      0 => crate::Presence::Absent,
+      _ => crate::Presence::Present,
+    })
   }
 
   pub fn kind(&self) -> Result<SubtableKind<'a>, ReadError> {
@@ -189,21 +118,17 @@ impl<'a> FontReadWithArgs<'a> for SubtableKind<'a> {
 }
 
 impl Subtable0<'_> {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Subtable0::kerning` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn kerning(&self, left: GlyphId, right: GlyphId) -> Option<i32> {
+  pub fn kerning(
+    &self,
+    left: GlyphId,
+    right: GlyphId,
+  ) -> Result<Option<i32>, console_core_never::Never> {
     let Ok(pairs) = self.pairs();
 
-    {
+    Ok({
       let Ok(explicit_value) = pair_kerning(pairs, left, right);
       explicit_value
-    }
+    })
   }
 }
 
@@ -351,39 +276,43 @@ impl<'a> FontRead<'a> for Subtable2<'a> {
 }
 
 impl Subtable2<'_> {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Subtable2::kerning` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn kerning(&self, left: GlyphId, right: GlyphId) -> Option<i32> {
+  pub fn kerning(
+    &self,
+    left: GlyphId,
+    right: GlyphId,
+  ) -> Result<Option<i32>, console_core_never::Never> {
     let Ok(value_12) = left.to_u32();
 
-    let left_2: u16 = value_12
+    let left_2: u16 = match value_12
       .try_into()
-      .map_or_else(|_outside_integer_range| None, Some)?;
+      .map_or_else(|_outside_integer_range| None, Some)
+    {
+      Some(present) => present,
+      None => return Ok(None),
+    };
     let Ok(value_13) = right.to_u32();
 
-    let right_2: u16 = value_13
+    let right_2: u16 = match value_13
       .try_into()
-      .map_or_else(|_outside_integer_range| None, Some)?;
+      .map_or_else(|_outside_integer_range| None, Some)
+    {
+      Some(present) => present,
+      None => return Ok(None),
+    };
     let Ok(left_idx) = Self::kerning_offset(&self.left_offset_table, left_2);
     let Ok(right_idx) = Self::kerning_offset(&self.right_offset_table, right_2);
     let Ok(value_16) = console_core_number_conversion::index(
       ::core::primitive::u64::wrapping_add(left_idx, right_idx),
     );
 
-    self.array.get(value_16).map(|value| {
+    Ok(self.array.get(value_16).map(|value| {
       let Ok(value_5) = value.get();
 
       {
         let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(value_5);
         migrated_value
       }
-    })
+    }))
   }
 
   fn kerning_offset(table: &LookupU16<'_>, glyph: u16) -> Result<u64, Never> {
@@ -549,111 +478,61 @@ impl<'a> FontReadWithArgs<'a> for Subtable6<'a> {
 }
 
 impl Subtable6<'_> {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Subtable6::kerning` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn kerning(&self, left: GlyphId, right: GlyphId) -> Option<i32> {
-    let Ok(value_14) = left.to_u32();
-
-    let left_2: u16 = value_14
-      .try_into()
-      .map_or_else(|_outside_integer_range| None, Some)?;
-    let Ok(value_15) = right.to_u32();
-
-    let right_2: u16 = value_15
-      .try_into()
-      .map_or_else(|_outside_integer_range| None, Some)?;
-
-    #[must_use]
-    fn tuple_kern(
-      value: i32,
-      vector: &Option<&[BigEndian<i16>]>,
-    ) -> core::result::Result<Option<i32>, console_core_never::Never> {
-      Ok(match vector {
-        Some(values) => {
-          let Ok(value_17) =
-            console_core_number_conversion::index(::core::primitive::u64::wrapping_shr(
-              {
-                let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(value);
-                migrated_value
-              },
-              1_u32,
-            ));
-
-          values.get(value_17).map(|adjustment| {
-            let Ok(value_8) = adjustment.get();
-
-            {
-              let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(value_8);
-              migrated_value
-            }
-          })
-        }
-        None => Some(value),
-      })
-    }
+  pub fn kerning(
+    &self,
+    left: GlyphId,
+    right: GlyphId,
+  ) -> Result<Option<i32>, console_core_never::Never> {
+    let Ok(left_id) = left.to_u32();
+    let Ok(right_id) = right.to_u32();
+    let indices =
+      u16::try_from(left_id).and_then(|row| u16::try_from(right_id).map(|column| (row, column)));
+    let (row, column) = match indices {
+      Ok(pair) => pair,
+      Err(_glyph_out_of_range) => return Ok(None),
+    };
 
     match self {
       Self::ShortValues(rows, columns, array, vector) => {
-        let Ok(left_idx) = Self::kerning_for_short_values(left_2, rows);
-        let Ok(right_idx) = Self::kerning_on_short_values(right_2, columns);
-        let idx = ::core::primitive::u64::wrapping_add(
-          {
-            let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(left_idx);
-            migrated_value
-          },
-          {
-            let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(right_idx);
-            migrated_value
-          },
-        );
-        let Ok(value_18) = console_core_number_conversion::index(idx);
-
-        let value = array.get(value_18).map(|value| {
-          let Ok(value_9) = value.get();
-
-          {
-            let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, i32>(value_9);
-            migrated_value
-          }
-        })?;
-
-        {
-          let Ok(explicit_value) = tuple_kern(value, vector);
-          explicit_value
-        }
+        let Ok(base) = Self::kerning_for_short_values(row, rows);
+        let Ok(offset) = Self::kerning_on_short_values(column, columns);
+        let Ok(slot) =
+          console_core_number_conversion::index(u64::from(base).wrapping_add(u64::from(offset)));
+        let value = array.get(slot).map(|entry| {
+          let Ok(short) = entry.get();
+          i32::from(short)
+        });
+        Self::tuple_kern(value, *vector)
       }
       Self::LongValues(rows, columns, array, vector) => {
-        let Ok(left_idx) = Self::kerning_for_long_values(left_2, rows);
-        let Ok(right_idx) = Self::kerning_on_long_values(right_2, columns);
-        let idx = ({
-          let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(left_idx);
-          migrated_value
-        })
-        .checked_add({
-          let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(right_idx);
-          migrated_value
-        })?;
-        let Ok(value_19) = console_core_number_conversion::index(idx);
-
-        let value = array.get(value_19).map(|value| {
-          let Ok(value_21) = value.get();
-
-          value_21
-        })?;
-        let value_10 = value;
-
-        {
-          let Ok(explicit_value) = tuple_kern(value_10, vector);
-          explicit_value
-        }
+        let Ok(base) = Self::kerning_for_long_values(row, rows);
+        let Ok(offset) = Self::kerning_on_long_values(column, columns);
+        let Ok(slot) =
+          console_core_number_conversion::index(u64::from(base).wrapping_add(u64::from(offset)));
+        let value = array.get(slot).map(|entry| {
+          let Ok(long) = entry.get();
+          long
+        });
+        Self::tuple_kern(value, *vector)
       }
     }
+  }
+
+  fn tuple_kern(
+    value: Option<i32>,
+    vector: Option<&[BigEndian<i16>]>,
+  ) -> Result<Option<i32>, Never> {
+    let (offset, values) = match (value, vector) {
+      (Some(offset), Some(values)) => (offset, values),
+      (None, Some(_) | None) => return Ok(None),
+      (Some(direct), None) => return Ok(Some(direct)),
+    };
+    let Ok(bytes) = console_core_number_conversion::wrapped::<_, u64>(offset);
+    let Ok(position) = console_core_number_conversion::index(bytes.wrapping_shr(1));
+    Ok(values.get(position).map(|entry| {
+      let Ok(adjustment) = entry.get();
+      i32::from(adjustment)
+    }))
   }
 
   fn kerning_for_short_values(
@@ -770,10 +649,14 @@ mod tests {
     for pair in pairs {
       assert_eq!(
         subtable0.kerning(
-          <::console_core_font_types::GlyphId as ::core::convert::From<::core::primitive::u32>>::from(pair.0),
-          <::console_core_font_types::GlyphId as ::core::convert::From<::core::primitive::u32>>::from(pair.1)
-        ),
-        Some(pair.2)
+            <::console_core_font_types::GlyphId as ::core::convert::From<
+              ::core::primitive::u32,
+            >>::from(pair.0),
+            <::console_core_font_types::GlyphId as ::core::convert::From<
+              ::core::primitive::u32,
+            >>::from(pair.1),
+          ),
+        Ok(Some(pair.2))
       );
     }
 
@@ -820,8 +703,8 @@ mod tests {
               ::core::primitive::u32,
             >>::from(right),
           ) {
-            Some(kerning) => kerning,
-            None => {
+            Ok(Some(kerning)) => kerning,
+            Ok(None) => {
               return Err(crate::test_support::Failure::from(alloc::format!(
                 "expected kerning value for {left} and {right}"
               )));
@@ -1078,8 +961,8 @@ mod tests {
               ::core::primitive::u32,
             >>::from(right),
           ) {
-            Some(kerning) => kerning,
-            None => {
+            Ok(Some(kerning)) => kerning,
+            Ok(None) => {
               return Err(crate::test_support::Failure::from(format!(
                 "expected kerning value for {left} and {right}"
               )));

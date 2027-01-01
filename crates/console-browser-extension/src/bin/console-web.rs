@@ -16,14 +16,14 @@
 //! packing the same files again under a new number every apply would be the
 //! browser taking a new add-on every time the machine was told to catch up.
 
-use console_core_places::LocalPlaces;
+use console_device_locations::LocalPlaces;
 use std::path::Path;
 use std::process::ExitCode;
 
 use console_browser_extension::{PALETTE, source, stamp};
 use console_core_arguments::{Command, Flag, Operands, Presence, Takes, read};
-use console_core_atomic_writes::filesystem::{self, FileSystem};
-use console_core_atomic_writes::{Effect, LocalFiles, Stored, run_shared};
+use console_operating_system_atomic_writes::filesystem::{self, FileSystem};
+use console_operating_system_atomic_writes::{Effect, LocalFiles, Stored, run_shared};
 use console_core_never::Never;
 
 const ALWAYS: Flag = Flag {
@@ -76,7 +76,7 @@ fn main() -> ExitCode {
   };
   let Ok(always) = line.presence(ALWAYS);
 
-  let Ok(said) = LocalPlaces::run(console_core_places::home());
+  let Ok(said) = LocalPlaces::run(console_device_locations::home());
 
   let home = match said {
     Some(home) => home,
@@ -89,7 +89,7 @@ fn main() -> ExitCode {
 
   let at = home.join(PALETTE);
 
-  let original = match LocalFiles::run(console_core_atomic_writes::read_text(&at)) {
+  let original = match LocalFiles::run(console_operating_system_atomic_writes::read_text(&at)) {
     Ok(css) => css,
     Err(_unreadable) => {
       eprintln!("{}: no palette to dress the add-on in", at.display());
@@ -136,7 +136,7 @@ fn main() -> ExitCode {
   let Ok(files) = source::every(&version, source::Palette(&palette));
   let Ok(made) = console_browser_extension::pack::zip(&files);
 
-  match LocalFiles::run(console_core_atomic_writes::whole_with_folders(&xpi, &made)) {
+  match LocalFiles::run(console_operating_system_atomic_writes::whole_with_folders(&xpi, &made)) {
     Ok(()) => {}
     Err(why) => {
       eprintln!("{}: {why}", xpi.display());
@@ -149,7 +149,7 @@ fn main() -> ExitCode {
     version: version.clone(),
   });
 
-  match LocalFiles::run(console_core_atomic_writes::whole_with_folders(
+  match LocalFiles::run(console_operating_system_atomic_writes::whole_with_folders(
     &stamped,
     note.as_bytes(),
   )) {
@@ -165,7 +165,7 @@ fn main() -> ExitCode {
 }
 
 fn note_beside(at: &Path) -> Result<Option<stamp::Stamp>, Never> {
-  let Ok(said) = LocalFiles::run(console_core_atomic_writes::read(at));
+  let Ok(said) = LocalFiles::run(console_operating_system_atomic_writes::read(at));
 
   Ok(match said {
     Stored::Text(said_2) => {
@@ -187,7 +187,7 @@ fn note_beside(at: &Path) -> Result<Option<stamp::Stamp>, Never> {
 
 fn packed_version(at: &Path) -> Result<Option<String>, Never> {
   Ok(
-    match LocalFiles::run(console_core_atomic_writes::read_bytes(at)) {
+    match LocalFiles::run(console_operating_system_atomic_writes::read_bytes(at)) {
       Ok(bytes) => {
         let Ok(said) = stamp::version_of(&bytes);
 

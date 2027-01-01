@@ -19,6 +19,9 @@ path = "src/bin/login-greeter.rs"
 [dependencies]
 console-core-arithmetic.workspace = true
 console-core-failures.workspace = true
+console-device-locations.workspace = true
+console-device-lock-configuration.workspace = true
+console-operating-system-atomic-writes.workspace = true
 console-operating-system-battery.workspace = true
 console-core-time.workspace = true
 console-core-computer-concepts.workspace = true
@@ -28,7 +31,7 @@ console-operating-system = { workspace = true, features = ["raw-input", "login"]
 console-core-arguments.workspace = true
 console-core-color.workspace = true
 console-operating-system-palette.workspace = true
-console-palette.workspace = true
+console-device-palette.workspace = true
 console-core-geometry.workspace = true
 console-core-never.workspace = true
 console-core-iteration.workspace = true
@@ -42,10 +45,11 @@ console-input-configuration = { workspace = true, features = ["panel"] }
 console-input-event-devices.workspace = true
 console-login-pattern.workspace = true
 console-login-window.workspace = true
+console-panel-user-interface.workspace = true
 console-program-contract.workspace = true
-console-screen.workspace = true
+console-device-screen.workspace = true
 console-core-state-machine.workspace = true
-console-status-bar.workspace = true
+console-application-status-bar.workspace = true
 
 
 [lints]

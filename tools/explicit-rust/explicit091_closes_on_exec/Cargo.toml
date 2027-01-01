@@ -15,11 +15,6 @@ dylint_linting = { workspace = true }
 
 [dev-dependencies]
 dylint_testing = { workspace = true }
-rustix = { version = "1", features = ["pipe", "fs", "net", "event", "process"] }
-
-[[example]]
-name = "main"
-path = "examples/main.rs"
 
 [package.metadata.rust-analyzer]
 rustc_private = true

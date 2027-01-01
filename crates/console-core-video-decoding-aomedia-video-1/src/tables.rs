@@ -191,13 +191,6 @@ static dav1d_block_dimensions: [[u8; 4]; BlockSize::COUNT] = [
 
 impl BlockSize {
   #[inline]
-  #[cfg_attr(
-    dylint_lib = "explicit014_no_index_slice",
-    expect(
-      explicit014_no_index_slice,
-      reason = "the dimension table has one entry per block size in the exact enum order"
-    )
-  )]
   pub fn dimensions(self) -> core::result::Result<&'static [u8; 4], console_core_never::Never> {
     let Ok(ordinal) = self.ordinal();
     let Ok(position) = console_core_number_conversion::index(ordinal);
@@ -430,13 +423,6 @@ pub static dav1d_max_txfm_size_for_bs: [[TxfmSize; 4]; BlockSize::COUNT] = {
   ]
 };
 
-#[cfg_attr(
-  dylint_lib = "explicit004_no_panic",
-  expect(
-    explicit004_no_panic,
-    reason = "the mode tables are generated only in static initializers, where a missing ordinal fails compilation"
-  )
-)]
 const fn mode_table<T: Copy, const N: usize>(
   initial_value: T,
   entries: [(u8, T); N],

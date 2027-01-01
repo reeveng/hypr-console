@@ -7,14 +7,15 @@ use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
+use crate::chooser::Ticket;
 use console_browser_downloads::DownloadServices;
-use console_core_atomic_writes::filesystem::{self, FileSystem};
 use console_core_color::palette::Wearing;
+use console_core_effect::portable::Effect;
 use console_core_fonts::Font;
 use console_core_geometry::{Point, Rectangle, Size};
 use console_core_never::Never;
 use console_core_schema::{Identity, Schema};
-use console_core_state_machine::portable::Effect;
+use console_operating_system_atomic_writes::filesystem::{self, FileSystem};
 use console_panel_user_interface::ui::browsing::{Movement, PickerAction};
 use console_panel_user_interface::ui::painting::{self, Frame};
 use console_panel_user_interface::ui::shapes::Edge;
@@ -59,13 +60,8 @@ pub(crate) enum Choice {
   Selected(PathBuf),
 }
 
-pub(crate) struct PickRequest {
-  pub tab: u32,
-  pub chooser: u64,
-}
-
 pub(crate) struct Picker {
-  request: PickRequest,
+  ticket: Ticket,
   folder: PathBuf,
   entries: Vec<Entry>,
   selected: u32,
@@ -189,14 +185,13 @@ fn open_downloads(
 impl Picker {
   #[must_use = "this effect does nothing until it is run"]
   pub(crate) fn new<Dependency: DownloadServices>(
-    tab: u32,
-    chooser: u64,
+    ticket: Ticket,
   ) -> impl Effect<Self, io::Error, Dependency> {
-    move |services: &mut Dependency| Self::open(tab, chooser, services)
+    move |services: &mut Dependency| Self::open(ticket, services)
   }
 
   fn open_home(services: &mut impl DownloadServices) -> io::Result<(PathBuf, Vec<Entry>)> {
-    let Ok(home) = console_core_places::home().run(services.places());
+    let Ok(home) = console_device_locations::home().run(services.places());
     let folder = home.ok_or_else(|| io::Error::other("no folder for the upload chooser"))?;
     let entries = list(&folder, services.files())?;
     Ok((folder, entries))
@@ -205,7 +200,7 @@ impl Picker {
   fn downloads(
     services: &mut impl DownloadServices,
   ) -> io::Result<Option<(PathBuf, Vec<Entry>)>> {
-    let Ok(downloads) = console_core_places::Folder::Downloads
+    let Ok(downloads) = console_device_locations::Folder::Downloads
       .user()
       .run(services.places());
 
@@ -215,14 +210,14 @@ impl Picker {
     }
   }
 
-  fn open(tab: u32, chooser: u64, services: &mut impl DownloadServices) -> io::Result<Self> {
+  fn open(ticket: Ticket, services: &mut impl DownloadServices) -> io::Result<Self> {
     let download_folder = Self::downloads(services)?;
     let (folder, entries) = match download_folder {
       Some(opened) => opened,
       None => Self::open_home(services)?,
     };
     Ok(Self {
-      request: PickRequest { tab, chooser },
+      ticket,
       folder,
       entries,
       selected: 0,
@@ -230,8 +225,8 @@ impl Picker {
     })
   }
 
-  pub(crate) fn request(&self) -> Result<&PickRequest, Never> {
-    Ok(&self.request)
+  pub(crate) fn ticket(&self) -> Result<Ticket, Never> {
+    Ok(self.ticket)
   }
 
   fn rows(height: u32) -> Result<u32, Never> {
@@ -407,13 +402,13 @@ impl Picker {
 mod tests {
   use super::*;
   use crate::downloads::Staging;
-  use console_core_atomic_writes::LocalFiles;
+  use console_operating_system_atomic_writes::LocalFiles;
 
   fn add_link_targets(parent: &Path, folder: &Path) -> io::Result<()> {
     let directory = parent.join("directory");
     LocalFiles::run(filesystem::create_directory(&directory))?;
     let file = parent.join("file");
-    LocalFiles::run(console_core_atomic_writes::whole(&file, b""))
+    LocalFiles::run(console_operating_system_atomic_writes::whole(&file, b""))
       .map_err(|fault| io::Error::other(fault.to_string()))?;
     LocalFiles::run(filesystem::symbolic_link(
       &directory,
@@ -433,7 +428,8 @@ mod tests {
       folder.join("vault.key"),
       folder.join("a-file.txt"),
     ] {
-      LocalFiles::run(console_core_atomic_writes::whole(&path, b"")).map_err(io::Error::other)?;
+      LocalFiles::run(console_operating_system_atomic_writes::whole(&path, b""))
+        .map_err(io::Error::other)?;
     }
 
     LocalFiles::run(filesystem::hard_link(
@@ -445,7 +441,7 @@ mod tests {
 
   #[test]
   fn the_picker_hides_secrets_and_links_before_displaying_names() -> io::Result<()> {
-    let fixture = console_core_temporary_directories::LocalTemporaryDirectories::run(
+    let fixture = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
       Staging::temporary("browser-file-picker"),
     )?;
     let parent = fixture.as_ref();
@@ -454,7 +450,10 @@ mod tests {
     add_link_targets(parent, &folder)?;
 
     add_sample_files(&folder)?;
-    let entries = list(&folder, &mut console_core_atomic_writes::LocalFiles)?;
+    let entries = list(
+      &folder,
+      &mut console_operating_system_atomic_writes::LocalFiles,
+    )?;
     let labels: Vec<_> = entries.iter().map(|entry| entry.label.as_str()).collect();
     assert_eq!(labels, ["Up one folder", "z-folder/", "a-file.txt"]);
     assert!(matches!(

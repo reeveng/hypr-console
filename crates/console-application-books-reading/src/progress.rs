@@ -28,7 +28,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use console_core_never::Never;
-use console_core_places::Base;
+use console_device_locations::Base;
 
 pub const WHOLE: u32 = 10_000;
 
@@ -36,11 +36,21 @@ pub const NAMED: &str = "books";
 
 pub const OPEN: &str = "books-open";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Location {
   pub section: u32,
   pub fraction: Fraction,
   pub percent: Percent,
+}
+
+impl Default for Location {
+  fn default() -> Self {
+    Self {
+      section: 0,
+      fraction: Fraction::default(),
+      percent: Percent::ZERO,
+    }
+  }
 }
 
 pub struct SavedLocation<'a> {
@@ -228,6 +238,15 @@ pub fn percent(position: Position, through: Fraction) -> Result<Percent, Never> 
 mod tests {
   use super::*;
   use console_core_arithmetic::WithinLimitsAdd;
+
+  #[test]
+  fn a_new_book_starts_at_zero_progress() {
+    let start = Location::default();
+
+    assert_eq!(start.section, 0);
+    assert_eq!(start.fraction, Fraction(0));
+    assert_eq!(start.percent, Percent::ZERO);
+  }
 
   #[test]
   fn a_place_is_written_and_read_back_with_a_name_that_has_spaces_in_it() {

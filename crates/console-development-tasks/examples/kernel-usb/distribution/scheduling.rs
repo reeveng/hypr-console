@@ -2,12 +2,12 @@
 //! vCPU and the viewer share one fair CPU weight. Builds run beforehand.
 //! The user manager removes the scope when the last process exits.
 use super::{Duration, Never, Stdio, command_status};
-use console_core_places::{LocalPlaces, Locations};
-use console_waiting::{Schedule, clock::LiveClock, until_some};
+use console_device_locations::{LocalPlaces, Locations};
+use console_operating_system_waiting::{Schedule, clock::LiveClock, until_some};
 use std::process::Command;
 
 fn request(pid: u32) -> Result<Command, Never> {
-  let Ok(mut command) = console_bus::cli::command([
+  let Ok(mut command) = console_bus_freedesktop::cli::command([
     "--user",
     "--quiet",
     "--timeout=1s",
@@ -42,7 +42,7 @@ fn joined(pid: u32) -> Result<Option<()>, Never> {
   let path = format!("/proc/{pid}/cgroup");
   let Ok(schedule) = Schedule::asking_every(Duration::from_millis(250), Duration::from_millis(2));
   LiveClock::run(until_some(schedule, || {
-    let read = console_core_atomic_writes::filesystem::read_text(&path);
+    let read = console_operating_system_atomic_writes::filesystem::read_text(&path);
     let groups = super::LocalFiles::run(read);
     Ok(
       groups
@@ -68,7 +68,7 @@ fn request_scope() -> Result<(), Never> {
   let pid = std::process::id();
   let Ok(mut command) = request(pid);
   let result =
-    console_core_processes::Effect::run(command_status(Duration::from_secs(2)), &mut command);
+    console_operating_system_processes::Effect::run(command_status(Duration::from_secs(2)), &mut command);
 
   match result.map(|status| status.code()) {
     Ok(Some(0)) => match joined(pid) {

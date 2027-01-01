@@ -52,13 +52,6 @@ fn inked_pixels(pixels: &[u8]) -> Result<u32, Never> {
   )
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit088_no_arriving_length",
-  expect(
-    explicit088_no_arriving_length,
-    reason = "the slab allocation is sized by the fixed WIDE and TALL test dimensions"
-  )
-)]
 fn slab() -> Result<Vec<u8>, Never> {
   let long = WIDE.within_limits_multiply(TALL).within_limits_multiply(4);
   let Ok(long_2) = index(long);

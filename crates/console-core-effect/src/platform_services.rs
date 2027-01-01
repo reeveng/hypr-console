@@ -6,11 +6,6 @@ pub mod platform {
   pub use console_core_effect_platform::*;
 }
 
-#[cfg(feature = "host")]
-pub mod platform_runtime {
-  pub use console_core_effect_platform_runtime::*;
-}
-
 pub mod platform_logger {
   pub use console_core_effect_platform_logger::*;
 }
@@ -20,7 +15,7 @@ pub mod configuration {
 }
 
 pub mod configuration_provider {
-  pub use console_core_effect_configuration_provider::*;
+  pub use console_core_effect_configuration::{Error, File};
 }
 
 pub mod console {
@@ -29,11 +24,6 @@ pub mod console {
 
 pub mod terminal {
   pub use console_core_effect_terminal::*;
-}
-
-#[cfg(feature = "host")]
-pub mod standard_input_output {
-  pub use console_core_effect_standard_input_output::*;
 }
 
 pub mod environment {

@@ -6,8 +6,8 @@
 //! [`message_storage::Owned`] or limit allocation requests and buffer bytes
 //! with [`message_storage::Budgeted`]. Paths, output and notifications still own their data.
 //! The service protocols, configuration records and
-//! recovery machines use borrowed inputs or fixed storage. The `std` feature
-//! enables host-specific program resolution and path events.
+//! recovery machines use borrowed inputs or fixed storage. Hosted providers
+//! resolve executable names and supply path events.
 //!
 //! The `programs.md` note in Orbit is the argument and this is the contract it
 //! arrives at.
@@ -84,12 +84,12 @@
 #![forbid(unsafe_code)]
 
 extern crate alloc;
-#[cfg(feature = "std")]
-extern crate std;
 
 pub mod background_job;
+pub mod applications;
 pub mod effect;
 pub mod event;
+mod event_groups;
 pub mod file_changes;
 mod file_path;
 pub mod message_storage;

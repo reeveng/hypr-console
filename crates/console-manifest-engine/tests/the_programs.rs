@@ -10,7 +10,7 @@
 //! the machine whether a program by that name was installed. It caught what it
 //! could see and missed what it could not, and it once reported `info` -- an
 //! argument to `bluetoothctl` -- as a program the desktop runs. The list is
-//! `console_core_external_programs::EVERY` now, one variant per program, so
+//! `console_device_external_programs::EVERY` now, one variant per program, so
 //! nothing here has to guess: the first test below is the whole of what the
 //! table was for, and it reads the enum rather than a copy of it.  The other
 //! two are the ratchet. A program named by a string is a program the enum does
@@ -22,7 +22,7 @@
 //! The scan used to allow one kind of literal: a program of this tree's own,
 //! on the grounds that `[build]` names it. That was the same unchecked claim
 //! the foreign ones had stopped being, made about a different list, and
-//! `console-core-internal-programs` is the list it should have been read off.
+//! `console-device-internal-programs` is the list it should have been read off.
 //! So there are two crossings here now, one per list, and the scan allows
 //! nothing. EXPLICIT036 reads a test build as well now, so
 //! the scan is the second thing holding that line rather than the only one; it
@@ -35,22 +35,22 @@ mod reading;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use console_core_external_programs::{EVERY, Origin};
+use console_device_external_programs::{EVERY, Origin};
 use console_core_never::Never;
-use console_manifest_engine::machines;
+use console_manifest_records::machines;
 use console_repository::sources::{LocalSources, Spelled, Word, of_every_crate, spells};
 use reading::{Failure, Section, read, root, section};
 
 fn sources() -> Result<Vec<(PathBuf, String)>, Failure> {
   let Ok(root) = root();
   let ourself = root.join(file!());
-  let declaring = root.join("crates/console-core-external-programs/src/lib.rs");
+  let declaring = root.join("crates/console-program-executables/src/external.rs");
   let Ok(found) = LocalSources::run(of_every_crate(&root, &[&ourself, &declaring]));
   let mut read = Vec::new();
 
   for at in found {
-    let said = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(&at),
+    let said = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read_text(&at),
     )?;
 
     read.push((at, said));
@@ -68,8 +68,8 @@ fn all_said() -> Result<String, Failure> {
   let mut parts: Vec<_> = sources.into_iter().map(|(_, said)| said).collect();
 
   for path in recipe_sources {
-    let source = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(path),
+    let source = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read_text(path),
     )?;
     parts.push(source);
   }
@@ -110,7 +110,7 @@ fn every_program_of_ours_that_is_run_is_in_the_manifest() -> Result<(), Failure>
   let named = section(&held, Section::Build)?;
   let machine_builds = section(&every_machine, Section::Build)?;
   let built: BTreeSet<String> = named.into_iter().chain(machine_builds).collect();
-  let missing: Vec<&str> = console_core_internal_programs::EVERY
+  let missing: Vec<&str> = console_device_internal_programs::EVERY
     .iter()
     .flat_map(|ours| {
       let Ok(name) = ours.name();
@@ -151,7 +151,7 @@ fn nothing_starts_a_program_by_writing_its_name() -> Result<(), Failure> {
   assert!(
     strange.is_empty(),
     "these name a program instead of asking for one: a program this desktop did not write is a \
-         console_core_external_programs::Program and one it did write is a console_core_internal_programs::InternalProgram \
+         console_device_external_programs::Program and one it did write is a console_device_internal_programs::InternalProgram \
          -- {strange:?}"
   );
 
@@ -179,7 +179,7 @@ fn reference(
 #[test]
 fn nothing_of_ours_named_here_has_stopped_being_run() -> Result<(), Failure> {
   let said = all_said()?;
-  let gone: Vec<&str> = console_core_internal_programs::EVERY
+  let gone: Vec<&str> = console_device_internal_programs::EVERY
     .iter()
     .flat_map(|ours| {
       let Ok(found) = reference(&said, &["InternalProgram"], ours);

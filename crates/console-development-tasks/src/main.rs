@@ -15,16 +15,17 @@ use std::process::ExitCode;
 
 use cargo_metadata::DependencyKind;
 use console_core_arguments::CommandLine;
-use console_core_atomic_writes::LocalFiles;
-use console_core_atomic_writes::Stored;
-use console_core_external_programs::LocalPrograms;
-use console_core_external_programs::{Installed, Program, installed};
+use console_operating_system_atomic_writes::LocalFiles;
+use console_operating_system_atomic_writes::Stored;
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::LocalPrograms;
+use console_device_external_programs::{Installed, Program, installed};
 use console_core_never::Never;
 use console_development_tasks::reached::{
   self, Affected, Change, Dependency, Kind, LOCK, MANIFEST, Member, Package, Scope,
 };
 use console_development_tasks::ready::{
-  Before, Checkout, Ready, ReadyEffect, ReadyEvent, Run, Step, Tree,
+  Before, Checkout, Ready, ReadyEffect, ReadyEvent, Run, Step, Tree, TreeId,
 };
 use console_development_tasks::task::{self, Suite, Task};
 use console_operating_system::program_lifetime::alongside;
@@ -261,13 +262,13 @@ fn started(words: &[String], environment: &[(&str, &str)]) -> Result<(), TaskErr
   let (program, rest) = words
     .split_first()
     .ok_or_else(|| TaskError::Failed(said.clone()))?;
-  let Ok(mut command) = console_core_external_programs::command_for(program);
+  let Ok(mut command) = console_device_external_programs::command_for(program);
 
   command.args(rest).envs(environment.iter().copied());
 
   let began = console_operating_system::Effect::run(alongside(), &mut command);
   let mut running = began.map_err(|why| TaskError::Unstarted(said.clone(), why))?;
-  let waited = console_waiting::clock::LiveClock::run(running.wait());
+  let waited = console_operating_system_waiting::clock::LiveClock::run(running.wait());
   let status = waited.map_err(|why| TaskError::Unstarted(said.clone(), why))?;
 
   match status.code() {
@@ -389,24 +390,37 @@ fn invalid_test_selection<T>() -> Result<T, TaskError> {
   )))
 }
 
-fn tree_state() -> Result<Checkout, TaskError> {
+fn tree_identity() -> Result<TreeId, TaskError> {
   let now = answer(Program::Git, &["rev-parse", "HEAD^{tree}"])?;
+  let revision = answer(Program::Just, &["_ready-key"])?;
+  let rules = u64::from_str_radix(revision.trim(), 16)
+    .map_err(|_| TaskError::Unread(String::from("the shared lint revision")))?;
+
+  Ok(TreeId {
+    git: now.trim().to_string(),
+    rules,
+  })
+}
+
+fn tree_state() -> Result<Checkout, TaskError> {
+  let tree_id = tree_identity()?;
   let loose = answer(Program::Git, &["status", "--porcelain"])?;
   let tree = match loose.trim().as_bytes() {
     [] => Tree::Committed,
     [_, ..] => Tree::Loose,
   };
 
-  Ok(Checkout {
-    tree_id: now.trim().to_string(),
-    tree,
-  })
+  Ok(Checkout { tree_id, tree })
 }
 
-fn passed_at() -> Result<PathBuf, TaskError> {
+fn passed_at(rules: u64) -> Result<PathBuf, TaskError> {
   let common = answer(Program::Git, &["rev-parse", "--git-common-dir"])?;
 
-  Ok(Path::new(common.trim()).join(PASSED))
+  Ok(
+    Path::new(common.trim())
+      .join(PASSED)
+      .with_extension(format!("{rules:016x}")),
+  )
 }
 
 fn ready(root: &Path, run: &Run) -> Result<(), TaskError> {
@@ -458,7 +472,7 @@ impl ReadyInterpreter<'_> {
       }),
       ReadyEffect::RecheckTree => tree_state().map(ReadyEvent::TreeRechecked),
       ReadyEffect::RecordPass { path, tree_id } => LocalFiles::run(
-        console_core_atomic_writes::whole(path, format!("{tree_id}\n").as_bytes()),
+        console_operating_system_atomic_writes::whole(path, format!("{tree_id}\n").as_bytes()),
       )
       .map_err(|why| TaskError::Workspace(WorkspaceError::Unwritten(why.to_string())))
       .map(|()| ReadyEvent::PassRecorded),
@@ -468,8 +482,8 @@ impl ReadyInterpreter<'_> {
 
 fn inspect_ready() -> Result<ReadyEvent, TaskError> {
   let checkout = tree_state()?;
-  let pass_file = passed_at()?;
-  let Ok(held) = LocalFiles::run(console_core_atomic_writes::read(&pass_file));
+  let pass_file = passed_at(checkout.tree_id.rules)?;
+  let Ok(held) = LocalFiles::run(console_operating_system_atomic_writes::read(&pass_file));
   let last_pass = match held {
     Stored::Text(said) => Some(said),
     Stored::Absent => None,
@@ -506,11 +520,28 @@ fn ask(root: &Path, step: &Step) -> Result<(), TaskError> {
       &["--all-targets", "--all-features", "--", "-D", "warnings"],
     ),
     Step::Rules(scope) => {
-      let Ok(flags) = scope.flags();
+      let Ok(arguments) = ready_rule_arguments(scope);
+      let Ok(words) = Program::Just.words(arguments);
 
-      rules(&flags)
+      alone(&words, &[])
     }
   }
+}
+
+fn ready_rule_arguments(scope: &Scope) -> Result<Vec<String>, Never> {
+  let mut arguments = vec![String::from("_ready-rules")];
+
+  match scope {
+    Scope::Workspace => {}
+    Scope::Packages(packages) => {
+      for package in packages {
+        arguments.push(String::from("--package"));
+        arguments.push(package.clone());
+      }
+    }
+  }
+
+  Ok(arguments)
 }
 
 fn nix_test(root: &Path, suite: Suite, panel: Option<&str>) -> Result<(), TaskError> {
@@ -568,7 +599,7 @@ fn manifest_history(root: &Path) -> Result<PathBuf, TaskError> {
   }
 
   let fixture = root.join("target/console-test-manifests.import");
-  LocalFiles::run(console_core_atomic_writes::whole(
+  LocalFiles::run(console_operating_system_atomic_writes::whole(
     &fixture,
     stream.as_bytes(),
   ))
@@ -723,8 +754,8 @@ fn firmware_rules(flags: &[String], selection: Vec<String>) -> Result<(), TaskEr
 fn map(root: &Path) -> Result<(), TaskError> {
   toolchain()?;
 
-  let kept = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_directory(FACTS),
+  let kept = console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_directory(FACTS),
   );
 
   match kept {
@@ -788,8 +819,8 @@ fn draw_map(root: &Path) -> Result<(), TaskError> {
 }
 
 fn checked_from_nothing() -> Result<(), TaskError> {
-  let checked: Vec<PathBuf> = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_directory(CHECKED),
+  let checked: Vec<PathBuf> = match console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_directory(CHECKED),
   ) {
     Ok(entries) => entries
       .flatten()
@@ -811,7 +842,7 @@ fn checked_from_nothing() -> Result<(), TaskError> {
 }
 
 fn checked_directory(
-  entry: console_core_atomic_writes::filesystem::DirectoryEntry,
+  entry: console_operating_system_atomic_writes::filesystem::DirectoryEntry,
 ) -> Result<Option<PathBuf>, Never> {
   Ok(match entry.file_type() {
     Ok(kind) => match DirectoryKind::from(kind.is_dir()) {
@@ -839,11 +870,8 @@ fn reached_since(root: &Path, since: Option<String>) -> Result<Scope, TaskError>
 }
 
 fn changed_paths(revision: &str) -> Result<Vec<String>, TaskError> {
-  let checkout = tree_state()?;
-  let between = answer(
-    Program::Git,
-    &["diff", "--name-only", revision, &checkout.tree_id],
-  )?;
+  let now = answer(Program::Git, &["rev-parse", "HEAD^{tree}"])?;
+  let between = answer(Program::Git, &["diff", "--name-only", revision, now.trim()])?;
   let uncommitted = answer(Program::Git, &["diff", "--name-only", "HEAD"])?;
   let untracked = answer(
     Program::Git,
@@ -918,7 +946,7 @@ fn from_history(at: &str) -> Result<String, TaskError> {
 }
 
 fn on_disk(file: &str) -> Result<String, TaskError> {
-  let Ok(held) = LocalFiles::run(console_core_atomic_writes::read(Path::new(file)));
+  let Ok(held) = LocalFiles::run(console_operating_system_atomic_writes::read(Path::new(file)));
 
   match held {
     Stored::Text(said) => Ok(said),
@@ -932,10 +960,9 @@ fn walking_out(root: &Path, packages: &[Package]) -> Result<BTreeSet<String>, Ne
         .iter()
         .reject(|package| package.member != Member::Yes)
         .flat_map(|package| {
-            #[cfg_attr(dylint_lib = "explicit086_no_climbing_join", expect(explicit086_no_climbing_join, reason = "package directories come from package(), which strips the checkout root and checks every remaining path component"))]
             let folder = root.join(&package.directory);
-            let Ok(sources) = console_core_directory_listing::LocalDirectories::run(console_core_directory_listing::files(&folder.join("src")));
-            let Ok(tests) = console_core_directory_listing::LocalDirectories::run(console_core_directory_listing::files(&folder.join("tests")));
+            let Ok(sources) = console_operating_system_directory_listing::LocalDirectories::run(console_operating_system_directory_listing::files(&folder.join("src")));
+            let Ok(tests) = console_operating_system_directory_listing::LocalDirectories::run(console_operating_system_directory_listing::files(&folder.join("tests")));
 
             sources
                 .into_iter()
@@ -945,7 +972,7 @@ fn walking_out(root: &Path, packages: &[Package]) -> Result<BTreeSet<String>, Ne
                 .collect::<Vec<(String, PathBuf)>>()
         })
         .reject(|(_folder, file)| {
-            let Ok(held) = LocalFiles::run(console_core_atomic_writes::read(file));
+            let Ok(held) = LocalFiles::run(console_operating_system_atomic_writes::read(file));
 
             !match held {
                 Stored::Text(said) => said.contains(WALKS_OUT),
@@ -1054,6 +1081,25 @@ impl ::core::convert::From<bool> for DirectoryKind {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn shared_gate_receives_the_reached_packages_as_separate_arguments() {
+    let packages = BTreeSet::from(["console-a".to_string(), "console-b".to_string()]);
+    let Ok(selected) = ready_rule_arguments(&Scope::Packages(packages));
+    let Ok(all) = ready_rule_arguments(&Scope::Workspace);
+
+    assert_eq!(
+      selected,
+      [
+        "_ready-rules",
+        "--package",
+        "console-a",
+        "--package",
+        "console-b"
+      ]
+    );
+    assert_eq!(all, ["_ready-rules"]);
+  }
 
   #[test]
   fn only_panel_tests_accept_a_second_argument() {

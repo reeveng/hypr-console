@@ -1,4 +1,4 @@
-use console_core_atomic_writes::LocalFiles;
+use console_operating_system_atomic_writes::LocalFiles;
 use std::error::Error;
 use std::ffi::OsStr;
 use std::fs;
@@ -12,19 +12,12 @@ use console_login_session::{
 
 const SERVICE: &str = "console-login-test";
 
-#[cfg_attr(
-  dylint_lib = "explicit086_no_climbing_join",
-  expect(
-    explicit086_no_climbing_join,
-    reason = "each call in this fixture supplies a fixed single-component name inside Cargo's temporary test directory"
-  )
-)]
 fn rules(name: &str) -> Result<PathBuf, Box<dyn Error>> {
   let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
   let check = folder.join("check");
 
-  console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::create_folders(&folder),
+  console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::create_folders(&folder),
   )?;
 
   let script = "#!/bin/sh\nIFS= read -r secret\n[ \"$secret\" = tat ]\n";
@@ -36,12 +29,12 @@ fn rules(name: &str) -> Result<PathBuf, Box<dyn Error>> {
     check.display()
   );
 
-  LocalFiles::run(console_core_atomic_writes::whole_with_permissions(
+  LocalFiles::run(console_operating_system_atomic_writes::whole_with_permissions(
     &check,
     script.as_bytes(),
     fs::Permissions::from_mode(0o755),
   ))?;
-  LocalFiles::run(console_core_atomic_writes::whole(
+  LocalFiles::run(console_operating_system_atomic_writes::whole(
     &folder.join(SERVICE),
     stack.as_bytes(),
   ))?;
@@ -49,13 +42,6 @@ fn rules(name: &str) -> Result<PathBuf, Box<dyn Error>> {
   Ok(folder)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit026_env_read_once",
-  allow(
-    explicit026_env_read_once,
-    reason = "PAM is asked about the account running this test, and USER is the only place a test harness is told whose that is"
-  )
-)]
 fn person() -> Result<String, Box<dyn Error>> {
   let person = std::env::var("USER")?;
 
@@ -131,14 +117,14 @@ fn a_secretless_check_cannot_answer_a_password_prompt() -> Result<(), Box<dyn Er
 #[test]
 fn console_pam_denies_missing_and_incomplete_services() -> Result<(), Box<dyn Error>> {
   let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("console-pam-fallback");
-  console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::create_folders(&folder),
+  console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::create_folders(&folder),
   )?;
-  LocalFiles::run(console_core_atomic_writes::whole(
+  LocalFiles::run(console_operating_system_atomic_writes::whole(
     &folder.join("other"),
     include_bytes!("../../../files/etc/console-auth/other"),
   ))?;
-  LocalFiles::run(console_core_atomic_writes::whole(
+  LocalFiles::run(console_operating_system_atomic_writes::whole(
     &folder.join("incomplete"),
     b"account required pam_permit.so\n",
   ))?;
@@ -206,10 +192,10 @@ fn greeter_rules() -> Result<PathBuf, Box<dyn Error>> {
                  password required pam_deny.so\n\
                  session required pam_permit.so\n";
 
-  console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::create_folders(&folder),
+  console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::create_folders(&folder),
   )?;
-  LocalFiles::run(console_core_atomic_writes::whole(
+  LocalFiles::run(console_operating_system_atomic_writes::whole(
     &folder.join(SERVICE),
     stack.as_bytes(),
   ))?;

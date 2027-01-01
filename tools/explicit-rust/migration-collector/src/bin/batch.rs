@@ -170,6 +170,7 @@ fn metadata(root: &Path, manifest: Option<&str>) -> Outcome<Value> {
 struct Packages {
     paths: BTreeMap<String, PathBuf>,
     forks: BTreeSet<String>,
+    allocating: BTreeMap<String, Vec<String>>,
     target_directory: PathBuf,
 }
 
@@ -225,6 +226,16 @@ fn owned_packages(root: &Path, metadata: &Value) -> Outcome<Packages> {
         }
         if !member {
             packages.forks.insert(name.to_owned());
+        } else if package["metadata"]["console"]["freestanding"] == "alloc" {
+            let features = ["alloc", "no-std-float", "libm"]
+                .into_iter()
+                .flat_map(|feature| {
+                    package["features"]
+                        .get(feature)
+                        .map(|_| format!("{name}/{feature}"))
+                })
+                .collect();
+            packages.allocating.insert(name.to_owned(), features);
         }
     }
     Ok(packages)
@@ -624,9 +635,10 @@ fn read_capture(
     diagnostics: &[PathBuf],
     packages: &Packages,
     settings: Value,
-    verify_forks: Option<&[String]>,
+    libraries: &[String],
+    verify_forks: bool,
 ) -> Outcome<Capture> {
-    let builds = audit_plan(packages);
+    let builds = audit_plan(packages, libraries);
     if diagnostics.len() != builds.len() {
         return Err("capture is missing diagnostics for a requested target".into());
     }
@@ -651,9 +663,7 @@ fn read_capture(
             return Err(format!("capture is missing {} diagnostics", build.label).into());
         }
         let records = read(file)?;
-        if build.label == "fork-rules"
-            && let Some(libraries) = verify_forks
-        {
+        if build.label == "fork-rules" && verify_forks {
             verify_fork_libraries(packages, &records, libraries)?;
         }
         let destination = if build.firmware {
@@ -792,7 +802,34 @@ struct AuditBuild {
     firmware: bool,
 }
 
-fn audit_plan(packages: &Packages) -> Vec<AuditBuild> {
+const STORAGE_RULES: [&str; 2] = ["explicit143_caller_storage", "explicit144_hidden_scratch"];
+
+fn storage_rule(name: &str) -> bool {
+    STORAGE_RULES.contains(&name)
+}
+
+fn storage_build(packages: &Packages) -> Option<AuditBuild> {
+    let mut args = Vec::new();
+    for (name, features) in &packages.allocating {
+        if packages.paths.contains_key(name) {
+            args.extend(["-p".to_owned(), name.clone()]);
+            for feature in features {
+                args.extend(["--features".to_owned(), feature.clone()]);
+            }
+        }
+    }
+    if args.is_empty() {
+        return None;
+    }
+    args.extend(["--lib".to_owned(), "--no-default-features".to_owned()]);
+    Some(AuditBuild {
+        label: "storage",
+        args,
+        firmware: false,
+    })
+}
+
+fn audit_plan(packages: &Packages, libraries: &[String]) -> Vec<AuditBuild> {
     let mut builds = Vec::new();
     for (forks, label, targets) in [
         (false, "rules", &["--all-features", "--all-targets"][..]),
@@ -825,6 +862,9 @@ fn audit_plan(packages: &Packages) -> Vec<AuditBuild> {
             });
         }
     }
+    if libraries.iter().any(|name| storage_rule(name)) {
+        builds.extend(storage_build(packages));
+    }
     builds
 }
 
@@ -853,19 +893,40 @@ fn capture(
             libraries,
         )?),
     };
+    // Only the storage rules need this profile. A focused audit for any
+    // other rule must keep its original build matrix and diagnostics.
+    let storage: Vec<_> = match &selection {
+        Libraries::ByName(names) => *names,
+        Libraries::Built(paths) => paths.as_slice(),
+    }
+    .iter()
+    .zip(libraries)
+    .reject(|(_, name)| !storage_rule(name))
+    .map(|(value, _)| value.clone())
+    .collect();
+    let storage_args = match &selection {
+        Libraries::ByName(_) => base(Libraries::ByName(&storage)),
+        Libraries::Built(_) => base(Libraries::Built(storage)),
+    };
     let common = base(selection);
-    for build in audit_plan(packages) {
+    for build in audit_plan(packages, libraries) {
         if build.firmware {
             batch::verify(root, &snapshot)?;
         }
-        let mut args = common.clone();
+        let (mut args, settings) = match build.label {
+            "storage" => (
+                storage_args.clone(),
+                format!("minimum-storage = true\n{config}"),
+            ),
+            _ => (common.clone(), config.clone()),
+        };
         args.extend(build.args);
         diagnostics.push(run(
             root,
             directory,
             build.label,
             &args,
-            Some(&config),
+            Some(&settings),
             lock_held,
         )?);
     }
@@ -878,7 +939,8 @@ fn capture(
         &diagnostics,
         packages,
         settings,
-        Some(libraries),
+        libraries,
+        true,
     )?;
     fs::write(
         directory.join("snapshot.json"),
@@ -1038,7 +1100,9 @@ fn main_run() -> Outcome<i32> {
             return Err("capture source set changed; recapture before fixing".into());
         }
         let paths: Vec<PathBuf> = serde_json::from_value(saved["diagnostics"].clone())?;
-        read_capture(&args.root, snapshot, &paths, &selected, settings, None)?
+        read_capture(
+            &args.root, snapshot, &paths, &selected, settings, &libraries, false,
+        )?
     } else {
         capture(
             &args.root,
@@ -1279,7 +1343,7 @@ fn load_providers(args: &mut Vec<std::ffi::OsString>) {
         let Some((name, path)) = args[index].to_str().and_then(|arg| arg.split_once('=')) else {
             continue;
         };
-        if matches!(name, "console_core_time" | "console_waiting" | "console_core_atomic_writes")
+        if matches!(name, "console_core_time" | "console_operating_system_waiting" | "console_operating_system_atomic_writes")
             && !path.is_empty()
         {
             args[index] = format!("force:{name}={path}").into();
@@ -1352,20 +1416,20 @@ mod scope_tests {
         use std::ffi::OsString;
         let mut args = vec![
             "rustc", "--extern", "other=/x", "--extern", "noprelude:console_core_time=/y",
-            "--extern", "console_waiting", "--cfg", "console_waiting=/z",
+            "--extern", "console_operating_system_waiting", "--cfg", "console_operating_system_waiting=/z",
         ].into_iter().map(OsString::from).collect::<Vec<_>>();
         let original = args.clone();
         load_providers(&mut args);
         assert_eq!(args, original);
-        for name in ["console_core_time", "console_waiting", "console_core_atomic_writes"] {
+        for name in ["console_core_time", "console_operating_system_waiting", "console_operating_system_atomic_writes"] {
             args.push("--extern".into());
             args.push(format!("{name}=/build with spaces/lib={name}.rmeta").into());
         }
         load_providers(&mut args);
         assert_eq!(args[..original.len()], original);
         assert_eq!(args[10], "force:console_core_time=/build with spaces/lib=console_core_time.rmeta");
-        assert_eq!(args[12], "force:console_waiting=/build with spaces/lib=console_waiting.rmeta");
-        assert_eq!(args[14], "force:console_core_atomic_writes=/build with spaces/lib=console_core_atomic_writes.rmeta");
+        assert_eq!(args[12], "force:console_operating_system_waiting=/build with spaces/lib=console_operating_system_waiting.rmeta");
+        assert_eq!(args[14], "force:console_operating_system_atomic_writes=/build with spaces/lib=console_operating_system_atomic_writes.rmeta");
         assert_eq!(args[15], "-Zunstable-options");
     }
 
@@ -1400,6 +1464,39 @@ mod scope_tests {
     }
 
     #[test]
+    fn storage_audit_uses_only_selected_minimum_libraries() {
+        let mut packages = Packages::default();
+        for name in ["parser", "arithmetic"] {
+            packages.paths.insert(name.into(), PathBuf::from(name));
+        }
+        packages.allocating.insert("excluded".into(), vec![]);
+        packages
+            .allocating
+            .insert("parser".into(), vec!["parser/libm".into()]);
+        let builds = audit_plan(&packages, &[STORAGE_RULES[0].into()]);
+        let storage = builds
+            .iter()
+            .find(|build| build.label == "storage")
+            .unwrap();
+        assert_eq!(
+            storage.args,
+            [
+                "-p",
+                "parser",
+                "--features",
+                "parser/libm",
+                "--lib",
+                "--no-default-features"
+            ]
+        );
+        assert!(
+            audit_plan(&packages, &[])
+                .iter()
+                .all(|build| build.label != "storage")
+        );
+    }
+
+    #[test]
     fn inventory_selects_workspace_members_and_resolved_local_forks() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../..")
@@ -1415,8 +1512,8 @@ mod scope_tests {
                       "manifest_path": root.join("crates/console-kernel/Cargo.toml")},
                     {"id": "firmware", "name": FIRMWARE_PACKAGE, "source": null,
                       "manifest_path": root.join("crates").join(FIRMWARE_PACKAGE).join("Cargo.toml")},
-                    {"id": "member", "name": "console-onscreen", "source": null,
-                      "manifest_path": root.join("crates/console-onscreen/Cargo.toml")},
+                    {"id": "member", "name": "console-device-visibility", "source": null,
+                      "manifest_path": root.join("crates/console-device-visibility/Cargo.toml")},
                     {"id": "fork", "name": "console-core-bitmap-font", "source": null,
                       "manifest_path": root.join("forks/console-core-bitmap-font/Cargo.toml")},
                     {"id": "tool", "name": "text_adapt", "source": null,
@@ -1428,10 +1525,10 @@ mod scope_tests {
         .unwrap();
         assert_eq!(
             packages.names(false),
-            ["console-kernel", "console-onscreen", FIRMWARE_PACKAGE]
+            ["console-kernel", "console-device-visibility", FIRMWARE_PACKAGE]
         );
         assert_eq!(packages.names(true), ["console-core-bitmap-font"]);
-        let builds = audit_plan(&packages);
+        let builds = audit_plan(&packages, &[]);
         assert_eq!(
             builds.iter().map(|build| build.label).collect::<Vec<_>>(),
             [

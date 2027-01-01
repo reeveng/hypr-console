@@ -33,13 +33,6 @@ const MAX_POINTS: u64 =
 #[doc = " Contains a reference to the glyph data itself as well as metrics that"]
 #[doc = " can be used to compute the memory requirements for scaling the glyph."]
 #[derive(Clone, Default)]
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  expect(
-    explicit048_no_unreal_state,
-    reason = "A glyph and its components can independently contribute instructions, variation data and overlapping contours"
-  )
-)]
 pub struct Outline<'a> {
   pub glyph_id: GlyphId,
   #[doc = " The associated top-level glyph for the outline."]

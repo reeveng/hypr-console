@@ -35,12 +35,12 @@ mod tests {
   use console_application_settings_controls::rows::adjustment;
   use console_application_settings_controls::words::Word;
   use console_core_controls::Switch;
-  use console_core_external_programs::Program;
+  use console_device_external_programs::Program;
   use console_core_localization::{LocalLocale, Localized, text};
   use console_core_never::Never;
   use console_core_number_conversion::index;
-  use console_default_applications::clock::Clock;
-  use console_home_screen::shape::Shape;
+  use console_device_default_applications::clock::Clock;
+  use console_application_home_screen::shape::Shape;
   use console_night_light_client::NightShift;
   use console_panel_user_interface::page::{
     Action, Active, Control, Handler, Heading, Level, NOW, Row, Showing,
@@ -48,7 +48,7 @@ mod tests {
   use console_panel_user_interface::reading::appearance::{
     self, Appearance, Paint, TYPEFACES, Typeface,
   };
-  use console_response_times::measuring::Measuring;
+  use console_program_response_times::measuring::Measuring;
 
   use crate::hours;
   use crate::languages::{Language, Names};
@@ -167,7 +167,7 @@ mod tests {
   }
 
   fn battery() -> Result<Vec<Row>, Never> {
-    battery_rows(Some("balanced"), console_battery::Levels::default(), |_| {
+    battery_rows(Some("balanced"), console_core_battery::Levels::default(), |_| {
       nothing()
     })
   }
@@ -250,7 +250,7 @@ mod tests {
   fn the_profile_in_use_is_the_one_chosen() -> Result<(), Failure> {
     let Ok(rows) = battery_rows(
       Some("performance"),
-      console_battery::Levels::default(),
+      console_core_battery::Levels::default(),
       |_| nothing(),
     );
     let high = Word::HighPower.english();
@@ -362,7 +362,7 @@ mod tests {
 
   #[test]
   fn each_power_source_has_its_own_display_and_sleep_controls() {
-    let Ok(rows) = inactivity_rows(console_battery::PowerSource::OnBattery);
+    let Ok(rows) = inactivity_rows(console_core_battery::PowerSource::OnBattery);
     let find = |name| rows.iter().reject(|row| row.says != name).count();
     assert_eq!(find("On Battery"), 1);
     assert_eq!(find("Plugged In"), 1);
@@ -531,7 +531,7 @@ mod tests {
   #[test]
   fn three_battery_thresholds_are_adjustable_and_the_final_cutoff_is_fixed() -> Result<(), Failure>
   {
-    let Ok(rows) = dwindling(console_battery::Levels::default(), |_| nothing());
+    let Ok(rows) = dwindling(console_core_battery::Levels::default(), |_| nothing());
     let Ok(said) = says(&rows);
 
     assert_eq!(
@@ -560,7 +560,7 @@ mod tests {
 
   #[test]
   fn a_threshold_turned_off_says_so_in_a_word() {
-    assert_eq!(threshold(console_battery::NEVER), Ok(Word::Never.english()));
+    assert_eq!(threshold(console_core_battery::NEVER), Ok(Word::Never.english()));
     assert_eq!(threshold(5), Ok("5%".to_string()));
   }
 

@@ -33,7 +33,7 @@
 
 mod reading;
 
-use console_core_atomic_writes::{LocalFiles, filesystem};
+use console_operating_system_atomic_writes::{LocalFiles, filesystem};
 use console_repository::sources::{Spelled, Word, spells};
 use reading::{Failure, missing, naming, read};
 

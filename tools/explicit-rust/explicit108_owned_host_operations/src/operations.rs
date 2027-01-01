@@ -25,13 +25,13 @@ impl Boundary {
 
 const FILESYSTEM: Boundary = Boundary::new(
   "the host filesystem",
-  &["console-operating-system-atomic-writes"],
-  "use `console_core_atomic_writes::filesystem` for host file operations, `whole*` for durable writes, or `console_core_directory_listing::recursive` for a tree walk",
+  &["console-operating-system-unix-atomic-writes"],
+  "use `console_operating_system_atomic_writes::filesystem` for host file operations, `whole*` for durable writes, or `console_operating_system_directory_listing::recursive` for a tree walk",
 );
 const FILE_DESCRIPTORS: Boundary = Boundary {
   owners: &[
-    "console-operating-system-atomic-writes",
-    "console-core-directory-listing",
+    "console-operating-system-unix-atomic-writes",
+    "console-operating-system-directory-listing",
     "console-operating-system-unix-files",
     "console-operating-system-linux-files",
     "console-operating-system-linux",
@@ -50,41 +50,41 @@ const SOCKETS: Boundary = Boundary::new(
 const EXECUTABLE_SELECTION: Boundary = Boundary::new(
   "executable selection",
   &[
-    "console-core-external-programs",
-    "console-core-internal-programs",
+    "console-device-external-programs",
+    "console-device-internal-programs",
   ],
-  "construct the command through `console_core_external_programs::Program` or `console_core_internal_programs::InternalProgram`. Use a reasoned local expectation for an intentionally caller-supplied executable",
+  "construct the command through `console_device_external_programs::Program` or `console_device_internal_programs::InternalProgram`. Use a reasoned local expectation for an intentionally caller-supplied executable",
 );
 const CHILD_PROCESSES: Boundary = Boundary::new(
   "child process execution",
   &[
-    "console-core-processes",
+    "console-operating-system-processes",
     "console-program-lifetime",
     "console-operating-system-linux",
     "console-operating-system-processes",
     "console-operating-system-linux-process-supervision",
   ],
-  "use `console_core_processes::commands` for bounded capture or status, or `console_program_lifetime` for a managed child",
+  "use `console_operating_system_processes::commands` for bounded capture or status, or `console_program_lifetime` for a managed child",
 );
 const PLACES: Boundary = Boundary::new(
   "user and session locations",
-  &["console-core-places"],
-  "use the corresponding `console_core_places` location or session API and pass the resolved value inward",
+  &["console-device-locations"],
+  "use the corresponding `console_device_locations` location or session API and pass the resolved value inward",
 );
 const SEARCH_PATH: Boundary = Boundary::new(
   "executable search paths",
-  &["console-core-external-programs"],
-  "use `console_core_external_programs::path` or `path_entries`",
+  &["console-device-external-programs"],
+  "use `console_device_external_programs::path` or `path_entries`",
 );
 const TEMPORARY_DIRECTORIES: Boundary = Boundary::new(
   "temporary directories",
-  &["console-core-temporary-directories"],
-  "use `console_core_temporary_directories::configured_root`, `private_under` or `fresh`, according to how the directory is used",
+  &["console-operating-system-temporary-directories"],
+  "use `console_operating_system_temporary_directories::configured_root`, `private_under` or `fresh`, according to how the directory is used",
 );
 const MONOTONIC_CLOCK: Boundary = Boundary::new(
   "the host monotonic clock",
-  &["console-waiting"],
-  "request `console_core_time::monotonic_time` with a clock supplied by the caller. Host drivers can supply `console_waiting::clock::SystemMonotonicClock`",
+  &["console-operating-system-waiting"],
+  "request `console_core_time::monotonic_time` with a clock supplied by the caller. Host drivers can supply `console_operating_system_waiting::clock::SystemMonotonicClock`",
 );
 const WALL_CLOCK: Boundary = Boundary::new(
   "the host wall clock",
@@ -93,22 +93,22 @@ const WALL_CLOCK: Boundary = Boundary::new(
 );
 const WAITING: Boundary = Boundary::new(
   "host thread sleeping",
-  &["console-waiting"],
-  "use `console_waiting::until*` for scheduled polling, or wait for an event with a deadline",
+  &["console-operating-system-waiting"],
+  "use `console_operating_system_waiting::until*` for scheduled polling, or wait for an event with a deadline",
 );
 const THREADS: Boundary = Boundary::new(
   "host thread creation",
-  &["console-concurrency", "console-program-lifetime"],
-  "use `console_concurrency::HostWorkers` for host workers, `console_core_parallel_execution::Workers` for an injected executor, or a scoped thread from `console_program_lifetime`",
+  &["console-operating-system-workers", "console-program-lifetime"],
+  "use `console_operating_system_workers::HostWorkers` for host workers, `console_core_concurrency::Workers` for an injected executor, or a scoped thread from `console_program_lifetime`",
 );
 const CHANNELS: Boundary = Boundary::new(
   "unbounded channel creation",
   &[],
-  "use a bounded `sync_channel` with a named capacity or a `console_concurrency` worker queue, and decide how to handle a full queue",
+  "use a bounded `sync_channel` with a named capacity or a `console_operating_system_workers` worker queue, and decide how to handle a full queue",
 );
 const ENTROPY: Boundary = Boundary::new(
   "host entropy",
-  &["console-operating-system-randomness"],
+  &["console-operating-system-unix-randomness"],
   "use `console_core_randomness::SystemRandomness` at the host boundary and pass the seed or bytes inward",
 );
 const ARGUMENTS: Boundary = Boundary {
@@ -178,8 +178,8 @@ pub(super) fn owner(path: &str) -> Option<Boundary> {
     | "std::process::Child::try_wait"
     | "std::process::Child::kill" => Some(CHILD_PROCESSES),
     "std::os::unix::process::CommandExt::exec" => Some(Boundary {
-      owners: &["console-operating-system-processes"],
-      replacement: "use `console_core_external_programs::replace_process` to replace this process",
+      owners: &["console-operating-system-unix-processes"],
+      replacement: "use `console_device_external_programs::replace_process` to replace this process",
       ..CHILD_PROCESSES
     }),
     "std::time::Instant::now" | "std::time::Instant::elapsed" => Some(MONOTONIC_CLOCK),
@@ -202,14 +202,14 @@ fn filesystem(path: &str) -> Option<Boundary> {
     | "std::fs::remove_dir_all"
     | "std::fs::DirBuilder::create" => Some(Boundary {
       owners: &[
-        "console-operating-system-atomic-writes",
-        "console-core-temporary-directories",
+        "console-operating-system-unix-atomic-writes",
+        "console-operating-system-temporary-directories",
       ],
       ..FILESYSTEM
     }),
     "std::os::unix::fs::symlink" | "std::os::unix::fs::chown" => Some(Boundary {
       owners: &[
-        "console-operating-system-atomic-writes",
+        "console-operating-system-unix-atomic-writes",
         "console-operating-system-unix-files",
       ],
       ..FILESYSTEM
@@ -220,7 +220,7 @@ fn filesystem(path: &str) -> Option<Boundary> {
     | "std::fs::read_dir"
     | "std::fs::remove_dir" => Some(Boundary {
       owners: &[
-        "console-operating-system-atomic-writes",
+        "console-operating-system-unix-atomic-writes",
         "console-operating-system-files-local",
       ],
       ..FILESYSTEM
@@ -257,7 +257,7 @@ fn filesystem(path: &str) -> Option<Boundary> {
       if module == "rustix::fs" || module.starts_with("rustix::fs::") {
         return match member {
           "open" => Some(Boundary {
-            replacement: "use `console_core_filesystem_contract::open_nonblocking_read` with a platform provider for nonblocking reads, or `console_core_atomic_writes::filesystem` for ordinary file operations",
+            replacement: "use `console_core_filesystem_contract::open_nonblocking_read` with a platform provider for nonblocking reads, or `console_operating_system_atomic_writes::filesystem` for ordinary file operations",
             ..FILE_DESCRIPTORS
           }),
           "openat" | "openat2" | "fstat" | "statat" | "read_from" => Some(FILE_DESCRIPTORS),
@@ -267,7 +267,7 @@ fn filesystem(path: &str) -> Option<Boundary> {
           }),
           "fsync" => Some(Boundary {
             owners: &[
-              "console-operating-system-atomic-writes",
+              "console-operating-system-unix-atomic-writes",
               "console-operating-system-unix-files",
             ],
             ..FILESYSTEM

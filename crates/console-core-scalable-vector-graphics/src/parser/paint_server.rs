@@ -17,13 +17,6 @@ pub(crate) enum ServerOrColor {
   Color { color: Color, opacity: Opacity },
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Nested patterns spend a level of the bounded conversion budget for each converted child"
-  )
-)]
 pub(crate) fn convert(
   node: SvgNode,
   state: &converter::State,
@@ -107,13 +100,6 @@ fn convert_gradient_stops(
 }
 
 #[inline(never)]
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "Referencing shapes share the same immutable linear-gradient stops and transform"
-  )
-)]
 fn convert_linear(
   node: SvgNode,
   state: &converter::State,
@@ -152,13 +138,6 @@ fn convert_linear(
 }
 
 #[inline(never)]
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "Referencing shapes share the same immutable radial-gradient stops and transform"
-  )
-)]
 fn convert_radial(
   node: SvgNode,
   state: &converter::State,
@@ -258,20 +237,6 @@ fn pattern_rect(
   }))
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Pattern children enter the element guard while their enclosing resource is still active"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "Referenced patterns own a reusable immutable child scene"
-  )
-)]
 fn convert_pattern(
   node: SvgNode,
   state: &converter::State,
@@ -466,13 +431,6 @@ fn convert_stops(gradient: SvgNode) -> Result<Vec<Stop>, Never> {
   Ok(stops)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit016_no_wildcard_arm",
-  expect(
-    explicit016_no_wildcard_arm,
-    reason = "A stop offset accepts only an unscaled fraction or a percentage. Other SVG length units reuse the preceding offset"
-  )
-)]
 fn convert_stop(node: SvgNode, previous: Length) -> Result<(Stop, Length), Never> {
   let Ok(attribute) = node.attribute(AId::Offset);
   let Ok(offset) = convert_offset(previous, attribute);
@@ -836,13 +794,6 @@ fn stops_to_color(
   }))
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "The same conversion budget bounds nested group and paint rewrites"
-  )
-)]
 pub fn update_paint_servers(
   group: &mut Group,
   context_transform: Transform,
@@ -868,20 +819,6 @@ pub fn update_paint_servers(
   Ok(())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Mask and filter subroots enter the guarded paint traversal"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "Mask and filter definitions are updated only while their existing immutable resource handle has one owner"
-  )
-)]
 fn update_group_resources(
   group: &mut Group,
   transform: Transform,
@@ -953,13 +890,6 @@ fn image_groups(image: &mut Image) -> Result<&mut [Group], Never> {
   })
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Each nested group or pattern enters the conversion budget in update_paint_servers"
-  )
-)]
 fn node_to_user_coordinates(
   node: &mut Node,
   context_transform: Transform,
@@ -1011,13 +941,6 @@ fn node_to_user_coordinates(
   Ok(())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Text spans and decorations can reenter paint traversal only through a guarded pattern subtree"
-  )
-)]
 fn process_text_styles(text: &mut Text, area: PaintArea, cache: &mut Cache) -> Result<(), Never> {
   let decoration_area = PaintArea {
     context_transform: Transform::default(),
@@ -1060,13 +983,6 @@ fn process_text_styles(text: &mut Text, area: PaintArea, cache: &mut Cache) -> R
   Ok(())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "A fill or stroke that references a nested pattern enters the guarded update_paint_servers traversal"
-  )
-)]
 fn process_styles(
   fill: &mut Option<Fill>,
   stroke: &mut Option<Stroke>,
@@ -1124,13 +1040,6 @@ fn process_context_paint(
   transform_paint_definition(paint, cache, rev_transform)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "Context-specific transforms create separate immutable definitions while existing references keep the original"
-  )
-)]
 fn transform_paint_definition(
   paint: &mut Paint,
   cache: &mut Cache,
@@ -1228,13 +1137,6 @@ impl PaintArea {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Pattern subtrees enter the guarded paint traversal before rewriting their child paints"
-  )
-)]
 pub(crate) fn process_paint(
   paint: &mut Paint,
   coordinates: PaintCoordinates,
@@ -1266,13 +1168,6 @@ pub(crate) fn process_paint(
   )
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "A pattern is rewritten in place only while its resource handle has one owner"
-  )
-)]
 fn exclusive_pattern_root(paint: &mut Paint) -> Result<Option<&mut Group>, Never> {
   Ok(match paint {
     Paint::Pattern(pattern) => Arc::get_mut(pattern).map(|definition| &mut definition.root),
@@ -1298,13 +1193,6 @@ fn process_coordinates(
 }
 
 impl Paint {
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "Shared gradient and pattern definitions are copied before a node-specific coordinate transform"
-    )
-  )]
   fn resolve_user_coordinates(
     &mut self,
     bbox: FloatRectangle,

@@ -23,10 +23,10 @@ pub const PULLED: Check = Check {
   bodies: &[Body::Device(pulled)],
 };
 
-const EDGE: u32 = console_onscreen::CONTROL_CENTER_EDGE;
+const EDGE: u32 = console_device_visibility::CONTROL_CENTER_EDGE;
 
 fn height(seen: &mut Device) -> Result<Option<u32>, Never> {
-  let Ok(open) = seen.layer(console_onscreen::CONTROL_CENTER_PANEL);
+  let Ok(open) = seen.layer(console_device_visibility::CONTROL_CENTER_PANEL);
 
   match open {
     Some((_, _, _, height)) => {
@@ -35,7 +35,7 @@ fn height(seen: &mut Device) -> Result<Option<u32>, Never> {
     ::core::option::Option::None => {}
   }
 
-  let Ok(layer) = seen.layer(console_onscreen::CONTROL_CENTER);
+  let Ok(layer) = seen.layer(console_device_visibility::CONTROL_CENTER);
 
   Ok(layer.map(|(_, _, _, height)| height))
 }

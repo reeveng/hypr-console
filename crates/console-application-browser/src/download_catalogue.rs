@@ -2,6 +2,7 @@
 //! sidecars are the durable records. A scan constructs a fresh snapshot.
 //! Gregorian eras start on March 1, placing leap day at the end of the year.
 
+use console_core_state_machine::refresh::ReadId;
 use console_core_arithmetic::WithinLimitsAdd;
 use console_core_time::Duration;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -15,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TryRecvError, TrySendError};
 
 use console_browser_downloads::{DownloadServices, LocalDownloads};
-use console_core_atomic_writes::filesystem::{self, FileSystem};
+use console_operating_system_atomic_writes::filesystem::{self, FileSystem};
 use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index};
@@ -25,7 +26,7 @@ use console_operating_system::unix_datagram::{
   self, DatagramPair, LocalDatagrams, PairMode, pair,
 };
 use console_program_lifetime::threads::{LocalThreads, let_go, spawn};
-use console_repository::RelativePath;
+use console_operating_system_relative_paths::RelativePath;
 
 use console_operating_system::file_changes::notifications;
 
@@ -388,12 +389,13 @@ impl FileAction {
 }
 
 enum Work {
-  Refresh,
+  Refresh(ReadId),
   File { id: Id, action: FileAction },
 }
 
 pub(crate) enum Update {
-  Catalogue(io::Result<Catalogue>),
+  Catalogue(ReadId, io::Result<Catalogue>),
+  NotificationFailed(io::Error),
   File {
     id: Id,
     action: FileAction,
@@ -473,8 +475,8 @@ impl Scanner {
   }
 
   #[must_use = "this effect does nothing until it is run"]
-  pub(crate) fn refresh<'scanner>() -> impl Effect<(), io::Error, &'scanner Self> {
-    |scanner: &mut &'scanner Self| scanner.request(Work::Refresh)
+  pub(crate) fn refresh<'scanner>(id: ReadId) -> impl Effect<(), io::Error, &'scanner Self> {
+    move |scanner: &mut &'scanner Self| scanner.request(Work::Refresh(id))
   }
 
   #[must_use = "this effect does nothing until it is run"]
@@ -534,7 +536,7 @@ impl Scanner {
         Err(fault) => match fault.kind().cmp(&io::ErrorKind::WouldBlock) {
           ::core::cmp::Ordering::Equal => None,
           ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => {
-            Some(Update::Catalogue(Err(fault)))
+            Some(Update::NotificationFailed(fault))
           }
         },
       },
@@ -545,7 +547,7 @@ impl Scanner {
 impl Work {
   fn run(self, root: &Path) -> Result<Update, Never> {
     Ok(match self {
-      Self::Refresh => Update::Catalogue(LocalDownloads::run(Catalogue::scan(root))),
+      Self::Refresh(id) => Update::Catalogue(id, LocalDownloads::run(Catalogue::scan(root))),
       Self::File { id, action } => {
         let result = action.apply(root, &id);
         Update::File { id, action, result }
@@ -609,15 +611,15 @@ fn scan_work(
 mod tests {
   use super::*;
   use crate::downloads::Staging;
-  use console_core_atomic_writes::LocalFiles;
+  use console_operating_system_atomic_writes::LocalFiles;
 
   const FIRST: &str = "12345678-abcd-4321-bcde-000000000001";
   const SECOND: &str = "12345678-abcd-4321-bcde-000000000002";
   const LEGACY: &str = "12345678-abcd-4321-bcde-000000000003";
 
   fn fixture(path: impl AsRef<Path>, bytes: &[u8]) -> io::Result<()> {
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::whole_without_overwriting(path.as_ref(), bytes),
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::whole_without_overwriting(path.as_ref(), bytes),
     )
     .map_err(io::Error::other)
   }
@@ -696,7 +698,7 @@ mod tests {
   #[test]
   fn a_rebuilt_catalogue_finds_duplicate_names_and_tolerates_missing_metadata() -> io::Result<()>
   {
-    let temporary = console_core_temporary_directories::LocalTemporaryDirectories::run(
+    let temporary = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
       Staging::temporary("download-catalogue-test"),
     )?;
     let root = temporary.as_ref();
@@ -773,7 +775,7 @@ mod tests {
   #[test]
   fn a_click_still_selects_the_drawn_id_after_a_catalogue_refresh()
   -> Result<(), Box<dyn std::error::Error>> {
-    let temporary = console_core_temporary_directories::LocalTemporaryDirectories::run(
+    let temporary = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
       Staging::temporary("download-catalogue-click"),
     )?;
     let root = temporary.as_ref();

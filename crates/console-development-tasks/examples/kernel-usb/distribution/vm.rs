@@ -6,15 +6,16 @@ use super::*;
 use console_core_arguments::Presence;
 use console_core_bounded_reads::{Line, LineEnding, ReadError};
 use console_core_computer_concepts::Equality;
-use console_core_external_programs::{LocalPrograms, Program};
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::{LocalPrograms, Program};
 use console_core_iteration::{Step, iterate};
-use console_core_places::{LocalPlaces, Locations};
+use console_device_locations::{LocalPlaces, Locations};
 use console_core_time::{DurationArithmetic, ElapsedTime};
 use console_operating_system::descriptor_wait::{self, LocalPolling, Wake};
 use console_operating_system::program_lifetime::LocalSignals;
 use console_operating_system_descriptors::{Conditions, WatchSource};
 use console_program_lifetime::LocalChildren;
-use console_waiting::{
+use console_operating_system_waiting::{
   Schedule,
   clock::{Clock, LiveClock},
   until_some_handed_result,
@@ -140,7 +141,7 @@ pub(super) fn headless(command: &mut Command) -> std::result::Result<(), Never> 
 
 fn emulator() -> Result<PathBuf> {
   let Ok(name) = Program::QemuX86_64.name();
-  let path = LocalPrograms::run(console_core_external_programs::provide(name))?;
+  let path = LocalPrograms::run(console_device_external_programs::provide(name))?;
   Ok(path)
 }
 
@@ -188,10 +189,10 @@ fn display_modes(choice: DisplayChoice) -> Result<String> {
 }
 
 fn probe_modes(binary: PathBuf, path: &Path, stamp: Value) -> Result<String> {
-  let Ok(mut command) = console_core_external_programs::command_for(binary);
+  let Ok(mut command) = console_device_external_programs::command_for(binary);
   command.args(["-display", "help"]);
   let output =
-    console_core_processes::Effect::run(capture_command(COMMAND_BUDGET), &mut command)?;
+    console_operating_system_processes::Effect::run(capture_command(COMMAND_BUDGET), &mut command)?;
 
   output
     .status
@@ -200,7 +201,7 @@ fn probe_modes(binary: PathBuf, path: &Path, stamp: Value) -> Result<String> {
     .ok_or("QEMU display probe failed")?;
   let modes = String::from_utf8([output.stdout, output.stderr].concat())?;
   let record = serde_json::to_vec(&(stamp, &modes))?;
-  LocalFiles::run(console_core_atomic_writes::whole_with_folders(
+  LocalFiles::run(console_operating_system_atomic_writes::whole_with_folders(
     path, &record,
   ))?;
   Ok(modes)
@@ -263,7 +264,7 @@ fn backend() -> Result<Backend> {
   match selected {
     Some(name) => Ok(Backend::Native(name)),
     None => {
-      let Ok(display) = LocalPlaces::run(console_core_places::wayland_display());
+      let Ok(display) = LocalPlaces::run(console_device_locations::wayland_display());
       display
         .map(|_socket| Backend::Wayland)
         .ok_or_else(|| Failure::from("need a Wayland display or graphical QEMU"))
@@ -587,7 +588,7 @@ pub(super) fn expect(
     Schedule::asking_every(deadline.time_since_or_zero(now), Duration::from_millis(5));
   let Ok(mut clock) = LiveClock::started();
   let mut sources = (log, guest);
-  let found = console_waiting::Effect::run(
+  let found = console_operating_system_waiting::Effect::run(
     until_some_handed_result(schedule, &mut sources, |(input, child)| {
       let observed = scan(input, message, deadline)?;
 
@@ -732,7 +733,7 @@ impl Progress {
     let remaining = deadline.checked_duration_since(now).ok_or(timeout)?;
     let Ok(schedule) = Schedule::asking_every(remaining, Duration::from_millis(interval));
     let Ok(mut clock) = LiveClock::started();
-    let found = console_waiting::Effect::run(
+    let found = console_operating_system_waiting::Effect::run(
       until_some_handed_result(schedule, monitor, |active| self.probe(active)),
       &mut clock,
     )?;

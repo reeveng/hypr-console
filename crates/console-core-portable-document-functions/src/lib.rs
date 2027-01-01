@@ -31,13 +31,6 @@ enum FunctionType {
   Type4(Type4),
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "graphics state snapshots share immutable compiled PDF functions. Copying a snapshot must not duplicate its sample table or calculator program, and dropping a function is thread-independent"
-  )
-)]
 #[derive(Debug, Clone)]
 pub struct Function(Arc<FunctionType>);
 
@@ -107,13 +100,6 @@ impl Function {
     Ok(None)
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "a compiled function is shared immutably across graphics state snapshots so a saved state does not allocate or copy its tables"
-    )
-  )]
   fn compiled(function: FunctionType) -> Result<Self, console_core_never::Never> {
     Ok(Self(Arc::new(function)))
   }
@@ -323,13 +309,6 @@ impl Clamper {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "PDF function samples are real numbers whose physical meaning is assigned by the caller"
-  )
-)]
 #[derive(Debug, Clone, Copy)]
 pub struct PdfSample(pub f32);
 

@@ -14,18 +14,18 @@
 use std::collections::btree_map::Entry;
 use std::path::{Path, PathBuf};
 
-use console_core_atomic_writes::{Effect, LocalFiles, Reader, Stored, Writer, filesystem};
-use console_core_external_programs::{LocalPrograms, Programs};
+use console_operating_system_atomic_writes::{Effect, LocalFiles, Reader, Stored, Writer, filesystem};
+use console_device_external_programs::{LocalPrograms, Programs};
 use console_core_never::Never;
-use console_core_places::{LocalPlaces, Locations};
+use console_device_locations::{LocalPlaces, Locations};
 use console_core_schema::Codec;
 use console_input_bindings::moved::{Shortcuts, Tasks, path_in};
-use console_input_controller::actions::{MappedAction, Table, special_workspace_job};
+use console_input_actions::actions::{MappedAction, Table, special_workspace_job};
 use console_input_gamepad::front::{DEVICES, Front, Read, capabilities_command};
 
 use crate::Unmapped;
 use crate::update::ShortcutStorage;
-use console_core_atomic_writes::Unwritten;
+use console_operating_system_atomic_writes::Unwritten;
 use console_operating_system_unix::file_paths;
 use console_program_contract::FilePath;
 
@@ -87,7 +87,7 @@ impl MappingServices for LocalMappings {
 #[must_use = "this effect does nothing until it is run"]
 pub fn at<Dependency: Locations>() -> impl Effect<Option<PathBuf>, Never, Dependency> {
   |places: &mut Dependency| {
-    let Ok(home) = console_core_places::home().run(places);
+    let Ok(home) = console_device_locations::home().run(places);
     let directory = match home {
       Some(directory) => directory,
       None => return Ok(None),
@@ -104,7 +104,7 @@ pub fn read<Dependency: MappingServices>() -> impl Effect<Tasks, Never, Dependen
 }
 
 fn read_with(services: &mut impl MappingServices) -> Result<Tasks, Never> {
-  let Ok(home) = console_core_places::home().run(services.places());
+  let Ok(home) = console_device_locations::home().run(services.places());
 
   match home {
     Some(directory) => {
@@ -133,7 +133,7 @@ pub fn special_workspaces<Dependency: MappingServices>()
 }
 
 fn read_at(path: &Path, files: &mut impl Reader) -> Result<Tasks, Unmapped> {
-  let Ok(stored) = console_core_atomic_writes::read(path).run(files);
+  let Ok(stored) = console_operating_system_atomic_writes::read(path).run(files);
 
   match stored {
     Stored::Text(contents) => {
@@ -216,7 +216,7 @@ impl ShortcutStorage for LocalFiles {
   fn initialize(&mut self, at: &FilePath, contents: &str) -> Result<(), Unmapped> {
     let Ok(path) = file_paths::decode(at);
     let create =
-      console_core_atomic_writes::whole_in_new_file_with_folders(path, contents.as_bytes());
+      console_operating_system_atomic_writes::whole_in_new_file_with_folders(path, contents.as_bytes());
 
     match create.run(self) {
       Ok(()) => Ok(()),
@@ -252,7 +252,7 @@ fn lock_at(
   }
 
   let lock = path.with_extension("lock");
-  let opened = console_core_atomic_writes::open_lock_file(&lock)
+  let opened = console_operating_system_atomic_writes::open_lock_file(&lock)
     .run(files)
     .map_err(|fault| Unmapped::Locking(lock.clone(), fault));
   let file = opened?;
@@ -264,7 +264,7 @@ fn lock_at(
 }
 
 fn store(at: &Path, contents: &[u8], files: &mut impl Writer) -> Result<(), Unmapped> {
-  console_core_atomic_writes::whole(at, contents)
+  console_operating_system_atomic_writes::whole(at, contents)
     .run(files)
     .map_err(Unmapped::Writing)
 }
@@ -323,7 +323,7 @@ fn captured_output(
   arguments: &[&str],
   programs: &mut impl Programs,
 ) -> Result<String, Never> {
-  let Ok(mut prepared_command) = console_core_external_programs::command_for(program);
+  let Ok(mut prepared_command) = console_device_external_programs::command_for(program);
 
   match programs.capture(prepared_command.args(rest)) {
     Ok(done) => utf8_output(arguments, &done.stdout),
@@ -358,8 +358,8 @@ mod tests {
   -> Result<(), Box<dyn std::error::Error>> {
     use crate::update::Defaults;
 
-    let root = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("mapping-defaults"),
+    let root = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("mapping-defaults"),
     )?;
     let file = root.join("settings").join("buttons.toml");
     let Ok(at) = file_paths::encode(&file);
@@ -378,7 +378,7 @@ mod tests {
       LocalFiles::run(reset.save()),
       Err(Unmapped::Locking(_, fault)) if fault.kind() == std::io::ErrorKind::WouldBlock
     ));
-    let retained = LocalFiles::run(console_core_atomic_writes::read_text(&file))?;
+    let retained = LocalFiles::run(console_operating_system_atomic_writes::read_text(&file))?;
     assert_eq!(retained, original);
 
     drop(guard);
@@ -392,8 +392,8 @@ mod tests {
   #[test]
   fn invalid_shortcuts_are_rejected_before_replacing_the_file()
   -> Result<(), Box<dyn std::error::Error>> {
-    let root = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("mapping-validate"),
+    let root = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("mapping-validate"),
     )?;
     let file = root.join("buttons.toml");
     let original = "[jobs]\nmenu = 'a'\n";
@@ -408,7 +408,7 @@ mod tests {
       &mut LocalFiles,
     );
     assert!(matches!(result, Err(Unmapped::Encoding(_, _))));
-    let held = LocalFiles::run(console_core_atomic_writes::read_text(&file))?;
+    let held = LocalFiles::run(console_operating_system_atomic_writes::read_text(&file))?;
     assert_eq!(held, original);
     LocalFiles::run(filesystem::remove_folder_tree(root))?;
     Ok(())
@@ -417,8 +417,8 @@ mod tests {
   #[test]
   fn overlapping_edits_do_not_overwrite_the_shortcut_table()
   -> Result<(), Box<dyn std::error::Error>> {
-    let fresh = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("mapping-lock"),
+    let fresh = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("mapping-lock"),
     );
     let root = fresh?;
     let file = root.join("buttons.toml");
@@ -446,7 +446,7 @@ mod tests {
     let jobs = read?;
 
     assert!(jobs.moved.contains_key("special-workspace-notes"));
-    let removed = LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+    let removed = LocalFiles::run(console_operating_system_atomic_writes::filesystem::remove_folder_tree(
       root,
     ));
     removed?;

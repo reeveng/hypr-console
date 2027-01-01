@@ -3,7 +3,7 @@
 //! These callbacks are synchronous. Run a blocking provider on the job worker.
 //! The caller owns admission and the lifetime of that worker.
 
-use console_core_effect::Effect;
+use console_core_effect::portable::Effect;
 use console_program_contract::background_job::{Action, Activity, Name, Status};
 
 pub trait Platform: Send + Sync + 'static {
@@ -23,20 +23,20 @@ pub trait Platform: Send + Sync + 'static {
 
 pub fn action<JobPlatform: Platform>(
   request: Action,
-) -> Effect<(), JobPlatform::Error, JobPlatform> {
-  Effect::from_sync(move |platform| JobPlatform::apply(platform, &request))
+) -> impl Effect<(), JobPlatform::Error, JobPlatform> {
+  move |platform: &mut JobPlatform| JobPlatform::apply(platform, &request)
 }
 
 pub fn activity<JobPlatform: Platform>(
   job: Name,
-) -> Effect<Activity, JobPlatform::Error, JobPlatform> {
-  Effect::from_sync(move |platform| JobPlatform::activity(platform, job))
+) -> impl Effect<Activity, JobPlatform::Error, JobPlatform> {
+  move |platform: &mut JobPlatform| JobPlatform::activity(platform, job)
 }
 
 pub fn status<JobPlatform: Platform>(
   job: Name,
-) -> Effect<Status, JobPlatform::Error, JobPlatform> {
-  Effect::from_sync(move |platform| JobPlatform::status(platform, job))
+) -> impl Effect<Status, JobPlatform::Error, JobPlatform> {
+  move |platform: &mut JobPlatform| JobPlatform::status(platform, job)
 }
 
 #[cfg(test)]
@@ -45,8 +45,7 @@ mod tests {
   use std::io;
   use std::sync::Mutex;
 
-  use console_core_effect::{Exit, Runtime};
-  use console_core_external_programs::Program;
+  use console_device_external_programs::Program;
   use console_program_contract::Command;
 
   use super::*;
@@ -110,21 +109,17 @@ mod tests {
     let start = action::<Fixture>(Action::Start { job, command });
     let observe = activity(job);
     let stop = action(Action::Stop(job));
-    let work = start
-      .and_then(move |()| observe.clone())
-      .and_then(move |before| {
-        let after = activity(job);
+    let work = start.and_then(move |()| observe).and_then(move |before| {
+      let after = activity(job);
 
-        stop
-          .clone()
-          .and_then(move |()| after.clone())
-          .map(move |settled| (before, settled))
-      });
-    let exit = Runtime::default().run(work, Fixture(Mutex::new(Activity::Idle)));
+      stop
+        .and_then(move |()| after)
+        .map(move |settled| (before, settled))
+    });
+    let exit = work
+      .provide(Fixture(Mutex::new(Activity::Idle)))
+      .run(&mut ());
 
-    assert!(matches!(
-      exit,
-      Exit::Success((Activity::Running, Activity::Idle))
-    ));
+    assert!(matches!(exit, Ok((Activity::Running, Activity::Idle))));
   }
 }

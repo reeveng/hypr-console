@@ -61,24 +61,24 @@ pub use console_operating_system_unix_files::listing;
 #[cfg(all(unix, feature = "transactions"))]
 pub mod transactions {
   pub use console_operating_system_unix_files::transactions::{
-    EntryKind, Ownership, PathAccess, PathFailure, descriptor_metadata, metadata_at, open_append,
-    open_directory_at_no_follow, open_directory_no_follow, open_nonblocking_read,
-    open_nonblocking_read_at, open_nonblocking_read_write, open_pipe_writer, open_read_write,
-    open_read_write_at_no_follow, open_readable_directory, open_user_lock_file,
-    read_directory_descriptor, real_user_id, symbolic_link,
+    DescriptorMetadata, EntryKind, Ownership, PathAccess, PathFailure, descriptor_metadata,
+    metadata_at, open_directory_at_no_follow, open_directory_no_follow, open_nonblocking_read,
+    open_nonblocking_read_at, open_nonblocking_read_write, open_read_write,
+    open_read_write_at_no_follow, open_read_write_no_follow, open_readable_directory,
+    open_user_lock_file, read_directory_descriptor, real_user_id, require_private_directory,
+    symbolic_link,
   };
 
   #[cfg(target_os = "linux")]
   pub use console_operating_system_linux_files::transactions::{
-    ReadMode, clone_extents, copy_range, copy_range_at, descriptor_path,
-    open_beneath_without_links, open_directory, open_path_child, open_path_descriptor,
-    open_path_directory, open_read_only_beneath, path_access, path_descriptor_flags,
-    remove_if_same_entry, stage_thread,
+    Device, DeviceAccess, DeviceKind, EntryIdentity, ReadMode, clone_extents, copy_range,
+    copy_range_at, descriptor_path, device, entry_identity, open_beneath_without_links,
+    open_path_child, open_path_descriptor, open_path_directory, open_read_only_beneath,
+    path_access, remove_if_same_entry, stage_thread,
   };
   #[cfg(not(target_os = "linux"))]
   pub use console_operating_system_unix_files::transactions::portable::{
-    copy_range, copy_range_at, descriptor_path, open_directory, path_access,
-    path_descriptor_flags, stage_thread,
+    copy_range, copy_range_at, descriptor_path, path_access, stage_thread,
   };
 
   #[cfg(target_vendor = "apple")]

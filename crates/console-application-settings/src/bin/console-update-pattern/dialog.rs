@@ -3,12 +3,11 @@
 use console_core_arithmetic::WithinLimitsAdd;
 use console_core_color::palette::Wearing;
 use console_core_geometry::{Containment, Point, Rectangle, Size};
-use console_core_iteration::reject::*;
 use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
 use console_input_event_devices::presses::ButtonPress;
-use console_lock_screen::Method;
-use console_lock_screen::controls::{self, Key, MethodTabs, PasswordKeyboard, Style, TabInput};
+use console_device_lock_configuration::{LocalPreferences, Method};
+use console_login_greeter::controls::{self, Key, MethodTabs, PasswordKeyboard, Style, TabInput};
 use console_login_greeter::greeting::{Greeting, Status};
 use console_login_greeter::picture::{self, FONT, from_the_room};
 use console_login_greeter::session::{PatternAction, press, touch};
@@ -113,11 +112,8 @@ enum Focus {
 
 impl<'a> Dialog<'a> {
   fn new(selection: Selection<'a>, tabs: MethodTabs) -> Result<Self, Never> {
-    let opening = selection
-      .preferred
-      .reject(|method| !selection.methods.contains(method));
-    let Ok(credential) =
-      Credential::selected(opening.or_else(|| selection.methods.first().copied()));
+    let Ok(opening) = Method::opening(selection.preferred, selection.methods.iter().copied());
+    let Ok(credential) = Credential::selected(opening);
     Ok(Self {
       methods: selection.methods,
       credential,
@@ -400,7 +396,7 @@ pub(super) fn prompt(
     room: Room::Over,
     under: Under::None,
   }))?;
-  let Ok(tabs) = console_lock_screen::LocalPreferences::run(MethodTabs::configured());
+  let Ok(tabs) = LocalPreferences::run(MethodTabs::configured());
   let Ok(dialog) = Dialog::new(selection, tabs);
   let starting_window = Window {
     surface,

@@ -25,20 +25,6 @@ impl core::fmt::Display for MismatchedChromaRows {
 
 impl core::error::Error for MismatchedChromaRows {}
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "JPEG and WebP callers destructure the existing pair of row indices"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit024_no_swappable_params",
-  expect(
-    explicit024_no_swappable_params,
-    reason = "the existing chroma API accepts the output row followed by the source height"
-  )
-)]
 #[inline]
 #[must_use]
 pub fn chroma_2x_rows(row: u32, source_height: u32) -> (u32, u32) {
@@ -51,13 +37,6 @@ pub fn chroma_2x_rows(row: u32, source_height: u32) -> (u32, u32) {
   (near.min(last), far.min(last))
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "the existing chroma API reports incompatible row lengths as None"
-  )
-)]
 #[inline]
 pub fn upsample_chroma_2x_bilinear(near: &[u8], far: &[u8], output: &mut [u8]) -> Option<()> {
   match ChromaRounding::HalfUp.upsample_2x(near, far, output) {

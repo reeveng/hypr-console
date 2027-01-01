@@ -7,10 +7,11 @@ license.workspace = true
 description = "Portable charge and power-source effects."
 
 [package.metadata.console]
+freestanding = "alloc"
 portable = true
 
 [dependencies]
-console-battery.workspace = true
+console-core-battery.workspace = true
 console-core-never.workspace = true
 console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
 

@@ -5,18 +5,19 @@ use console_core_never::Never;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
 
-use console_core_atomic_writes::{
+use console_operating_system_atomic_writes::{
   Effect,
   filesystem::{self, FileSystem},
 };
 use console_core_number_conversion::{fitted, index};
-use console_resource_usage::{MAX_RECORD_BYTES, Moment, of};
+use console_core_resource_usage::Moment;
+use console_device_resource_log::{MAX_RECORD_BYTES, of};
 
 #[doc = "Bound the work of opening Battery independently of the log lifetime."]
 #[must_use = "this effect does nothing until it is run"]
 pub fn recent_sleep<Files: FileSystem>(
   at: &Path,
-) -> impl Effect<Option<console_resource_usage::Sleep>, io::Error, Files> {
+) -> impl Effect<Option<console_core_resource_usage::Sleep>, io::Error, Files> {
   move |files: &mut Files| {
     let mut log = match files.open_read_only(at) {
       Ok(log) => log,
@@ -31,7 +32,7 @@ pub fn recent_sleep<Files: FileSystem>(
 
 fn sleep_in_tail(
   log: &mut (impl Read + Seek),
-) -> io::Result<Option<console_resource_usage::Sleep>> {
+) -> io::Result<Option<console_core_resource_usage::Sleep>> {
   const LIMIT: u64 = 256 * 1024;
   let end = log.seek(SeekFrom::End(0))?;
   let start = end.within_limits_subtract(LIMIT);
@@ -54,7 +55,7 @@ fn sleep_in_tail(
 fn sleep_in_tail_read_moments(
   start: u64,
   bytes: &Vec<u8>,
-) -> io::Result<Option<console_resource_usage::Sleep>> {
+) -> io::Result<Option<console_core_resource_usage::Sleep>> {
   let records = match start {
     0 => bytes.as_slice(),
     _ => {
@@ -64,7 +65,7 @@ fn sleep_in_tail_read_moments(
     }
   };
   let Ok(moments) = read_moments(records);
-  let Ok(sleep) = console_resource_usage::last_battery_sleep(&moments);
+  let Ok(sleep) = console_core_resource_usage::last_battery_sleep(&moments);
   Ok(sleep)
 }
 
@@ -176,7 +177,7 @@ fn order_run(moments: &mut [Moment], start: u64) -> Result<(), Never> {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use console_core_atomic_writes::LocalFiles;
+  use console_operating_system_atomic_writes::LocalFiles;
 
   #[test]
   fn a_missing_clock_delimits_runs_even_without_a_trailing_newline() {
@@ -219,7 +220,7 @@ mod tests {
     let sleep = sleep_in_tail(&mut io::Cursor::new(log))?;
     assert_eq!(
       sleep.map(|s| s.asleep),
-      Some(console_resource_usage::Seconds(3598.0))
+      Some(console_core_resource_usage::Seconds(3598.0))
     );
     Ok(())
   }

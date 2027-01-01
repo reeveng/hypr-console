@@ -97,13 +97,16 @@ impl<'a> Outlines<'a> {
       }
     };
 
-    let top_dict_data = match cff1.top_dicts().get(0) {
+    let Ok(parsed_top_dicts) = cff1.top_dicts();
+
+    let top_dict_data = match parsed_top_dicts.get(0) {
       Ok(value) => value,
       Err(_invalid_font_dictionary) => return Ok(None),
     };
     let top_dict = match TopDict::new(
       {
-        let Ok(value) = cff1.offset_data().as_bytes();
+        let Ok(parsed_offset_data) = cff1.offset_data();
+        let Ok(value) = parsed_offset_data.as_bytes();
         value
       },
       top_dict_data,
@@ -116,11 +119,17 @@ impl<'a> Outlines<'a> {
     Ok(Some(Self {
       font: font.clone(),
       glyph_metrics,
-      offset_data: cff1.offset_data(),
+      offset_data: {
+        let Ok(parsed) = cff1.offset_data();
+        parsed
+      },
       global_subrs:
         <::console_core_font_reading::ps::cff::index::Index<'_> as ::core::convert::From<
           ::console_core_font_reading::ps::cff::v1::Index<'_>,
-        >>::from(cff1.global_subrs()),
+        >>::from({
+          let Ok(parsed) = cff1.global_subrs();
+          parsed
+        }),
       top_dict,
       version: CffVersion::Cff1,
       units_per_em,
@@ -144,13 +153,17 @@ impl<'a> Outlines<'a> {
         None => return Ok(None),
       }
     };
-    let table_data = cff2.offset_data().as_bytes();
+    let Ok(parsed_offset_data_2) = cff2.offset_data();
+    let table_data = parsed_offset_data_2.as_bytes();
     let top_dict = match TopDict::new(
       {
         let Ok(value) = table_data;
         value
       },
-      cff2.top_dict_data(),
+      {
+        let Ok(parsed) = cff2.top_dict_data();
+        parsed
+      },
       CffVersion::Cff2,
     ) {
       Ok(value) => value,
@@ -160,11 +173,17 @@ impl<'a> Outlines<'a> {
     Ok(Some(Self {
       font: font.clone(),
       glyph_metrics,
-      offset_data: cff2.offset_data(),
+      offset_data: {
+        let Ok(parsed) = cff2.offset_data();
+        parsed
+      },
       global_subrs:
         <::console_core_font_reading::ps::cff::index::Index<'_> as ::core::convert::From<
           ::console_core_font_reading::ps::cff::v2::Index<'_>,
-        >>::from(cff2.global_subrs()),
+        >>::from({
+          let Ok(parsed) = cff2.global_subrs();
+          parsed
+        }),
       top_dict,
       version: CffVersion::Cff2,
       units_per_em,
@@ -187,8 +206,8 @@ impl<'a> Outlines<'a> {
   #[doc = " Returns the number of available glyphs."]
   #[must_use]
   pub fn glyph_count(&self) -> core::result::Result<u64, Never> {
-    let Ok(migrated_value) =
-      console_core_number_conversion::wrapped::<_, u64>(self.top_dict.charstrings.count());
+    let Ok(parsed_count) = self.top_dict.charstrings.count();
+    let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(parsed_count);
 
     Ok(migrated_value)
   }
@@ -196,7 +215,8 @@ impl<'a> Outlines<'a> {
   #[doc = " Returns the number of available subfonts."]
   #[must_use]
   pub fn subfont_count(&self) -> core::result::Result<u32, Never> {
-    Ok(self.top_dict.font_dicts.count().max(1))
+    let Ok(parsed_count_2) = self.top_dict.font_dicts.count();
+    Ok(parsed_count_2.max(1))
   }
 
   #[doc = " Returns the subfont (or Font DICT) index for the given glyph"]
@@ -204,12 +224,10 @@ impl<'a> Outlines<'a> {
   #[must_use]
   pub fn subfont_index(&self, glyph_id: GlyphId) -> core::result::Result<u32, Never> {
     let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(
-      match self
-        .top_dict
-        .fd_select
-        .as_ref()
-        .and_then(|select| select.font_index(glyph_id))
-      {
+      match self.top_dict.fd_select.as_ref().and_then(|select| {
+        let Ok(parsed) = select.font_index(glyph_id);
+        parsed
+      }) {
         Some(present) => present,
         None => 0,
       },
@@ -257,14 +275,15 @@ impl<'a> Outlines<'a> {
         Some(sub_matrix) => {
           let scaling = top_matrix.scale.min(sub_matrix.scale).max(1);
 
-          let matrix = transform::combine_scaled(&top_matrix.matrix, &sub_matrix.matrix, scaling);
+          let Ok(matrix) =
+            transform::combine_scaled(&top_matrix.matrix, &sub_matrix.matrix, scaling);
           let Ok(fixed_value) = Fixed::from_bits(sub_matrix.scale);
           let Ok(fixed_value_2) = Fixed::from_bits(top_matrix.scale);
           let Ok(fixed_value_3) = Fixed::from_bits(scaling);
           let upem_2 = fixed_value.mul_div(fixed_value_2, fixed_value_3);
 
-          Some(
-            ScaledFontMatrix {
+          Some({
+            let Ok(parsed) = ScaledFontMatrix {
               matrix,
               scale: ({
                 let Ok(upem_2_2) = upem_2;
@@ -272,12 +291,16 @@ impl<'a> Outlines<'a> {
                 value
               }),
             }
-            .normalize(),
-          )
+            .normalize();
+            parsed
+          })
         }
         None => Some(top_matrix),
       },
-      None => font_dict.font_matrix.map(|matrix| matrix.normalize()),
+      None => font_dict.font_matrix.map(|matrix| {
+        let Ok(parsed) = matrix.normalize();
+        parsed
+      }),
     };
 
     let mut font_matrix_2 = match font_matrix {
@@ -370,7 +393,7 @@ impl<'a> Outlines<'a> {
     };
 
     let apply_hinting = matches!((hint, subfont.scale_requested), (true, true));
-    let mut simplifying_adapter = NopFilterSink::new(pen);
+    let Ok(mut simplifying_adapter) = NopFilterSink::new(pen);
     let mut transform = Transform {
       matrix: FontMatrix::IDENTITY,
       scale: subfont.scale,
@@ -388,7 +411,7 @@ impl<'a> Outlines<'a> {
             cs_eval.evaluate(&mut hinting_adapter)
           }
           Flag::Clear => {
-            let mut transform_sink =
+            let Ok(mut transform_sink) =
               TransformSink::from_matrix_scale(&mut simplifying_adapter, matrix, subfont.scale);
             cs_eval.evaluate(&mut transform_sink)
           }
@@ -401,7 +424,7 @@ impl<'a> Outlines<'a> {
           cs_eval.evaluate(&mut hinting_adapter)
         }
         Flag::Clear => {
-          let mut scaling_adapter = TransformSink::from_matrix_scale(
+          let Ok(mut scaling_adapter) = TransformSink::from_matrix_scale(
             &mut simplifying_adapter,
             FontMatrix::IDENTITY,
             subfont.scale,
@@ -424,7 +447,7 @@ impl<'a> Outlines<'a> {
           })
         })
         .map(|w| {
-          let w_2 = transform.transform_h_metric(w);
+          let Ok(w_2) = transform.transform_h_metric(w);
 
           match Flag::from(hint) {
             Flag::Set => {
@@ -446,7 +469,9 @@ impl<'a> Outlines<'a> {
   }
 
   fn parse_font_dict(&self, subfont_index: u32) -> Result<FontDict, Error> {
-    match Equality::from(self.top_dict.font_dicts.count() == 0) {
+    let Ok(parsed_count_3) = self.top_dict.font_dicts.count();
+
+    match Equality::from(parsed_count_3 == 0) {
       Equality::Unequal => {
         let font_dict_data = (self.top_dict.font_dicts.get({
           let Ok(migrated_value) =
@@ -515,13 +540,6 @@ impl CharstringEvaluator<'_> {
 #[doc = ""]
 #[doc = " For variable fonts, this is dependent on a location in variation space."]
 #[derive(Clone)]
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  expect(
-    explicit048_no_unreal_state,
-    reason = "The CFF version and requested size are independent of the optional subroutine data, transform and computed scale"
-  )
-)]
 pub(crate) struct Subfont {
   version: CffVersion,
   scale: Option<Fixed>,
@@ -602,7 +620,9 @@ impl PrivateDict {
       nominal_width: Fixed::ZERO,
     };
 
-    for entry in dict::entries(private_dict_data, blend_state) {
+    let Ok(parsed_entries) = dict::entries(private_dict_data, blend_state);
+
+    for entry in parsed_entries {
       use dict::Entry::*;
 
       {
@@ -700,7 +720,9 @@ impl FontDict {
     let mut range = None;
     let mut font_matrix = None;
 
-    for entry in dict::entries(font_dict_data, None) {
+    let Ok(parsed_entries_2) = dict::entries(font_dict_data, None);
+
+    for entry in parsed_entries_2 {
       {
         let match_value = { entry? };
 
@@ -807,7 +829,9 @@ impl<'a> TopDict<'a> {
       var_store: None,
     };
 
-    for entry in dict::entries(top_dict_data, None) {
+    let Ok(parsed_entries_3) = dict::entries(top_dict_data, None);
+
+    for entry in parsed_entries_3 {
       let match_value = { entry? };
 
       match match_value {
@@ -848,7 +872,10 @@ impl<'a> TopDict<'a> {
           items.private_dict_range = start_u32..(end_u32);
         }
         dict::Entry::FontMatrix(matrix) => {
-          items.font_matrix = Some(matrix.normalize());
+          items.font_matrix = Some({
+            let Ok(parsed) = matrix.normalize();
+            parsed
+          });
         }
         dict::Entry::VariationStoreOffset(offset) => {
           match version {
@@ -1095,7 +1122,12 @@ mod tests {
     let Ok(is_cff2) = cff.is_cff2();
     assert!(!matches!(is_cff2, Cff2Class::Cff2));
     assert!(cff.top_dict.var_store.is_none());
-    assert!(cff.top_dict.font_dicts.count() == 0);
+    assert!(
+      {
+        let Ok(parsed) = cff.top_dict.font_dicts.count();
+        parsed
+      } == 0
+    );
     assert!(!cff.top_dict.private_dict_range.is_empty());
     assert!(cff.top_dict.fd_select.is_none());
     assert_eq!(
@@ -1115,7 +1147,7 @@ mod tests {
       }),
       0
     );
-    assert_eq!(cff.global_subrs.count(), 17);
+    assert_eq!(cff.global_subrs.count(), Ok(17));
     ::core::result::Result::Ok(())
   }
 
@@ -1132,7 +1164,12 @@ mod tests {
     let Ok(is_cff2) = cff.is_cff2();
     assert!(matches!(is_cff2, Cff2Class::Cff2));
     assert!(cff.top_dict.var_store.is_some());
-    assert!(cff.top_dict.font_dicts.count() != 0);
+    assert!(
+      {
+        let Ok(parsed) = cff.top_dict.font_dicts.count();
+        parsed
+      } != 0
+    );
     assert!(cff.top_dict.private_dict_range.is_empty());
     assert!(cff.top_dict.fd_select.is_none());
     assert_eq!(
@@ -1152,7 +1189,7 @@ mod tests {
       }),
       0
     );
-    assert_eq!(cff.global_subrs.count(), 0);
+    assert_eq!(cff.global_subrs.count(), Ok(0));
     ::core::result::Result::Ok(())
   }
 
@@ -1164,17 +1201,27 @@ mod tests {
     })?;
     let top_dict = TopDict::new(
       {
-        let Ok(value) = cff2.offset_data().as_bytes();
+        let Ok(parsed_offset_data_3) = cff2.offset_data();
+        let Ok(value) = parsed_offset_data_3.as_bytes();
         value
       },
-      cff2.top_dict_data(),
+      {
+        let Ok(parsed) = cff2.top_dict_data();
+        parsed
+      },
       CffVersion::Cff2,
     )?;
     assert!(top_dict.var_store.is_some());
-    assert!(top_dict.font_dicts.count() != 0);
+    assert!(
+      {
+        let Ok(parsed) = top_dict.font_dicts.count();
+        parsed
+      } != 0
+    );
     assert!(top_dict.private_dict_range.is_empty());
     assert!(top_dict.fd_select.is_none());
-    let Ok(count) = cff2.global_subrs().count();
+    let Ok(parsed_global_subrs) = cff2.global_subrs();
+    let Ok(count) = parsed_global_subrs.count();
     assert_eq!(count, 0);
     ::core::result::Result::Ok(())
   }
@@ -1329,7 +1376,7 @@ mod tests {
     .ok_or(console_core_font_reading::ReadError::MalformedData(
       "missing fixture entry",
     ))?;
-    let mut svg = SvgPen::with_precision(6);
+    let Ok(mut svg) = SvgPen::with_precision(6);
     glyph.draw(
       (
         ({
@@ -1448,14 +1495,14 @@ mod tests {
     )?;
 
     assert_eq!(
-      private_dict.hint_params.family_other_blues,
+      Ok(private_dict.hint_params.family_other_blues),
       Blues::new(
         [-249.0, -239.0]
           .map(|input| {
             let Ok(value) = Fixed::from_f64(input);
             value
           })
-          .into_iter()
+          .into_iter(),
       )
     );
 
@@ -1482,7 +1529,7 @@ mod tests {
     .ok_or(console_core_font_reading::ReadError::MalformedData(
       "missing fixture entry",
     ))?;
-    let mut pen = SvgPen::new();
+    let Ok(mut pen) = SvgPen::new();
     glyph.draw(
       (
         ({

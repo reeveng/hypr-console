@@ -6,13 +6,6 @@ use console_core_never::Never;
 use console_core_number_conversion::toward_zero_u8;
 use console_core_scalable_vector_graphics::{ApproxZeroUlps, ZeroProximity};
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "The arithmetic composite coefficients apply to dimensionless samples"
-  )
-)]
 pub(super) struct Equation {
   pub product: f32,
   pub first: f32,

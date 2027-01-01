@@ -91,13 +91,11 @@ impl Skippable for Operator<'_> {
 
 impl<'a> Readable<'a> for Operator<'a> {
   fn read(reader: &mut Reader<'a>, _: &ReaderContext<'a>) -> Option<Self> {
-    let Ok(start) = reader.fixed_offset();
+    let Ok(start) = reader.offset();
     let Ok(skipped) = skip_name_like(reader, NameSyntax::Bare);
     skipped?;
-    let Ok(end) = reader.fixed_offset();
-    let Ok(range_start) = index(start);
-    let Ok(range_end) = index(end);
-    let Ok(range) = reader.range(range_start..range_end);
+    let Ok(end) = reader.offset();
+    let Ok(range) = reader.range(start..end);
     let data = range?;
 
     match data {
@@ -173,13 +171,6 @@ impl<'a> UntypedIter<'a> {
     clippy::should_implement_trait,
     reason = "next answers a Result as every infallible function here does, which is not the signature Iterator asks for"
   )]
-  #[cfg_attr(
-    dylint_lib = "explicit049_no_recursion",
-    expect(
-      explicit049_no_recursion,
-      reason = "Only normal content scanning enables typed inline-image lookahead"
-    )
-  )]
   pub fn next(
     &mut self,
   ) -> core::result::Result<Option<Instruction<'_, 'a>>, console_core_never::Never> {
@@ -226,13 +217,6 @@ impl<'a> UntypedIter<'a> {
     Ok(None)
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit049_no_recursion",
-    expect(
-      explicit049_no_recursion,
-      reason = "An inline operator starts speculative parsing only outside lookahead mode"
-    )
-  )]
   fn read_operator(&mut self) -> Result<Option<Operator<'a>>, Never> {
     let operator = match self.reader.read_without_context::<Operator<'_>>() {
       Some(operator) => operator,
@@ -282,13 +266,6 @@ impl<'a> UntypedIter<'a> {
     })
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit049_no_recursion",
-    expect(
-      explicit049_no_recursion,
-      reason = "Only normal content starts the inline-image lookahead, and it parses with lookahead disabled"
-    )
-  )]
   fn read_inline_image(&mut self) -> Result<InlineImageRead, Never> {
     let inline_dict = match self.reader.read_without_context::<InlineImageDict<'_>>() {
       Some(dict) => dict,
@@ -306,7 +283,7 @@ impl<'a> UntypedIter<'a> {
       Some(data) => data,
       None => return Ok(InlineImageRead::Invalid),
     };
-    let Ok(start) = self.reader.fixed_offset();
+    let Ok(start) = self.reader.offset();
     let mut candidates = 0_u32;
 
     for _image_byte in stream_data {
@@ -363,7 +340,7 @@ impl<'a> UntypedIter<'a> {
         }
       }
 
-      let Ok(end) = self.reader.fixed_offset();
+      let Ok(end) = self.reader.offset();
       let Ok(data_end) = index(end.within_limits_subtract(start));
       let data = match stream_data.get(..data_end) {
         Some(data) => data,
@@ -403,13 +380,6 @@ impl<'a> UntypedIter<'a> {
     })
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit049_no_recursion",
-    expect(
-      explicit049_no_recursion,
-      reason = "The bounded probe is entered only from normal mode and disables further probes"
-    )
-  )]
   fn check_candidate(&self, tail: &[u8], candidates: u32) -> Result<Lookahead, Never> {
     match (&self.read_mode, candidates) {
       (ContentRead::Normal, 1..=MAX_EI_CANDIDATES) => assess_image_tail(tail),
@@ -447,13 +417,6 @@ fn next_image_boundary(bytes: &[u8]) -> Result<Option<ImageBoundary>, Never> {
   Ok(Some(ImageBoundary { position, kind }))
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "A lookahead parser cannot start another image lookahead and attempts at most 21 typed operators"
-  )
-)]
 fn assess_image_tail(tail: &[u8]) -> Result<Lookahead, Never> {
   let Ok(mut reader) = Reader::new(tail);
 
@@ -477,7 +440,7 @@ fn assess_image_tail(tail: &[u8]) -> Result<Lookahead, Never> {
 
     match boundary.kind {
       InlineImageBoundary::End => {
-        let Ok(analysis_end) = reader.fixed_offset();
+        let Ok(analysis_end) = reader.offset();
         let Ok(position) = index(analysis_end);
         let analysis = match tail.get(..position) {
           Some(bytes_2) => bytes_2,
@@ -516,13 +479,6 @@ fn assess_image_tail(tail: &[u8]) -> Result<Lookahead, Never> {
   Ok(Lookahead::Plausible)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "This typed scanner is constructed with InlineImageLookahead so it cannot start another lookahead"
-  )
-)]
 fn read_image_lookahead(tail: &[u8]) -> Result<Lookahead, Never> {
   let Ok(untyped) = UntypedIter::new(tail);
   let Ok(mut iter) = TypedIter::from_untyped(UntypedIter {
@@ -573,13 +529,6 @@ impl<'a> TypedIter<'a> {
   #[allow(
     clippy::should_implement_trait,
     reason = "next answers a Result as every infallible function here does, which is not the signature Iterator asks for"
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit049_no_recursion",
-    expect(
-      explicit049_no_recursion,
-      reason = "The inline-image probe uses this method with its lookahead explicitly disabled"
-    )
   )]
   pub fn next(
     &mut self,
@@ -853,13 +802,6 @@ pub(crate) trait OperatorTrait<'b, 'a>: Sized {
 }
 
 mod macros {
-  #[cfg_attr(
-    dylint_lib = "explicit080_macro_budget",
-    expect(
-      explicit080_macro_budget,
-      reason = "The generated operator types use these standard stack and typed-instruction conversions"
-    )
-  )]
   macro_rules! op_impl {
         ($t:ident $(<$($l:lifetime),+>)?, $e:expr, |$stack:ident : $stack_ty:ty| $body:block) => {
             impl<'b, 'a> OperatorTrait<'b, 'a> for $t$(<$($l),+>)? {
@@ -894,13 +836,6 @@ mod macros {
         };
     }
 
-  #[cfg_attr(
-    dylint_lib = "explicit080_macro_budget",
-    expect(
-      explicit080_macro_budget,
-      reason = "An operand-free PDF operator creates the generated unit type"
-    )
-  )]
   macro_rules! op0 {
     ($operator:ident, $spelling:expr) => {
       crate::content::macros::op_impl!($operator, $spelling, |_stack: &'b Stack<'a>| {
@@ -909,13 +844,6 @@ mod macros {
     };
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit080_macro_budget",
-    expect(
-      explicit080_macro_budget,
-      reason = "Variable-length PDF color instructions consume every operand as the expected type"
-    )
-  )]
   macro_rules! op_all {
     ($operator:ident, $spelling:expr) => {
       crate::content::macros::op_impl!($operator, $spelling, |stack: &'b Stack<'a>| {
@@ -926,13 +854,6 @@ mod macros {
     };
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit080_macro_budget",
-    expect(
-      explicit080_macro_budget,
-      reason = "Fixed-arity PDF instructions decode the last required operands in their declared order"
-    )
-  )]
   macro_rules! op_fixed {
     (
       $operator:ident $(<$($l:lifetime),+>)?,

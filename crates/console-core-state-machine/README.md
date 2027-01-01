@@ -5,6 +5,16 @@ start work, what to keep while busy and which result still counts. Those
 decisions have different lifetimes. Give each one a field in the parent and
 send it only the requests it needs.
 
+Import machines and their shared traits through `console_core_state_machine`.
+Each machine has a component crate, such as
+[`console-core-state-machine-join`](../console-core-state-machine-join/src/join.rs).
+The [contract](../console-core-state-machine-contract/src/lib.rs) defines the
+traits, identities and portable effects shared by the machines. Enabling
+`alloc` adds growable queues, [replay and exploration](../console-core-state-machine-replay/src/lib.rs)
+and [snapshot recovery](../console-core-state-machine-recovery/src/lib.rs).
+Run `cargo test -p 'console-core-state-machine*'` to include component unit
+tests and the integration tests that exercise the public imports.
+
 Before migration the survey counted 94 `SingleEffectMachine` and 50
 `MultiEffectMachine` implementations across 78 other crates. This is a
 snapshot of single-line declarations in `crates/*/src`, including inline
@@ -13,18 +23,18 @@ remember between requests.
 
 | Decision | Owner | State retained |
 | --- | --- | --- |
-| Did this observation change? | [`Distinct`](src/distinct.rs) | One key or an unknown baseline |
-| Which changes can share a wakeup? | [`Batch`](src/batch.rs) | One merged value until flush |
-| Can we ignore this request while busy? | [`SingleFlight`](src/single_flight.rs) | Active ID only |
-| Who owns a provisional resource if handoff fails? | [`scope::provision`](src/scope.rs) | The synchronous scope owns the resource until commit succeeds or rollback runs once |
-| How should we stop a process? | [`Process`](src/process.rs) | Pending stop level during launch, then process identity and stop phase |
-| Have both branches of this operation answered? | [`Join`](src/join.rs) | Operation ID and at most one result |
-| When can this work run? | [`Deadline`](src/deadline.rs) | One absolute deadline and its work |
-| Which job runs after this one? | [`Latest`](src/latest.rs) | Active ID and at most one waiting job |
-| Has this setting already been applied? | [`Confirmed`](src/confirmed.rs) | Last confirmed key and, during a write, the proposed key and ID |
-| Should another ordered read follow this one? | [`Refresh`](src/refresh.rs) | One follow-up flag and a publication policy |
-| What can we show after a failed read? | [`Observation`](src/observation.rs) | Last good value and current read status |
-| Does a synchronous write cover this value? | [`Checkpoint`](src/checkpoint.rs) | Last successful record |
+| Did this observation change? | [`Distinct`](../console-core-state-machine-distinct/src/distinct.rs) | One key or an unknown baseline |
+| Which changes can share a wakeup? | [`Batch`](../console-core-state-machine-batch/src/batch.rs) | One merged value until flush |
+| Can we ignore this request while busy? | [`SingleFlight`](../console-core-state-machine-single-flight/src/single_flight.rs) | Active ID only |
+| Who owns a provisional resource if handoff fails? | [`scope::provision`](../console-core-state-machine-contract/src/scope.rs) | The synchronous scope owns the resource until commit succeeds or rollback runs once |
+| How should we stop a process? | [`Process`](../console-core-state-machine-process/src/process.rs) | Pending stop level during launch, then process identity and stop phase |
+| Have both branches of this operation answered? | [`Join`](../console-core-state-machine-join/src/join.rs) | Operation ID and at most one result |
+| When can this work run? | [`Deadline`](../console-core-state-machine-deadline/src/deadline.rs) | One absolute deadline and its work |
+| Which job runs after this one? | [`Latest`](../console-core-state-machine-latest/src/latest.rs) | Active ID and at most one waiting job |
+| Has this setting already been applied? | [`Confirmed`](../console-core-state-machine-confirmed/src/confirmed.rs) | Last confirmed key and, during a write, the proposed key and ID |
+| Should another ordered read follow this one? | [`Refresh`](../console-core-state-machine-refresh/src/refresh.rs) | Active read ID, optional follow-up ID and publication policy |
+| What can we show after a failed read? | [`Observation`](../console-core-state-machine-observation/src/observation.rs) | Last good value and current read status |
+| Does a synchronous write cover this value? | [`Checkpoint`](../console-core-state-machine-checkpoint/src/checkpoint.rs) | Last successful record |
 
 See the [migration guide](REPLACEMENTS.md) for callers of `Distinct`,
 `Batch`, `SingleFlight` and `Join`, including the decisions that stay local.
@@ -33,6 +43,17 @@ The [integration tests](tests/machines/main.rs) share one executable. Run
 `cargo test -p console-core-state-machine --test machines the_join::` to
 select the join tests. The ready queue keeps its own executable for the
 layout measurement below.
+
+## Ordered reads
+
+Keep one `refresh::ReadIds` per reader. Call `ids.request()` for each change
+and submit the resulting request to `Refresh`. For `Effect::Read(id, services)`,
+send the ID with the work or retain it alongside that read's dedicated receiver.
+Report `Request::Completed(id, value)` once, or `Request::Rejected(id)` if
+submission failed. A stale ID leaves the current read and its follow-up intact.
+During a burst, the latest requested ID owns the follow-up. Stop retires both
+IDs. The [overview driver](../console-application-overview/src/bin/console-overview/previews.rs)
+passes the ID through the worker and back to the machine.
 
 ## Scheduling only the children that changed
 
@@ -77,14 +98,14 @@ where each update has exactly one destination.
 | --- | --- |
 | Synchronization, pattern 3 in [Workflow Patterns](https://www.vdaalst.com/publications/p159.pdf#page=8) by van der Aalst and colleagues | Use `Join` for two independent, single-result branches. Tag both replies with one parent ID. For more branches, feed a joined pair into one side of another join. [Tests](tests/machines/the_join.rs) cover both arrival orders, duplicates, cancellation and restart. |
 | [Aggregator](https://www.enterpriseintegrationpatterns.com/patterns/messaging/Aggregator.html) from Hohpe and Woolf | Give each scope its own `Batch`, put the combination rule in `Merge`, and have the parent decide completeness by sending `Flush`. |
-| [Reminder](https://www.state-machine.com/doc/Pattern_Reminder.pdf) from Samek | A parent can turn a local `Schedule` into a later `Flush` request. For immediate chains, [`run_effects`](src/single.rs) accepts a step budget and returns pending work at the limit. |
+| [Reminder](https://www.state-machine.com/doc/Pattern_Reminder.pdf) from Samek | A parent can turn a local `Schedule` into a later `Flush` request. For immediate chains, [`run_effects`](../console-core-state-machine-contract/src/single.rs) accepts a step budget and returns pending work at the limit. |
 | ReactiveX [`distinctUntilChanged`](https://reactivex.io/documentation/operators/distinct) and [debounce](https://rxjs.dev/api/operators/debounce) | `Distinct` compares consecutive observations. `Deadline` rearmed on every edit postpones emission until a quiet interval. Decide whether duplicate inputs should extend that interval before choosing their order. |
 | RxJS [`exhaustMap`](https://github.com/ReactiveX/rxjs/blob/master/apps/rxjs.dev/content/guide/operators.md) | `SingleFlight` uses that admission rule for jobs with one reply. `Latest` instead keeps one waiting replacement. Neither cancels a running job on submission. |
 
 ## A slider with a slow display
 
 The [executable example](tests/machines/the_composition.rs) routes three machines in
-one owner. Each edit arms a deadline with a fresh [`Tagged`](src/identity.rs)
+one owner. Each edit arms a deadline with a fresh [`Tagged`](../console-core-state-machine-contract/src/identity.rs)
 write. At the deadline the parent submits that write to `Latest`. Each
 `Start` goes through `Confirmed` before reaching the display.
 
@@ -106,8 +127,8 @@ Include helper calls, loops, failure paths and work from children.
 
 | Trait | Effects per turn | How the driver receives them |
 | --- | --- | --- |
-| [`SingleEffectMachine`](src/single.rs) | Zero or one | `SingleTransition` holds the next state and an optional effect. |
-| [`MultiEffectMachine`](src/lib.rs) | Zero or more | The handler returns the next state and offers effects in order to the caller's `EffectCollector`. |
+| [`SingleEffectMachine`](../console-core-state-machine-contract/src/single.rs) | Zero or one | `SingleTransition` holds the next state and an optional effect. |
+| [`MultiEffectMachine`](../console-core-state-machine-contract/src/lib.rs) | Zero or more | The handler returns the next state and offers effects in order to the caller's `EffectCollector`. |
 
 [Boot recording](../console-manifest-engine/src/boots.rs) waits for the
 first write to succeed before issuing the second. Each reply starts another
@@ -119,7 +140,7 @@ with `alloc`, a `Queue`. The driver decides when to run the effects.
 ### Reviewing existing machines
 
 - **One action per request.** [Settings navigation](../console-application-settings-navigation/src/choosing.rs)
-  emits at most one action per event. The [launcher path index](../console-launcher/src/search/paths.rs)
+  emits at most one action per event. The [launcher path index](../console-application-device-launcher/src/search/paths.rs)
   can apply many edits in one batch. A patch touching an indexed folder
   requests a rescan before applying any edits. Other batches produce at
   most one refresh. Both machines enforce the limit with `SingleEffectMachine`
@@ -137,7 +158,7 @@ with `alloc`, a `Queue`. The driver decides when to run the effects.
 ### Composing a process lifecycle
 
 [Panel tasks](../console-panel-user-interface/src/tasks.rs) give each launch
-its own [`Process<ProcessIdentity>`](src/process.rs). This child implements
+its own [`Process<ProcessIdentity>`](../console-core-state-machine-process/src/process.rs). This child implements
 `SingleEffectMachine`. It can remember a Stop before the driver knows which
 process to signal.
 
@@ -208,11 +229,11 @@ commands can outlive an observation, so each command carries a fresh job ID.
 
 | Site | Shared decision | Parent responsibility |
 | --- | --- | --- |
-| [Status bar sampling](../console-status-bar/src/bin/console-bar/readings.rs) · `Sampling` | `Deadline` for waiting, scheduled, stopped and firing once | Arm after an idle sample. A source change requests a read immediately, even when unarmed. Receive-only wakes leave it alone. |
+| [Status bar sampling](../console-application-status-bar/src/bin/console-bar/readings.rs) · `Sampling` | `Deadline` for waiting, scheduled, stopped and firing once | Arm after an idle sample. A source change requests a read immediately, even when unarmed. Receive-only wakes leave it alone. |
 | [Store search](../console-application-software-store/src/search.rs) · `Pending`, `Schedule::poll` | `Deadline` for the debounce window. Re-arm on edit and cancel when the last source disappears. | Retain the manager set, expedite on the next poll, and wait for busy managers independently. A superseded search must release its manager. |
-| [Controller repeat](../console-compositor-wayland-service/src/control/controller.rs) · `Controller::advance` | `Deadline` for the first delay and each subsequent single firing | Keep shortcut eligibility and release handling. Rearm from the observed time to skip missed repeats. |
-| [Status bar painting](../console-status-bar/src/bin/console-bar/paint.rs) · `Painter::request` | `Latest` with the task generation as ID. Only install a `Ready` answer. | Share fonts on the first preparation, retain scene checks and stop on worker loss. |
-| [Workspace taps](../console-status-bar/src/bin/console-bar/surfaces.rs) · `Requests`, `Worker::observed` | `Latest` for tagged reads and switches, with one pending job | A refresh cannot displace a pending switch. Only the workspaces reply completes a job. Keep focus and feed selection local. |
+| [Controller repeat](../console-compositor-wayland-desktop/src/controller.rs) · `Controller::advance` | `Deadline` for the first delay and each subsequent single firing | Keep shortcut eligibility and release handling. Rearm from the observed time to skip missed repeats. |
+| [Status bar painting](../console-application-status-bar/src/bin/console-bar/paint.rs) · `Painter::request` | `Latest` with the task generation as ID. Only install a `Ready` answer. | Share fonts on the first preparation, retain scene checks and stop on worker loss. |
+| [Workspace taps](../console-application-status-bar/src/bin/console-bar/surfaces.rs) · `Requests`, `Worker::observed` | `Latest` for tagged reads and switches, with one pending job | A refresh cannot displace a pending switch. Only the workspaces reply completes a job. Keep focus and feed selection local. |
 | [Automatic brightness](../console-application-settings/src/bin/console-brightness/following.rs) · `FollowingLight` | `Confirmed` keyed by band, seeded with the known band when available | Map a successful move to `Applied`. Retain the old band on rejection and schedule the existing retry interval. |
 | [Night light](../console-night-light-service/src/bin/display/transforms.rs) · `Transforms` | `Confirmed` keyed by temperature. Invalidate on output changes. | Resolve the clock and configuration, remember the desired temperature for reapplication, and honor blocked outputs. |
 | [Wallpaper scenes](../console-wallpaper/src/keeping/scenes.rs) · `Scenes::finished` | `Confirmed` for the applied scene, using `Uncertain` after a failed command | Keep the latest desired scene during the call. Recompute start, restart or stop against the actual outcome before issuing another command. |
@@ -230,9 +251,9 @@ interleave two scene acknowledgments with a weather job reply and its parsed
 result. They check all six orders that preserve each source's sequence.
 Shutdown drops both children and retains the last picture and weather.
 
-The [renderer](../console-paper-service/src/play.rs) has a different split.
-[Loads](../console-paper-service/src/play/loads.rs) holds the client and ticket
-for a pending decode. [Playback](../console-paper-service/src/play/playback.rs)
+The [renderer](../console-wallpaper-service/src/play.rs) has a different split.
+[Loads](../console-wallpaper-service/src/play/loads.rs) holds the client and ticket
+for a pending decode. [Playback](../console-wallpaper-service/src/play/playback.rs)
 keeps the previous picture moving until installation changes it. A failed
 load leaves its deadline intact. Clearing the wallpaper first cancels the
 load and replies to the displaced client, then clears and presents the
@@ -241,7 +262,7 @@ ordered effect queue.
 
 ## Handling input within one frame
 
-The [Overview input machine](../console-overview/src/bin/console-overview/input.rs)
+The [Overview input machine](../console-application-overview/src/bin/console-overview/input.rs)
 routes pointer events to `EdgeSwipe` while the panel is hidden and to
 `Gesture` while it is open. The latter borrows the current layout for each
 event. A pointer leaving the surface commits a window drop but cancels a
@@ -249,7 +270,7 @@ divider resize. The parent handles keyboard selection against the same
 layout. The driver queues commands in arrival order and uses `Batch<()>`
 to request one redraw when no command already paints the final state.
 
-[Control Center](../console-control-center/src/bin/console-control-center/input.rs)
+[Control Center](../console-application-control-center/src/bin/console-control-center/input.rs)
 shares [`EdgeSwipe`](../console-core-pointer/src/edge.rs) with Overview.
 The parent supplies the direction. Crossing the threshold consumes the
 press so the release cannot activate a button on the newly opened sheet.
@@ -271,7 +292,7 @@ tracks the original action until release or cancellation.
 
 ## Sharing a progress bar between two workflows
 
-The [terminal bar](../console-terminal-progress/src/bar.rs) owns the item
+The [terminal bar](../console-program-terminal-progress/src/bar.rs) owns the item
 count, caption and percentage. Each transition tells its parent whether
 to redraw the current line, print a finished line or leave the output alone.
 The driver uses the committed bar to render that line.
@@ -292,16 +313,16 @@ run releases the estimate and makes subsequent requests silent.
 - [Mount monitoring](../console-application-files/src/mount_watch/monitor.rs)
   and the [browser's download view](../console-application-browser/src/download_view.rs)
   use `Observation` to keep the last good reading. Apply that policy only
-  when stale data is useful. [Launcher search](../console-launcher/src/search.rs)
+  when stale data is useful. [Launcher search](../console-application-device-launcher/src/search.rs)
   retains old results during a search but hides them after failure.
 - [Document positions](../console-panel-user-interface/src/window/session.rs)
   and [media playback positions](../console-application-media-viewer/src/card.rs)
   use `Checkpoint` because the write finishes within one call.
   Use `Confirmed` when submission and acknowledgement are separate transitions.
 - [Browser downloads](../console-application-browser/src/download_refresh.rs)
-  and [overview previews](../console-overview/src/bin/console-overview/previews.rs)
+  and [overview previews](../console-application-overview/src/bin/console-overview/previews.rs)
   already use `Refresh` with `Publish::Each` and `Publish::Latest` respectively.
-  [Workspace capture](../console-events-service/src/workspace.rs) also needs
+  [Workspace capture](../console-device-events-service/src/workspace.rs) also needs
   each successful snapshot before a follow-up. Keep its generation and ticket
   checks ahead of any ordered refresh.
 - [Field clipboard](../console-panel-user-interface-field/src/field/clipboard.rs)

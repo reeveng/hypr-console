@@ -8,48 +8,49 @@ fn each_request_in_every_phase_of_one_launch() {
   use Process::{Escalating, Finished, Idle, Launching, Running, Stopping};
   use Request::{Exited, Start, Started, Stop};
 
-  let idle = (Idle, None);
-  let launching = (Launching(Interruption::None), None);
-  let pending = (Launching(Interruption::Requested), None);
-  let urgent = (Launching(Interruption::Insisting), None);
-  let running = (Running(1), None);
-  let stopping = (Stopping(1), None);
-  let escalating = (Escalating(1), None);
-  let done = (Finished, None);
-  let spawn = (launching.0, Some(Spawn));
-  let ask = (Stopping(2), Some(Interrupt(2, Ask)));
-  let insist = (Escalating(2), Some(Interrupt(2, Insist)));
-  let interrupt = (Stopping(1), Some(Interrupt(1, Ask)));
-  let force = (Escalating(1), Some(Interrupt(1, Insist)));
+  type Turn = (Process<u8>, Option<Effect<u8>>);
+  const IDLE: Turn = (Idle, None);
+  const LAUNCHING: Turn = (Launching(Interruption::None), None);
+  const PENDING: Turn = (Launching(Interruption::Requested), None);
+  const URGENT: Turn = (Launching(Interruption::Insisting), None);
+  const RUNNING: Turn = (Running(1), None);
+  const STOPPING: Turn = (Stopping(1), None);
+  const ESCALATING: Turn = (Escalating(1), None);
+  const DONE: Turn = (Finished, None);
+  const SPAWN: Turn = (LAUNCHING.0, Some(Spawn));
+  const ASK: Turn = (Stopping(2), Some(Interrupt(2, Ask)));
+  const INSIST: Turn = (Escalating(2), Some(Interrupt(2, Insist)));
+  const INTERRUPT: Turn = (Stopping(1), Some(Interrupt(1, Ask)));
+  const FORCE: Turn = (Escalating(1), Some(Interrupt(1, Insist)));
 
   let phases = [
-    idle, launching, pending, urgent, running, stopping, escalating, done,
+    IDLE, LAUNCHING, PENDING, URGENT, RUNNING, STOPPING, ESCALATING, DONE,
   ];
   let rows = [
     (
       Start,
       [
-        spawn, launching, pending, urgent, running, stopping, escalating, done,
+        SPAWN, LAUNCHING, PENDING, URGENT, RUNNING, STOPPING, ESCALATING, DONE,
       ],
     ),
     (
       Started(2),
       [
-        idle,
+        IDLE,
         (Running(2), None),
-        ask,
-        insist,
-        running,
-        stopping,
-        escalating,
-        done,
+        ASK,
+        INSIST,
+        RUNNING,
+        STOPPING,
+        ESCALATING,
+        DONE,
       ],
     ),
     (
       Stop,
-      [idle, pending, urgent, urgent, interrupt, force, force, done],
+      [IDLE, PENDING, URGENT, URGENT, INTERRUPT, FORCE, FORCE, DONE],
     ),
-    (Exited, [idle, done, done, done, done, done, done, done]),
+    (Exited, [IDLE, DONE, DONE, DONE, DONE, DONE, DONE, DONE]),
   ];
 
   for (request, expected) in rows {
@@ -64,27 +65,24 @@ fn each_request_in_every_phase_of_one_launch() {
 fn a_pending_stop_survives_resume_and_targets_only_the_first_identity() {
   let Ok(mut launch) = Process::<u8>::initialize(&(), None);
   assert_eq!(launch.effect, None);
-  assert_eq!(
-    launch.state.observe(Request::Start),
-    Ok(Some(Effect::Spawn))
-  );
-  assert_eq!(launch.state.observe(Request::Stop), Ok(None));
+  let Ok(spawn) = launch.state.observe(Request::Start);
+  assert_eq!(spawn, Some(Effect::Spawn));
+  let Ok(stop) = launch.state.observe(Request::Stop);
+  assert_eq!(stop, None);
   assert_eq!(launch.state.interruption(), Ok(Interruption::Requested));
 
   let Ok(restored) = Process::initialize(&(), Some(launch.state));
   assert_eq!(restored.effect, None);
   let mut process = restored.state;
-  assert_eq!(
-    process.observe(Request::Started(7)),
-    Ok(Some(Effect::Interrupt(7, Insistence::Ask)))
-  );
-  assert_eq!(process.observe(Request::Started(8)), Ok(None));
-  assert_eq!(
-    process.observe(Request::Stop),
-    Ok(Some(Effect::Interrupt(7, Insistence::Insist)))
-  );
+  let Ok(interrupt) = process.observe(Request::Started(7));
+  assert_eq!(interrupt, Some(Effect::Interrupt(7, Insistence::Ask)));
+  let Ok(duplicate) = process.observe(Request::Started(8));
+  assert_eq!(duplicate, None);
+  let Ok(escalation) = process.observe(Request::Stop);
+  assert_eq!(escalation, Some(Effect::Interrupt(7, Insistence::Insist)));
   assert_eq!(process.interruption(), Ok(Interruption::Insisting));
-  assert_eq!(process.observe(Request::Exited), Ok(None));
+  let Ok(exited) = process.observe(Request::Exited);
+  assert_eq!(exited, None);
   assert_eq!(process, Process::Finished);
 }
 

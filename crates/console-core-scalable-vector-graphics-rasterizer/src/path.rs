@@ -15,13 +15,6 @@ use console_core_scalable_vector_graphics::{
   UseShapeAntialiasingAnswer,
 };
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Fill and stroke retain the current node’s bounded context when they descend into pattern paint"
-  )
-)]
 pub(super) fn render(
   path: &Path,
   blend: BlendMode,
@@ -52,13 +45,6 @@ pub(super) fn render(
   Ok(())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "The inherited context is passed to the bounded pattern renderer"
-  )
-)]
 pub(super) fn fill_path(
   path: &Path,
   blend: BlendMode,
@@ -106,13 +92,6 @@ pub(super) fn fill_path(
   )
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "The inherited context is passed to the bounded pattern renderer"
-  )
-)]
 fn stroke_path(
   path: &Path,
   blend: BlendMode,
@@ -178,13 +157,6 @@ struct PaintSetup<'a> {
   transform: Transform,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Pattern rendering reuses the node’s depth budget and consumes it for each child"
-  )
-)]
 fn with_paint(
   paint: &console_core_scalable_vector_graphics::Paint,
   setup: PaintSetup<'_>,
@@ -325,13 +297,6 @@ fn convert_base_gradient(
   Ok((mode, points))
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Each pattern child enters the renderer with the remaining depth of its ancestor node"
-  )
-)]
 fn render_pattern_pixmap(
   pattern: &console_core_scalable_vector_graphics::Pattern,
   context: &Context<'_>,

@@ -9,7 +9,7 @@ license.workspace = true
 host-services = ["Configuration", "Console", "FileSystem"]
 
 [features]
-hosted-compute = ["dep:console-core-effect", "dep:console-operating-system"]
+hosted-compute = ["dep:console-core-effect-hosted", "dep:console-operating-system"]
 
 [[example]]
 name = "gpu-checksums"
@@ -20,7 +20,7 @@ name = "compute-benchmark"
 required-features = ["hosted-compute"]
 
 [target.'cfg(target_os = "linux")'.dependencies]
-console-core-effect = { workspace = true, features = ["host"], optional = true }
+console-core-effect-hosted = { workspace = true, optional = true }
 console-core-never.workspace = true
 console-core-state-machine.workspace = true
 console-kernel = { path = "../console-kernel" }
@@ -40,4 +40,4 @@ console-core-computer-concepts.workspace = true
 console-core-number-conversion.workspace = true
 console-core-state-machine.workspace = true
 console-kernel = { path = "../console-kernel" }
-console-waiting.workspace = true
+console-operating-system-waiting.workspace = true

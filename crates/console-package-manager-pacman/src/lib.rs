@@ -7,7 +7,8 @@ use std::os::fd::OwnedFd;
 use std::path::Path;
 use std::process::{Command, ExitStatus, Output, Stdio};
 
-use console_core_external_programs::{LocalPrograms, Program, Programs};
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::{LocalPrograms, Program, Programs};
 use console_core_never::Never;
 pub use console_operating_system::Effect;
 use console_operating_system::program_lifetime::{BoundToParent, alongside};
@@ -197,7 +198,7 @@ fn install_packages<'a, State, Packages: PacmanService>(
     None => {}
   }
 
-  console_waiting::clock::LiveClock::run(child.wait())
+  console_operating_system_waiting::clock::LiveClock::run(child.wait())
 }
 
 fn read_progress<State>(
@@ -205,7 +206,7 @@ fn read_progress<State>(
   state: &mut State,
   heard: impl Fn(&mut State, &str, PacmanOutput) -> Result<(), Never>,
 ) -> io::Result<()> {
-  let reader = console_core_processes::pipe::TimedReader::new(
+  let reader = console_operating_system_processes::pipe::TimedReader::new(
     OwnedFd::from(stdout),
     console_operating_system::program_runtime::commands::COMMAND_BUDGET.time,
   )?;

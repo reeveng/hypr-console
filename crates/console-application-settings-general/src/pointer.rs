@@ -1,7 +1,7 @@
 //! Apply a saved input preference to the current session.
 use console_compositor::{DispatchResult, LocalCompositor, input_preferences};
 use console_core_never::Never;
-use console_defaults::input::Value;
+use console_device_preferences::input::Value;
 
 pub(crate) fn apply(value: Value) -> Result<(), Never> {
   let Ok(result) = LocalCompositor::run(input_preferences::apply(value));
@@ -20,7 +20,7 @@ pub(crate) fn apply(value: Value) -> Result<(), Never> {
 
 #[cfg(test)]
 mod tests {
-  use console_defaults::input::{InvalidSpeed, Speed};
+  use console_device_preferences::input::{InvalidSpeed, Speed};
 
   #[test]
   fn pointer_speed_accepts_the_full_hyprland_range_in_hundredths() {

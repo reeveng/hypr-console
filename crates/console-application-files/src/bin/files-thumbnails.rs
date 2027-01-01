@@ -7,27 +7,27 @@
 //! ends.
 //!
 //! Every picture wanted is made at once, one per core, through
-//! `console_concurrency`. None of them reads another, each is a decode of its
+//! `console_operating_system_workers`. None of them reads another, each is a decode of its
 //! own, and a folder's worth made one after another was a folder's worth of
 //! cores waiting.
 //!
 //! Once per thing, ever. What is made goes into the store every desktop shares,
 //! so the second visit to a folder is the listing and the pictures together.
 
-use console_core_atomic_writes::{Effect, LocalFiles};
 use console_operating_system::processor_budget::{SystemProcessorBudget, cores};
+use console_operating_system_atomic_writes::{Effect, LocalFiles};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use console_application_files::listing::Worth;
 use console_application_files::thumbnails;
-use console_content_types::{MimeType, Table};
+use console_device_content_types::{MimeType, Table};
 use console_core_arguments::{Command, Operands, ValidationError, read};
 use console_core_never::Never;
-use console_core_places::Base;
-use console_core_places::LocalPlaces;
-use console_film_decoding::LocalFilmFiles;
-use console_pictures::LocalPictureSources;
+use console_device_locations::Base;
+use console_device_locations::LocalPlaces;
+use console_media_film_decoding::LocalFilmFiles;
+use console_media_pictures::LocalPictureSources;
 
 const FOLDER: [&str; 1] = ["FOLDER"];
 
@@ -74,9 +74,8 @@ fn make(folder: &str) -> Result<(), Never> {
 }
 
 fn prepare(store: &Path) -> Result<(), Never> {
-  match LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
-    store,
-  )) {
+  match LocalFiles::run(console_operating_system_atomic_writes::filesystem::create_folders(store))
+  {
     Ok(()) => Ok(()),
     Err(fault) => {
       eprintln!(
@@ -92,9 +91,10 @@ fn prepare(store: &Path) -> Result<(), Never> {
 fn render(folder: &str, store: &Path) -> Result<(), Never> {
   let Ok(wanting) = wanting(Path::new(folder), store);
   let Ok(cores) = SystemProcessorBudget::run(cores());
-  let every = console_concurrency::for_each(cores, &wanting, |(thing, kind)| {
-    make_thumbnail(thing, kind, store)
-  });
+  let every = cores.run(console_operating_system_workers::for_each(
+    &wanting,
+    |(thing, kind)| make_thumbnail(thing, kind, store),
+  ));
 
   match every {
     Ok(_every_one_tried) => {}
@@ -106,8 +106,8 @@ fn render(folder: &str, store: &Path) -> Result<(), Never> {
 
 fn wanting(folder: &Path, store: &Path) -> Result<Vec<(PathBuf, MimeType)>, Never> {
   let Ok(kinds) = load_kinds();
-  let children = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_directory(folder),
+  let children = match console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_directory(folder),
   ) {
     Ok(children) => children,
     Err(_nothing_to_walk) => return Ok(Vec::new()),
@@ -122,7 +122,7 @@ fn wanting(folder: &Path, store: &Path) -> Result<Vec<(PathBuf, MimeType)>, Neve
 }
 
 fn load_kinds() -> Result<Table, Never> {
-  Ok(match LocalFiles::run(Table::here()) {
+  Ok(match LocalFiles::run(console_device_content_types::here()) {
     Ok(kinds) => kinds,
     Err(why) => {
       eprintln!("files-thumbnails: nothing says what a file is: {why}");
@@ -147,7 +147,7 @@ fn consider(
 }
 
 fn picture_mime(kinds: &Table, path: &Path) -> Result<Option<MimeType>, Never> {
-  let Ok(detected) = console_content_types::mime_at(kinds, path);
+  let Ok(detected) = console_device_content_types::mime_at(kinds, path);
 
   match detected {
     Some(mime) => file_picture(path, mime),
@@ -156,10 +156,11 @@ fn picture_mime(kinds: &Table, path: &Path) -> Result<Option<MimeType>, Never> {
 }
 
 fn file_picture(path: &Path, mime: &MimeType) -> Result<Option<MimeType>, Never> {
-  let location = match LocalFiles::run(console_core_atomic_writes::filesystem::metadata(path)) {
-    Ok(metadata) => console_application_files::places::Is::from(metadata.is_dir()),
-    Err(_unavailable) => console_application_files::places::Is::AFile,
-  };
+  let location =
+    match LocalFiles::run(console_operating_system_atomic_writes::filesystem::metadata(path)) {
+      Ok(metadata) => console_application_files::places::Is::from(metadata.is_dir()),
+      Err(_unavailable) => console_application_files::places::Is::AFile,
+    };
 
   match location {
     console_application_files::places::Is::AFolder => Ok(None),
@@ -216,7 +217,7 @@ fn write_thumbnail(
     address,
     changed: &changed,
   };
-  let Ok(cores) = console_concurrency::Cores::one();
+  let Ok(cores) = console_operating_system_workers::Cores::one();
   let made = thumbnails::drawn(cores, thing, kind, Some(stamp));
   let png = match made.run(&mut (LocalFilmFiles, LocalPictureSources)) {
     Ok(Some(png)) => png,
@@ -228,7 +229,7 @@ fn write_thumbnail(
     }
   };
 
-  match LocalFiles::run(console_core_atomic_writes::whole(kept, &png)) {
+  match LocalFiles::run(console_operating_system_atomic_writes::whole(kept, &png)) {
     Ok(()) => {}
     Err(fault) => eprintln!(
       "files-thumbnails: {}: writing the picture: {fault}",
@@ -240,10 +241,11 @@ fn write_thumbnail(
 }
 
 fn changed_at(thing: &Path) -> Result<String, Never> {
-  let about = match LocalFiles::run(console_core_atomic_writes::filesystem::metadata(thing)) {
-    Ok(about) => about,
-    Err(_unreadable) => return Ok(String::new()),
-  };
+  let about =
+    match LocalFiles::run(console_operating_system_atomic_writes::filesystem::metadata(thing)) {
+      Ok(about) => about,
+      Err(_unreadable) => return Ok(String::new()),
+    };
 
   stamped(about)
 }

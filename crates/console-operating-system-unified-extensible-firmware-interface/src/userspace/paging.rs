@@ -98,6 +98,8 @@ pub struct Reserved {
   pub(super) reader: AddressSpace,
   #[cfg(feature = "native-session")]
   pub(super) providers: [AddressSpace; 2],
+  #[cfg(all(feature = "native-session", feature = "native-network"))]
+  pub(super) network: [AddressSpace; 2],
   #[cfg(feature = "native-ipc-benchmark")]
   benchmark_ring: Page<[u64; 512]>,
   trap_stack: Page<[u8; 16_384]>,
@@ -179,13 +181,6 @@ impl<'space> Task<'space> {
 
 const RESERVED_PAGES: u64 = u64::from_le_bytes(size_of::<Reserved>().to_le_bytes()) / PAGE;
 
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "The static assembly layout checks compare Rust size_of and offset_of values in bytes. Physical page counts use u64."
-  )
-)]
 mod reservation_layout {
   use super::Reserved;
   use core::mem::{offset_of, size_of};
@@ -201,7 +196,11 @@ mod reservation_layout {
   #[cfg(feature = "native-session")]
   const PROVIDERS_OFFSET: usize = READER_OFFSET + ADDRESS_SPACE_BYTES;
   #[cfg(feature = "native-session")]
-  const RING_OFFSET: usize = PROVIDERS_OFFSET + 2 * ADDRESS_SPACE_BYTES;
+  const NETWORK_OFFSET: usize = PROVIDERS_OFFSET + 2 * ADDRESS_SPACE_BYTES;
+  #[cfg(all(feature = "native-session", feature = "native-network"))]
+  const RING_OFFSET: usize = NETWORK_OFFSET + 2 * ADDRESS_SPACE_BYTES;
+  #[cfg(all(feature = "native-session", not(feature = "native-network")))]
+  const RING_OFFSET: usize = NETWORK_OFFSET;
   #[cfg(all(feature = "native-task-scheduling", not(feature = "native-session")))]
   const RING_OFFSET: usize = READER_OFFSET;
   #[cfg(feature = "native-ipc-benchmark")]
@@ -229,6 +228,8 @@ mod reservation_layout {
   const _: () = assert!(offset_of!(Reserved, reader) == READER_OFFSET);
   #[cfg(feature = "native-session")]
   const _: () = assert!(offset_of!(Reserved, providers) == PROVIDERS_OFFSET);
+  #[cfg(all(feature = "native-session", feature = "native-network"))]
+  const _: () = assert!(offset_of!(Reserved, network) == NETWORK_OFFSET);
   #[cfg(feature = "native-ipc-benchmark")]
   const _: () = assert!(offset_of!(Reserved, benchmark_ring) == RING_OFFSET);
   const _: () = assert!(offset_of!(Reserved, trap_stack) == STACK_OFFSET);
@@ -328,6 +329,10 @@ impl Reserved {
     #[cfg(feature = "native-session")]
     {
       self.reader.inherit(supervisor)?;
+      #[cfg(feature = "native-network")]
+      for space in &mut self.network {
+        space.inherit(supervisor)?;
+      }
       for provider in &mut self.providers {
         provider.inherit(supervisor)?;
       }
@@ -355,13 +360,6 @@ impl Reserved {
     Ok(())
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "the reserved physical address becomes a Rust pointer only when its ownership is borrowed"
-    )
-  )]
   #[cfg_attr(
     dylint_lib = "explicit058_contain_unsafe",
     expect(

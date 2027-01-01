@@ -6,7 +6,7 @@ use std::io;
 mod background;
 pub use background::{Background, Submission};
 
-use console_core_places::session::{LocalSessions, Sessions, publish_verified, verify};
+use console_device_locations::session::{LocalSessions, Sessions, publish_verified, verify};
 use console_core_state_machine::checkpoint::{Checkpoint, Coverage, Record};
 use console_core_state_machine::{Never, Service, portable::Effect};
 
@@ -118,7 +118,7 @@ impl Record for Arguments {
   const SERVICES: &'static [Service] = &[Service::Session];
 
   fn covers(&self, candidate: &Self) -> Result<Coverage, Never> {
-    Ok(Coverage::from(self.0 == candidate.0))
+    Coverage::between(&self.0, &candidate.0)
   }
 }
 
@@ -152,7 +152,7 @@ mod tests {
       &mut self,
       _: &str,
       arguments: &[&str],
-    ) -> Result<(), console_core_atomic_writes::Unwritten> {
+    ) -> Result<(), console_operating_system_atomic_writes::Unwritten> {
       self
         .published
         .push(arguments.iter().map(|word| (*word).to_owned()).collect());

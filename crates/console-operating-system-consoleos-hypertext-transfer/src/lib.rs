@@ -3,7 +3,10 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-use console_hypertext_transfer_client::{Request, Response, Transport};
+extern crate alloc;
+pub mod https;
+
+use console_network_hypertext_transfer_client::{Request, Response, Transport};
 
 pub struct Origin<'a, T> {
   pub origin: &'a str,

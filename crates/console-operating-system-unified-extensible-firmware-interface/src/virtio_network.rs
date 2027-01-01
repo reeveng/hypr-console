@@ -94,50 +94,96 @@ pub(super) fn check() -> impl Effect<[u8; 4], Error, LocalNetwork> {
 }
 
 #[cfg(feature = "installed-generation")]
-pub(crate) enum Link {
+pub(crate) mod accounting;
+#[cfg(feature = "installed-generation")]
+use accounting::{Accounting, Client, Usage};
+
+#[cfg(feature = "installed-generation")]
+#[derive(Default)]
+pub(crate) struct Link {
+  device: Device,
+  pub(crate) accounting: Accounting,
+}
+
+#[cfg(feature = "installed-generation")]
+#[derive(Default)]
+enum Device {
+  #[default]
   New,
-  Ready { base: u64, port: u16 },
+  Ready {
+    base: u64,
+    port: u16,
+  },
   Retired,
 }
 
 #[cfg(feature = "installed-generation")]
 impl Link {
-  pub(crate) fn fetch(&mut self) -> Result<[u8; 4], Error> {
-    let response = self.request(Resource::Token)?;
+  pub(crate) fn fetch(&mut self, client: Client) -> Result<[u8; 4], Error> {
+    let response = self.request(client, Some(Resource::Token))?;
 
     match response {
       local_network::Response::Value(token) => Ok(token),
-      local_network::Response::Part(_) => Err(Error::Frame),
+      local_network::Response::Part(_) | local_network::Response::Reachable => Err(Error::Frame),
     }
   }
 
   pub(crate) fn part(&mut self, resource: Resource) -> Result<[u8; 40], Error> {
-    let response = self.request(resource)?;
+    let response = self.request(Client::Files, Some(resource))?;
 
     match response {
       local_network::Response::Part(bytes) => Ok(bytes),
-      local_network::Response::Value(_) => Err(Error::Frame),
+      local_network::Response::Value(_) | local_network::Response::Reachable => Err(Error::Frame),
     }
   }
 
-  fn request(&mut self, resource: Resource) -> Result<local_network::Response, Error> {
-    let _timer = timer::LocalInterruptTimer::run(timer::SchedulingTimer::start())
-      .map_err(|_| Error::Timeout)?;
-    let (base, port) = self.begin()?;
-    let result = host::download(base, Attempt::Fetch(port, resource));
-
-    let Ok(next) = supervision::next_port(port, &result);
-    *self = match next {
-      Some(next_port) => Self::Ready {
-        base,
-        port: next_port,
-      },
-      None => Self::Retired,
-    };
-
-    result
+  pub(crate) fn reconnect(&mut self) -> Result<(), Error> {
+    match self.request(Client::Reconnect, None)? {
+      local_network::Response::Reachable => Ok(()),
+      _ => Err(Error::Frame),
+    }
   }
 
+  fn request(
+    &mut self,
+    client: Client,
+    resource: Option<Resource>,
+  ) -> Result<local_network::Response, Error> {
+    let _timer = timer::LocalInterruptTimer::run(timer::SchedulingTimer::start())
+      .map_err(|_| Error::Timeout)?;
+    let (base, port) = self.device.begin()?;
+    let attempt = match resource {
+      Some(file) => Attempt::Fetch(port, file),
+      None => Attempt::Reconnect(port),
+    };
+    let report = core::cell::Cell::new(None);
+    let result = host::download(base, attempt, Some(&report));
+    let Ok(next) = supervision::next_port(port, &result);
+    self.device = match next {
+      Some(port) => Device::Ready { base, port },
+      None => Device::Retired,
+    };
+    let payload = match &result {
+      Ok(local_network::Response::Part(_)) => 40,
+      Ok(local_network::Response::Value(_)) => 4,
+      Ok(local_network::Response::Reachable) | Err(_) => 0,
+    };
+    let usage = report.get().map(|activity| Usage {
+      delivered: activity.delivered.bytes,
+      completed: activity.completed.bytes,
+      submitted: activity.submitted.bytes,
+      payload,
+    });
+    let Ok(()) = self.accounting.record(client, usage);
+    if let (Ok(_), Some(_)) = (&result, next) {
+      let Ok(()) = self.accounting.connected();
+    }
+    result
+  }
+}
+
+#[cfg(feature = "installed-generation")]
+impl Device {
   #[doc = "Retire the link before lending out its pages. Only a completed attempt may restore it."]
   fn begin(&mut self) -> Result<(u64, u16), Error> {
     match core::mem::replace(self, Self::Retired) {

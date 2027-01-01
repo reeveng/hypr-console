@@ -4,6 +4,7 @@ mod record;
 pub mod startup;
 pub use record::{CONTROL_RECORD, ControlRecord};
 
+use std::collections::BTreeMap;
 use std::io;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -122,10 +123,10 @@ use console_compositor_commands::workspace::{
 };
 pub use console_compositor_commands::{CONTROL_ENV, LockBehavior, RepeatMode, Shortcut};
 use console_compositor_commands::{
-  Command, Envelope, OutputConfiguration, ProtectionSnapshot, RequestedPower, RequestedVisit,
-  VERSION,
+  Command, Envelope, OutputConfiguration, OutputRequest, ProtectionSnapshot, RequestedPower,
+  RequestedVisit, VERSION,
 };
-use console_monitor::AvailableMode;
+use console_core_display_modes::AvailableMode;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -277,14 +278,6 @@ enum WorkspaceKey {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-#[allow(
-  unknown_lints,
-  reason = "the input rule checks serde before cfg_attr expands"
-)]
-#[expect(
-  explicit064_no_unvalidated_input,
-  reason = "exchange caps the complete control datagram before decoding any output or mode list"
-)]
 struct OutputEntry {
   name: Box<str>,
   mode_width: u32,
@@ -306,6 +299,7 @@ struct OutputEntry {
   _pixel_height: Option<IgnoredAny>,
   focused: Option<Selection>,
   #[serde(default)]
+  #[serde(with = "console_compositor_commands::display")]
   available_modes: Vec<AvailableMode>,
 }
 
@@ -390,10 +384,8 @@ fn read_envelope<T: serde::de::DeserializeOwned>(
 ) -> Result<(String, EnvelopeReply<T>), Error> {
   let mut buffer = vec![0; const { 256 * 1024 }];
   let Ok(capacity) = fixed_index(buffer.len());
-  let received = run_shared(unix_datagram::receive(&mut buffer), socket)
-    .map(fixed_index)
-    .map_err(Error::Io)?;
-  let Ok(received_bytes) = received;
+  let received_bytes =
+    run_shared(unix_datagram::receive(&mut buffer), socket).map_err(Error::Io)?;
 
   match received_bytes.cmp(&capacity) {
     std::cmp::Ordering::Less => decode_envelope(buffer, received_bytes),
@@ -428,6 +420,7 @@ fn request_patience(request: &Command) -> Result<Duration, Never> {
     | Command::ResizeAligned { .. } => LAYOUT_PATIENCE,
     Command::SetLayouts { .. }
     | Command::SwitchLayout { .. }
+    | Command::SetColorGains { .. }
     | Command::SetDisplayPower { .. } => SLOW_REQUEST_PATIENCE,
     Command::PlaceLaunch { .. }
     | Command::Outputs
@@ -444,7 +437,6 @@ fn request_patience(request: &Command) -> Result<Duration, Never> {
     | Command::MoveToRoot
     | Command::SwapSplit
     | Command::DisconnectWindow { .. }
-    | Command::SetColorGains { .. }
     | Command::PasteInto { .. }
     | Command::RegisterShortcuts { .. }
     | Command::FocusWindow { .. }
@@ -457,6 +449,7 @@ fn request_patience(request: &Command) -> Result<Duration, Never> {
     | Command::Workspaces
     | Command::OutputConfigurations
     | Command::ConfigureOutput { .. }
+    | Command::ConfigureOutputs { .. }
     | Command::StopWhenUnlocked
     | Command::SwitchWorkspace { .. }
     | Command::FocusDirection { .. }
@@ -661,14 +654,15 @@ pub fn configure_output<Sockets: Datagrams>(
   rule: OutputRule<'_>,
 ) -> impl Effect<OutputScale, Error, Sockets> {
   move |sockets: &mut Sockets| {
-    let (output, settings, scale_percent) = configured_output(identifier, rule)?;
+    let request = configured_output(identifier, rule)?;
+    let scale_percent = request.settings.scale_percent;
     let (answer, _) = exchange(
       sockets,
       at,
       Command::ConfigureOutput {
-        output,
-        connector: rule.connector.to_owned(),
-        settings,
+        output: request.output,
+        connector: request.connector,
+        settings: request.settings,
       },
     )?;
     applied(answer)?;
@@ -677,10 +671,39 @@ pub fn configure_output<Sockets: Datagrams>(
   }
 }
 
-fn configured_output(
-  identifier: i64,
-  rule: OutputRule<'_>,
-) -> Result<(u32, OutputConfiguration, u16), Error> {
+#[doc = "Send all changes together. Keep the original command for single-output requests."]
+#[must_use = "this effect does nothing until it is run"]
+pub fn configure_outputs<'a, Sockets: Datagrams>(
+  at: &Path,
+  rules: &[(i64, OutputRule<'a>)],
+) -> impl Effect<BTreeMap<(i64, &'a str), OutputScale>, Error, Sockets> {
+  move |sockets: &mut Sockets| {
+    match rules {
+      [] => return Err(Error::InvalidOutputConfiguration),
+      [(id, rule)] => {
+        let scale = configure_output(at, *id, *rule).run(sockets)?;
+        return Ok(BTreeMap::from([((*id, rule.connector), scale)]));
+      }
+      [_, _, ..] => {}
+    }
+
+    let mut scales = BTreeMap::new();
+    let mut outputs = Vec::new();
+
+    for (id, rule) in rules {
+      let request = configured_output(*id, *rule)?;
+      let scale = OutputScale(f64::from(request.settings.scale_percent) / 100.0);
+      let _previous = scales.insert((*id, rule.connector), scale);
+      outputs.push(request);
+    }
+
+    let (answer, _) = exchange(sockets, at, Command::ConfigureOutputs { outputs })?;
+    applied(answer)?;
+    Ok(scales)
+  }
+}
+
+fn configured_output(identifier: i64, rule: OutputRule<'_>) -> Result<OutputRequest, Error> {
   match Equality::from(rule.mirror.is_none()) {
     Equality::Equal => {}
     Equality::Unequal => return Err(Error::Unsupported),
@@ -690,9 +713,10 @@ fn configured_output(
   let (width, height, x, y) = geometry(rule)?;
   let (scale_percent, refresh_millihertz) = output_rates(rule)?;
 
-  Ok((
+  Ok(OutputRequest {
     output,
-    OutputConfiguration {
+    connector: rule.connector.to_owned(),
+    settings: OutputConfiguration {
       mode: AvailableMode {
         width,
         height,
@@ -703,8 +727,7 @@ fn configured_output(
       scale_percent,
       transform: rule.transform,
     },
-    scale_percent,
-  ))
+  })
 }
 
 fn geometry(rule: OutputRule<'_>) -> Result<(u32, u32, i32, i32), Error> {
@@ -889,19 +912,11 @@ pub(crate) fn start(program: std::process::Command) -> Result<crate::DispatchRes
 }
 
 fn spawn(mut program: std::process::Command) -> Result<u32, Error> {
-  use console_core_time::Effect;
-  use console_operating_system::program_runtime::commands::reap_in_background;
-  use console_program_lifetime::let_go;
+  use console_operating_system::program_runtime::commands::spawn_in_background;
   program.stdin(std::process::Stdio::null());
 
-  match let_go().run(&mut program) {
-    Ok(child) => {
-      let Ok(pid) = child.id();
-      let Ok(()) = reap_in_background(child);
-      Ok(pid)
-    }
-    Err(fault) => Err(Error::Io(fault)),
-  }
+  let child = spawn_in_background().run(&mut program).map_err(Error::Io)?;
+  Ok(child.id)
 }
 
 #[doc = "RGB multipliers, with 256 representing the unchanged channel."]
@@ -915,8 +930,52 @@ pub fn set_color_gains<Sockets: Datagrams>(
       let Ok(gain) = whole_u16(value.clamp(0.0, 2.0) * 256.0);
       gain
     });
-    let (reply, _) = exchange(sockets, at, Command::SetColorGains { gains })?;
-    applied(reply)
+    confirm_color_gains(sockets, |provider| {
+      let (reply, _) = exchange(provider, at, Command::SetColorGains { gains })?;
+      applied(reply)
+    })
+  }
+}
+
+#[doc = "Absolute gains can be set once more if the first reply was lost."]
+#[doc = "Each exchange owns a fresh socket, so late replies cannot confirm the retry."]
+fn confirm_color_gains<Provider>(
+  provider: &mut Provider,
+  commit: impl Fn(&mut Provider) -> Result<(), Error>,
+) -> Result<(), Error> {
+  match commit(provider) {
+    Ok(()) => Ok(()),
+    Err(Error::Io(fault)) => match fault.kind() {
+      io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut => commit(provider),
+      _ => Err(Error::Io(fault)),
+    },
+    Err(fault) => Err(fault),
+  }
+}
+
+#[cfg(test)]
+mod color_tests {
+  use super::*;
+
+  #[test]
+  fn a_second_timeout_ends_the_attempt() {
+    let mut failures = [io::ErrorKind::WouldBlock, io::ErrorKind::TimedOut].into_iter();
+    let result = confirm_color_gains(&mut failures, |remaining| match remaining.next() {
+      Some(kind) => Err(Error::Io(io::Error::from(kind))),
+      None => Ok(()),
+    });
+    assert!(matches!(result, Err(Error::Io(_))));
+    assert_eq!(failures.len(), 0);
+  }
+
+  #[test]
+  fn a_refusal_is_final() {
+    let mut refusal = Some(Error::Rejected("invalid request"));
+    let result = confirm_color_gains(&mut refusal, |response| match response.take() {
+      Some(fault) => Err(fault),
+      None => Ok(()),
+    });
+    assert!(matches!(result, Err(Error::Rejected("invalid request"))));
   }
 }
 

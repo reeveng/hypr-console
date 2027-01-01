@@ -39,7 +39,6 @@
 #![warn(unused_extern_crates)]
 
 extern crate rustc_ast;
-extern crate rustc_abi;
 extern crate rustc_lexer;
 extern crate rustc_hir;
 extern crate rustc_middle;
@@ -51,7 +50,6 @@ mod bounded_ranges;
 mod immediate_position;
 mod fixes;
 mod operands;
-mod public_width;
 mod stored_positions;
 #[path = "../../shared/boundary_conversion.rs"]
 mod boundary_conversion;
@@ -65,19 +63,12 @@ use rustc_hir::{AmbigArg, Expr, ExprKind, GenericParamKind, LetStmt, PrimTy, QPa
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty;
 
-dylint_linting::impl_late_lint! {
+dylint_linting::declare_late_lint! {
     /// EXPLICIT051: a `usize` or `isize` is a range the machine decides and
     /// the source never declared. Say the width: `u32`, `u64`, `i64`.
     pub EXPLICIT051_NO_MACHINE_WIDTH,
     Deny,
-    "a machine-width number; say the width",
-    Explicit051NoMachineWidth {
-        public_compatibility: dylint_linting::config_or_default("explicit051_public_compatibility"),
-    }
-}
-
-pub struct Explicit051NoMachineWidth {
-    public_compatibility: bool,
+    "a machine-width number; say the width"
 }
 
 // The standard library's other spellings of the same width, which name the
@@ -111,7 +102,7 @@ impl<'tcx> LateLintPass<'tcx> for Explicit051NoMachineWidth {
             return;
         }
 
-        let Some(width) = written_pointer_sized(written_type).or_else(|| public_width::internal_alias(context, written_type)) else {
+        let Some(width) = written_pointer_sized(written_type) else {
             return;
         };
 
@@ -121,9 +112,7 @@ impl<'tcx> LateLintPass<'tcx> for Explicit051NoMachineWidth {
             written_type.span,
             format!("`{width}` is as wide as the machine, and the source never says how wide that is"),
             |diagnostic| {
-                if self.public_compatibility && let Some(replacement) = public_width::replacement(context, written_type, &width) {
-                    diagnostic.span_suggestion(written_type.span, "retain the public interface's native width through the compatibility crate", replacement, rustc_errors::Applicability::MachineApplicable);
-                } else if let Some(edits) = fixes::replacement(context, written_type, &width) {
+                if let Some(edits) = fixes::replacement(context, written_type, &width) {
                     if let [(span, edit)] = edits.as_slice() {
                         diagnostic.span_suggestion(*span, "use the conversion that names this machine-width boundary", edit.clone(), rustc_errors::Applicability::MachineApplicable);
                     } else {
@@ -274,11 +263,4 @@ fn is_conversion_to_position(context: &LateContext<'_>, initializer: &Expr<'_>) 
 #[test]
 fn ui() {
     dylint_testing::ui_test(env!("CARGO_PKG_NAME"), "ui");
-}
-
-#[test]
-fn public_widths() {
-    dylint_testing::ui::Test::src_base(env!("CARGO_PKG_NAME"), "ui_compat")
-        .dylint_toml("explicit051_public_compatibility = true")
-        .run();
 }

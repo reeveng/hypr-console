@@ -7,7 +7,6 @@
 
 use archmage::intrinsics::aarch64;
 use archmage::{Arm64, SimdToken, arcane, rite};
-use console_core_application_programming_interface_compatibility::NativeOffset;
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index};
 use core::arch::aarch64::*;
@@ -22,54 +21,12 @@ use crate::src::lf_mask::Av1FilterLUT;
 use crate::src::loopfilter::{HV, LF_BLOCK_LEN, LF_BW};
 use crate::src::with_offset::WithOffset;
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "keeps the public whole-edge dispatch result that always hands AArch64 to the scalar driver"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit007_no_bool_return",
-  expect(
-    explicit007_no_bool_return,
-    reason = "keeps the public whole-edge dispatch shortcut so existing callers can try the architecture hook"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit008_no_bool_param",
-  expect(
-    explicit008_no_bool_param,
-    reason = "the public architecture hook keeps its existing luma and orientation flags"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit024_no_swappable_params",
-  expect(
-    explicit024_no_swappable_params,
-    reason = "the published whole-edge dispatcher uses distinct plane, threshold and native stride fields in its original positional call order"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "the published architecture hook keeps its native picture buffer offsets"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit075_bounded_complexity",
-  expect(
-    explicit075_bounded_complexity,
-    reason = "the whole-edge dispatch API remains compatible with existing calls while AArch64 filters the compact run"
-  )
-)]
 pub fn loopfilter_sb_dispatch<BD: BitDepth>(
   _dst: PicOffset,
-  _stride: NativeOffset,
+  _stride: isize,
   _mask: &[u32; 3],
   _lvl: WithOffset<&[AtomicU8]>,
-  _b4_stride: NativeOffset,
+  _b4_stride: isize,
   _lut: &Align16<Av1FilterLUT>,
   _w: i32,
   _bitdepth_max: i32,

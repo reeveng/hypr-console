@@ -1,23 +1,9 @@
 //! The distinct quantities the codec's arithmetic must not interchange.
 
 #[derive(Clone, Copy, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the inner value is a ratio for scaling a normalized CELT band"
-  )
-)]
 pub(crate) struct BandGain(pub(crate) f32);
 
 #[derive(Clone, Copy, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the inner value is the amplitude ratio used during packet-loss concealment"
-  )
-)]
 pub(crate) struct LossFade(pub(crate) f32);
 
 #[derive(Clone, Copy, Debug)]
@@ -125,13 +111,6 @@ pub(crate) struct LowWord(pub(crate) i32);
 pub(crate) struct MaxPulseCount(pub(crate) u32);
 
 #[derive(Clone, Copy, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the inner value is the mid-band amplitude ratio"
-  )
-)]
 pub(crate) struct MidGain(pub(crate) f32);
 
 #[derive(Clone, Copy, Debug)]
@@ -168,23 +147,9 @@ pub(crate) struct PulseIndex(pub(crate) i32);
 pub(crate) struct Q31Coefficient(pub(crate) i32);
 
 #[derive(Clone, Copy, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the inner value is the upper angular-frequency bound in radians per sample"
-  )
-)]
 pub(crate) struct RangeEnd(pub(crate) f64);
 
 #[derive(Clone, Copy, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the inner value is the lower angular-frequency bound in radians per sample"
-  )
-)]
 pub(crate) struct RangeStart(pub(crate) f64);
 
 #[derive(Clone, Copy, Debug)]
@@ -194,13 +159,6 @@ pub(crate) struct ReflectionCoefficient(pub(crate) i32);
 pub(crate) struct RemainingBits(pub(crate) i32);
 
 #[derive(Clone, Copy, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the inner value is an offset from the resampler output phase in samples"
-  )
-)]
 pub(crate) struct SamplePosition(pub(crate) f64);
 
 #[derive(Clone, Copy, Debug)]
@@ -210,13 +168,6 @@ pub(crate) struct SampleWord(pub(crate) i32);
 pub(crate) struct ShellWidth(pub(crate) u32);
 
 #[derive(Clone, Copy, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the inner value is the side-band amplitude ratio"
-  )
-)]
 pub(crate) struct SideGain(pub(crate) f32);
 
 #[derive(Clone, Copy, Debug)]

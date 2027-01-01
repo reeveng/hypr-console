@@ -49,13 +49,6 @@ fn check_recovered_region(
   )
 )]
 #[cfg_attr(
-  dylint_lib = "explicit103_no_thread_per_item",
-  expect(
-    explicit103_no_thread_per_item,
-    reason = "the barrier intentionally synchronizes exactly eight workers to check simultaneous ownership of distinct heap blocks"
-  )
-)]
-#[cfg_attr(
   dylint_lib = "explicit058_contain_unsafe",
   expect(
     explicit058_contain_unsafe,

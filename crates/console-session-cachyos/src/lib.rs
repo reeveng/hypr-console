@@ -5,13 +5,15 @@ use std::ffi::{OsStr, OsString};
 use std::io;
 use std::process::{Command, ExitStatus, Output, Stdio};
 
-use console_core_external_programs::{Effect, Program, replace_process};
-use console_core_internal_programs::{InternalProgram, LocalInternalPrograms};
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::{Effect, Program, replace_process};
+use console_device_internal_programs::InternalCommand as _;
+use console_device_internal_programs::{InternalProgram, LocalInternalPrograms};
 use console_core_never::Never;
 use console_program_lifetime::{capture_output, wait_for_exit};
 use console_session::{DESKTOP_ENTRY, Session, SwitchBackend};
-use console_waiting::clock::{Clock, LiveClock};
-use console_waiting::{Schedule, until_some_handed_result};
+use console_operating_system_waiting::clock::{Clock, LiveClock};
+use console_operating_system_waiting::{Schedule, until_some_handed_result};
 
 mod handoff;
 
@@ -75,7 +77,7 @@ pub struct LocalSwitch;
 
 impl LocalSwitch {
   pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
-    effect.provide_service(Self).run(&mut ())
+    effect.provide(Self).run(&mut ())
   }
 }
 
@@ -215,7 +217,7 @@ fn settle(services: &mut impl SwitchServices) -> io::Result<()> {
 
   let Ok(schedule) = Schedule::asking_every(Duration::from_secs(10), Duration::from_secs(1));
   let Ok(mut clock) = services.clock();
-  let exited = console_waiting::Effect::run(
+  let exited = console_operating_system_waiting::Effect::run(
     until_some_handed_result(schedule, services, |services_2| {
       let current = services_2.steam_state(user)?;
 

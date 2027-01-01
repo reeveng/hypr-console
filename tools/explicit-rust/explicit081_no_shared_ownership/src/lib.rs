@@ -22,7 +22,7 @@
 //! What the rule asks for is one of the three spellings that keep the owner.
 //! Move the value to the one place that uses it. Lend it, where
 //! `std::thread::scope` lends across threads for as long as the scope and no
-//! longer. Or keep it behind an actor (`console-actor`) that owns it and
+//! longer. Or keep it behind an actor (`console_core_concurrency_actors`) that owns it and
 //! answers requests, which is the shape a panel's handlers are already moving
 //! toward (the `programs.md` note in Orbit): a button that sends its machine a
 //! request rather than holding a closure everybody holds. `Rc` is the same
@@ -67,7 +67,7 @@ dylint_linting::declare_late_lint! {
 }
 
 const HELP_TEXT: &str = "give it one owner: move it to the one place that uses it, lend it with a borrow \
-     (`std::thread::scope` lends across threads), or keep it behind an actor (`console-actor`) \
+     (`std::thread::scope` lends across threads), or keep it behind an actor (`console_core_concurrency_actors`) \
      that owns it and answers requests";
 
 fn owned_by_nobody(cx: &LateContext<'_>, definition: DefId) -> Option<&'static str> {

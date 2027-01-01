@@ -13,13 +13,6 @@ pub(crate) fn parent_type_name_of<T>(_: &T) -> Result<&'static str, Never> {
 }
 
 #[cfg(feature = "c-ffi")]
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "this helper places a named item at the validation site so its type carries the containing function name"
-  )
-)]
 macro_rules! func_name {
   () => {{
     fn f() -> ::core::result::Result<(), ::console_core_never::Never> {
@@ -73,13 +66,6 @@ impl ValidatedIntoResult<(), ()> for bool {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "validation needs its condition text and source location from the invocation, alongside the caller's optional recovery block"
-  )
-)]
 macro_rules! validate_input {
   ($condition:expr, $block:block) => {{
     use $crate::include::common::validate::ValidatedIntoResult;

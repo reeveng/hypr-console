@@ -23,10 +23,10 @@ dylint_linting::declare_late_lint! {
     ///
     /// What rustix will not do is install a signal handler into a process
     /// that also links libc: its `runtime` module says in so many words that
-    /// it is not for a program libc is running. `console-signals` declares
+    /// it is not for a program libc is running. `console-operating-system-signals` declares
     /// glibc's `signal` itself for that one call, so nothing needs the `libc`
     /// crate, and a site that reaches for it is a site that should be asking
-    /// rustix or `console-signals` instead.
+    /// rustix or `console-operating-system-signals` instead.
     pub EXPLICIT052_NO_LIBC,
     Deny,
     "a system call is asked through rustix, not libc"
@@ -53,7 +53,7 @@ impl<'tcx> LateLintPass<'tcx> for Explicit052NoLibc {
             "this is the C library's spelling of a system call",
             None,
             "ask the kernel through rustix, which hands back an owned descriptor and a `Result`; installing a \
-             signal handler is the one thing rustix will not do beneath glibc, and `console-signals` is where \
+             signal handler is the one thing rustix will not do beneath glibc, and `console-operating-system-signals` is where \
              that is done",
         );
     }

@@ -1,12 +1,5 @@
 //! Preserve the Bézier function signatures used by the Mermaid renderer and sketches.
 //! The numerical operations in console-core-curve-geometry keep their typed results.
-#![cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "Mermaid destructures control points and consumes coordinates directly. These adapters unpack only results with an uninhabited error type."
-  )
-)]
 
 use crate::{CubicBez, Point, Rect};
 use alloc::vec::Vec;
@@ -28,13 +21,6 @@ pub fn cubic_bounds_for_svg(curve: CubicBez) -> Rect {
   Rect::from(bounds)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the sequence renderer samples a cubic at scalar fractions of its parameter interval"
-  )
-)]
 #[must_use]
 pub fn evaluate_cubic_bernstein(curve: CubicBez, t: f64) -> Point {
   let CubicBez { p0, p1, p2, p3 } = curve;
@@ -63,20 +49,6 @@ pub fn raise_quadratic_svg(points: [f64; 3]) -> [f64; 4] {
   cubic
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit024_no_swappable_params",
-  expect(
-    explicit024_no_swappable_params,
-    reason = "the SVG sketch parser passes its endpoint before the preceding control coordinate"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the SVG sketch parser supplies one axis of the path in SVG user units"
-  )
-)]
 #[must_use]
 pub fn reflected_control(endpoint: f64, preceding: f64) -> f64 {
   let Ok(control) = bezier::reflected_control(Reflection {
@@ -104,26 +76,12 @@ where
   controls
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the radar renderer passes a dimensionless tension for each axis"
-  )
-)]
 #[must_use]
 pub fn catmull_rom_controls(points: [f64; 4], tension: f64) -> [f64; 2] {
   let Ok(controls) = bezier::catmull_rom_controls(points, Weight(tension));
   controls
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the diagram renderer supplies its dimensionless cardinal scale as a scalar"
-  )
-)]
 #[must_use]
 pub fn scaled_cardinal_controls(points: [f64; 4], scale: f64) -> [f64; 2] {
   let Ok(controls) = bezier::scaled_cardinal_controls(points, Weight(scale));
@@ -139,13 +97,6 @@ where
   controls
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the basis renderer constructs a point from separate scalar x and y coordinates"
-  )
-)]
 #[must_use]
 pub fn basis_start(points: [f64; 2]) -> f64 {
   let Ok(start) = bezier::basis_start(points);

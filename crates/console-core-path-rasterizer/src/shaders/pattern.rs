@@ -17,13 +17,6 @@ pub enum FilterQuality {
 }
 
 #[derive(Copy, Clone, PartialEq, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "opacity is the public normalized alpha fraction"
-  )
-)]
 pub struct PixmapPaint {
   pub opacity: f32,
 
@@ -55,13 +48,6 @@ impl<'a> Pattern<'a> {
   #[expect(
     clippy::new_ret_no_self,
     reason = "a pattern is only ever painted as one of the shaders a Paint holds, so new answers that Shader rather than Self"
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "opacity is expressed as a normalized alpha fraction"
-    )
   )]
   pub fn new(
     pixmap: PixmapRef<'a>,

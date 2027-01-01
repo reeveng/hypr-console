@@ -1,0 +1,33 @@
+[package]
+name = "console-device-preferences"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[package.metadata.console]
+host-services = []
+test-host-services = ["Scheduler"]
+
+[lib]
+name = "console_device_preferences"
+path = "src/lib.rs"
+
+[dependencies]
+console-core-computer-concepts.workspace = true
+console-core-iteration.workspace = true
+console-core-schema.workspace = true
+console-core-words.workspace = true
+console-core-state-machine.workspace = true
+console-program-contract.workspace = true
+console-core-logging = { workspace = true, features = ["std"] }
+console-core-initialization-files.workspace = true
+console-operating-system-atomic-writes.workspace = true
+console-core-never.workspace = true
+console-device-locations.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+console-operating-system-temporary-directories.workspace = true

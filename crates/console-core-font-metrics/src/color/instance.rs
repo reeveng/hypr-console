@@ -350,13 +350,6 @@ pub enum ResolvedFill<'a> {
 #[doc = " Simplified version of a [`ColorStop`] or [`VarColorStop`] with applied"]
 #[doc = " variation deltas."]
 #[derive(Clone, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "Offset and opacity are dimensionless fractions after resolving variations"
-  )
-)]
 pub struct ResolvedColorStop {
   pub offset: f32,
   pub palette_index: u16,

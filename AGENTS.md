@@ -30,6 +30,10 @@ a signature. For lifecycle changes or work that finishes later, use the
 [state machine and effects guidance](tools/explicit-rust/README.md#state-machines-and-effects)
 when choosing the implementation.
 
+For fallible work, [choose the failure boundary](tools/explicit-rust/README.md#choosing-the-failure-boundary).
+Name what can safely continue, which failures permit a retry, and who
+receives a terminal failure. Test cleanup and rejection of late work.
+
 For [model translations and lookups](tools/explicit-rust/README.md#translating-between-models),
 give each kind one owner. Use `Words` and `console-core-schema` for checked
 representations and keyed selection. Keep the decision in a named operation.

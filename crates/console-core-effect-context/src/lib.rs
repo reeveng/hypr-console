@@ -59,13 +59,6 @@ assert_eq!(outputs.log, "ready");
 assert!(outputs.screen.is_empty());
 ```
 "#]
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "each field names its role once and generates one Provides implementation that borrows that field, keeping service access consistent with the bundle schema"
-  )
-)]
 #[macro_export]
 macro_rules! service_bundle {
   ($visibility:vis struct $name:ident $(<$($param:tt),+>)? {

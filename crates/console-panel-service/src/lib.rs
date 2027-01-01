@@ -26,8 +26,8 @@ use console_core_time::{Duration, MonotonicClock, monotonic_time};
 use console_operating_system::descriptor_wait::{self, Polling, Wake};
 use console_operating_system::unix_stream::{self, Connector, Listeners};
 use console_operating_system::{Effect, run_shared};
-use console_response_times::LocalTiming;
-use console_waiting::clock::Instant;
+use console_program_response_times::LocalTiming;
+use console_operating_system_waiting::clock::Instant;
 use std::collections::VecDeque;
 use std::io::{self, BufRead, BufReader};
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
@@ -40,15 +40,15 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use console_operating_system_descriptors::{Conditions, WatchSource};
 
 use closing::{Closing, Finish};
-use console_concurrency::{Worker, Workers};
+use console_operating_system_workers::{Worker, Workers};
 use console_core_arguments::{Command, Operands};
-use console_core_atomic_writes::filesystem::{self, FileSystem};
+use console_operating_system_atomic_writes::filesystem::{self, FileSystem};
 use console_core_bounded_reads::{Line, LineEnding, LinePart, ReadError};
-use console_core_internal_programs::InternalProgram;
+use console_device_internal_programs::InternalProgram;
 use console_core_iteration::Step;
 use console_core_never::Never;
 use console_core_number_conversion::fixed_index;
-use console_core_places::Locations;
+use console_device_locations::Locations;
 use console_panel_user_interface::card::{Card, Door, Finalizer, refusal};
 use console_panel_user_interface::completion::Progress;
 use console_panel_user_interface::handoff::{
@@ -69,8 +69,6 @@ mod opening;
 use console_core_state_machine::SingleEffectMachine;
 use opening::Opening;
 pub mod host;
-pub mod notification_panel;
-mod notification_rows;
 
 const ACCEPTS_PER_TURN: u8 = 16;
 const PENDING_REQUESTS: u64 = 32;
@@ -98,10 +96,10 @@ pub const COMMAND: Command = Command {
 
 pub const PANELS: &[Panel] = &[
   Panel {
-    who: console_launcher::WHO,
-    command: console_launcher::COMMAND,
-    card: console_launcher::card,
-    door: console_launcher::door,
+    who: console_application_device_launcher::WHO,
+    command: console_application_device_launcher::COMMAND,
+    card: console_application_device_launcher::card,
+    door: console_application_device_launcher::door,
     program: InternalProgram::Launcher,
   },
   Panel {
@@ -119,10 +117,10 @@ pub const PANELS: &[Panel] = &[
     program: InternalProgram::MusicPanel,
   },
   Panel {
-    who: notification_panel::WHO,
-    command: notification_panel::COMMAND,
-    card: notification_panel::card,
-    door: notification_panel::door,
+    who: console_application_notifications::WHO,
+    command: console_application_notifications::COMMAND,
+    card: console_application_notifications::card,
+    door: console_application_notifications::door,
     program: InternalProgram::NotificationsPanel,
   },
   Panel {
@@ -168,10 +166,10 @@ pub const PANELS: &[Panel] = &[
     program: InternalProgram::ForecastPanel,
   },
   Panel {
-    who: console_device::update_menu::WHO,
-    command: console_device::update_menu::COMMAND,
-    card: console_device::update_menu::card,
-    door: console_device::update_menu::door,
+    who: console_deployment_device::update_menu::WHO,
+    command: console_deployment_device::update_menu::COMMAND,
+    card: console_deployment_device::update_menu::card,
+    door: console_deployment_device::update_menu::door,
     program: InternalProgram::Update,
   },
 ];
@@ -332,7 +330,7 @@ fn spare_connection(
           catalogue,
           startup_tasks.clone(),
           &[
-            (console_launcher::WHO, console_launcher::card),
+            (console_application_device_launcher::WHO, console_application_device_launcher::card),
             (
               console_application_task_manager::WHO,
               console_application_task_manager::card,
@@ -379,7 +377,7 @@ fn serve_with(
   };
   let Ok(stopping) = host.shutdown_signal();
 
-  let kept = match console_actor::boot::<tasks::Tasks, _>(()).run(host.workers()) {
+  let kept = match console_core_concurrency_actors::boot::<tasks::Tasks, _>(()).run(host.workers()) {
     Ok(kept) => kept,
     Err(fault) => {
       console_core_logging::warn!("nothing to keep what a press starts in: {fault}");
@@ -878,7 +876,7 @@ fn remove_socket(at: &Path, files: &mut impl FileSystem) -> io::Result<()> {
   }
 }
 
-use console_core_atomic_writes::filesystem::missing_is_gone;
+use console_operating_system_atomic_writes::filesystem::missing_is_gone;
 
 fn clean_socket(at: &Path, files: &mut impl FileSystem) -> Result<(), Never> {
   match remove_socket(at, files) {
@@ -1410,7 +1408,7 @@ fn fixed_identity(
   arguments: &[String],
 ) -> Result<Option<&'static str>, Never> {
   match (program, arguments) {
-    (InternalProgram::Launcher, []) => Ok(Some(console_launcher::OPENING)),
+    (InternalProgram::Launcher, []) => Ok(Some(console_application_device_launcher::OPENING)),
     (InternalProgram::TaskManager, []) => Ok(Some(console_application_task_manager::OPENING)),
     _ => Ok(None),
   }
@@ -1744,8 +1742,8 @@ fn poll_lifetime<Dependency: Polling>(
 }
 
 fn finish(mut up: Up, finished: Finish, host: &mut impl Host) -> Result<(), Never> {
-  let Ok(timing) = LocalTiming::run(console_response_times::Waiting::here(
-    console_response_times::Wait {
+  let Ok(timing) = LocalTiming::run(console_program_response_times::Waiting::here(
+    console_program_response_times::Wait {
       who: &up.who,
       what: "closing",
     },
@@ -1777,7 +1775,7 @@ fn finalize(
   who: &str,
   drawing: Worker,
   done: Option<Finalizer>,
-  mut timing: console_response_times::Waiting,
+  mut timing: console_program_response_times::Waiting,
   host: &mut impl Host,
 ) -> Result<(), Never> {
   match host.workers().join(drawing) {
@@ -1871,7 +1869,7 @@ pub fn asked_for<
 #[cfg(test)]
 mod tests {
   use super::*;
-  use console_core_atomic_writes::LocalFiles;
+  use console_operating_system_atomic_writes::LocalFiles;
   use console_operating_system::unix_stream::LocalSocket;
   use host::LocalHost;
   use std::error::Error;
@@ -1895,7 +1893,7 @@ mod tests {
       let Ok(name) = panel.program.name();
       let Ok(path) = panel.program.path();
       let arguments: Vec<String> = (panel.program == InternalProgram::Update)
-        .then(|| console_device::update_menu::PROMPT_ARGUMENT.to_owned())
+        .then(|| console_deployment_device::update_menu::PROMPT_ARGUMENT.to_owned())
         .into_iter()
         .collect();
       let Ok(route) = handoff::placement_for(panel.program, &arguments);
@@ -1908,9 +1906,27 @@ mod tests {
   }
 
   #[test]
+  fn notification_history_opens_in_the_private_panel() -> Result<(), Box<dyn Error>> {
+    let Ok(found) = one("notifications-panel");
+    let panel = found.ok_or("missing notifications panel")?;
+    let arguments = ["Earlier".to_owned()];
+
+    assert_eq!(panel.program, InternalProgram::NotificationsPanel);
+    assert_eq!(refusal(&panel.command, &arguments), Ok(None));
+    assert_eq!(
+      handoff::placement_for(panel.program, &arguments),
+      Ok(Some(Placement::OwnProcess))
+    );
+    let Ok(door) = (panel.door)(&arguments);
+    assert_eq!(door.name, "notifications Earlier");
+
+    Ok(())
+  }
+
+  #[test]
   fn startup_retires_a_stale_socket_and_preserves_other_paths() -> Result<(), Box<dyn Error>> {
-    let fresh = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("panel-socket-startup"),
+    let fresh = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("panel-socket-startup"),
     )?;
     let socket = fresh.join("panels.sock");
     let stale = console_operating_system::unix_stream::LocalSocket::run(
@@ -1934,7 +1950,7 @@ mod tests {
   fn check_remove_socket(socket: &Path) -> Result<(), Box<dyn Error>> {
     remove_socket(socket, &mut LocalFiles)?;
 
-    LocalFiles::run(console_core_atomic_writes::whole_without_overwriting(
+    LocalFiles::run(console_operating_system_atomic_writes::whole_without_overwriting(
       socket, b"other",
     ))
     .map_err(io::Error::other)?;
@@ -2022,8 +2038,8 @@ mod tests {
   #[test]
   fn a_close_read_ahead_of_its_turn_is_handled_before_another_open() -> Result<(), Box<dyn Error>>
   {
-    let fresh = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("panels-buffered-close"),
+    let fresh = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("panels-buffered-close"),
     )?;
     let at = fresh.join("panels.sock");
     let listening = console_operating_system::unix_stream::LocalSocket::run(
@@ -2068,8 +2084,8 @@ mod tests {
   #[test]
   fn a_panel_that_put_itself_away_is_gone_without_a_word_from_whoever_asked_for_it()
   -> Result<(), Box<dyn Error>> {
-    let fresh = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("panels-gone"),
+    let fresh = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("panels-gone"),
     )?;
     let at = fresh.join("panels.sock");
     let listening = console_operating_system::unix_stream::LocalSocket::run(
@@ -2133,7 +2149,7 @@ mod tests {
 
   fn deadline_listener()
   -> Result<(std::path::PathBuf, std::path::PathBuf, UnixListener), Box<dyn Error>> {
-    use console_core_temporary_directories::{LocalTemporaryDirectories, private};
+    use console_operating_system_temporary_directories::{LocalTemporaryDirectories, private};
 
     let directory = LocalTemporaryDirectories::run(private("panel-request-deadline"))?;
     let address = directory.join("panels.sock");
@@ -2166,7 +2182,7 @@ mod tests {
   #[test]
   fn an_expired_open_leaves_the_queue_before_the_next_request_wait() -> Result<(), Box<dyn Error>>
   {
-    use console_waiting::clock::SystemMonotonicClock;
+    use console_operating_system_waiting::clock::SystemMonotonicClock;
 
     let (directory, address, listening) = deadline_listener()?;
     let Ok(began) = SystemMonotonicClock::observe();
@@ -2198,12 +2214,10 @@ mod tests {
 
   #[test]
   fn a_partial_panel_request_survives_while_a_second_peer_is_read() -> io::Result<()> {
-    let (older, slow) = console_operating_system_descriptors::notification_pipe()?;
-    let (newer, fast) = console_operating_system_descriptors::notification_pipe()?;
-    let mut first = BufReader::new(std::fs::File::from(older));
-    let mut second = BufReader::new(std::fs::File::from(newer));
-    let mut stalled = std::fs::File::from(slow);
-    let mut healthy = std::fs::File::from(fast);
+    let (older, mut stalled) = console_operating_system_descriptors::notification_pipe()?;
+    let (newer, mut healthy) = console_operating_system_descriptors::notification_pipe()?;
+    let mut first = BufReader::new(older);
+    let mut second = BufReader::new(newer);
     let Ok(mut partial) = Line::new(REQUEST_BYTES, LineEnding::Required);
     let Ok(mut complete) = Line::new(REQUEST_BYTES, LineEnding::Required);
 
@@ -2317,7 +2331,8 @@ mod tests {
   fn a_panel_hears_it_is_put_away_while_a_program_it_started_is_still_running()
   -> Result<(), Box<dyn Error>> {
     let DrawingLifetime { monitor, drawing } = LocalHost::default().drawing_lifetime()?;
-    let Ok(mut staying) = console_core_external_programs::Program::Sh.command();
+    use console_device_external_programs::ExternalCommand as _;
+    let Ok(mut staying) = console_device_external_programs::Program::Sh.command();
     staying.stdin(std::process::Stdio::piped());
     let mut started =
       console_program_lifetime::Effect::run(console_program_lifetime::let_go(), &mut staying)?;

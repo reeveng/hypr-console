@@ -84,7 +84,7 @@ drives each write, flush and readback. The file manager may display the
 new directory only after the commit sector is confirmed.
 
 The [program contract](crates/console-program-contract/src/effect.rs) calls
-what a program wants done an effect. Its [dependencies](crates/console-core-state-machine/src/dependency.rs)
+what a program wants done an effect. Its [dependencies](crates/console-core-state-machine-contract/src/dependency.rs)
 name service families for the driver. Within a family, each portable effect
 requires only the provider trait it uses. An editor needs `FileOpening` to
 open a document and `FileReading` to read it. The provider may need a network
@@ -187,7 +187,7 @@ Use `run(&mut ())` once the graph supplies every requirement.
 
 - Combine independent constructors with `layer::effect(left.zip(right))` to
   share a single upstream provider. Use `requiring` for a field or
-  `Provides<Tag>` for a named role. The [layer tests](crates/console-core-effect/tests/the_layers.rs)
+  `Provides<Tag>` for a named role. The [layer tests](crates/console-core-effect-hosted/tests/the_layers.rs)
   route display and journal operations to two instances of the same type.
   The compiler resolves each role. The portable machinery uses no heap,
   runtime registry or scheduler. Each provider owns its own costs.
@@ -244,11 +244,11 @@ exports the driver and the two recovery protocols below.
 
 | Lifetime | Shared machine | Service policy |
 | --- | --- | --- |
-| Open, use, close | [Scope](crates/console-core-state-machine/src/scope.rs) | The subscription, input, device capture and connection contracts pair an open operation with its matching close. The Linux runtime drops the platform before joining its forwarder. |
-| One outstanding stage | [Sequence](crates/console-core-state-machine/src/sequence.rs) | Startup supplies installation and boot stages. Worker dispatch supplies assignment generations. A completion must match the pending operation and stage. |
-| Publish and recover a receipt | [Handoff](crates/console-core-state-machine/src/handoff.rs) | Replica transfers can retire the source after commit. Job publication keeps it. Restoring a pending mutation checks its receipt first. |
-| One read and at most one follow-up | [Refresh](crates/console-core-state-machine/src/refresh.rs) | Choose whether to publish each result or only the latest. The caller serializes or correlates replies. |
-| A protocol with its own transitions | [SingleEffectMachine](crates/console-core-state-machine/src/single.rs) | Network polling, microphone changes and audio indexing supply their own requests and interpreters. |
+| Open, use, close | [Scope](crates/console-core-state-machine-contract/src/scope.rs) | The subscription, input, device capture and connection contracts pair an open operation with its matching close. The Linux runtime drops the platform before joining its forwarder. |
+| One outstanding stage | [Sequence](crates/console-core-state-machine-sequence/src/sequence.rs) | Startup supplies installation and boot stages. Worker dispatch supplies assignment generations. A completion must match the pending operation and stage. |
+| Publish and recover a receipt | [Handoff](crates/console-core-state-machine-handoff/src/handoff.rs) | Replica transfers can retire the source after commit. Job publication keeps it. Restoring a pending mutation checks its receipt first. |
+| One read and at most one follow-up | [Refresh](crates/console-core-state-machine-refresh/src/refresh.rs) | Choose whether to publish each result or only the latest. The caller serializes or correlates replies. |
+| A protocol with its own transitions | [SingleEffectMachine](crates/console-core-state-machine-contract/src/single.rs) | Network polling, microphone changes and audio indexing supply their own requests and interpreters. |
 
 Use `MachineType::program(input, previous, limit, interpret)` for a new run,
 or `MachineType::respond(state, request, limit, interpret)` for an incoming
@@ -267,7 +267,7 @@ hibernation. The program selects safe data at a completed turn and
 reconciles pending effects on restart.
 
 A local provider's `run` is a convenience at the process boundary.
-Use `provide_service` for an existing value, `provide_default` for a
+Use `provide` for an existing value, `provide_default` for a
 default constructor, or `provide_with` for a constructor effect. For
 example, [brightness](crates/console-application-settings/src/bin/console-brightness.rs)
 combines a clock, compositor and notification service with `zip`.
@@ -292,22 +292,22 @@ implemented and tested without choosing how another row runs.
 
 Start with the [system simulation](crates/console-program-contract/tests/the_system/main.rs).
 It supplies the [service traits and effects](crates/console-program-contract/src/services/mod.rs)
-for a [startup sequence](crates/console-core-state-machine/src/startup.rs)
-and a [controller](crates/console-core-state-machine/src/control.rs) switching
+for a [startup sequence](crates/console-core-state-machine-startup/src/startup.rs)
+and a [controller](crates/console-core-state-machine-control/src/control.rs) switching
 between computers. The [worker replacement test](crates/console-program-contract/tests/the_system/jobs.rs)
-drives an [assignment](crates/console-core-state-machine/src/assignment.rs)
+drives an [assignment](crates/console-core-state-machine-assignment/src/assignment.rs)
 through a lost worker and a lost publication reply.
 The [replica effects](crates/console-program-contract/src/replication.rs) drive
-the [handoff machine](crates/console-core-state-machine/src/handoff.rs).
+the [handoff machine](crates/console-core-state-machine-handoff/src/handoff.rs).
 The [replica tests](crates/console-program-contract/tests/the_replicas.rs) supply
 an in-memory pair of devices, not a network transport. The
-[publication feed](crates/console-core-state-machine/src/feed.rs) keeps a
+[publication feed](crates/console-core-state-machine-feed/src/feed.rs) keeps a
 durable cursor apart from a fragment and retires one full subscriber. The
-[admission machine](crates/console-core-state-machine/src/admission.rs)
+[admission machine](crates/console-core-state-machine-admission/src/admission.rs)
 records work before resume runs it. A
-[registration stack](crates/console-core-state-machine/src/registration.rs)
+[registration stack](crates/console-core-state-machine-registration/src/registration.rs)
 reveals the previous grant when the latest one closes. A
-[prompt](crates/console-core-state-machine/src/prompt.rs) treats a correction
+[prompt](crates/console-core-state-machine-prompt/src/prompt.rs) treats a correction
 as the next input. The system simulation drives those four through
 event subscriptions and publication, work submission and recovery, grants
 and `Terminal`.
@@ -338,7 +338,7 @@ Each reader checks its own cursor. The Linux relay shares a capture among
 readers and translates changes for legacy listeners. The bar uses its own
 configured surface size for drawing.
 
-The [session relay](crates/console-events-service/src/observations.rs)
+The [session relay](crates/console-device-events-service/src/observations.rs)
 subscribes to the current D-Bus owner of each service. Playback and bell
 updates are replaceable observations. At admission and after a gap, read
 the current properties or inbox summary. A newer complete update supersedes
@@ -348,15 +348,15 @@ effective quiet setting. The detailed panel reads the private inbox.
 
 ### Execution capacity and lifetime
 
-The [execution provider](crates/console-core-parallel-execution/src/lib.rs)
+The [execution provider](crates/console-core-concurrency/src/lib.rs)
 supplies the parallelism limit and permission to use scoped host threads.
 Film decoding passes that provider to each codec. The opened
-[film](crates/console-film-decoding/src/lib.rs) owns the source and indexes
+[film](crates/console-media-film-decoding/src/lib.rs) owns the source and indexes
 used by the picture, subtitle and soundtrack readers. Standalone audio
 keeps its streaming reader.
 
 An existing worker can run a synchronous platform effect directly. The
-[event transport](crates/console-events-transport/src/lib.rs) uses a hosted
+[event transport](crates/console-device-events-transport/src/lib.rs) uses a hosted
 runtime for asynchronous socket work. Its driver waits for readiness,
 interrupts work on cancellation and joins before releasing the scope.
 
@@ -565,6 +565,22 @@ Before destination commit, cancellation can withdraw the transfer. If commit
 raced cancellation, recover its outcome first. After commit, stopping cleanup
 leaves both placements visible until resolved. Reversing a completed move is
 a new move. No phase issues a library delete.
+
+## Recovering a user environment
+
+The [backup contract](crates/console-program-contract/src/services/backup.rs)
+binds capture to a selected source and a fresh destination. The provider
+owns one private stage. Flush it and reopen it. Only a matching byte count
+and SHA-256 digest permit publication. Check drive authority again before
+the rename. On refusal, interruption or storage failure preserve the last
+verified generation. Resolve a lost publication reply by reopening the
+same generation. A schedule or an incomplete stage proves no durability.
+
+Restore requires a separate target grant. Verify before extraction, check
+the bytes consumed during extraction, then publish to an unoccupied file
+or a fresh installation. A backup grants no right to replace boot code,
+reassign an account or start an application. The [replacement-disk
+trace](docs/document-recovery.md) gives the provider limits and commands.
 
 ## Work that outlives the requesting computer
 

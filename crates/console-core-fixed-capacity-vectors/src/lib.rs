@@ -3,7 +3,6 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-use console_core_application_programming_interface_compatibility::NativeSize;
 use console_core_arithmetic::WithinLimitsAdd;
 use core::cmp::Ordering;
 use core::fmt;
@@ -15,25 +14,11 @@ use core::{array, slice};
 #[doc = "Only its occupied prefix is visible to callers."]
 pub struct FixedVec<T, const N: usize> {
   elements: Option<[T; N]>,
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "the occupied prefix is a native array index bounded by the array's const capacity"
-    )
-  )]
   len: usize,
 }
 
 impl<T, const N: usize> FixedVec<T, N> {
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the constructor preserves the direct vector value used by fixed-capacity geometry callers"
-    )
-  )]
   pub const fn new() -> Self {
     Self {
       elements: None,
@@ -41,13 +26,6 @@ impl<T, const N: usize> FixedVec<T, N> {
     }
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the vector API exposes immutable slices directly, matching the Deref interface"
-    )
-  )]
   #[must_use]
   pub fn as_slice(&self) -> &[T] {
     let occupied = self
@@ -61,13 +39,6 @@ impl<T, const N: usize> FixedVec<T, N> {
     }
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the vector API exposes mutable slices directly, matching the DerefMut interface"
-    )
-  )]
   pub fn as_mut_slice(&mut self) -> &mut [T] {
     let occupied = self
       .elements
@@ -80,25 +51,11 @@ impl<T, const N: usize> FixedVec<T, N> {
     }
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "clear preserves the in-place vector operation used by geometry callers"
-    )
-  )]
   pub fn clear(&mut self) {
     self.len = 0;
     self.elements = None;
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the vector API reports exhaustion through Option, matching callers that consume the optional last value"
-    )
-  )]
   pub fn pop(&mut self) -> Option<T>
   where
     T: Copy,
@@ -137,13 +94,6 @@ impl<T: Clone, const N: usize> FixedVec<T, N> {
 
   #[doc = "Append a value. Panics if the vector is full."]
   #[track_caller]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "push preserves the capacity contract used by Extend and existing geometry callers"
-    )
-  )]
   pub fn push(&mut self, value: T) {
     assert!(
       matches!(self.try_push(value), Ok(())),
@@ -259,7 +209,7 @@ impl<T, const N: usize> Iterator for IntoIter<T, N> {
     inner.next()
   }
 
-  fn size_hint(&self) -> (NativeSize, Option<NativeSize>) {
+  fn size_hint(&self) -> (usize, Option<usize>) {
     self
       .inner
       .as_ref()

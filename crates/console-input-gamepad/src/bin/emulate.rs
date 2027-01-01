@@ -27,7 +27,7 @@ use console_input_gamepad::profile::Profile;
 use console_input_gamepad::router::every_profile;
 use console_input_gamepad::script::{self, VERBS};
 use console_input_gamepad::uinput::Uinput;
-use console_waiting::clock::LiveClock;
+use console_operating_system_waiting::clock::LiveClock;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Emulation {
@@ -146,8 +146,8 @@ fn play_file(
   go: &mut LegionGo<Uinput, LiveClock>,
   scenario: &std::path::Path,
 ) -> Result<(), Unemulated> {
-  let text = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_text(scenario),
+  let text = console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_text(scenario),
   )
   .map_err(|fault| Unemulated::Read(scenario.to_path_buf(), fault))?;
   script::play(go, &text)?;

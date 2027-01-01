@@ -47,13 +47,6 @@ where
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  allow(
-    explicit080_macro_budget,
-    reason = "a value with no span in it is moved by being copied, and every kind of one says so through the same impl, written once rather than once per kind"
-  )
-)]
 macro_rules! copy {
   ($ty:ty) => {
     impl CloneWithDelta for $ty {

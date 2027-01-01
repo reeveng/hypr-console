@@ -9,10 +9,10 @@ description = "The book catalogue and the paths used to keep books and notes."
 [dependencies]
 console-core-search.workspace = true
 console-core-iteration.workspace = true
-console-core-atomic-writes.workspace = true
+console-operating-system-atomic-writes.workspace = true
 console-core-file-names.workspace = true
 console-core-never.workspace = true
-console-core-places.workspace = true
+console-device-locations.workspace = true
 
 [lints]
 workspace = true

@@ -152,7 +152,10 @@ impl HintPoint {
   #[must_use]
   pub fn is_on_curve(&self) -> Result<crate::explicit_answers::CurvePosition, Never> {
     Ok(crate::explicit_answers::CurvePosition::from(matches!(
-      self.flags.curve_membership(),
+      {
+        let Ok(parsed) = self.flags.curve_membership();
+        parsed
+      },
       console_core_font_reading::tables::glyf::CurveMembership::OnCurve
     )))
   }
@@ -453,7 +456,7 @@ impl Outline {
 
     match LowerBound::from(i32::wrapping_add(out_x.abs(), out_y.abs()) < near_limit) {
       LowerBound::Below => {
-        prev.flags.set_marker(PointMarker::NEAR);
+        let Ok(()) = prev.flags.set_marker(PointMarker::NEAR);
       }
       LowerBound::NotBelow => {}
     }
@@ -492,8 +495,8 @@ impl Outline {
       };
 
       match point.flags.marker_presence(PointMarker::WEAK_INTERPOLATION) {
-        console_core_font_reading::Presence::Present => continue,
-        console_core_font_reading::Presence::Absent => {}
+        Ok(console_core_font_reading::Presence::Present) => continue,
+        Ok(console_core_font_reading::Presence::Absent) => {}
       }
 
       match Requirements::from(matches!(
@@ -530,7 +533,7 @@ impl Outline {
         _ => continue,
       }
 
-      match points.font_record_mut(i) {
+      let Ok(()) = match points.font_record_mut(i) {
         Ok(element) => element,
         Err(_out_of_bounds) => return Ok(()),
       }
@@ -575,11 +578,18 @@ impl Outline {
       };
 
       match point.flags.marker_presence(PointMarker::WEAK_INTERPOLATION) {
-        console_core_font_reading::Presence::Present => continue,
-        console_core_font_reading::Presence::Absent => {}
+        Ok(console_core_font_reading::Presence::Present) => continue,
+        Ok(console_core_font_reading::Presence::Absent) => {}
       }
 
-      let make_weak = match (point.flags.curve_membership(), point.in_dir, point.out_dir) {
+      let make_weak = match (
+        {
+          let Ok(parsed) = point.flags.curve_membership();
+          parsed
+        },
+        point.in_dir,
+        point.out_dir,
+      ) {
         (
           console_core_font_reading::tables::glyf::CurveMembership::OnCurve,
           Direction::None,
@@ -601,7 +611,7 @@ impl Outline {
 
       match make_weak {
         Flag::Set => {
-          match points.font_record_mut(i) {
+          let Ok(()) = match points.font_record_mut(i) {
             Ok(element) => element,
             Err(_out_of_bounds) => return Ok(()),
           }
@@ -999,7 +1009,7 @@ fn contour_directions(
 
     match LowerBound::from(i32::wrapping_add(out_x.abs(), out_y.abs()) < near_limit) {
       LowerBound::Below => {
-        next.flags.set_marker(PointMarker::WEAK_INTERPOLATION);
+        let Ok(()) = next.flags.set_marker(PointMarker::WEAK_INTERPOLATION);
 
         match Equality::from(next_ix == first_ix) {
           Equality::Equal => break 'inner_loop_2,
@@ -1255,7 +1265,7 @@ mod tests {
     for (point, &(x, y, incoming, outgoing, flags)) in outline.points.iter().zip(expected) {
       assert_eq!((point.fx, point.fy), (x, y));
       assert_eq!((point.in_dir, point.out_dir), (incoming, outgoing));
-      assert_eq!(point.flags.to_bits(), flags);
+      assert_eq!(point.flags.to_bits(), Ok(flags));
     }
 
     Ok(())

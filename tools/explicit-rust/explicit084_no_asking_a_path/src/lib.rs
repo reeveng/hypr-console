@@ -15,7 +15,7 @@
 //! in one step the kernel does not let anybody into the middle of. That is
 //! the shape EXPLICIT016 already asks a fault to be read in --
 //! `fault.kind() == NotFound`, with a name on both answers -- and it is
-//! `console-waiting`'s argument about time, said about the filesystem: ask
+//! `console-operating-system-waiting`'s argument about time, said about the filesystem: ask
 //! the thing, not something that was true of it a moment ago.
 //!
 //! `metadata` is not asked about here. What it hands back is a value somebody

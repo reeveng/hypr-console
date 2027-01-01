@@ -13,7 +13,7 @@ mod search;
 mod view;
 
 use console_core_schema::{Equivalence, Identity, Schema};
-use console_waiting::clock::Instant;
+use console_operating_system_waiting::clock::Instant;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
@@ -23,13 +23,14 @@ use std::process::ExitCode;
 use std::sync::mpsc::{self, Receiver, TrySendError};
 
 use catalogue::{Package, Source};
-use console_concurrency::{HostWorkers, WorkQueue, Workers};
-use console_core_external_programs::Installed;
 use console_core_geometry::Size;
 use console_core_iteration::{Step, iterate};
 use console_core_state_machine::{MultiEffectMachine, SingleEffectMachine};
 use console_core_time::{Duration, MonotonicClock};
+use console_device_external_programs::Installed;
 use console_input_text::{InputDeletion, TextField, Typed};
+use console_operating_system_waiting::clock::SystemMonotonicClock;
+use console_operating_system_workers::{HostWorkers, WorkQueue, Workers};
 use console_package_manager::catalogue::{
   Catalogue, LocalPackages, Manager, Matches, PackageFilter,
 };
@@ -47,7 +48,6 @@ use console_panel_user_interface::ui::surface::{
   Closed, Composition, Hover, KeyboardFocus, PhysicalKeyPress, PointerEvent, RepaintHover, Scale,
   Surface, TextInputChange, TextInputState, Window,
 };
-use console_waiting::clock::SystemMonotonicClock;
 use detail_view::DetailView;
 use maintenance::{Change, InventoryRead, Maintenance, Operation, PackageChange};
 use packages::{Local, sources};
@@ -77,14 +77,88 @@ impl Page {
   }
 }
 
-console_core_state_machine::message_groups! {
-  #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-  enum Action => enum ActionGroup {
-    TabAction { Page(page: Page), SelectTab(position: u32), PreviousTab, NextTab },
-    SearchAction { Search, ClearSearch },
-    DetailAction { Details(index: u32), Back, DismissDetails },
-    PackageAction { Install, Open, Remove, ConfirmRemove },
-    WindowAction { SearchDetails, RetrySearch, Refresh, Close },
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Action {
+  Page(Page),
+  SelectTab(u32),
+  PreviousTab,
+  NextTab,
+  Search,
+  ClearSearch,
+  Details(u32),
+  Back,
+  DismissDetails,
+  Install,
+  Open,
+  Remove,
+  ConfirmRemove,
+  SearchDetails,
+  RetrySearch,
+  Refresh,
+  Close,
+}
+
+enum ActionGroup {
+  TabAction(TabAction),
+  SearchAction(SearchAction),
+  DetailAction(DetailAction),
+  PackageAction(PackageAction),
+  WindowAction(WindowAction),
+}
+
+enum TabAction {
+  Page(Page),
+  SelectTab(u32),
+  PreviousTab,
+  NextTab,
+}
+
+enum SearchAction {
+  Search,
+  ClearSearch,
+}
+
+enum DetailAction {
+  Details(u32),
+  Back,
+  DismissDetails,
+}
+
+enum PackageAction {
+  Install,
+  Open,
+  Remove,
+  ConfirmRemove,
+}
+
+enum WindowAction {
+  SearchDetails,
+  RetrySearch,
+  Refresh,
+  Close,
+}
+
+impl From<Action> for ActionGroup {
+  fn from(message: Action) -> Self {
+    match message {
+      Action::Page(page) => Self::TabAction(TabAction::Page(page)),
+      Action::SelectTab(position) => Self::TabAction(TabAction::SelectTab(position)),
+      Action::PreviousTab => Self::TabAction(TabAction::PreviousTab),
+      Action::NextTab => Self::TabAction(TabAction::NextTab),
+      Action::Search => Self::SearchAction(SearchAction::Search),
+      Action::ClearSearch => Self::SearchAction(SearchAction::ClearSearch),
+      Action::Details(index) => Self::DetailAction(DetailAction::Details(index)),
+      Action::Back => Self::DetailAction(DetailAction::Back),
+      Action::DismissDetails => Self::DetailAction(DetailAction::DismissDetails),
+      Action::Install => Self::PackageAction(PackageAction::Install),
+      Action::Open => Self::PackageAction(PackageAction::Open),
+      Action::Remove => Self::PackageAction(PackageAction::Remove),
+      Action::ConfirmRemove => Self::PackageAction(PackageAction::ConfirmRemove),
+      Action::SearchDetails => Self::WindowAction(WindowAction::SearchDetails),
+      Action::RetrySearch => Self::WindowAction(WindowAction::RetrySearch),
+      Action::Refresh => Self::WindowAction(WindowAction::Refresh),
+      Action::Close => Self::WindowAction(WindowAction::Close),
+    }
   }
 }
 
@@ -265,7 +339,7 @@ impl Shop {
     let (send, replies) = mpsc::sync_channel(4);
     let Ok(width) = Self::queue_limit(4);
     let Ok(capacity) = Self::queue_limit(16);
-    let worker_queue = console_concurrency::Effect::run(
+    let worker_queue = console_operating_system_workers::Effect::run(
       WorkQueue::start(
         "software store",
         width,
@@ -305,7 +379,7 @@ impl Shop {
       console_package_manager::system::applications::can_change(),
     );
     let Ok(terminal) = packages::LocalPrograms::run(packages::has(
-      console_core_external_programs::Program::Alacritty,
+      console_device_external_programs::Program::Alacritty,
     ));
     let mut shop = Self {
       notifications: StoreNotifications::default(),
@@ -2169,10 +2243,10 @@ mod tests {
   use console_panel_user_interface::ui::surface::{KeyPress, KeyPressKind, Keysym};
   use std::path::{Component, Path, PathBuf};
 
-  use console_core_places::{Base, LocalPlaces};
+  use console_device_locations::{Base, LocalPlaces};
   use console_core_schema::Effect;
   use console_panel_user_interface::ui::shapes::{Shape, text_runs};
-  use console_waiting::{Outcome, Ready, Schedule, until_handed};
+  use console_operating_system_waiting::{Outcome, Ready, Schedule, until_handed};
 
   fn label(frame: &Frame, message: &str) -> Result<Option<Point<i32>>, Infallible> {
     let Ok(mut runs) = text_runs(&frame.canvas.shapes);
@@ -2295,7 +2369,7 @@ mod tests {
     let Ok(local) = Local::packaged(zen.clone(), None);
     shop.installed = vec![local];
     let Ok(now) =
-      console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
+      console_operating_system_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
     let Ok(_) = shop.search_event(search::Request::Edit {
       query: "browse".to_owned(),
       managers: BTreeSet::from([Manager::Nix, Manager::Aur]),
@@ -2687,13 +2761,6 @@ mod tests {
     Ok(())
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit026_env_read_once",
-    expect(
-      explicit026_env_read_once,
-      reason = "this fixture owns the optional CONSOLE_STORE_TEST_SCREENSHOT destination"
-    )
-  )]
   fn screenshot_destination() -> Result<Option<PathBuf>, Infallible> {
     Ok(std::env::var_os("CONSOLE_STORE_TEST_SCREENSHOT").map(PathBuf::from))
   }
@@ -2735,7 +2802,7 @@ mod tests {
         }
 
         let encoded = console_core_portable_network_graphics_files::encoded_rgba(WINDOW, pixels)?;
-        console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+        console_operating_system_atomic_writes::LocalFiles::run(console_operating_system_atomic_writes::whole(
           &path, &encoded,
         ))?;
       }
@@ -2753,13 +2820,6 @@ mod tests {
   }
 
   impl NixFixture {
-    #[cfg_attr(
-      dylint_lib = "explicit026_env_read_once",
-      expect(
-        explicit026_env_read_once,
-        reason = "the Nix integration fixture owns the isolation checks for CONSOLE_STORE_TEST_ROOT, NIX_STORE_DIR, and NIX_STATE_DIR"
-      )
-    )]
     fn configured() -> Result<Self, Box<dyn std::error::Error>> {
       let root =
         std::env::var_os("CONSOLE_STORE_TEST_ROOT").ok_or("Missing CONSOLE_STORE_TEST_ROOT")?;
@@ -2910,7 +2970,7 @@ mod tests {
   fn wait_for(shop: &mut Shop, event: FixtureWait) -> io::Result<()> {
     let Ok(patience) = Schedule::asking_every(Duration::from_secs(20), Duration::from_millis(20));
     let Ok(outcome) =
-      console_waiting::clock::LiveClock::run(until_handed(patience, shop, |fixture| {
+      console_operating_system_waiting::clock::LiveClock::run(until_handed(patience, shop, |fixture| {
         let Ok(_advance) = fixture.advance();
         event.ready(fixture)
       }));

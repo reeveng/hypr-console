@@ -23,10 +23,10 @@
 use std::path::{Path, PathBuf};
 
 use crate::playlist::{Context, Order, Over, SavedQueue};
-use console_core_atomic_writes::{Effect, LocalFiles, Reader, Stored, Writer};
+use console_operating_system_atomic_writes::{Effect, LocalFiles, Reader, Stored, Writer};
 use console_core_finite_numbers::FiniteF64;
 use console_core_never::Never;
-use console_core_places::{Base, LocalPlaces, Locations};
+use console_device_locations::{Base, LocalPlaces, Locations};
 
 use console_music_client::NOTE;
 
@@ -100,7 +100,7 @@ pub fn where_<Dependency: Locations>() -> impl Effect<Option<PathBuf>, Never, De
 }
 
 pub fn serialize(song: &Path, crate::Seconds(at): crate::Seconds) -> Result<String, Never> {
-  let Ok(path) = console_core_file_uniform_resource_locators::url(song);
+  let Ok(path) = console_operating_system_file_uniform_resource_locators::url(song);
   Ok(format!("[{UNDER}]\nsong-uri={path}\n{AT}={at}\n"))
 }
 
@@ -131,7 +131,7 @@ fn bookmark_song(
 ) -> Result<Option<PathBuf>, Never> {
   match fields.get("song-uri") {
     Some(uri) => {
-      let Ok(path) = console_core_file_uniform_resource_locators::path(uri);
+      let Ok(path) = console_operating_system_file_uniform_resource_locators::path(uri);
 
       Ok(path)
     }
@@ -175,7 +175,7 @@ pub(crate) fn write_position<Dependency: BookmarkStorage>(
 
     let Ok(said) = serialize(song, at);
 
-    match console_core_atomic_writes::whole_with_folders(&at_, said.as_bytes())
+    match console_operating_system_atomic_writes::whole_with_folders(&at_, said.as_bytes())
       .run(storage.files())
     {
       Ok(()) => Ok(PositionSaved::Yes),
@@ -197,7 +197,7 @@ pub fn read<Dependency: BookmarkStorage>() -> impl Effect<Option<Bookmark>, Neve
       None => return Ok(None),
     };
 
-    let Ok(held) = console_core_atomic_writes::read(&at).run(storage.files());
+    let Ok(held) = console_operating_system_atomic_writes::read(&at).run(storage.files());
 
     let said = match held {
       Stored::Text(said) => said,
@@ -269,7 +269,7 @@ fn write_queue_lines(text: &mut String, songs: &[PathBuf], ranks: &[u32]) -> Res
   use std::fmt::Write;
 
   for (path, rank) in songs.iter().zip(ranks) {
-    let Ok(url) = console_core_file_uniform_resource_locators::url(path);
+    let Ok(url) = console_operating_system_file_uniform_resource_locators::url(path);
     let _written = writeln!(text, "{rank} {url}");
   }
 
@@ -375,7 +375,7 @@ fn keep_queue_line(
     Some(parts) => parts,
     None => return Ok(LineKept::No),
   };
-  let Ok(path) = console_core_file_uniform_resource_locators::path(url);
+  let Ok(path) = console_operating_system_file_uniform_resource_locators::path(url);
 
   Ok(match (path, rank.parse::<u32>()) {
     (Some(song), Ok(position)) => {
@@ -424,7 +424,7 @@ pub(crate) fn read_queue<Dependency: BookmarkStorage>()
       Some(root) => root.join(QUEUE),
       None => return Ok(None),
     };
-    let Ok(stored) = console_core_atomic_writes::read(&path).run(storage.files());
+    let Ok(stored) = console_operating_system_atomic_writes::read(&path).run(storage.files());
 
     match stored {
       Stored::Text(text) => decode_queue(&text),
@@ -453,7 +453,7 @@ pub(crate) fn write_queue<Dependency: BookmarkStorage>(
     let Ok(encoded) = encode_queue(queue);
 
     Ok(
-      match console_core_atomic_writes::whole_with_folders(&path, encoded.as_bytes())
+      match console_operating_system_atomic_writes::whole_with_folders(&path, encoded.as_bytes())
         .run(storage.files())
       {
         Ok(()) => QueueSaved::Yes,

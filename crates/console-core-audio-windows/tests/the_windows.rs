@@ -1,3 +1,5 @@
+#![cfg(feature = "std")]
+
 use console_core_audio_windows::{
   Extent, Gain, KaiserAlpha, WindowType, generate_window, vorbis_half,
 };

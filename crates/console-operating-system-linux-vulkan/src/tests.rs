@@ -158,7 +158,7 @@ impl Write<'_> {
     match self.drawing {
       None => {}
       Some((input, target)) => {
-        let Ok(()) = pipeline.record(command, input, source, target);
+        let Ok(()) = pipeline.record(command, input, source, target, None);
       }
     }
 
@@ -412,5 +412,103 @@ fn verify_imports(consumer: &mut Vulkan, frames: Vec<(u32, OwnedFd)>) -> io::Res
     );
   }
 
+  Ok(())
+}
+
+#[test]
+#[ignore = "requires hardware DMA buffer export and storage import"]
+fn display_submission_samples_two_external_planes_and_repairs_only_the_clip() -> io::Result<()> {
+  let mut renderer = Vulkan::open(DeviceSelection::Hardware)?;
+  let resources = active_resources(renderer.resources.as_mut())?;
+  let first = padded_buffer(resources)?;
+  let second = padded_buffer(resources)?;
+  let output = padded_buffer(resources)?;
+  let mut previous = renderer.snapshot(output.as_fd(), PADDED_LAYOUT)?;
+  let Ok(clip) = Bounds::new(1, 1, 3, 2);
+  let Ok(mut scene) = renderer.scene(clip);
+  scene.fill(clip, [0; 3])?;
+  for (left, source, column, order) in [
+    (1, &first, 2, super::PixelOrder::BlueFirst),
+    (2, &second, 0, super::PixelOrder::RedFirstInverted),
+  ] {
+    let Ok(bounds) = Bounds::new(left, 1, left.within_limits_add(1), 2);
+    scene.imported_image(
+      super::Image {
+        pixels: &[],
+        size: PADDED_LAYOUT.size,
+        bounds,
+        transform: PictureTransform::NORMAL,
+        columns: &[column],
+        rows: &[0],
+        alpha: super::Alpha::Opaque,
+      },
+      super::Plane {
+        descriptor: source.as_fd(),
+        layout: PADDED_LAYOUT,
+        order,
+      },
+    )?;
+  }
+  assert!(renderer.retain(&scene).is_err());
+  renderer.submit_display(&scene, output.as_fd(), PADDED_LAYOUT)?;
+  match renderer.display_ready() {
+    Ok(()) => {}
+    Err(fault) if fault.kind() == io::ErrorKind::WouldBlock => renderer.finish_display()?,
+    Err(fault) => return Err(fault),
+  }
+  renderer.display_ready()?;
+  let actual = renderer.snapshot(output.as_fd(), PADDED_LAYOUT)?;
+  let [_, _, third, ..] = PIXELS;
+  let changed = previous
+    .get_mut(16..)
+    .ok_or_else(|| io::Error::other("short snapshot"))?;
+  changed.copy_from_slice([third, 0xffccbbaa].map(u32::to_ne_bytes).as_flattened());
+  assert_eq!(actual, previous);
+  Ok(())
+}
+
+#[test]
+#[ignore = "requires a hardware Vulkan device with DMA buffer export"]
+fn display_damage_maps_to_panel_pixels_in_all_four_orientations() -> io::Result<()> {
+  use console_core_geometry::Point;
+  let mut renderer = Vulkan::open(DeviceSelection::Hardware)?;
+  let Ok(clip) = Bounds::new(0, 0, 2, 2);
+  let Ok(mut scene) = renderer.scene(clip);
+  for x in 0..2_u32 {
+    for y in 0..2_u32 {
+      let Ok(pixel) = Bounds::new(x, y, x.within_limits_add(1), y.within_limits_add(1));
+      scene.fill(
+        pixel,
+        [
+          u8::try_from(x).map_err(io::Error::other)?,
+          u8::try_from(y).map_err(io::Error::other)?,
+          7,
+        ],
+      )?;
+    }
+  }
+  for transform in console_core_screen_orientation::EVERY {
+    let output = padded_buffer(active_resources(renderer.resources.as_mut())?)?;
+    let mut expected = renderer.snapshot(output.as_fd(), PADDED_LAYOUT)?;
+    let positions = (0..2).flat_map(|y| (0..3).map(move |x| Point { x, y }));
+    for (point, pixel) in positions.zip(expected.chunks_exact_mut(4)) {
+      let Ok(at) = transform.pixel_on_picture(PADDED_LAYOUT.size, point);
+      if at.x < 2 && at.y < 2 {
+        pixel.copy_from_slice(&[
+          7,
+          u8::try_from(at.y).map_err(io::Error::other)?,
+          u8::try_from(at.x).map_err(io::Error::other)?,
+          255,
+        ]);
+      }
+    }
+    renderer.submit_rotated_display(&scene, output.as_fd(), PADDED_LAYOUT, transform)?;
+    renderer.finish_display()?;
+    assert_eq!(
+      renderer.snapshot(output.as_fd(), PADDED_LAYOUT)?,
+      expected,
+      "{transform:?}"
+    );
+  }
   Ok(())
 }

@@ -30,12 +30,12 @@
 use console_core_arguments::{
   Command, CommandLine, Flag, NoSubcommand, Operands, Presence, Reason, Takes, ValidationError,
 };
-use console_core_atomic_writes::{Effect, LocalFiles};
+use console_operating_system_atomic_writes::{Effect, LocalFiles};
 use console_core_never::Never;
 use console_core_number_conversion::index;
-use console_core_places::LocalPlaces;
+use console_device_locations::LocalPlaces;
 use console_core_walking::{Ring, Step};
-use console_defaults::LocalDefaults;
+use console_device_preferences::LocalDefaults;
 use console_input_alphabets::{Alphabet, keyboard_socket, wearing};
 use std::path::{Path, PathBuf};
 
@@ -55,13 +55,13 @@ impl LocalLanguage {
   pub fn run<Value, Failure>(
     effect: impl Effect<Value, Failure, Self>,
   ) -> Result<Value, Failure> {
-    effect.provide_service(Self).run(&mut ())
+    effect.provide(Self).run(&mut ())
   }
 }
 
 impl LanguageServices for LocalLanguage {
   fn home(&mut self) -> Result<Option<PathBuf>, Never> {
-    LocalPlaces::run(console_core_places::home())
+    LocalPlaces::run(console_device_locations::home())
   }
 
   fn active(&mut self, home: &Path) -> Result<&'static Alphabet, Never> {

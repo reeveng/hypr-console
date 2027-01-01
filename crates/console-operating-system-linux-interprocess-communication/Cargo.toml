@@ -19,8 +19,8 @@ console-core-number-conversion.workspace = true
 console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
 console-core-time.workspace = true
 console-operating-system-unix.workspace = true
-console-waiting.workspace = true
-console-operating-system-descriptors.workspace = true
+console-operating-system-waiting.workspace = true
+console-operating-system-descriptors = { workspace = true, features = ["packets"] }
 rustix = { workspace = true, features = ["net"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
@@ -30,4 +30,3 @@ console-program-lifetime.workspace = true
 workspace = true
 
 [dependencies]
-console-core-application-programming-interface-compatibility.workspace = true

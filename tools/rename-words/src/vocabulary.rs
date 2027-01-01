@@ -261,14 +261,14 @@ mod tests {
         let vocabulary = parse("[what a person reads] (Apple)\nHome = Home Screen\n[what Home was]\nconsole-input-keymaps (Home) = Home\n");
 
         assert!(vocabulary.kept_at("Home", "crates/console-input-keymaps/src/keysym.rs"));
-        assert!(!vocabulary.kept_at("Home", "crates/console-home-screen/src/lib.rs"));
+        assert!(!vocabulary.kept_at("Home", "crates/console-application-home-screen/src/lib.rs"));
         assert_eq!(vocabulary.words.get("Home"), Some(&vec!["HomeScreen".to_string()]));
     }
 
     #[test]
     fn suggestions_prefer_the_choice_for_this_module() {
         let vocabulary = parse("Held = State, Guard\n[what Held was]\nconsole-launcher = Cache\n");
-        assert_eq!(vocabulary.suggestion("Held", "crates/console-launcher/src/lib.rs"), "Cache");
+        assert_eq!(vocabulary.suggestion("Held", "crates/console-application-device-launcher/src/lib.rs"), "Cache");
         assert_eq!(vocabulary.suggestion("Held", "crates/another/src/lib.rs"), "State or Guard");
     }
 

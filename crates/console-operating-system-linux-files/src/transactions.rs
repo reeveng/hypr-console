@@ -2,29 +2,12 @@
 //! directory, keep symlinks out of the walk and make new handles close on exec.
 use console_core_never::Never;
 use console_operating_system_files::PathAccess;
-use rustix::fd::OwnedFd;
 use rustix::fs::{Mode, OFlags};
-use rustix::io::{self, Errno};
+use rustix::io::Errno;
 use std::fs::File;
+use std::io;
 use std::os::fd::{AsFd, AsRawFd};
 use std::path::Path;
-
-pub fn open_directory(
-  path: &Path,
-  directory_flags: OFlags,
-  walk_directory: impl FnOnce(&Path, OFlags) -> Result<OwnedFd, Errno>,
-) -> Result<OwnedFd, Errno> {
-  use rustix::fs::{CWD, ResolveFlags, openat2};
-
-  let flags = directory_flags | OFlags::CLOEXEC;
-  let resolve = ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS;
-
-  match openat2(CWD, path, flags, Mode::empty(), resolve) {
-    Ok(directory) => Ok(directory),
-    Err(Errno::NOSYS) => walk_directory(path, OFlags::PATH),
-    Err(fault) => Err(fault),
-  }
-}
 
 pub fn stage_thread() -> Result<u64, Never> {
   Ok(u64::from(
@@ -32,82 +15,135 @@ pub fn stage_thread() -> Result<u64, Never> {
   ))
 }
 
-fn pinned_entry(
-  directory: std::os::fd::BorrowedFd<'_>,
-  leaf: &Path,
-) -> io::Result<Option<rustix::fs::Stat>> {
-  use rustix::fs::{AtFlags, statat};
+/// Identity of one directory entry, observed without following its final link.
+#[derive(PartialEq, Eq)]
+pub struct EntryIdentity {
+  volume: u64,
+  file_id: u64,
+}
 
-  match statat(directory, leaf, AtFlags::SYMLINK_NOFOLLOW) {
-    Ok(entry) => Ok(Some(entry)),
-    Err(Errno::NOENT) => Ok(None),
+pub fn file_identity(file: &File) -> io::Result<EntryIdentity> {
+  let entry = rustix::fs::fstat(file)?;
+
+  Ok(EntryIdentity {
+    volume: entry.st_dev,
+    file_id: entry.st_ino,
+  })
+}
+
+pub fn entry_identity(directory: &File, name: &std::ffi::OsStr) -> io::Result<EntryIdentity> {
+  let checked = crate::selection::Name::checked(name)?;
+  let entry = rustix::fs::statat(
+    directory,
+    checked.as_ref(),
+    rustix::fs::AtFlags::SYMLINK_NOFOLLOW,
+  )?;
+  Ok(EntryIdentity {
+    volume: entry.st_dev,
+    file_id: entry.st_ino,
+  })
+}
+
+pub fn remove_if_same_entry(
+  directory: &File,
+  name: &std::ffi::OsStr,
+  expected: &EntryIdentity,
+) -> io::Result<()> {
+  use rustix::fs::{AtFlags, unlinkat};
+
+  match entry_identity(directory, name) {
+    Ok(current) if &current == expected => {
+      unlinkat(directory, name, AtFlags::empty()).map_err(io::Error::from)
+    }
+    Ok(_) => Ok(()),
+    Err(fault) if fault.kind() == io::ErrorKind::NotFound => Ok(()),
     Err(fault) => Err(fault),
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit108_owned_host_operations",
-  expect(
-    explicit108_owned_host_operations,
-    reason = "the platform filesystem transaction uses the same pinned directory to compare the socket entry and unlink it"
-  )
-)]
-pub fn remove_if_same_entry(
-  directory: std::os::fd::BorrowedFd<'_>,
-  name: &std::ffi::OsStr,
-  bound: &rustix::fs::Stat,
-) -> io::Result<()> {
-  use rustix::fs::{AtFlags, unlinkat};
-  use std::cmp::Ordering;
-
-  let checked = crate::selection::Name::checked(name).map_err(|_invalid| Errno::INVAL)?;
-  let leaf = checked.as_ref();
-  let current = pinned_entry(directory, leaf)?;
-  let expected = (bound.st_dev, bound.st_ino);
-
-  match current.map(|entry| (entry.st_dev, entry.st_ino).cmp(&expected)) {
-    Some(Ordering::Equal) => unlinkat(directory, leaf, AtFlags::empty()),
-    Some(Ordering::Less | Ordering::Greater) | None => Ok(()),
-  }
-}
-
-pub fn open_path_descriptor(at: &Path) -> io::Result<OwnedFd> {
+pub fn open_path_descriptor(at: &Path) -> io::Result<File> {
   rustix::fs::open(at, OFlags::PATH | OFlags::CLOEXEC, Mode::empty())
+    .map(File::from)
+    .map_err(io::Error::from)
 }
 
-pub fn open_path_directory(at: &Path) -> io::Result<OwnedFd> {
+pub fn open_path_directory(at: &Path) -> io::Result<File> {
   let flags = OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC;
 
   rustix::fs::open(at, flags, Mode::empty())
+    .map(File::from)
+    .map_err(io::Error::from)
 }
 
-pub fn open_path_child(directory: &impl AsFd, at: &Path) -> io::Result<OwnedFd> {
+pub fn open_path_child(directory: &File, at: &Path) -> io::Result<File> {
   use rustix::fs::{ResolveFlags, openat, openat2};
   use std::path::Component;
 
   let mut components = at.components();
   let name = match (components.next(), components.next()) {
     (Some(Component::Normal(name)), None) => name,
-    _ => return Err(Errno::INVAL),
+    _ => return Err(io::Error::from(Errno::INVAL)),
   };
 
   let flags = OFlags::PATH | OFlags::CLOEXEC;
   let resolution = ResolveFlags::BENEATH | ResolveFlags::NO_MAGICLINKS;
 
-  match openat2(directory, name, flags, Mode::empty(), resolution) {
+  let opened = match openat2(directory, name, flags, Mode::empty(), resolution) {
     Ok(descriptor) => Ok(descriptor),
     Err(Errno::NOSYS) => openat(directory, name, flags | OFlags::NOFOLLOW, Mode::empty()),
     Err(fault) => Err(fault),
-  }
+  };
+  opened.map(File::from).map_err(io::Error::from)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum DeviceKind {
+  Character,
+  Other,
+}
+
+pub struct Device {
+  pub kind: DeviceKind,
+  pub major: u32,
+  pub minor: u32,
+}
+
+pub fn device(descriptor: &impl AsFd) -> io::Result<Device> {
+  use rustix::fs::{FileType, fstat, major, minor};
+  let stat = fstat(descriptor)?;
+  let kind = match FileType::from_raw_mode(stat.st_mode) {
+    FileType::CharacterDevice => DeviceKind::Character,
+    FileType::RegularFile
+    | FileType::Directory
+    | FileType::Symlink
+    | FileType::Fifo
+    | FileType::Socket
+    | FileType::BlockDevice
+    | FileType::Unknown => DeviceKind::Other,
+  };
+  Ok(Device {
+    kind,
+    major: major(stat.st_rdev),
+    minor: minor(stat.st_rdev),
+  })
+}
+
+pub enum DeviceAccess {
+  Console,
+  NonblockingInput,
 }
 
 pub fn open_beneath_without_links(
   root: &Path,
   relative: &Path,
-  access: OFlags,
-) -> io::Result<OwnedFd> {
+  access: DeviceAccess,
+) -> io::Result<File> {
   use rustix::fs::{CWD, ResolveFlags, openat2};
 
+  let access = match access {
+    DeviceAccess::Console => OFlags::RDWR | OFlags::NOCTTY,
+    DeviceAccess::NonblockingInput => OFlags::RDONLY | OFlags::NONBLOCK,
+  };
   let no_links = ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS;
   let directory = openat2(
     CWD,
@@ -124,6 +160,8 @@ pub fn open_beneath_without_links(
     Mode::empty(),
     no_links | ResolveFlags::BENEATH,
   )
+  .map(File::from)
+  .map_err(io::Error::from)
 }
 
 pub enum ReadMode {
@@ -131,11 +169,7 @@ pub enum ReadMode {
   Nonblocking,
 }
 
-pub fn open_read_only_beneath(
-  directory: impl AsFd,
-  at: &Path,
-  mode: ReadMode,
-) -> io::Result<File> {
+pub fn open_read_only_beneath(directory: &File, at: &Path, mode: ReadMode) -> io::Result<File> {
   use rustix::fs::{ResolveFlags, openat2};
 
   let wait = match mode {
@@ -158,10 +192,6 @@ pub fn path_access() -> Result<PathAccess, Never> {
     0 => PathAccess::Scoped,
     _user => PathAccess::Ordinary,
   })
-}
-
-pub fn path_descriptor_flags() -> std::io::Result<OFlags> {
-  Ok(OFlags::PATH)
 }
 
 #[cfg_attr(

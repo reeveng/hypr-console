@@ -1,4 +1,5 @@
-//! Evaluate the 18 installed-image cases from independent suite logs.
+//! Evaluate the 19 installed-image cases from independent suite logs.
+use console_device_external_programs::ExternalCommand as _;
 use super::*;
 
 pub(super) const CASES: &[(&str, &[&str], &str)] = &[
@@ -16,6 +17,7 @@ pub(super) const CASES: &[(&str, &[&str], &str)] = &[
   ("P0-06", &["panels"], ""),
   ("P0-07", &["installed", "update"], ""),
   ("P0-08", &["accounts"], ""),
+  ("P0-09", &["recovery-check"], ""),
   ("P1-01", &["installed"], ""),
   ("P1-02", &["accounts"], ""),
   (
@@ -38,6 +40,14 @@ pub(super) const CASES: &[(&str, &[&str], &str)] = &[
   ("P1-08", &["installed"], ""),
 ];
 pub(super) const MARKERS: &[(&str, &[&str])] = &[
+  (
+    "recovery-check",
+    &[
+      "Verified backup of",
+      "Verified restore of",
+      "Recovered both users on a new installation after removing the original disk",
+    ],
+  ),
   (
     "installed",
     &[
@@ -139,6 +149,14 @@ impl Suite {
         .ok_or_else(|| Failure::from("incomplete damage checks")),
       "awake" | "long-run" => self.timed(log, elapsed),
       "cycles" => receipts(log, Session::Cycles),
+      "recovery-check" => {
+        let (before, after) = log.split_once("Verified backup of").ok_or("missing backup")?;
+        let (_, reboot) = after.split_once("Verified restore of").ok_or("missing restore")?;
+        let opened = "P0-07 each account reopened its own draft and signed out";
+        (before.contains(opened) && reboot.contains(opened))
+          .then_some(())
+          .ok_or_else(|| Failure::from("missing pre-backup or post-restore account check"))
+      }
       _ => Ok(()),
     }
   }
@@ -254,7 +272,7 @@ impl Runner<'_> {
     };
     let stdout = log.try_clone()?;
     let stderr = log.try_clone()?;
-    let Ok(mut command) = console_core_external_programs::Program::Timeout.command();
+    let Ok(mut command) = console_device_external_programs::Program::Timeout.command();
     checked(
       command
         .arg(timeout)
@@ -297,10 +315,13 @@ impl Runner<'_> {
 
   fn batch(&self, names: &[Suite], suites: &mut serde_json::Map<String, Value>) -> Result<()> {
     let width = u32::try_from(names.len())?;
-    let results = console_concurrency::map_with_threads(width, names, |&suite| {
-      self.exercise(suite).map_err(|error| error.to_string())
-    })
-    .map_err(|_| "suite panicked")?;
+    let Ok(budget) = console_operating_system_workers::Cores::for_batch(width);
+    let results = budget
+      .run(console_operating_system_workers::map_with_threads(
+        names,
+        |&suite| self.exercise(suite).map_err(|error| error.to_string()),
+      ))
+      .map_err(|_| "suite panicked")?;
 
     for (name, result) in names.iter().zip(results) {
       let item = result?;
@@ -315,6 +336,7 @@ impl Runner<'_> {
       &[Suite("installed"), Suite("cycles")],
       &[Suite("accounts"), Suite("panels")],
       &[Suite("update"), Suite("checkpoint")],
+      &[Suite("recovery-check")],
     ];
     const LONG: &[&[Suite]] = &[
       &[
@@ -328,6 +350,7 @@ impl Runner<'_> {
         Suite("panels"),
         Suite("update"),
         Suite("checkpoint"),
+        Suite("recovery-check"),
       ],
     ];
     let batches = match selection {

@@ -11,7 +11,7 @@ use super::{
 use crate::frame_target;
 use crate::page::{Page, Row};
 use crate::tasks::Tasks;
-use console_actor::Actor;
+use console_core_concurrency_actors::Actor;
 use console_core_color::palette::Wearing;
 use console_core_geometry::Size;
 use console_core_iteration::reject::*;
@@ -191,7 +191,7 @@ fn finish_preview(
 {
   let (submitted, panelled) = match initial {
     Some(preview) => {
-      let Ok(clock) = console_waiting::clock::LiveClock::started();
+      let Ok(clock) = console_operating_system_waiting::clock::LiveClock::started();
 
       let stop = dispatch_opening(surface, shut, waking, &clock)?;
 
@@ -260,7 +260,7 @@ fn dispatch_opening(
   surface: &mut Surface,
   shut: &CloseWatch,
   waking: &crate::frames::WakeReceiver,
-  clock: &impl console_waiting::clock::Clock,
+  clock: &impl console_operating_system_waiting::clock::Clock,
 ) -> Result<StopRequest, console_draw_surface::SurfaceError> {
   const FEEDBACK_BUDGET: Duration = Duration::from_millis(17);
 

@@ -11,13 +11,6 @@ mod sealed {
 use console_core_fixed_capacity_vectors::FixedVec;
 use core::cmp::Ordering::{Equal, Greater, Less};
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  allow(
-    explicit080_macro_budget,
-    reason = "The shared function table keeps the f32 and f64 libm bindings synchronized with the fallback trait"
-  )
-)]
 macro_rules! define_float_funcs {
     ($(
         fn $name:ident(self $(,$arg:ident: $arg_ty:ty)*) -> $ret:ty
@@ -142,27 +135,6 @@ impl FloatExt<f32> for f32 {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  allow(
-    explicit002_infallible_result,
-    reason = "solve_cubic preserves its signature because Kurbo clients use its return values directly"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit024_no_swappable_params",
-  allow(
-    explicit024_no_swappable_params,
-    reason = "Kurbo clients call solve_cubic with the upstream positional argument order"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  allow(
-    explicit067_no_unit_less_quantity,
-    reason = "solve_cubic preserves its signature because polynomial coefficients and roots are dimensionless scalars"
-  )
-)]
 #[must_use]
 pub fn solve_cubic(c0: f64, c1: f64, c2: f64, c3: f64) -> FixedVec<f64, 3> {
   let mut result = FixedVec::new();
@@ -228,27 +200,6 @@ pub fn solve_cubic(c0: f64, c1: f64, c2: f64, c3: f64) -> FixedVec<f64, 3> {
   result
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  allow(
-    explicit002_infallible_result,
-    reason = "solve_quadratic preserves its signature because Kurbo clients use its return values directly"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit024_no_swappable_params",
-  allow(
-    explicit024_no_swappable_params,
-    reason = "Kurbo clients call solve_quadratic with the upstream positional argument order"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  allow(
-    explicit067_no_unit_less_quantity,
-    reason = "solve_quadratic preserves its signature because polynomial coefficients and roots are dimensionless scalars"
-  )
-)]
 #[must_use]
 pub fn solve_quadratic(c0: f64, c1: f64, c2: f64) -> FixedVec<f64, 2> {
   let sc0 = c0 * c2.recip();
@@ -314,27 +265,6 @@ fn eps_rel([raw, a]: [f64; 2]) -> Result<f64, console_core_never::Never> {
   )
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  allow(
-    explicit002_infallible_result,
-    reason = "solve_quartic preserves its signature because Kurbo clients use its return values directly"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit024_no_swappable_params",
-  allow(
-    explicit024_no_swappable_params,
-    reason = "Kurbo clients call solve_quartic with the upstream positional argument order"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  allow(
-    explicit067_no_unit_less_quantity,
-    reason = "solve_quartic preserves its signature because polynomial coefficients and roots are dimensionless scalars"
-  )
-)]
 #[must_use]
 pub fn solve_quartic(c0: f64, c1: f64, c2: f64, c3: f64, c4: f64) -> FixedVec<f64, 4> {
   use core::num::FpCategory::Zero;
@@ -394,34 +324,6 @@ fn solve_quartic_inner(
   }))
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  allow(
-    explicit002_infallible_result,
-    reason = "factor_quartic_inner preserves its signature because Kurbo clients use its return values directly"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit008_no_bool_param",
-  allow(
-    explicit008_no_bool_param,
-    reason = "factor_quartic_inner preserves its signature because the upstream entry point accepts a boolean from existing callers"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit024_no_swappable_params",
-  allow(
-    explicit024_no_swappable_params,
-    reason = "Kurbo clients call factor_quartic_inner with the upstream positional argument order"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  allow(
-    explicit067_no_unit_less_quantity,
-    reason = "factor_quartic_inner preserves its signature because polynomial coefficients and roots are dimensionless scalars"
-  )
-)]
 #[must_use]
 pub fn factor_quartic_inner(
   a: f64,
@@ -768,34 +670,6 @@ fn radical_root([q, r]: [f64; 2], scaled: Option<f64>) -> Result<f64, Never> {
   Ok(a + b)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  allow(
-    explicit002_infallible_result,
-    reason = "solve_itp preserves its signature because Kurbo clients use its return values directly"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit024_no_swappable_params",
-  allow(
-    explicit024_no_swappable_params,
-    reason = "Kurbo clients call solve_itp with the upstream positional argument order"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  allow(
-    explicit067_no_unit_less_quantity,
-    reason = "solve_itp preserves its signature because polynomial coefficients and roots are dimensionless scalars"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit113_function_size",
-  allow(
-    explicit113_function_size,
-    reason = "The upstream solve_itp entry point takes eight arguments. The solver receives a single Bracket instead."
-  )
-)]
 #[expect(
   clippy::too_many_arguments,
   reason = "This is the Kurbo entry point. Internal calls group the solver inputs in Bracket."
@@ -806,7 +680,7 @@ pub fn solve_itp(
   a: f64,
   b: f64,
   epsilon: f64,
-  n0: console_core_application_programming_interface_compatibility::NativeSize,
+  n0: u64,
   k1: f64,
   ya: f64,
   yb: f64,

@@ -114,7 +114,7 @@ fn composite_nearest_stride(
   target: &PixelTarget<'_>,
   source_rows: &RowLayout,
 ) -> Result<(u64, u64), RowLayoutError> {
-  source_rows.validate_len(source.pixels.len())?;
+  source_rows.validate_slice(source.pixels)?;
 
   let stride = u64::from(target.stride);
   let bytes = u64::from(BYTES_PER_PIXEL);
@@ -126,7 +126,7 @@ fn composite_nearest_stride(
     0,
     i64::from(target.stride),
   )?;
-  target_rows.validate_len(target.bytes.len())?;
+  target_rows.validate_slice(target.bytes)?;
   Ok((stride, bytes))
 }
 
@@ -268,13 +268,6 @@ fn composite_rows_opaque<'pixels>(
 
     match previous.reject(|(sample, _)| *sample != source_row) {
       Some((_, painted)) => {
-        #[cfg_attr(
-          dylint_lib = "explicit056_no_hidden_panic_api",
-          expect(
-            explicit056_no_hidden_panic_api,
-            reason = "Both rows come from the same clipped RowLayout with equal widths"
-          )
-        )]
         pixels.copy_from_slice(painted);
         continue;
       }

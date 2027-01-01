@@ -5,13 +5,6 @@ use console_core_time::Duration;
 use rustix::time::{ClockId, DynamicClockId, Timespec, clock_gettime, clock_gettime_dynamic};
 use std::io;
 
-#[cfg_attr(
-  dylint_lib = "explicit011_no_as_cast",
-  allow(
-    explicit011_no_as_cast,
-    reason = "the kernel's number for the clock is the enum's discriminant, and `as` is the only way rustix lets it be read"
-  )
-)]
 pub const MONOTONIC_ID: i64 = ClockId::Monotonic as i64;
 
 pub fn ticks_per_second() -> Result<u64, Never> {

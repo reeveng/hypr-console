@@ -9,10 +9,12 @@
 mod machine;
 
 pub mod admission;
+pub mod dns;
+pub mod driver_fixture;
 pub mod frames;
 pub mod local_network;
 
-use console_concurrency::pair::{Pending, Slot};
+use console_core_state_machine::pair::{Pending, Slot};
 use console_core_effect::portable::Effect;
 use console_core_effect::{Cause, Exit, acquire_release};
 use console_core_iteration::{Endless, Step, iterate};

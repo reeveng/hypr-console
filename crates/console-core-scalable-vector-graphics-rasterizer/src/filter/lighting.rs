@@ -23,13 +23,6 @@ const QUARTER: f32 = 1.0 / 4.0;
 const TWO_THIRDS: f32 = 2.0 / 3.0;
 
 #[derive(Clone, Copy)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "World vectors use output pixels and normalized directions are dimensionless"
-  )
-)]
 struct Vector3 {
   x: f32,
   y: f32,
@@ -78,13 +71,6 @@ enum LightingModel {
 }
 
 #[derive(Clone, Copy)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "Surface scale is the height in output pixels of fully opaque samples"
-  )
-)]
 struct SurfaceHeight(f32);
 
 struct Lighting {
@@ -246,13 +232,6 @@ impl Light {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "Channel intensity is a dimensionless multiplier"
-  )
-)]
 struct Intensity(f32);
 
 impl Intensity {

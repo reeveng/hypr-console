@@ -2,7 +2,7 @@ use crate::xkb::code::Code;
 use crate::xkb::interner::Interned;
 use crate::xkb::interner::Interner;
 use console_core_arithmetic::WithinLimitsAdd;
-use console_core_atomic_writes::filesystem::FileSystem;
+use console_operating_system_atomic_writes::filesystem::FileSystem;
 use console_core_never::Never;
 use console_core_number_conversion::index;
 use hashbrown::HashMap;

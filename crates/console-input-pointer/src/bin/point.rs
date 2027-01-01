@@ -17,7 +17,7 @@
 //! that measured the corner first would be pointing at where the panel was, and
 //! a check that guessed it would be pressing a place no one drew. Both of those
 //! go green just as readily as the right answer does.  The two questions are
-//! asked of the same walk `console_onscreen` already makes for "is this up", so
+//! asked of the same walk `console_device_visibility` already makes for "is this up", so
 //! a surface this can be measured against is exactly a surface the rest of the
 //! desktop agrees is on the screen.  It asks the compositor for a pointer of
 //! its own rather than making one out of uinput, and `console_input_pointer`
@@ -45,8 +45,8 @@ use console_input_pointer::{
   on_the_screen, request,
 };
 use console_operating_system::wayland::pointer::{self, Button};
-use console_waiting::clock::{Clock, LiveClock};
-use console_waiting::{Effect, Schedule, until_some};
+use console_operating_system_waiting::clock::{Clock, LiveClock};
+use console_operating_system_waiting::{Effect, Schedule, until_some};
 
 const LOGICAL_PIXELS_PER_NOTCH: u32 = 15;
 
@@ -84,8 +84,8 @@ console_core_failures::failure! {
   #[derive(Debug)]
   enum Unpointed {
     Unsaid(fault: Unsaid) => "{fault}",
-    Undeclared(fault: console_screen::Undeclared) => "{fault}",
-    Onscreen(fault: console_onscreen::Error) => "{fault}",
+    Undeclared(fault: console_device_screen::Undeclared) => "{fault}",
+    Onscreen(fault: console_device_visibility::Error) => "{fault}",
     NotUp(namespace: String) =>
       "nothing called {namespace} is on the screen, so there is no corner to measure from",
     PastTheSurface(at: Point<u32>, room: Size<u32>, namespace: String) =>
@@ -104,14 +104,14 @@ impl From<Unsaid> for Unpointed {
   }
 }
 
-impl From<console_screen::Undeclared> for Unpointed {
-  fn from(fault: console_screen::Undeclared) -> Self {
+impl From<console_device_screen::Undeclared> for Unpointed {
+  fn from(fault: console_device_screen::Undeclared) -> Self {
     Unpointed::Undeclared(fault)
   }
 }
 
-impl From<console_onscreen::Error> for Unpointed {
-  fn from(fault: console_onscreen::Error) -> Self {
+impl From<console_device_visibility::Error> for Unpointed {
+  fn from(fault: console_device_visibility::Error) -> Self {
     Unpointed::Onscreen(fault)
   }
 }
@@ -146,10 +146,10 @@ fn to_screen_point(at: Point<u32>, measured: &Measured) -> Result<Point<u32>, Un
 
 fn in_the_surface(at: Point<u32>, namespace: &str) -> Result<Point<u32>, Unpointed> {
   let Ok(patience) = Schedule::of(APPEARING);
-  let Ok(_up) = console_waiting::clock::LiveClock::run(until_some(patience, || {
-    Ok(match LocalCompositor::run(console_onscreen::screens()) {
+  let Ok(_up) = console_operating_system_waiting::clock::LiveClock::run(until_some(patience, || {
+    Ok(match LocalCompositor::run(console_device_visibility::screens()) {
       Ok(screens) => {
-        let Ok(drawn) = console_onscreen::layer_state(&screens, namespace);
+        let Ok(drawn) = console_device_visibility::layer_state(&screens, namespace);
 
         drawn
       }
@@ -194,8 +194,8 @@ fn in_the_surface(at: Point<u32>, namespace: &str) -> Result<Point<u32>, Unpoint
 }
 
 fn in_the_surface_standing(namespace: &str) -> Result<console_compositor::Frame, Unpointed> {
-  let screens = LocalCompositor::run(console_onscreen::screens())?;
-  let Ok(drawn) = console_onscreen::layer_state(&screens, namespace);
+  let screens = LocalCompositor::run(console_device_visibility::screens())?;
+  let Ok(drawn) = console_device_visibility::layer_state(&screens, namespace);
 
   drawn.ok_or_else(|| Unpointed::NotUp(namespace.to_string()))
 }
@@ -214,7 +214,7 @@ impl Pointer {
     let room = match logical_size {
       Some(room) => room,
       None => {
-        let screen = console_screen::from_hyprland_config()?;
+        let screen = console_device_screen::from_hyprland_config()?;
         let Ok(logical) = screen.logical();
 
         logical

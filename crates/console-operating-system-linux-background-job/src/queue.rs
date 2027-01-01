@@ -12,16 +12,16 @@ use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
-use console_core_atomic_writes::{
-  Effect, LocalFiles, filesystem, gone, open_lock_file, read_bounded_text, whole,
-  whole_without_overwriting,
-};
-use console_core_external_programs::Program;
 use console_core_never::Never;
-use console_core_places::{Base, LocalPlaces};
 use console_core_randomness::{Randomness, SystemRandomness, reserve_identifier};
 use console_core_state_machine::SingleEffectMachine;
 use console_core_universally_unique_identifiers::Claim;
+use console_device_external_programs::Program;
+use console_device_locations::{Base, LocalPlaces};
+use console_operating_system_atomic_writes::{
+  Effect, LocalFiles, filesystem, gone, open_lock_file, read_bounded_text, whole,
+  whole_without_overwriting,
+};
 use console_program_contract::background_job::{
   Activity, BuiltInJob, Control, DownloadJob, FileOperation, Id, Key, Media, Outcome, Status,
   Work, WorkPolicy,
@@ -48,8 +48,8 @@ pub struct Entry {
 }
 
 mod policy;
-mod specification;
 mod settlement;
+mod specification;
 
 pub use settlement::record;
 pub(super) use settlement::{lock_records, recover_publication};
@@ -289,7 +289,7 @@ impl Store {
     LocalFiles::run(filesystem::create_private_folders(&self.0.join("retired")))?;
     LocalFiles::run(whole(&marker, &[])).map_err(io::Error::other)?;
     LocalFiles::run(gone(path)).map_err(io::Error::other)?;
-    LocalFiles::run(console_core_atomic_writes::sync_parent_directory(path))
+    LocalFiles::run(console_operating_system_atomic_writes::sync_parent_directory(path))
       .map_err(io::Error::other)
   }
 
@@ -506,7 +506,8 @@ impl BrowserTransfer {
 pub fn changes() -> io::Result<EventGroup> {
   let store = Store::open()?;
 
-  Ok(EventGroup::Path(store.0))
+  let Ok(path) = console_operating_system_unix::file_paths::encode(&store.0);
+  Ok(EventGroup::Path(path))
 }
 
 #[doc = "A partial listing cannot establish that a job is absent."]
@@ -894,7 +895,7 @@ fn attempt_outcome(expected: Id, observed: Status) -> io::Result<Option<Outcome>
 #[doc = "Wait for one attempt. Dropping the caller leaves the service and recovery independent."]
 pub fn run_and_wait(work: &Work) -> io::Result<()> {
   use console_core_time::Duration;
-  use console_waiting::{Schedule, clock::LiveClock, until_some_handed_result};
+  use console_operating_system_waiting::{Schedule, clock::LiveClock, until_some_handed_result};
   let (mut records, invocation) = start(work)?;
   let Ok(schedule) =
     Schedule::asking_every(Duration::from_secs(86400), Duration::from_millis(500));
@@ -969,8 +970,8 @@ fn recover(store: &Store, entry: &Entry) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use console_core_atomic_writes::filesystem::TemporaryPath;
-  use console_core_temporary_directories::{LocalTemporaryDirectories, private};
+  use console_operating_system_atomic_writes::filesystem::TemporaryPath;
+  use console_operating_system_temporary_directories::{LocalTemporaryDirectories, private};
 
   #[test]
   fn a_waiter_only_observes_its_own_attempt() -> io::Result<()> {

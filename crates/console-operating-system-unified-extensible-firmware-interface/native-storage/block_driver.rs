@@ -14,6 +14,12 @@ use frame::Call;
 
 #[cfg(not(test))]
 fn serve(entry: frame::Entry) -> ! {
+  // The QEMU session can withhold the first syscall to exercise timer preemption.
+  if entry.extension == 1 {
+    loop {
+      core::hint::spin_loop();
+    }
+  }
   drive(entry.call, x86_64::invoke);
   x86_64::stop()
 }

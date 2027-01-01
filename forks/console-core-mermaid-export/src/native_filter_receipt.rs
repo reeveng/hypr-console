@@ -1854,7 +1854,7 @@ mod tests {
 
     fn parse_text_tree(svg: &str) -> usvg::Tree {
         let mut options = usvg::Options::default();
-        std::sync::Arc::make_mut(&mut options.console_core_font_database).load_font_data(
+        std::sync::Arc::make_mut(&mut options.console_operating_system_font_database).load_font_data(
             include_bytes!("../../console-core-mermaid-renderer/tests/fixtures/fonts/FontAwesome-4.6.3.otf")
                 .to_vec(),
         );
@@ -2550,11 +2550,11 @@ mod tests {
     #[test]
     fn fallback_font_line_advances_require_a_line_scaled_filter_allocation() {
         let mut options = usvg::Options::default();
-        std::sync::Arc::make_mut(&mut options.console_core_font_database).load_font_data(
+        std::sync::Arc::make_mut(&mut options.console_operating_system_font_database).load_font_data(
             include_bytes!("../../console-core-mermaid-renderer/tests/fixtures/fonts/DejaVuSerif-NativeFilter.ttf")
                 .to_vec(),
         );
-        std::sync::Arc::make_mut(&mut options.console_core_font_database).load_font_data(
+        std::sync::Arc::make_mut(&mut options.console_operating_system_font_database).load_font_data(
             include_bytes!(
                 "../../console-core-mermaid-renderer/tests/fixtures/fonts/DejaVuSansBold-NativeFilter.ttf"
             )

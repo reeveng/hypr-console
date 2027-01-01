@@ -4,7 +4,7 @@ warning: `std::thread::available_parallelism` bypasses workspace concurrency pol
 LL | pub use std::thread::available_parallelism as width;
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    |
-   = help: request `console_operating_system_processor_budget::worker_limit` or use the supplied `console_core_parallel_execution::Workers::parallelism`. Pass the budget to `console_concurrency::map`
+   = help: request `console_operating_system_processor_budget::worker_limit` or use the supplied `console_core_concurrency::Workers::parallelism`. Pass the budget to `console_operating_system_workers::map`
    = note: `#[warn(explicit125_owned_concurrency)]` on by default
 
 warning: `std::thread::ScopedJoinHandle::join` bypasses workspace concurrency policy
@@ -13,7 +13,7 @@ warning: `std::thread::ScopedJoinHandle::join` bypasses workspace concurrency po
 LL |     let _ = worker.join();
    |                    ^^^^
    |
-   = help: use `console_program_lifetime::threads::join_scoped` for supervised shutdown, or `console_concurrency::map` for independent work
+   = help: use `console_program_lifetime::threads::join_scoped` for supervised shutdown, or `console_operating_system_workers::map` for independent work
 
 warning: `std::sync::PoisonError::into_inner` bypasses workspace concurrency policy
   --> $DIR/workers.rs:9:19
@@ -37,7 +37,7 @@ warning: `std::thread::available_parallelism` bypasses workspace concurrency pol
 LL |     let _ = width();
    |             ^^^^^
    |
-   = help: request `console_operating_system_processor_budget::worker_limit` or use the supplied `console_core_parallel_execution::Workers::parallelism`. Pass the budget to `console_concurrency::map`
+   = help: request `console_operating_system_processor_budget::worker_limit` or use the supplied `console_core_concurrency::Workers::parallelism`. Pass the budget to `console_operating_system_workers::map`
 
 warning: `std::thread::available_parallelism` bypasses workspace concurrency policy
   --> $DIR/workers.rs:22:13
@@ -45,7 +45,7 @@ warning: `std::thread::available_parallelism` bypasses workspace concurrency pol
 LL |     let _ = std::thread::available_parallelism;
    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    |
-   = help: request `console_operating_system_processor_budget::worker_limit` or use the supplied `console_core_parallel_execution::Workers::parallelism`. Pass the budget to `console_concurrency::map`
+   = help: request `console_operating_system_processor_budget::worker_limit` or use the supplied `console_core_concurrency::Workers::parallelism`. Pass the budget to `console_operating_system_workers::map`
 
 warning: 6 warnings emitted
 

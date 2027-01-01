@@ -22,7 +22,7 @@ pub mod radio;
 pub mod reaching;
 pub mod switching_compositor;
 
-pub use console_session_contract::{DESKTOP_ENTRY, LoginBackend};
+pub use console_session_contract::{APPLICATION, Backend, DESKTOP_ENTRY, LoginBackend, SAVE_EVERY};
 #[cfg(feature = "plasma")]
 pub use console_session_plasma::PlasmaLogin;
 
@@ -115,7 +115,7 @@ pub fn startup_commands() -> Result<Vec<Vec<String>>, Never> {
   handing.extend(HANDED_OVER.iter().map(|name| (*name).to_string()));
   let Ok(mut clearing) = Program::Systemctl.arguments(&["--user", "unset-environment"]);
   clearing.push(console_compositor::native::CONTROL_ENV.to_string());
-  let Ok(switch_path) = switching_compositor::socket().run(&mut console_core_places::LocalPlaces);
+  let Ok(switch_path) = switching_compositor::socket().run(&mut console_device_locations::LocalPlaces);
 
   match switch_path {
     Some(_socket) => handing.push(switching_compositor::SOCKET.to_owned()),
@@ -141,13 +141,13 @@ pub fn startup_commands() -> Result<Vec<Vec<String>>, Never> {
 use std::io;
 use std::process::{Command, ExitStatus};
 
-use console_core_external_programs::Program;
-use console_core_internal_programs::InternalProgram;
+use console_device_external_programs::Program;
+use console_device_internal_programs::InternalProgram;
 use console_core_never::Never;
 use console_core_words::Words;
 pub use console_program_lifetime::Effect;
 use console_program_lifetime::wait_for_exit;
-use console_response_times::{LocalTiming, Wait, Waiting};
+use console_program_response_times::{LocalTiming, Wait, Waiting};
 
 pub trait SessionCommands {
   fn start_timing(&mut self, what: &str) -> Result<Waiting, Never>;
@@ -163,7 +163,7 @@ pub struct LocalSessionCommands;
 
 impl LocalSessionCommands {
   pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
-    effect.provide_service(Self).run(&mut ())
+    effect.provide(Self).run(&mut ())
   }
 }
 
@@ -185,7 +185,7 @@ impl SessionCommands for LocalSessionCommands {
 
   fn finish(&mut self, waiting: Waiting) -> Result<(), Never> {
     let Ok(()) = LocalTiming::run(waiting.finish());
-    console_response_times::LocalJournal::run(console_response_times::flush())
+    console_program_response_times::LocalJournal::run(console_program_response_times::flush())
   }
 }
 
@@ -197,13 +197,6 @@ pub fn run_each<'request, Dependency: SessionCommands>(
   move |commands: &mut Dependency| execute(what, steps, commands)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit029_no_asking_per_item",
-  allow(
-    explicit029_no_asking_per_item,
-    reason = "the list is programs: each step is a different arguments and the whole of what this does is run them in order, stopping at the first that says no"
-  )
-)]
 enum Ran {
   Continue,
   Stop,
@@ -245,10 +238,10 @@ fn ran(
   commands: &mut impl SessionCommands,
   waiting: &mut Waiting,
 ) -> Result<Ran, Never> {
-  let Ok(mut starting) = console_core_external_programs::command_for(program);
+  let Ok(mut starting) = console_device_external_programs::command_for(program);
 
   starting.args(rest);
-  let Ok(()) = console_response_times::not_a_press(&mut starting);
+  let Ok(()) = console_program_response_times::not_a_press(&mut starting);
 
   match commands.wait(&mut starting) {
     Ok(how) => marked(program, how, commands, waiting),

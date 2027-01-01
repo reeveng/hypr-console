@@ -16,12 +16,14 @@ use console_application_settings_controls::Linux;
 use console_application_settings_status_bar::StatusBar;
 use console_core_arguments::{Operand, Operands, Reason, Subcommand, ValidationError};
 use console_core_never::Never;
+use console_core_schema::{Choices, Codec, Schema};
 use console_core_words::Words;
-use console_panel_user_interface::settings::SettingsTab;
-use console_status_bar::arrangement::Widget;
-use console_status_bar::preferences::{
+use console_device_status_bar_configuration::applets::{IdValidity, id_validity};
+use console_device_status_bar_configuration::arrangement::Widget;
+use console_device_status_bar_configuration::preferences::{
   BatteryDisplay, Item, Placement, Preferences, Resource, Thickness, Visibility,
 };
+use console_panel_user_interface::settings::SettingsTab;
 
 const COMMAND: console_core_arguments::Command = console_core_arguments::Command {
   name: "console-status-bar",
@@ -103,21 +105,21 @@ const REQUESTS: &[console_core_arguments::RequestParser<Asked, Request>] = &[
     let [value] = line.exactly(["EDGE"])?;
 
     line
-      .validate(word(Operand("EDGE"), value, Placement::from_word))
+      .validate(choice(Operand("EDGE"), value, Placement::WORD_SCHEMA))
       .map(Request::Place)
   }),
   (Asked::Thickness, |line| {
     let [value] = line.exactly(["SIZE"])?;
 
     line
-      .validate(word(Operand("SIZE"), value, Thickness::from_word))
+      .validate(choice(Operand("SIZE"), value, Thickness::WORD_SCHEMA))
       .map(Request::Thickness)
   }),
   (Asked::Battery, |line| {
     let [value] = line.exactly(["STYLE"])?;
 
     line
-      .validate(word(Operand("STYLE"), value, BatteryDisplay::from_word))
+      .validate(choice(Operand("STYLE"), value, BatteryDisplay::WORD_SCHEMA))
       .map(Request::Battery)
   }),
   (Asked::Item, |line| {
@@ -135,13 +137,17 @@ const REQUESTS: &[console_core_arguments::RequestParser<Asked, Request>] = &[
   (Asked::Resource, |line| {
     let Ok(operands) = line.operands();
     line.validate(widget_request(operands, "METER", |operand, name| {
-      word(operand, name, Resource::from_word).map(Widget::Resource)
+      choice(operand, name, Resource::WORD_SCHEMA).map(Widget::Resource)
     }))
   }),
   (Asked::Applet, |line| {
     let Ok(operands) = line.operands();
-    line.validate(widget_request(operands, "ID", |_, id| {
-      Ok(Widget::Applet(id.to_string()))
+    line.validate(widget_request(operands, "ID", |operand, id| {
+      let Ok(validity) = id_validity(id);
+      match validity {
+        IdValidity::Valid => Ok(Widget::Applet(id.to_owned())),
+        IdValidity::Invalid => operand.invalid(id),
+      }
     }))
   }),
 ];
@@ -167,7 +173,7 @@ fn widget_request(
   let (name, shown) = widget_operands(operands, named)?;
   let widget = read(Operand(named), name)?;
   let visibility = shown
-    .map(|value| word(Operand("on or off"), value, Visibility::from_word))
+    .map(|value| choice(Operand("on or off"), value, Visibility::SCHEMA))
     .transpose()?;
 
   Ok(Request::Widget(widget, visibility))
@@ -202,37 +208,14 @@ fn home_path(at: Option<PathBuf>) -> Result<PathBuf, BarFault> {
 
 fn carried(path: &Path, request: Request) -> Result<Vec<String>, BarFault> {
   match request {
-    Request::Get => describe(path),
-    Request::Place(placement) => place_bar(path, placement),
-    Request::Thickness(thickness) => thicken(path, thickness),
-    Request::Battery(display) => battery_bar(path, display),
-    Request::Widget(widget, shown) => change(path, |preferences| {
-      let Ok(()) = set_widget(preferences, &widget, shown);
-    })
-    .and_then(|()| describe(path)),
+    Request::Get => {}
+    Request::Place(placement) => change(path, |saved| saved.placement = placement)?,
+    Request::Thickness(thickness) => change(path, |saved| saved.thickness = thickness)?,
+    Request::Battery(display) => change(path, |saved| saved.battery_display = display)?,
+    Request::Widget(widget, shown) => change(path, |saved| {
+      let Ok(()) = saved.set_widget(&widget, shown);
+    })?,
   }
-}
-
-fn place_bar(path: &Path, placement: Placement) -> Result<Vec<String>, BarFault> {
-  change(path, |preferences| {
-    preferences.placement = placement;
-  })?;
-
-  describe(path)
-}
-
-fn thicken(path: &Path, thickness: Thickness) -> Result<Vec<String>, BarFault> {
-  change(path, |preferences| {
-    preferences.thickness = thickness;
-  })?;
-
-  describe(path)
-}
-
-fn battery_bar(path: &Path, display: BatteryDisplay) -> Result<Vec<String>, BarFault> {
-  change(path, |preferences| {
-    preferences.battery_display = display;
-  })?;
 
   describe(path)
 }
@@ -248,21 +231,23 @@ fn describe(path: &Path) -> Result<Vec<String>, BarFault> {
     format!("battery\t{battery}"),
   ];
 
-  for &item in Item::VARIANTS {
+  let Ok(options) = Preferences::SCHEMA.describe();
+  for &item in options.items {
     let Ok(shown) = preferences.visibility(item);
     let Ok(name) = item.word();
     let Ok(label) = shown.word();
     lines.push(format!("item\t{name}\t{label}"));
   }
 
-  for &tab in SettingsTab::VARIANTS {
+  for &tab in options.settings {
     let Ok(shown) = preferences.settings_visibility(tab);
     let Ok(name) = tab.word();
     let Ok(label) = shown.word();
     lines.push(format!("settings\t{name}\t{label}"));
   }
 
-  for &resource in Resource::VARIANTS {
+  for entry in options.resources {
+    let resource = entry.value;
     let Ok(shown) = preferences.widget_visibility(&Widget::Resource(resource));
     let Ok(name) = resource.word();
     let Ok(label) = shown.word();
@@ -284,31 +269,12 @@ fn change(path: &Path, edit: impl FnOnce(&mut Preferences)) -> Result<(), BarFau
   Linux::update(path, edit).map_err(BarFault::Io)
 }
 
-fn set_widget(
-  preferences: &mut Preferences,
-  widget: &Widget,
-  shown: Option<Visibility>,
-) -> Result<(), Never> {
-  let Ok(now) = preferences.widget_visibility(widget);
-
-  match (now, shown) {
-    (Visibility::Shown, Some(Visibility::Shown))
-    | (Visibility::Hidden, Some(Visibility::Hidden)) => return Ok(()),
-    (Visibility::Shown, Some(Visibility::Hidden))
-    | (Visibility::Hidden, Some(Visibility::Shown))
-    | (_, None) => {}
-  }
-
-  toggle_widget(preferences, widget)
-}
-
-fn toggle_widget(preferences: &mut Preferences, widget: &Widget) -> Result<(), Never> {
-  match widget {
-    Widget::BuiltIn(item) => preferences.toggle(*item),
-    Widget::Settings(tab) => preferences.toggle_settings(*tab),
-    Widget::Resource(resource) => preferences.toggle_resource(*resource),
-    Widget::Applet(id) => preferences.toggle_applet(id),
-  }
+fn choice<T: Copy + PartialEq>(
+  operand: Operand,
+  said: &str,
+  schema: Choices<T>,
+) -> Result<T, Reason> {
+  schema.decode(said).or_else(|_| operand.invalid(said))
 }
 
 fn word<T>(
@@ -340,12 +306,12 @@ mod tests {
       let mut preferences = Preferences::default();
 
       for wanted in [Visibility::Hidden, Visibility::Shown] {
-        let Ok(()) = set_widget(&mut preferences, &widget, Some(wanted));
-        let Ok(()) = set_widget(&mut preferences, &widget, Some(wanted));
+        let Ok(()) = preferences.set_widget(&widget, Some(wanted));
+        let Ok(()) = preferences.set_widget(&widget, Some(wanted));
         assert_eq!(preferences.widget_visibility(&widget), Ok(wanted));
       }
 
-      let Ok(()) = set_widget(&mut preferences, &widget, None);
+      let Ok(()) = preferences.set_widget(&widget, None);
       assert_eq!(
         preferences.widget_visibility(&widget),
         Ok(Visibility::Hidden)
@@ -393,12 +359,41 @@ mod tests {
       ("settings", "wifi", "NAME"),
       ("settings", "battery", "NAME"),
       ("resource", "processor", "METER"),
+      ("applet", "../outside", "ID"),
+      ("applet", "", "ID"),
+      ("place", "center", "EDGE"),
+      ("thickness", "huge", "SIZE"),
+      ("battery", "none", "STYLE"),
     ] {
       let result = request(&[command.to_owned(), value.to_owned()]);
       assert!(matches!(result, Err(ValidationError {
         reason: Reason::InvalidValue { of, .. }, ..
       }) if of == label));
     }
+  }
+
+  #[test]
+  fn all_settings_choices_have_matching_commands() -> Result<(), ValidationError> {
+    let Ok(options) = Preferences::SCHEMA.describe();
+    for option in options.placements {
+      let Ok(name) = option.value.word();
+      let asked = request(&["place".to_owned(), name.to_owned()])?;
+      assert!(matches!(asked, Request::Place(edge) if edge == option.value));
+    }
+
+    for option in options.thicknesses {
+      let Ok(name) = option.value.word();
+      let asked = request(&["thickness".to_owned(), name.to_owned()])?;
+      assert!(matches!(asked, Request::Thickness(size) if size == option.value));
+    }
+
+    for option in options.battery_displays {
+      let Ok(name) = option.value.word();
+      let asked = request(&["battery".to_owned(), name.to_owned()])?;
+      assert!(matches!(asked, Request::Battery(style) if style == option.value));
+    }
+
+    Ok(())
   }
 
   #[test]

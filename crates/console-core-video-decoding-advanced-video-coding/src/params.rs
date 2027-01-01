@@ -140,13 +140,6 @@ impl ScalingMatrices {
   }
 
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "Preserve the existing infallible public scaling-weight query"
-    )
-  )]
   pub fn weights(&self) -> ScalingWeights {
     let flat = self
       .m4
@@ -431,13 +424,6 @@ fn parse_hrd(r: &mut BitReader) -> Result<HrdParameters> {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  expect(
-    explicit048_no_unreal_state,
-    reason = "The public metadata retains each encoded VUI option, including independent NAL and VCL timing data"
-  )
-)]
 pub struct Vui {
   pub aspect_ratio_idc: u8,
   pub sar: (u16, u16),
@@ -610,13 +596,6 @@ fn parse_video_usability_information(reader: &mut BitReader) -> Result<Vui> {
 }
 
 #[derive(Clone, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  expect(
-    explicit048_no_unreal_state,
-    reason = "The public type retains the H.264 sequence-header fields before profile restrictions are applied by check_supported"
-  )
-)]
 pub struct Sps {
   pub profile_idc: u8,
   pub constraint_flags: u8,
@@ -1109,14 +1088,9 @@ impl Sps {
     Ok(count.max(self.max_num_ref_frames).max(1))
   }
 
-  pub fn max_dpb_frames(
-    &self,
-  ) -> core::result::Result<
-    ::console_core_application_programming_interface_compatibility::NativeSize,
-    Never,
-  > {
+  pub fn max_dpb_frames(&self) -> core::result::Result<u64, Never> {
     let Ok(capacity) = self.dpb_capacity();
-    console_core_number_conversion::wrapped_index(capacity)
+    Ok(u64::from(capacity))
   }
 
   pub(crate) fn reorder_depth(&self) -> core::result::Result<u32, Never> {
@@ -1133,14 +1107,9 @@ impl Sps {
     }
   }
 
-  pub fn max_num_reorder_frames(
-    &self,
-  ) -> core::result::Result<
-    ::console_core_application_programming_interface_compatibility::NativeSize,
-    Never,
-  > {
+  pub fn max_num_reorder_frames(&self) -> core::result::Result<u64, Never> {
     let Ok(depth) = self.reorder_depth();
-    console_core_number_conversion::wrapped_index(depth)
+    Ok(u64::from(depth))
   }
 
   pub fn check_supported(&self) -> Result<()> {
@@ -1189,13 +1158,6 @@ impl Sps {
 }
 
 #[derive(Clone, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  expect(
-    explicit048_no_unreal_state,
-    reason = "The presence of scaling matrices and enablement of 8x8 transforms are independent H.264 syntax flags"
-  )
-)]
 pub struct Pps {
   pub id: u32,
   pub sps_id: u32,

@@ -5,7 +5,7 @@ use super::{
   wait_for_escape_release,
 };
 use super::{Equality, Seat};
-use console_core_atomic_writes::{LocalFiles, whole_with_folders};
+use console_operating_system_atomic_writes::{LocalFiles, whole_with_folders};
 use console_core_iteration::Reject;
 use console_core_number_conversion::index;
 
@@ -1274,7 +1274,7 @@ impl Seat<'_> {
 }
 
 pub(super) fn check_directory(work: &Path) -> Result<(), Failure> {
-  let disk = LocalFiles::run(console_core_atomic_writes::filesystem::read(
+  let disk = LocalFiles::run(console_operating_system_atomic_writes::filesystem::read(
     work.join("session.img"),
   ))?;
   check_entries(&disk)?;
@@ -1435,6 +1435,11 @@ impl Seat<'_> {
   }
 
   fn rejoin_network(&mut self, link: Link, revision: u32) -> Result<(), Failure> {
+    // The first sleep precedes any network use. Subsequent even turns
+    // interrupt the link during sleep and allow a fresh manual request.
+    let previous = revision.checked_sub(1).ok_or("missing revision")?;
+    self.expect_count("Network reconnected after sleep", previous.div_euclid(2))?;
+    self.expect_count("Network reconnect failed Timeout", revision.div_euclid(2))?;
     match link {
       Link::Interrupt => {
         self.press_next(&["f6"], "Network offline Timeout")?;
@@ -1458,7 +1463,7 @@ fn panels(seat: &mut Seat<'_>) -> Result<(), Failure> {
 }
 
 fn check_tone(serial: &Path) -> Result<(), Failure> {
-  let data = LocalFiles::run(console_core_atomic_writes::filesystem::read(
+  let data = LocalFiles::run(console_operating_system_atomic_writes::filesystem::read(
     serial.with_file_name("tone.wav"),
   ))?;
   let (header, samples) = data.split_first_chunk::<44>().ok_or("missing test sound")?;
@@ -1614,7 +1619,19 @@ impl Seat<'_> {
   fn verify_control(&mut self, panel: &str, round: u32) -> Result<(), Failure> {
     match panel {
       "Sound" => self.mute_speaker(),
-      "Network" => self.expect_count("Ethernet token 41424344", round),
+      "Network" => {
+        self.expect_count("Ethernet token 41424344", round)?;
+        let payload = round.checked_mul(4).ok_or("byte count overflow")?;
+        let serial = LocalFiles::run(console_operating_system_atomic_writes::read_bounded_bytes(
+          self.serial, 1_048_576,
+        ))?;
+        let totals = serial.split(|byte| *byte == b'\n')
+          .flat_map(|line| line.strip_prefix(b"console-kernel: Panel bytes in "))
+          .next_back()
+          .ok_or("missing Network panel totals")?;
+        totals.ends_with(format!("completed, data {payload}\r").as_bytes())
+          .then_some(()).ok_or_else(|| Failure::from("incorrect Network panel totals"))
+      }
       "Clock" => self.expect_count("Test calendar UTC 2024-02-28", round),
       "Power" => self.visible("Local timer interrupts "),
       _ => Err(Failure::from("unexpected panel")),
@@ -1702,7 +1719,7 @@ impl Seat<'_> {
   }
 
   fn check_copy_source(&mut self) -> Result<(), Failure> {
-    let source = LocalFiles::run(console_core_atomic_writes::filesystem::read(
+    let source = LocalFiles::run(console_operating_system_atomic_writes::filesystem::read(
       self.serial.with_file_name("stick.bin"),
     ))?;
     let expected = removable_bytes()?;
@@ -1749,7 +1766,7 @@ impl Seat<'_> {
   }
 
   fn verify_reader_frame(&mut self) -> Result<(), Failure> {
-    let saved = LocalFiles::run(console_core_atomic_writes::filesystem::read(
+    let saved = LocalFiles::run(console_operating_system_atomic_writes::filesystem::read(
       self.serial.with_file_name("scaled.ppm"),
     ))?;
     let reopened = self.reader_frame()?;
@@ -1999,7 +2016,7 @@ impl Seat<'_> {
 }
 
 fn check_pcm(serial: &Path) -> Result<(), Failure> {
-  let data = LocalFiles::run(console_core_atomic_writes::filesystem::read(
+  let data = LocalFiles::run(console_operating_system_atomic_writes::filesystem::read(
     serial.with_file_name("pcm.wav"),
   ))?;
   let (header, samples) = data
@@ -2126,7 +2143,7 @@ impl Seat<'_> {
       "screendump",
       serde_json::json!({"filename":"landscape.ppm","device":"monitor"}),
     )?;
-    let frame = LocalFiles::run(console_core_atomic_writes::filesystem::read(
+    let frame = LocalFiles::run(console_operating_system_atomic_writes::filesystem::read(
       self.serial.with_file_name("landscape.ppm"),
     ))?;
     Ok(frame)
@@ -2171,7 +2188,7 @@ impl Monitor {
     self.execute(command, serde_json::json!({"uri": "file:sleep.vm"}))?;
     let Ok(schedule) = Schedule::asking_every(super::MONITOR_TIMEOUT, POLL);
     let Ok(mut clock) = LiveClock::started();
-    let done = console_waiting::Effect::run(
+    let done = console_operating_system_waiting::Effect::run(
       until_some_handed_result(schedule, self, |monitor| {
         let reply = monitor.query(query, serde_json::json!({}))?;
         transfer_status(reply.get(), stage)
@@ -2199,7 +2216,9 @@ impl Seat<'_> {
       Key(FixtureKey::First, "Console launcher", 1),
       Press(&["f7"], STARTED, 1),
       Press(&["f6"], "Network token 41424344", 1),
+      Count("Resolved console.test", 1),
     ])?;
+    self.checkpoint_link(&[49152])?;
     self.switch_during_save()?;
     self.trace(&[
       Press(&["x"], "Editor length 9", 1),
@@ -2246,15 +2265,17 @@ impl Seat<'_> {
     self.monitor.execute("cont", serde_json::json!({}))?;
     self.visible(SUSPENDED)?;
     self.power(LOCKED)?;
+    self.trace(&[Key(FixtureKey::Second, "Key refused", 1)])?;
+    self.checkpoint_link(&[])?;
     self.trace(&[
-      Key(FixtureKey::Second, "Key refused", 1),
       Key(FixtureKey::First, "Native browser scrolled", 1),
+      Count("Network reconnected after sleep", 1),
     ])?;
-    Ok(())
+    self.checkpoint_link(&[49153])
   }
 
   fn verify_checkpoint_form(&mut self) -> Result<(), Failure> {
-    let edited = LocalFiles::run(console_core_atomic_writes::filesystem::read(
+    let edited = LocalFiles::run(console_operating_system_atomic_writes::filesystem::read(
       self.serial.with_file_name("edited.ppm"),
     ))?;
     let screen = self.serial.with_file_name(super::SCREENSHOT);
@@ -2283,16 +2304,62 @@ impl Seat<'_> {
     Ok(())
   }
 
+  fn checkpoint_link(&self, generations: &[u16]) -> Result<(), Failure> {
+    use console_operating_system_atomic_writes::read_bounded_bytes;
+
+    let serial = LocalFiles::run(read_bounded_bytes(self.serial, 1_048_576))?;
+    verify_checkpoint_link(&serial, generations)
+  }
+
   fn finish_checkpoint(&mut self) -> Result<(), Failure> {
     let file = self.serial.with_file_name("lan").join("fresh.bin");
     LocalFiles::run(whole_with_folders(&file, b"EFGH"))?;
+    self.checkpoint_link(&[49153])?;
     self.trace(&[
+      Count("Resolved console.test", 0),
       Press(&["f6"], "Network token 45464748", 1),
-      Press(&["f12"], SIGN_IN, 1),
+      Count("Resolved console.test", 1),
     ])?;
+    self.checkpoint_link(&[49153, 49154])?;
+    self.press(&["f12"], SIGN_IN, 1)?;
     self.shutdown()?;
     Ok(())
   }
+}
+
+fn verify_checkpoint_link(serial: &[u8], generations: &[u16]) -> Result<(), Failure> {
+  let mut links = serial
+    .split(|byte| *byte == b'\n')
+    .flat_map(|line| line.strip_prefix(b"console-kernel: Ethernet "));
+
+  for number in generations {
+    let prefix = format!("generation {number} submitted ");
+    match links.next() {
+      Some(line) if line.starts_with(prefix.as_bytes()) => {}
+      _ => return Err(format!("expected Ethernet generation {number}").into()),
+    }
+  }
+  match links.next() {
+    None => Ok(()),
+    Some(_) => Err("unexpected extra Ethernet activity".into()),
+  }
+}
+
+#[test]
+fn restored_network_requires_a_single_new_generation_after_authorization() -> Result<(), Failure> {
+  let previous = b"console-kernel: Ethernet generation 49152 submitted 6/902 completed 6/902 delivered 5/912 (frames/bytes)\r\n";
+  let current = b"console-kernel: Ethernet generation 49153 submitted 6/902 completed 6/902 delivered 5/912 (frames/bytes)\r\n";
+  verify_checkpoint_link(b"console-kernel: locked\r\n", &[])?;
+  verify_checkpoint_link(previous, &[49152])?;
+  verify_checkpoint_link(current, &[49153])?;
+  assert!(verify_checkpoint_link(current, &[]).is_err());
+  assert!(verify_checkpoint_link(previous, &[49153]).is_err());
+  let ordered = [previous.as_slice(), current].concat();
+  verify_checkpoint_link(&ordered, &[49152, 49153])?;
+  assert!(verify_checkpoint_link(&ordered, &[49153, 49152]).is_err());
+  let duplicate = [current.as_slice(), current].concat();
+  assert!(verify_checkpoint_link(&duplicate, &[49153]).is_err());
+  Ok(())
 }
 
 fn landscape_row(strip: &[u8], text: &str) -> Result<Equality, Failure> {

@@ -7,8 +7,8 @@ use std::io;
 use std::path::PathBuf;
 use std::process::Command;
 
-use console_core_atomic_writes::{LocalFiles, filesystem};
-use console_core_external_programs::{Effect, Installed, LocalPrograms, Programs};
+use console_operating_system_atomic_writes::{LocalFiles, filesystem};
+use console_device_external_programs::{Effect, Installed, LocalPrograms, Programs};
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_core_search::{Match, Query, Term};

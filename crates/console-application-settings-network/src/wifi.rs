@@ -31,7 +31,7 @@ use console_core_iteration::reject::*;
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
-use console_core_external_programs::Program;
+use console_device_external_programs::Program;
 use console_core_never::Never;
 use console_program_contract::{Answer, Command, ExitStatus, Notification};
 

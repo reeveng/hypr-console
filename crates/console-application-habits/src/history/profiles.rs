@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
-use console_core_atomic_writes::filesystem::{self, FileSystem};
+use console_operating_system_atomic_writes::filesystem::{self, FileSystem};
 use console_core_never::Never;
 use console_operating_system::Effect;
 
@@ -62,20 +62,13 @@ pub(super) fn find<'request, Dependency: FileSystem>(
   move |files: &mut Dependency| discover_roots(home, config, files)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit086_no_climbing_join",
-  expect(
-    explicit086_no_climbing_join,
-    reason = "all joined roots are fixed relative paths listed above"
-  )
-)]
 fn discover_roots(
   home: &Path,
   config: &Path,
   files: &mut impl FileSystem,
 ) -> Result<Vec<Profile>, Never> {
   let flatpak = home.join(".var/app");
-  let Ok(standard_config) = console_core_places::Base::Configuration.under(home);
+  let Ok(standard_config) = console_device_locations::Base::Configuration.under(home);
   let roots = GECKO_HOME
     .iter()
     .map(|root| (Family::Gecko, home.join(root)))
@@ -132,13 +125,6 @@ fn discover(
   Ok(())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit086_no_climbing_join",
-  expect(
-    explicit086_no_climbing_join,
-    reason = "Family::filename returns one of two fixed database filenames"
-  )
-)]
 fn insert(
   root: &Path,
   family: Family,
@@ -205,13 +191,6 @@ fn registered(root: &Path, files: &mut impl FileSystem) -> Result<Vec<PathBuf>, 
   Ok(paths)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit086_no_climbing_join",
-  expect(
-    explicit086_no_climbing_join,
-    reason = "relative profile paths are joined only after rejecting parent components"
-  )
-)]
 fn registered_path(root: &Path, profile: &Path) -> Result<Option<PathBuf>, Never> {
   Ok(match PathOrigin::from(profile.is_absolute()) {
     PathOrigin::Absolute => Some(profile.to_path_buf()),

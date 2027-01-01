@@ -25,8 +25,8 @@ use console_core_iteration::reject::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use console_core_atomic_writes::Effect;
-use console_core_atomic_writes::filesystem::{self, FileSystem};
+use console_operating_system_atomic_writes::Effect;
+use console_operating_system_atomic_writes::filesystem::{self, FileSystem};
 use console_core_audio_decoding::metadata::{FileParseError, ItemKey, Tag, TaggedFile};
 use console_core_never::Never;
 use console_core_number_conversion::index;
@@ -433,13 +433,13 @@ pub(crate) mod tests {
 
   #[test]
   fn a_song_on_disk_says_its_title_artist_and_length() -> Result<(), Box<dyn std::error::Error>> {
-    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("music-player-tags"),
+    let folder = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("music-player-tags"),
     )?;
     let song = folder.join("song.wav");
     let Ok(silence) = a_second_of_silence();
 
-    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+    console_operating_system_atomic_writes::LocalFiles::run(console_operating_system_atomic_writes::whole(
       &song, &silence,
     ))?;
 
@@ -450,11 +450,11 @@ pub(crate) mod tests {
     let Ok(()) = tag.insert_text(ItemKey::AlbumTitle, "Modal Soul".to_string());
     let tagged = console_core_audio_decoding::metadata::tagged_wave(&silence, &tag)?;
 
-    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+    console_operating_system_atomic_writes::LocalFiles::run(console_operating_system_atomic_writes::whole(
       &song, &tagged,
     ))?;
 
-    let Ok(playing) = console_core_atomic_writes::LocalFiles::run(playing(&song));
+    let Ok(playing) = console_operating_system_atomic_writes::LocalFiles::run(playing(&song));
 
     assert_eq!(playing.title, "Rain");
     assert_eq!(playing.artist, "Nujabes");
@@ -525,7 +525,7 @@ pub(crate) mod tests {
   #[test]
   fn a_file_that_could_not_be_read_says_nothing() {
     let Ok(tags) =
-      console_core_atomic_writes::LocalFiles::run(of(Path::new("/nowhere/at/all.opus")));
+      console_operating_system_atomic_writes::LocalFiles::run(of(Path::new("/nowhere/at/all.opus")));
 
     assert_eq!(tags, Tags::default());
   }

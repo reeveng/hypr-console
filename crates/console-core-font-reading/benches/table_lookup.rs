@@ -34,7 +34,7 @@ fn main() -> Result<(), ReadError> {
   #[cfg(feature = "experimental_font_api")]
   for (name, font_data) in TEST_FONTS {
     let font = console_core_font_reading::model::Font::new(*font_data, 0)?;
-    let tables = font.tables();
+    let Ok(tables) = font.tables();
     let label = format!("Font {name} outline tables");
     benchmark_outline_tables(&mut criterion, &label, &tables)?;
   }

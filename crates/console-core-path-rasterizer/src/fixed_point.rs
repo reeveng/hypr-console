@@ -6,13 +6,6 @@ pub type FDot6 = i32;
 pub type FDot8 = i32;
 pub type FDot16 = i32;
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "this float is a pixel coordinate before conversion to the rasterizer's fixed point grid"
-  )
-)]
 pub struct PixelCoordinate(pub f32);
 
 pub struct DeltaRatio {

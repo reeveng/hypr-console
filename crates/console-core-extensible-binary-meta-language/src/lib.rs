@@ -230,13 +230,6 @@ pub fn float(data: &[u8]) -> Result<f64, Never> {
 
 pub fn string(data: &[u8]) -> Result<String, Never> {
   Ok(match data.split(|byte| *byte == 0).next() {
-    #[cfg_attr(
-      dylint_lib = "explicit089_no_lossy_text",
-      expect(
-        explicit089_no_lossy_text,
-        reason = "EBML text recovery deliberately preserves valid text around malformed bytes with U+FFFD, as specified by this reader and covered by its tests"
-      )
-    )]
     Some(head) => String::from_utf8_lossy(head).into_owned(),
     None => String::new(),
   })

@@ -5,6 +5,9 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[package.metadata.console]
+freestanding = "core"
+
 [dependencies]
 console-core-effect-filesystem = { path = "../console-core-effect-filesystem" }
 console-core-logging.workspace = true

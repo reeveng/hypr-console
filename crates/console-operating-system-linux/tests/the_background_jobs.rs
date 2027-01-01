@@ -1,15 +1,15 @@
 use std::io;
 
-use console_core_external_programs::Program;
-use console_core_places::{LocalPlaces, application_runtime};
+use console_device_external_programs::Program;
+use console_device_locations::{LocalPlaces, application_runtime};
 use console_core_time::Duration;
 use console_operating_system_linux::program_runtime::background_job::BackgroundJobs;
 use console_operating_system_linux::systemd::{LocalSystemd, Scopes, scopes};
 use console_program_contract::Command;
 use console_program_contract::background_job::{Action, Id, Name, Outcome, Status};
 use console_program_runtime::background_job::Platform;
-use console_waiting::clock::LiveClock;
-use console_waiting::{Schedule, until_some};
+use console_operating_system_waiting::clock::LiveClock;
+use console_operating_system_waiting::{Schedule, until_some};
 
 fn finished(job: Name) -> io::Result<(Id, Outcome)> {
   let Ok(schedule) = Schedule::asking_every(Duration::from_secs(3), Duration::from_millis(10));

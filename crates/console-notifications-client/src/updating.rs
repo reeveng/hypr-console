@@ -59,9 +59,9 @@
 use console_core_iteration::reject::*;
 use std::path::{Path, PathBuf};
 
-use console_core_atomic_writes::filesystem::{FileSystem, create_folders, read_text};
+use console_operating_system_atomic_writes::filesystem::{FileSystem, create_folders, read_text};
 use console_core_never::Never;
-use console_core_places::Locations;
+use console_device_locations::Locations;
 
 use crate::saying::{Effect, NotificationServices};
 
@@ -182,7 +182,7 @@ where
 {
   let Ok(written) = serialize(progress);
 
-  match console_core_atomic_writes::whole(at, written.as_bytes()).run(services.files()) {
+  match console_operating_system_atomic_writes::whole(at, written.as_bytes()).run(services.files()) {
     Ok(()) => {}
     Err(fault) => console_core_logging::warn!(
       "{}: writing how progress along an apply is: {fault}",
@@ -198,7 +198,7 @@ pub fn clear<Services: NotificationServices>() -> impl Effect<(), Never, Service
   |services: &mut Services| {
     let Ok(at) = at().run(services.locations());
 
-    match console_core_atomic_writes::gone(&at).run(services.files()) {
+    match console_operating_system_atomic_writes::gone(&at).run(services.files()) {
       Ok(()) => {}
       Err(fault) => console_core_logging::warn!("console: clearing update progress: {fault}"),
     }

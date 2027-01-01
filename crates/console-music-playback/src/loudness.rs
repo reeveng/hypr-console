@@ -12,11 +12,11 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use console_core_atomic_writes::{Reader, filesystem, open_lock_file, read_prefix};
+use console_operating_system_atomic_writes::{Reader, filesystem, open_lock_file, read_prefix};
 use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
-use console_core_places::{Base, Locations};
-use console_core_processes::pipe::{PipeService, TimedReadPipe};
+use console_device_locations::{Base, Locations};
+use console_operating_system_processes::pipe::{PipeService, TimedReadPipe};
 use console_core_state_machine::portable::Effect;
 use console_operating_system::program_lifetime::BoundToParent;
 
@@ -47,23 +47,9 @@ struct Measurement {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "LUFS is a logarithmic level relative to full scale"
-  )
-)]
 struct Lufs(f64);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "true peak is measured in dBTP"
-  )
-)]
 struct TruePeakDb(f64);
 
 impl Measurement {
@@ -763,13 +749,6 @@ fn pipe_fault<State, Wanted, Take, Pipes>(
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "album gain is a dimensionless amplitude multiplier"
-  )
-)]
 pub struct AlbumGain(pub(crate) f64);
 
 #[must_use = "this effect does nothing until it is run"]
@@ -885,8 +864,9 @@ fn gated(moments: &BTreeMap<i32, u32>) -> Result<Lufs, Never> {
 
 #[cfg(test)]
 mod tests {
+  use console_device_external_programs::ExternalCommand as _;
   use super::*;
-  use console_core_atomic_writes::LocalFiles;
+  use console_operating_system_atomic_writes::LocalFiles;
 
   fn fixture_status(mut command: Command) -> io::Result<std::process::ExitStatus> {
     LocalLoudness::run(move |services: &mut LocalLoudness| {
@@ -956,15 +936,15 @@ mod tests {
   }
 
   fn prepare_retag() -> io::Result<RetagPaths> {
-    let directory = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::private("retag-measurement"),
+    let directory = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::private("retag-measurement"),
     )
     .map_err(io::Error::other)?;
     let cache = directory.join("index");
     let song = directory.join("song.opus");
     let retagged = directory.join("retagged.opus");
     let original = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/a-tone.opus");
-    LocalFiles::run(console_core_atomic_writes::filesystem::copy(
+    LocalFiles::run(console_operating_system_atomic_writes::filesystem::copy(
       original, &song,
     ))?;
 
@@ -990,7 +970,7 @@ mod tests {
   fn measure_then_retag(prepared: &RetagPaths) -> io::Result<Option<Measurement>> {
     let measured = indexed(&prepared.song, &prepared.cache, index::Work::Measure)?;
     assert!(measured.is_some());
-    let Ok(mut command) = console_core_external_programs::Program::Ffmpeg.command();
+    let Ok(mut command) = console_device_external_programs::Program::Ffmpeg.command();
     command
       .args(["-nostdin", "-v", "error", "-i"])
       .arg(&prepared.song)
@@ -1005,7 +985,7 @@ mod tests {
       .arg(&prepared.retagged);
     let status = fixture_status(command)?;
     assert!(status.success());
-    LocalFiles::run(console_core_atomic_writes::filesystem::rename(
+    LocalFiles::run(console_operating_system_atomic_writes::filesystem::rename(
       &prepared.retagged,
       &prepared.song,
     ))?;
@@ -1026,7 +1006,7 @@ mod tests {
   }
 
   fn reuse_after_move(prepared: &RetagPaths, measured: &Option<Measurement>) -> io::Result<()> {
-    LocalFiles::run(console_core_atomic_writes::filesystem::rename(
+    LocalFiles::run(console_operating_system_atomic_writes::filesystem::rename(
       &prepared.song,
       &prepared.retagged,
     ))?;
@@ -1037,7 +1017,7 @@ mod tests {
   }
 
   fn replace_audio(prepared: &RetagPaths, measured: Option<Measurement>) -> io::Result<()> {
-    let Ok(mut reencode) = console_core_external_programs::Program::Ffmpeg.command();
+    let Ok(mut reencode) = console_device_external_programs::Program::Ffmpeg.command();
     reencode
       .args(["-nostdin", "-v", "error", "-i"])
       .arg(&prepared.retagged)
@@ -1047,7 +1027,7 @@ mod tests {
     assert!(reencoded.success());
     let changed_measurement = indexed(&prepared.song, &prepared.cache, index::Work::Reuse)?;
     assert_eq!(changed_measurement, None);
-    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+    LocalFiles::run(console_operating_system_atomic_writes::filesystem::remove_folder_tree(
       &prepared.directory,
     ))?;
     let _kept = measured;
@@ -1073,18 +1053,18 @@ mod tests {
   }
 
   fn prepare_removal() -> io::Result<RemovalPaths> {
-    let directory = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::private("removed-audio"),
+    let directory = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::private("removed-audio"),
     )
     .map_err(io::Error::other)?;
     let cache = directory.join("index");
     let first = directory.join("first.opus");
     let second = directory.join("second.opus");
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/a-tone.opus");
-    LocalFiles::run(console_core_atomic_writes::filesystem::copy(
+    LocalFiles::run(console_operating_system_atomic_writes::filesystem::copy(
       &fixture, &first,
     ))?;
-    LocalFiles::run(console_core_atomic_writes::filesystem::copy(
+    LocalFiles::run(console_operating_system_atomic_writes::filesystem::copy(
       &fixture, &second,
     ))?;
 
@@ -1110,8 +1090,8 @@ mod tests {
     prepared: &RemovalPaths,
     measured: &Option<Measurement>,
   ) -> io::Result<()> {
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::remove_file(&prepared.first),
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::remove_file(&prepared.first),
     )?;
     LocalLoudness::run(index::prune_removed(&prepared.cache))?;
     restore_and_reuse(prepared, measured)
@@ -1121,7 +1101,7 @@ mod tests {
     prepared: &RemovalPaths,
     measured: &Option<Measurement>,
   ) -> io::Result<()> {
-    LocalFiles::run(console_core_atomic_writes::filesystem::copy(
+    LocalFiles::run(console_operating_system_atomic_writes::filesystem::copy(
       &prepared.fixture,
       &prepared.first,
     ))?;
@@ -1137,11 +1117,11 @@ mod tests {
   }
 
   fn remove_both_copies(prepared: &RemovalPaths) -> io::Result<()> {
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::remove_file(&prepared.first),
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::remove_file(&prepared.first),
     )?;
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::remove_file(&prepared.second),
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::remove_file(&prepared.second),
     )?;
     LocalLoudness::run(index::prune_removed(&prepared.cache))?;
 
@@ -1149,13 +1129,13 @@ mod tests {
   }
 
   fn restore_and_forget(prepared: &RemovalPaths) -> io::Result<()> {
-    LocalFiles::run(console_core_atomic_writes::filesystem::copy(
+    LocalFiles::run(console_operating_system_atomic_writes::filesystem::copy(
       &prepared.fixture,
       &prepared.first,
     ))?;
     let forgotten = indexed(&prepared.first, &prepared.cache, index::Work::Reuse)?;
     assert_eq!(forgotten, None);
-    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+    LocalFiles::run(console_operating_system_atomic_writes::filesystem::remove_folder_tree(
       &prepared.directory,
     ))?;
 
@@ -1178,8 +1158,8 @@ mod tests {
   }
 
   fn prepare_tones() -> Result<TonePaths, Box<dyn std::error::Error>> {
-    let directory = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("indexed-audio"),
+    let directory = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("indexed-audio"),
     )?;
 
     Ok(TonePaths {
@@ -1199,7 +1179,7 @@ mod tests {
       })
       .collect();
     let Ok(wave) = crate::tags::tests::a_wave(&samples);
-    LocalFiles::run(console_core_atomic_writes::whole_with_folders(song, &wave))?;
+    LocalFiles::run(console_operating_system_atomic_writes::whole_with_folders(song, &wave))?;
     Ok(())
   }
 

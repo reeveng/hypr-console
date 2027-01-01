@@ -17,18 +17,19 @@ use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, fixed_index, index};
 use console_core_time::{Duration, DurationArithmetic};
-use console_operating_system_files_local::transactions::descriptor_metadata;
+use console_operating_system_files_local::transactions::DeviceKind;
+use console_operating_system_files_local::transactions::device;
 use console_operating_system_linux_descriptor_polling::{Conditions, WatchSource};
 use console_operating_system_linux_descriptor_polling::{
   LocalPolling, Polling, Readiness, Wake, wait,
 };
-use console_waiting::clock::{Clock, LiveClock};
+use console_operating_system_waiting::clock::{Clock, LiveClock};
 use drm::buffer::{Buffer, DrmFourcc};
 use drm::control::{
   self, Device, Event, ModeFlags, ModeTypeFlags, PageFlipFlags, ResourceHandles, connector, crtc,
   dumbbuffer, encoder, framebuffer,
 };
-use rustix::fs::{FileType, OFlags, fcntl_getfl, fcntl_setfl};
+use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet, hash_map::Entry};
 use std::io;
@@ -318,21 +319,19 @@ impl Scanout {
     let flags = fcntl_getfl(&descriptor)?;
     fcntl_setfl(&descriptor, flags | OFlags::NONBLOCK)?;
     Ok(Card {
-      node: rustix::fs::minor(stat.st_rdev),
+      node: stat.minor,
       descriptor,
       _lease: lease,
     })
   }
 
-  fn open_stat(descriptor: &OwnedFd) -> io::Result<rustix::fs::Stat> {
-    let stat = descriptor_metadata(descriptor)?;
+  fn open_stat(
+    descriptor: &OwnedFd,
+  ) -> io::Result<console_operating_system_files_local::transactions::Device> {
+    let stat = device(descriptor)?;
 
-    match (
-      FileType::from_raw_mode(stat.st_mode),
-      rustix::fs::major(stat.st_rdev),
-      rustix::fs::minor(stat.st_rdev),
-    ) {
-      (FileType::CharacterDevice, 226, 0..=63) => {}
+    match (stat.kind, stat.major, stat.minor) {
+      (DeviceKind::Character, 226, 0..=63) => {}
       _ => {
         return Err(io::Error::new(
           io::ErrorKind::InvalidInput,
@@ -388,6 +387,67 @@ impl Scanout {
     self.submit_with(&mut paint, |draw, connector, pixels, mode| {
       draw(connector, pixels, mode)
     })
+  }
+
+  /// Export only an idle SDR back buffer. The session owner retains exclusive
+  /// use of this slot until the renderer finishes or the card is retired.
+  pub fn back_buffer(&self, connector: Connector) -> io::Result<(OwnedFd, OutputMode)> {
+    let head = self
+      .outputs
+      .iter()
+      .find(|head| (head.output.connector, head.power) == (connector, Power::On))
+      .ok_or_else(|| io::Error::other("inactive DRM connector"))?;
+    match head.signal.color {
+      signal::AppliedColor::Sdr => {}
+      signal::AppliedColor::Hdr10 { .. } => {
+        return Err(io::Error::from(io::ErrorKind::Unsupported));
+      }
+    }
+    let Ok(writable) = self.flips.writable(head.controller);
+    let slot = writable.ok_or_else(|| io::Error::from(io::ErrorKind::WouldBlock))?;
+    let frame = match slot {
+      Slot::First => &head.first,
+      Slot::Second => &head.second,
+    };
+    let flags = (OFlags::CLOEXEC | OFlags::RDWR).bits();
+    let descriptor = self.card.buffer_to_prime_fd(frame.buffer.handle(), flags)?;
+    let Ok(size) = head.output.size();
+    let Ok(refresh_millihertz) = head.output.refresh_millihertz();
+    Ok((
+      descriptor,
+      OutputMode {
+        size,
+        refresh_millihertz,
+        pitch: frame.buffer.pitch(),
+        slot,
+      },
+    ))
+  }
+
+  /// The rendering fence must have signalled on this same active session.
+  pub fn present_back_buffer(&mut self, connector: Connector, slot: Slot) -> io::Result<()> {
+    let head = self
+      .outputs
+      .iter_mut()
+      .find(|head| (head.output.connector, head.power) == (connector, Power::On))
+      .ok_or_else(|| io::Error::other("inactive DRM connector"))?;
+    let Ok(writable) = self.flips.writable(head.controller);
+    (writable == Some(slot))
+      .then_some(())
+      .ok_or_else(|| io::Error::other("stale DRM back buffer"))?;
+    let frame = match slot {
+      Slot::First => &head.first,
+      Slot::Second => &head.second,
+    };
+    self.card.page_flip(
+      head.controller,
+      frame.framebuffer,
+      PageFlipFlags::EVENT,
+      None,
+    )?;
+    let Ok(()) = self.flips.queued(head.controller, slot);
+    let Ok(()) = head.shared.queued(Displayed::Software);
+    Ok(())
   }
 
   #[doc = "Queue one output independently. Read completions with presented_outputs."]
@@ -1418,6 +1478,72 @@ impl Frame {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[cfg(feature = "vulkan")]
+  #[test]
+  #[ignore = "requires an accessible primary DRM node and matching Vulkan device"]
+  fn vulkan_writes_a_private_dumb_buffer_without_modesetting() -> io::Result<()> {
+    use crate::vulkan::{DeviceSelection, LinearLayout, Vulkan};
+    use console_core_geometry::Bounds;
+
+    struct TestCard(OwnedFd);
+    impl AsFd for TestCard {
+      fn as_fd(&self) -> BorrowedFd<'_> {
+        self.0.as_fd()
+      }
+    }
+    impl drm::Device for TestCard {}
+    impl Device for TestCard {}
+
+    let node = (0..16)
+      .find_map(|index| {
+        rustix::fs::open(
+          format!("/dev/dri/card{index}"),
+          OFlags::RDWR | OFlags::CLOEXEC,
+          rustix::fs::Mode::empty(),
+        )
+        .ok()
+      })
+      .ok_or_else(|| io::Error::other("no accessible DRM card"))?;
+    let card = TestCard(node);
+    let selection = DeviceSelection::display(&card)?;
+    let mut device = Vulkan::open(selection)?;
+    let mut buffer = card.create_dumb_buffer((41, 68), DrmFourcc::Xrgb8888, 32)?;
+    let fd = card.buffer_to_prime_fd(buffer.handle(), (OFlags::CLOEXEC | OFlags::RDWR).bits())?;
+    let layout = LinearLayout {
+      size: Size {
+        width: 41,
+        height: 68,
+      },
+      stride: buffer.pitch(),
+      offset: 0,
+    };
+    card.map_dumb_buffer(&mut buffer)?.as_mut().fill(0x5a);
+    let Ok(region) = Bounds::new(1, 1, 3, 2);
+    let Ok(mut scene) = device.scene(region);
+    scene.fill(region, [3, 2, 1])?;
+    device.submit_display(&scene, fd.as_fd(), layout)?;
+    device.finish_display()?;
+    {
+      let mapped = card.map_dumb_buffer(&mut buffer)?;
+      let Ok(pitch) = index(layout.stride);
+      let row = mapped
+        .as_ref()
+        .chunks_exact(pitch)
+        .nth(1)
+        .ok_or_else(|| io::Error::other("missing row"))?;
+      assert_eq!(
+        row.get(..16),
+        Some(
+          [
+            0x5a, 0x5a, 0x5a, 0x5a, 1, 2, 3, 255, 1, 2, 3, 255, 0x5a, 0x5a, 0x5a, 0x5a
+          ]
+          .as_slice()
+        )
+      );
+    }
+    card.destroy_dumb_buffer(buffer)
+  }
 
   #[test]
   fn an_output_power_failure_restores_earlier_outputs_in_reverse_order() -> io::Result<()> {

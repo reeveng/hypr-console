@@ -14,11 +14,6 @@ pub mod deadline {
   pub use console_core_effect_deadline::*;
 }
 
-#[cfg(feature = "host")]
-pub mod execution_plan {
-  pub use console_core_effect_execution_plan::*;
-}
-
 pub mod rate_limiter {
   pub use console_core_effect_rate_limiter::*;
 }

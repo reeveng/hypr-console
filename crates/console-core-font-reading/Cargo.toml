@@ -7,6 +7,7 @@ license.workspace = true
 description = "The tables of an OpenType font file, read in place from its bytes."
 
 [package.metadata.console]
+freestanding = "alloc"
 host-services = ["Configuration", "Console"]
 test-host-services = ["Scheduler"]
 
@@ -44,7 +45,7 @@ once_cell = { version = "1.21.4", default-features = false, features = ["alloc",
 serde = { version = "1.0", features = ["derive"], optional = true }
 
 [dev-dependencies]
-console-core-atomic-writes.workspace = true
+console-operating-system-atomic-writes.workspace = true
 console-core-font-fixtures = { path = "../console-core-font-fixtures" }
 criterion.workspace = true
 serde_json = "1.0"

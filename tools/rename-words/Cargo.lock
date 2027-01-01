@@ -3,14 +3,9 @@
 version = 4
 
 [[package]]
-name = "console-core-application-programming-interface-compatibility"
-version = "0.1.0"
-
-[[package]]
 name = "console-core-arithmetic"
 version = "0.1.0"
 dependencies = [
- "console-core-application-programming-interface-compatibility",
  "console-core-never",
 ]
 
@@ -18,7 +13,6 @@ dependencies = [
 name = "console-core-iteration"
 version = "0.1.0"
 dependencies = [
- "console-core-application-programming-interface-compatibility",
  "console-core-arithmetic",
  "console-core-never",
 ]

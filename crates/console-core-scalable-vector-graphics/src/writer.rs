@@ -13,13 +13,6 @@ use crate::tree::{TreeNodes, TreeWalk};
 use crate::*;
 
 impl Tree {
-  #[cfg_attr(
-    dylint_lib = "explicit049_no_recursion",
-    expect(
-      explicit049_no_recursion,
-      reason = "Parsed scene trees have bounded nested groups and documents before serialization"
-    )
-  )]
   pub fn to_string(
     &self,
     opt: &WriteOptions,
@@ -131,13 +124,6 @@ impl Default for WriteOptions {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Only bounded input groups and independent embedded SVG trees reenter serialization"
-  )
-)]
 pub(crate) fn convert(
   tree: &Tree,
   opt: &WriteOptions,
@@ -246,13 +232,6 @@ fn write_filter_image_reference(
   xml.write_attribute_fmt("xlink:href", format_args!("#{prefix}{id}"))
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Filter image definitions are nested only within the parser conversion limit"
-  )
-)]
 fn write_filter_image_target<'a>(
   image: &'a filter::Image,
   written: &mut std::collections::HashSet<&'a str>,
@@ -272,13 +251,6 @@ fn write_filter_image_target<'a>(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Filter-image roots were resolved under the same conversion depth budget as drawing nodes"
-  )
-)]
 fn write_filters(
   tree: &Tree,
   opt: &WriteOptions,
@@ -815,13 +787,6 @@ fn write_channel(
   xml.write_svg_attribute(attribute, value)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "The definition trees are constructed within the SVG conversion depth budget"
-  )
-)]
 fn write_defs(
   tree: &Tree,
   opt: &WriteOptions,
@@ -978,13 +943,6 @@ fn text_path_definitions(
   )
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "The serialized definition borrows the same immutable outline as the parsed text path"
-  )
-)]
 fn text_path_definition(text_path: &TextPath) -> Result<Option<Path>, console_core_never::Never> {
   let Ok(id) = text_path.id();
 
@@ -1000,13 +958,6 @@ fn text_path_definition(text_path: &TextPath) -> Result<Option<Path>, console_co
   })
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "The element sequence writes children of groups whose depth was bounded during conversion"
-  )
-)]
 fn write_elements(
   parent: &Group,
   scope: ElementScope<'_>,
@@ -1026,13 +977,6 @@ fn write_elements(
   Ok(())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "A nested group, glyph or SVG image came from a bounded conversion path"
-  )
-)]
 fn write_element(
   node: &Node,
   scope: ElementScope<'_>,
@@ -1203,13 +1147,6 @@ fn write_text_positioning(
   Ok(())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Each descent emits a strictly deeper node in the already depth-bounded drawing or clip tree"
-  )
-)]
 fn write_group_element(
   g: &Group,
   destination: ElementDestination,
@@ -1827,13 +1764,6 @@ impl XmlWriterExt for XmlWriter {
     Ok(())
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit049_no_recursion",
-    expect(
-      explicit049_no_recursion,
-      reason = "Embedded SVG trees share the parser's bound on nested document depth"
-    )
-  )]
   fn write_image_element(
     &mut self,
     image: &Image,
@@ -2406,13 +2336,6 @@ fn append_number(buf: &mut Vec<u8>, number: SvgNumber) -> Result<(), Never> {
   Ok(())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "The writer serializes SVG user-space coordinates and unitless transform coefficients at the requested precision"
-  )
-)]
 fn write_num(num: f32, buf: &mut Vec<u8>, precision: u8) -> Result<(), Never> {
   match num.fract().zero_proximity(4) {
     crate::ZeroProximity::NearZero => {

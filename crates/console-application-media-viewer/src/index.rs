@@ -161,7 +161,7 @@ mod tests {
   use crate::kinds::Kind;
   use crate::paths::Name;
 
-  use console_content_types::MimeType;
+  use console_device_content_types::MimeType;
   use console_core_number_conversion::index;
 
   use super::*;

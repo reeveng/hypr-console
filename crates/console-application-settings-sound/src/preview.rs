@@ -8,8 +8,8 @@ use crate::sound::{Thing, VolumeTarget};
 use console_application_settings_controls::level::Muted;
 use console_core_effect::portable::Effect;
 use console_core_never::Never;
-use console_sound_effects::SoundEffects;
-use console_sound_effects::preview::PreviewServices;
+use console_media_sound_effects::SoundEffects;
+use console_media_sound_effects::preview::PreviewServices;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum VolumeChange {
@@ -73,12 +73,12 @@ impl<'a> Preview<'a> {
         Some(output) => output,
       };
 
-      report(console_sound_effects::play_volume(output).run(services))
+      report(console_media_sound_effects::play_volume(output).run(services))
     }
   }
 }
 
-fn report(result: Result<(), console_sound_effects::PlaybackError>) -> Result<(), Never> {
+fn report(result: Result<(), console_media_sound_effects::PlaybackError>) -> Result<(), Never> {
   match result {
     Ok(()) => {}
     Err(fault) => console_core_logging::warn!("could not play the volume preview: {fault}"),

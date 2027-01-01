@@ -7,10 +7,10 @@ mod model;
 
 use console_core_computer_concepts::Equality;
 use console_core_time::Duration;
-use console_waiting::clock::Instant;
+use console_operating_system_waiting::clock::Instant;
 use std::cmp::Ordering;
 
-use console_core_atomic_writes::LocalFiles;
+use console_operating_system_atomic_writes::LocalFiles;
 use console_core_geometry::{Point, Size};
 use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
@@ -27,7 +27,7 @@ use console_panel_user_interface::ui::list::scrollbar::{Drag, Interaction};
 use console_panel_user_interface::ui::surface::{
   Closed, Hover, PhysicalKeyPress, PointerEvent, RepaintHover, Scale, Surface, Window,
 };
-use console_waiting::clock::SystemMonotonicClock;
+use console_operating_system_waiting::clock::SystemMonotonicClock;
 
 use crate::activity::{Span, read_history};
 use crate::history::{Bounds, RefreshHistory};

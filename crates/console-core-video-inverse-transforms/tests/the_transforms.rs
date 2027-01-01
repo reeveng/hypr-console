@@ -3,7 +3,7 @@ use console_core_video_inverse_transforms::{
   StrideError, av1, inverse_walsh_hadamard4, transform_strided,
 };
 use core::cell::Cell;
-use core::num::NonZeroUsize;
+use core::num::NonZeroU32;
 
 #[test]
 fn av1_adst_keeps_the_fixed_point_rounding_and_intermediate_clipping()
@@ -36,17 +36,10 @@ fn av1_adst_keeps_the_fixed_point_rounding_and_intermediate_clipping()
   Ok(())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "the fixture uses the same nonzero slice stride type as the decoder's transform API"
-  )
-)]
 #[test]
 fn walsh_hadamard_preserves_the_samples_between_lane_positions() {
   let mut samples = [4, -1, 8, -1, 12, -1, 16, -1];
-  let stride = NonZeroUsize::MIN.within_limits_add(1);
+  let stride = NonZeroU32::MIN.within_limits_add(1);
   assert_eq!(
     transform_strided(&mut samples, stride, inverse_walsh_hadamard4),
     Ok(())
@@ -54,13 +47,6 @@ fn walsh_hadamard_preserves_the_samples_between_lane_positions() {
   assert_eq!(samples, [20, -1, -8, -1, 0, -1, -4, -1]);
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "the fixture uses the platform's maximum nonzero slice stride to force checked offset overflow"
-  )
-)]
 #[test]
 fn an_invalid_lane_leaves_the_buffer_unmodified() {
   #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,17 +65,17 @@ fn an_invalid_lane_leaves_the_buffer_unmodified() {
   assert_eq!(
     transform_strided(
       &mut samples,
-      NonZeroUsize::MIN.within_limits_add(1),
+      NonZeroU32::MIN.within_limits_add(1),
       transform
     ),
     Err(StrideError::BufferTooShort),
   );
   assert_eq!(
-    transform_strided(&mut samples, NonZeroUsize::MAX, transform),
+    transform_strided(&mut samples, NonZeroU32::MAX, transform),
     Err(StrideError::ExtentOverflow),
   );
   assert_eq!(
-    transform_strided::<0>(&mut samples, NonZeroUsize::MIN, Ok),
+    transform_strided::<0>(&mut samples, NonZeroU32::MIN, Ok),
     Err(StrideError::EmptyLane),
   );
   assert_eq!(call.get(), TransformCall::Skipped);

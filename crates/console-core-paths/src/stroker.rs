@@ -32,13 +32,6 @@ impl SwappableBuilders<'_> {
 }
 
 #[derive(Clone, PartialEq, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "The public stroke width is a path length and the miter limit is a ratio of miter length to width"
-  )
-)]
 pub struct Stroke {
   pub width: f32,
 
@@ -140,13 +133,6 @@ struct StrokeJoin {
 }
 
 #[derive(Clone, Copy)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "Radius and tolerance are path lengths, squared tolerance is a squared path length, resolution is pixels per path unit and the inverse miter limit is a ratio"
-  )
-)]
 struct StrokeMetrics {
   radius: f32,
   inverse_miter_limit: f32,
@@ -238,13 +224,6 @@ enum TangentAlignment {
 }
 
 impl Path {
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "The public resolution scale is pixels per path unit"
-    )
-  )]
   pub fn stroke(
     &self,
     stroke: &Stroke,
@@ -369,13 +348,6 @@ impl PathStroker {
     })
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "The public resolution scale is pixels per path unit"
-    )
-  )]
   pub fn stroke(
     &mut self,
     path: &Path,
@@ -2062,13 +2034,6 @@ enum AngleType {
   NearlyLine,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "The dot product of unit vectors is a dimensionless cosine"
-  )
-)]
 struct UnitDot(f32);
 
 fn angle_between([before, after]: [Point; 2]) -> Result<AngleType, Never> {
@@ -2987,13 +2952,6 @@ mod tests {
   use super::*;
   use crate::test_support::{Required, TestFailure};
 
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "The test fixture takes the stroke width in path units"
-    )
-  )]
   fn stroked(pb: PathBuilder, width: f32) -> Result<Option<Path>, TestFailure> {
     let Ok(finished) = pb.finish();
     let path = finished.required()?;

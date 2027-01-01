@@ -1,10 +1,3 @@
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "the PDF operator table defines the operand types and typed dispatch together"
-  )
-)]
 macro_rules! pdf_operators {
   (
     $($spelling:tt => $name:ident $(<$($lifetime:lifetime),+>)?,
@@ -52,13 +45,6 @@ macro_rules! pdf_operators {
   (@define manual, _, $name:ident <$($lifetime:lifetime),+>) => {};
   (@operands $name:ident $(<$($lifetime:lifetime),+>)? ($($field:ty),+)) => {
     #[derive(Debug, PartialEq, Clone)]
-    #[cfg_attr(
-      dylint_lib = "explicit065_checked_constructors",
-      expect(
-        explicit065_checked_constructors,
-        reason = "Each field is an independent PDF operand and TryFrom only checks the instruction variant"
-      )
-    )]
     pub struct $name $(<$($lifetime),+>)? ($(pub $field),+);
   };
 }

@@ -1,5 +1,5 @@
 use crate::explicit_answers::{
-  ActionReadiness, Flag, LowerBound, Minimum, Orientation, Presence, Requirements,
+  ActionReadiness, Flag, KerningAxis, LowerBound, Minimum, Orientation, Presence, Requirements,
 };
 use console_core_arithmetic::WithinLimitsAdd;
 use console_core_computer_concepts::Equality;
@@ -44,7 +44,7 @@ pub(crate) fn apply(c: &mut AatApplyContext) -> Result<Option<()>, console_core_
 
   let mut subtable_idx = 0;
 
-  let mut seen_cross_stream = false;
+  let mut seen_cross_stream = Presence::Absent;
 
   for subtable in {
     let items = {
@@ -69,18 +69,19 @@ pub(crate) fn apply(c: &mut AatApplyContext) -> Result<Option<()>, console_core_
     };
     subtable_idx = u64::wrapping_add(subtable_idx, 1);
 
-    match Flag::from(subtable_3.is_variable()) {
-      Flag::Set => continue,
-      Flag::Clear => {}
+    match subtable_3.variation_presence() {
+      Ok(console_core_font_reading::Presence::Present) => continue,
+      Ok(console_core_font_reading::Presence::Absent) => {}
     }
 
-    let Ok(is_horizontal) = c.buffer.direction.is_horizontal();
+    let Ok(direction) = c.buffer.direction.is_horizontal();
+    let Ok(orientation) = subtable_3.orientation();
 
-    match Equality::from(
-      matches!(is_horizontal, Orientation::Horizontal) == subtable_3.is_horizontal(),
-    ) {
-      Equality::Unequal => continue,
-      Equality::Equal => {}
+    match (direction, orientation) {
+      (Orientation::Horizontal, Orientation::Vertical)
+      | (Orientation::Vertical, Orientation::Horizontal) => continue,
+      (Orientation::Horizontal, Orientation::Horizontal)
+      | (Orientation::Vertical, Orientation::Vertical) => {}
     }
 
     c.first_set = Some(&subtable_cache_3.first_set);
@@ -98,13 +99,16 @@ pub(crate) fn apply(c: &mut AatApplyContext) -> Result<Option<()>, console_core_
     let Ok(is_backward) = c.buffer.direction.is_backward();
     let reverse = matches!(is_backward, crate::explicit_answers::Flow::Backward);
 
-    match (seen_cross_stream, subtable_3.is_cross_stream()) {
-      (false, true) => {
-        seen_cross_stream = true;
+    let Ok(axis) = subtable_3.kerning_axis();
+
+    match (seen_cross_stream, axis) {
+      (Presence::Absent, KerningAxis::Across) => {
+        seen_cross_stream = Presence::Present;
 
         let Ok(()) = crate::hb::kerning::begin_cross_stream(c.buffer);
       }
-      _ => {}
+      (Presence::Present, KerningAxis::Across)
+      | (Presence::Absent | Presence::Present, KerningAxis::Along) => {}
     }
 
     let kind = match subtable_3.kind() {
@@ -181,7 +185,8 @@ pub trait SimpleKerning {
 
 impl SimpleKerning for Subtable0<'_> {
   fn simple_kerning(&self, left: GlyphId, right: GlyphId) -> Option<i32> {
-    self.kerning(left, right)
+    let Ok(parsed_kerning) = self.kerning(left, right);
+    parsed_kerning
   }
 
   fn collect_glyphs(&self, first_set: &mut U32Set, second_set: &mut U32Set, _num_glyphs: u32) {
@@ -210,7 +215,8 @@ impl SimpleKerning for Subtable0<'_> {
 
 impl SimpleKerning for Subtable2<'_> {
   fn simple_kerning(&self, left: GlyphId, right: GlyphId) -> Option<i32> {
-    self.kerning(left, right)
+    let Ok(parsed_kerning_2) = self.kerning(left, right);
+    parsed_kerning_2
   }
 
   fn collect_glyphs(&self, first_set: &mut U32Set, second_set: &mut U32Set, num_glyphs: u32) {
@@ -224,7 +230,8 @@ impl SimpleKerning for Subtable2<'_> {
 
 impl SimpleKerning for Subtable6<'_> {
   fn simple_kerning(&self, left: GlyphId, right: GlyphId) -> Option<i32> {
-    self.kerning(left, right)
+    let Ok(parsed_kerning_3) = self.kerning(left, right);
+    parsed_kerning_3
   }
 
   fn collect_glyphs(&self, first_set: &mut U32Set, second_set: &mut U32Set, num_glyphs: u32) {
@@ -254,9 +261,8 @@ fn apply_simple_kerning<T: SimpleKerning>(
   let Ok(()) = ctx.update_matchers();
 
   let Ok(is_horizontal) = ctx.buffer.direction.is_horizontal();
-  let horizontal = matches!(is_horizontal, Orientation::Horizontal);
-  let cross_stream = subtable.is_cross_stream();
-  let use_x_scale = horizontal ^ cross_stream;
+  let Ok(axis) = subtable.kerning_axis();
+  let Ok(adjustment) = axis.adjustment_orientation(is_horizontal);
 
   let (first_set, second_set) = match (c.first_set, c.second_set) {
     (Some(first), Some(second)) => (first, second),
@@ -331,24 +337,18 @@ fn apply_simple_kerning<T: SimpleKerning>(
         ) => kind.simple_kerning(a, b).map_or(0, |value| value),
         _ => 0,
       };
-      let kern_2 = match Flag::from(use_x_scale) {
-        Flag::Set => {
+      let kern_2 = match adjustment {
+        Orientation::Horizontal => {
           let Ok(explicit_value) = scale.scale_x(kern);
           explicit_value
         }
-        Flag::Clear => {
+        Orientation::Vertical => {
           let Ok(explicit_value) = scale.scale_y(kern);
           explicit_value
         }
       };
 
-      match crate::hb::kerning::adjust_pair(
-        iter.buffer,
-        i..=j,
-        Orientation::from(horizontal),
-        crate::explicit_answers::KerningAxis::from(cross_stream),
-        kern_2,
-      ) {
+      match crate::hb::kerning::adjust_pair(iter.buffer, i..=j, is_horizontal, axis, kern_2) {
         Ok(()) => {}
         Err(limit) => return c.buffer.record_limit(limit),
       }
@@ -530,6 +530,7 @@ where
   aat::StateEntry<E>: KerxStateEntryExt,
 {
   let mut state = START_OF_TEXT;
+  let Ok(axis) = subtable.kerning_axis();
   c.buffer.idx = 0;
 
   {
@@ -603,7 +604,7 @@ where
       let _ = driver.transition(
         kind,
         &entry,
-        subtable.is_cross_stream(),
+        axis,
         {
           let Ok(explicit_value) = subtable.tuple_count();
           explicit_value
@@ -637,7 +638,7 @@ trait StateTableDriver<T, E> {
     &mut self,
     aat: &T,
     entry: &aat::StateEntry<E>,
-    has_cross_stream: bool,
+    axis: KerningAxis,
     tuple_count: u32,
     c: &mut AatApplyContext,
   ) -> Option<()>;
@@ -654,7 +655,7 @@ impl StateTableDriver<Subtable1<'_>, BigEndian<u16>> for Driver1 {
     &mut self,
     aat: &Subtable1,
     entry: &aat::StateEntry<BigEndian<u16>>,
-    has_cross_stream: bool,
+    axis: KerningAxis,
     tuple_count: u32,
     c: &mut AatApplyContext,
   ) -> Option<()> {
@@ -704,7 +705,7 @@ impl StateTableDriver<Subtable1<'_>, BigEndian<u16>> for Driver1 {
 
     let mut last = false;
     let Ok(is_horizontal) = c.buffer.direction.is_horizontal();
-    let use_x_scale = matches!(is_horizontal, Orientation::Horizontal) ^ has_cross_stream;
+    let Ok(adjustment) = axis.adjustment_orientation(is_horizontal);
 
     let component_steps = 0..self.depth;
 
@@ -739,12 +740,12 @@ impl StateTableDriver<Subtable1<'_>, BigEndian<u16>> for Driver1 {
       last = v & 1 != 0;
       v &= !1;
 
-      let scaled_v = match Flag::from(use_x_scale) {
-        Flag::Set => {
+      let scaled_v = match adjustment {
+        Orientation::Horizontal => {
           let Ok(explicit_value) = c.scale_x(v);
           explicit_value
         }
-        Flag::Clear => {
+        Orientation::Vertical => {
           let Ok(explicit_value) = c.scale_y(v);
           explicit_value
         }
@@ -760,7 +761,7 @@ impl StateTableDriver<Subtable1<'_>, BigEndian<u16>> for Driver1 {
       let Ok(attachment) = crate::hb::kerning::adjust_state_position(
         pos,
         orientation,
-        crate::explicit_answers::KerningAxis::from(has_cross_stream),
+        axis,
         Flag::from(glyph_mask & c.plan.kern_mask != 0),
         crate::hb::kerning::KernAdjustment {
           raw: v,
@@ -791,7 +792,7 @@ impl StateTableDriver<Subtable4<'_>, BigEndian<u16>> for Driver4<'_> {
     &mut self,
     aat: &Subtable4,
     entry: &aat::StateEntry<BigEndian<u16>>,
-    _has_cross_stream: bool,
+    _axis: KerningAxis,
     _tuple_count: u32,
     c: &mut AatApplyContext,
   ) -> Option<()> {

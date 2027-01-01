@@ -623,7 +623,7 @@ fn build(
       let Ok(making) = making(&state.at);
       let Ok(shown) = shown(&making);
       let Ok(making_2) = Command::external(
-        console_core_external_programs::Program::Mkdir,
+        console_device_external_programs::Program::Mkdir,
         &["-p", &shown],
       );
 
@@ -689,7 +689,7 @@ fn install(
       let Ok(from) = coming(&llama);
       let Ok(into) = shown(&llama);
       let Ok(naming) =
-        Command::external(console_core_external_programs::Program::Mv, &[&from, &into]);
+        Command::external(console_device_external_programs::Program::Mv, &[&from, &into]);
 
       Transition::new(stepped, vec![Effect::Run(naming)])
     }
@@ -699,7 +699,7 @@ fn install(
       let Ok(making) = making(&state.at);
       let Ok(shown) = shown(&making);
       let Ok(sweeping) = Command::external(
-        console_core_external_programs::Program::Rm,
+        console_device_external_programs::Program::Rm,
         &["-rf", &shown],
       );
 
@@ -730,7 +730,7 @@ fn copy_engine(
       let Ok(llama) = state.at.llama();
       let Ok(into) = coming(&llama);
       let Ok(copying) =
-        Command::external(console_core_external_programs::Program::Cp, &[&from, &into]);
+        Command::external(console_device_external_programs::Program::Cp, &[&from, &into]);
 
       Transition::new(stepped, vec![Effect::Run(copying)])
     }
@@ -816,7 +816,7 @@ fn begun(state: &Comparing) -> Result<Transition<Comparing, Effect<CompareEffect
       let Ok(clips) = state.at.clips();
       let Ok(shown) = shown(&clips);
       let Ok(making) = Command::external(
-        console_core_external_programs::Program::Mkdir,
+        console_device_external_programs::Program::Mkdir,
         &["-p", &shown],
       );
 
@@ -828,7 +828,7 @@ fn begun(state: &Comparing) -> Result<Transition<Comparing, Effect<CompareEffect
       let Ok(shown) = shown(&state.at.kept);
       let Ok(fetches) = fetches(&state.at);
       let Ok(making) = Command::external(
-        console_core_external_programs::Program::Mkdir,
+        console_device_external_programs::Program::Mkdir,
         &["-p", &shown],
       );
 
@@ -938,7 +938,7 @@ fn built(
       let Ok(making) = making(&state.at);
       let Ok(shown) = shown(&making);
       let Ok(clearing) = Command::external(
-        console_core_external_programs::Program::Rm,
+        console_device_external_programs::Program::Rm,
         &["-rf", &shown],
       );
 
@@ -1533,7 +1533,7 @@ fn getting(from: &str, into: &CommandPath) -> Result<Command, Never> {
   let Ok(coming) = coming(into);
 
   Command::external(
-    console_core_external_programs::Program::Curl,
+    console_device_external_programs::Program::Curl,
     &[
       "--location",
       "--fail",
@@ -1554,7 +1554,7 @@ fn moved(left: &[(String, CommandPath)]) -> Result<Command, Never> {
   let Ok(shown) = shown(&into);
 
   Command::external(
-    console_core_external_programs::Program::Mv,
+    console_device_external_programs::Program::Mv,
     &[&coming, &shown],
   )
 }
@@ -1576,7 +1576,7 @@ fn cloning(at: &Where) -> Result<Command, Never> {
   let Ok(shown) = shown(&making);
 
   Command::external(
-    console_core_external_programs::Program::Git,
+    console_device_external_programs::Program::Git,
     &[
       "clone", "--quiet", "--depth", "1", "--branch", LLAMA_AT, LLAMA_FROM, &shown,
     ],
@@ -1590,7 +1590,7 @@ fn configuring(at: &Where) -> Result<Command, Never> {
   let Ok(build) = shown(&build_path);
 
   Command::external(
-    console_core_external_programs::Program::Cmake,
+    console_device_external_programs::Program::Cmake,
     &[
       "-S",
       &source,
@@ -1612,7 +1612,7 @@ fn compiling(at: &Where) -> Result<Command, Never> {
   let Ok(build) = shown(&build_path);
 
   Command::external(
-    console_core_external_programs::Program::Cmake,
+    console_device_external_programs::Program::Cmake,
     &[
       "--build",
       &build,
@@ -2157,7 +2157,7 @@ mod tests {
     let temporary = format!("{}.coming", destination.0);
     let url = format!("{WHISPER_FROM}/{}", crate::MODEL);
     let Ok(download) = Command::external(
-      console_core_external_programs::Program::Curl,
+      console_device_external_programs::Program::Curl,
       &[
         "--location",
         "--fail",

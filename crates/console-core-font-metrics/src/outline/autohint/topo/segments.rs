@@ -650,8 +650,14 @@ impl State {
     let span = self.max_on_coord.wrapping_sub(self.min_on_coord);
 
     match (
-      self.min_flags.curve_membership(),
-      self.max_flags.curve_membership(),
+      {
+        let Ok(parsed) = self.min_flags.curve_membership();
+        parsed
+      },
+      {
+        let Ok(parsed) = self.max_flags.curve_membership();
+        parsed
+      },
       span < flat_threshold,
     ) {
       (

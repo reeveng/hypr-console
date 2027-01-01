@@ -15,7 +15,7 @@
 //!
 //! Whether the hour is written 14:30 or 2:30 pm is not the zone and is not the
 //! locale either, and it is not this crate\'s: the bar draws it and the panel
-//! only offers it, so `console_default_applications::clock` is where it lives
+//! only offers it, so `console_device_default_applications::clock` is where it lives
 //! and both of them read the one answer.
 
 use console_core_schema::{Identity, Schema};

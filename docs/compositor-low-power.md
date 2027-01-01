@@ -148,10 +148,10 @@ with `BENCH_WAYLAND_MODE=pointer` for pointer measurements.
 ```sh
 cargo bench --offline --locked -p console-draw-painting --bench picture_painting -- --noplot --discard-baseline --warm-up-time 0.5 --measurement-time 2 --sample-size 15
 cargo test --release --offline --locked -p console-panel-user-interface --lib benchmark_panel_feedback -- --ignored --nocapture
-cargo test --release --offline --locked -p console-compositor-wayland-service --bin console-compositor-service benchmark_handheld_scanout_rotation benchmark_retained_ benchmark_window_composition -- --ignored --nocapture --test-threads=1
+cargo test --release --offline --locked -p console-compositor-wayland-desktop --lib benchmark_handheld_scanout_rotation benchmark_retained_ benchmark_window_composition -- --ignored --nocapture --test-threads=1
 BENCH_WAYLAND_SOCKET="$socket" BENCH_WAYLAND_MODE=throughput BENCH_BATCH_SAMPLES=4096 cargo test --release --offline --locked -p console-compositor-wayland-service --test the_compositor compare_wayland_compositors -- --ignored --nocapture
 cargo test --release --offline --locked -p console-compositor-wayland-service --test the_compositor benchmark_stateful_ui_feedback -- --ignored --nocapture
-cargo test --release --offline --locked -p console-compositor-wayland-service --features vulkan --bin console-compositor-service benchmark_vulkan_readback vulkan_matches -- --ignored --nocapture --test-threads=1
+cargo test --release --offline --locked -p console-compositor-wayland-desktop --features vulkan --lib benchmark_vulkan_readback vulkan_matches -- --ignored --nocapture --test-threads=1
 ```
 
 ## Useful comparisons

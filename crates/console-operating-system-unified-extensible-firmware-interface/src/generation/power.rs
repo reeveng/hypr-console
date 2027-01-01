@@ -70,6 +70,8 @@ impl<S: SessionFiles> Host for Session<'_, S> {
   }
 
   fn cover(&mut self) -> Result<(), Never> {
+    let Ok(seat) = self.runtime.configuration.seat().state();
+    let Ok(()) = self.link.accounting.suspend(seat);
     let Ok(()) = self.cover_session();
     line(format_args!("Suspended to idle. Power button to wake"))
   }

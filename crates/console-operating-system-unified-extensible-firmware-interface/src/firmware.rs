@@ -230,13 +230,6 @@ const _: () = {
 
 type GetMemoryMap = extern "efiapi" fn(*mut u64, *mut u8, *mut u64, *mut u64, *mut u32) -> Status;
 
-#[cfg_attr(
-  dylint_lib = "explicit072_no_dynamic_dispatch",
-  allow(
-    explicit072_no_dynamic_dispatch,
-    reason = "these are the firmware's own function-pointer fields, laid out by the UEFI ABI; the call is the firmware's table and not a behaviour this tree chooses"
-  )
-)]
 #[repr(C)]
 struct BootServices {
   header: TableHeader,
@@ -405,20 +398,6 @@ pub struct Graphics {
   pub channels: console_operating_system_consoleos::display::Channels,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit044_no_ambient_value",
-  allow(
-    explicit044_no_ambient_value,
-    reason = "the global allocator is the language's, one per program and called by `alloc` with a layout and nothing else, so the table it allocates from can only be where the whole program can reach it; it is filled once, before the first allocation, from the table the firmware handed `efi_main`, and emptied when boot services are exited"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit068_no_global_mutable_state",
-  expect(
-    explicit068_no_global_mutable_state,
-    reason = "the Rust global allocator has no firmware context parameter, and this table pointer is cleared exactly once at handover"
-  )
-)]
 static BOOT_SERVICES: AtomicPtr<BootServices> = AtomicPtr::new(ptr::null_mut());
 
 #[cfg_attr(
@@ -426,13 +405,6 @@ static BOOT_SERVICES: AtomicPtr<BootServices> = AtomicPtr::new(ptr::null_mut());
   expect(
     explicit058_contain_unsafe,
     reason = "the efiapi entry supplies the live UEFI system table for the global allocation adapter"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit069_lock_discipline",
-  expect(
-    explicit069_lock_discipline,
-    reason = "this Release publishes the live table to the allocator and map readers that use Acquire"
   )
 )]
 fn publish_services(system: *const SystemTable) -> Result<(), Never> {
@@ -664,13 +636,6 @@ fn framebuffer_geometry(
     reason = "ExitBootServices must be called through the live firmware table with its latest map key"
   )
 )]
-#[cfg_attr(
-  dylint_lib = "explicit069_lock_discipline",
-  expect(
-    explicit069_lock_discipline,
-    reason = "Acquire reads the boot table published by borrow"
-  )
-)]
 fn finish_boot_services(image: *const c_void) -> Result<MemoryMap<'static>, FirmwareError> {
   let services = BOOT_SERVICES.load(Ordering::Acquire);
   handoff::finish(
@@ -736,13 +701,6 @@ fn memory_map_status(reading: Reading, status: u64) -> Result<MapReply, Firmware
     reason = "the firmware global-allocation adapter calls AllocatePool through the table borrowed before handoff"
   )
 )]
-#[cfg_attr(
-  dylint_lib = "explicit069_lock_discipline",
-  expect(
-    explicit069_lock_discipline,
-    reason = "Acquire observes the live table published by boot or the null pointer published at handoff"
-  )
-)]
 fn allocate_from_pool(layout: Layout) -> Result<*mut u8, Never> {
   let services = BOOT_SERVICES.load(Ordering::Acquire);
   let Ok(alignment) = console_core_number_conversion::fixed_index(layout.align());
@@ -769,13 +727,6 @@ fn allocate_from_pool(layout: Layout) -> Result<*mut u8, Never> {
   expect(
     explicit058_contain_unsafe,
     reason = "only this firmware allocator adapter returns live firmware allocations to FreePool"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit069_lock_discipline",
-  expect(
-    explicit069_lock_discipline,
-    reason = "Acquire observes the table publication or its removal once firmware services have exited"
   )
 )]
 fn free_from_pool(at: *mut u8) -> Result<(), Never> {

@@ -261,13 +261,6 @@ fn inputs() -> Result<Inputs, Never> {
   })
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "the conversion matrix uses the same destination type for the generic call and its golden row label, keeping the names tied to the types under test"
-  )
-)]
 macro_rules! rows_into {
   ($rows:ident, $inputs:ident, $to:ty) => {
     let Ok(hash) = digest::<u8, $to>(&$inputs.u8s);

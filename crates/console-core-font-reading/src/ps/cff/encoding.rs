@@ -36,23 +36,18 @@ impl<'a> Encoding<'a> {
     }
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Encoding::map` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn map(&self, charset: &Charset, code: u8) -> Option<GlyphId> {
+  pub fn map(
+    &self,
+    charset: &Charset,
+    code: u8,
+  ) -> Result<Option<GlyphId>, console_core_never::Never> {
     match self {
       Self::Predefined(predefined) => {
-        let sid = predefined.sid(code)?;
-
-        match charset.glyph_id(sid) {
-          ::core::result::Result::Ok(value__) => ::core::option::Option::Some(value__),
-          ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
-        }
+        let Ok(sid) = predefined.sid(code);
+        Ok(sid.and_then(|id| match charset.glyph_id(id) {
+          Ok(glyph) => Some(glyph),
+          Err(_unreadable_charset) => None,
+        }))
       }
       Self::Custom(custom) => custom.map(charset, code),
     }
@@ -118,27 +113,26 @@ impl<'a> CustomEncoding<'a> {
     }
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `CustomEncoding::map` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn map(&self, charset: &Charset, code: u8) -> Option<GlyphId> {
+  pub fn map(
+    &self,
+    charset: &Charset,
+    code: u8,
+  ) -> Result<Option<GlyphId>, console_core_never::Never> {
     let read_sup = |sup: &[Supplement]| {
       let Ok(found) = first_by_key(sup, &code, |s| &s.code).run(&mut ());
       found.and_then(|s| {
         let Ok(value_2) = s.glyph.get();
 
         charset
-          .glyph_id(Sid::new(value_2))
+          .glyph_id({
+            let Ok(parsed) = Sid::new(value_2);
+            parsed
+          })
           .map_or_else(|_unreadable_font_data| None, Some)
       })
     };
 
-    match self {
+    Ok(match self {
       Self::Format0(codes, sup) => read_sup(sup).or_else(|| {
         let Ok(position) = Identity::<u8>::SCHEMA
           .position_by_key(codes, &code, |c| c)
@@ -205,7 +199,7 @@ impl<'a> CustomEncoding<'a> {
 
         None
       }),
-    }
+    })
   }
 }
 
@@ -219,13 +213,16 @@ mod tests {
     let charset = iso_adobe_charset()?;
 
     for code in 0..=255 {
-      let gid = encoding.map(&charset, code);
+      let Ok(gid) = encoding.map(&charset, code);
       let fixture_value = crate::test_support::fixture_value(gid, "fixture value")?;
       assert_eq!(fixture_value, {
         crate::test_support::fixture_value(
           charset.glyph_id({
             crate::test_support::fixture_value(
-              PredefinedEncoding::Standard.sid(code),
+              {
+                let Ok(parsed) = PredefinedEncoding::Standard.sid(code);
+                parsed
+              },
               "fixture value",
             )?
           }),
@@ -243,13 +240,16 @@ mod tests {
     let charset = iso_expert_charset()?;
 
     for code in 0..=255 {
-      let gid = encoding.map(&charset, code);
+      let Ok(gid) = encoding.map(&charset, code);
       let fixture_value = crate::test_support::fixture_value(gid, "fixture value")?;
       assert_eq!(fixture_value, {
         crate::test_support::fixture_value(
           charset.glyph_id({
             crate::test_support::fixture_value(
-              PredefinedEncoding::Expert.sid(code),
+              {
+                let Ok(parsed) = PredefinedEncoding::Expert.sid(code);
+                parsed
+              },
               "fixture value",
             )?
           }),
@@ -268,8 +268,8 @@ mod tests {
     let charset = iso_adobe_charset()?;
 
     for (i, code) in codes.into_iter().enumerate() {
-      let fixture_value =
-        crate::test_support::fixture_value(encoding.map(&charset, code), "fixture value")?;
+      let Ok(parsed_map) = encoding.map(&charset, code);
+      let fixture_value = crate::test_support::fixture_value(parsed_map, "fixture value")?;
       assert_eq!(fixture_value, {
         let Ok(value) = GlyphId::new(::core::primitive::u32::wrapping_add(
           {
@@ -292,7 +292,7 @@ mod tests {
     let charset = iso_adobe_charset()?;
 
     for code in 0..=255 {
-      let gid = encoding.map(&charset, code);
+      let Ok(gid) = encoding.map(&charset, code);
       let expected = match code {
         51..=55 => Some(::core::primitive::u32::wrapping_sub(
           {
@@ -339,8 +339,13 @@ mod tests {
     let charset = iso_adobe_charset()?;
     assert_eq!(
       ({
-        let fixture_value =
-          crate::test_support::fixture_value(encoding.map(&charset, 40), "fixture value")?;
+        let fixture_value = crate::test_support::fixture_value(
+          {
+            let Ok(parsed) = encoding.map(&charset, 40);
+            parsed
+          },
+          "fixture value",
+        )?;
         let Ok(value) = fixture_value.to_u32();
         value
       }),
@@ -348,8 +353,13 @@ mod tests {
     );
     assert_eq!(
       ({
-        let fixture_value =
-          crate::test_support::fixture_value(encoding.map(&charset, 122), "fixture value")?;
+        let fixture_value = crate::test_support::fixture_value(
+          {
+            let Ok(parsed) = encoding.map(&charset, 122);
+            parsed
+          },
+          "fixture value",
+        )?;
         let Ok(value) = fixture_value.to_u32();
         value
       }),

@@ -70,13 +70,6 @@ impl Iterator for Codes<'_, '_> {
 }
 
 #[derive(Clone, Copy, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the scalar represents the PDF font metric's own design units"
-  )
-)]
 pub(crate) struct FontUnits(pub(crate) f32);
 
 pub(crate) struct GlyphWidths {
@@ -102,35 +95,14 @@ pub(crate) fn stretch_glyph(path: BezPath, widths: GlyphWidths) -> Result<BezPat
   )
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "the public font resolver supplies stable byte owners that may also be kept by its caller"
-  )
-)]
 pub type FontData = Arc<dyn AsRef<[u8]> + Send + Sync>;
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "interpreted font bytes enter the existing public font data interface with a stable allocation"
-  )
-)]
 pub(crate) fn owned_font_data(
   data: impl AsRef<[u8]> + Send + Sync + 'static,
 ) -> Result<FontData, console_core_never::Never> {
   Ok(Arc::new(data))
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "font probes and glyphs retain the same stable bytes exposed by the public resolver interface"
-  )
-)]
 pub(crate) fn retained_font_data(data: &FontData) -> Result<FontData, console_core_never::Never> {
   Ok(data.clone())
 }
@@ -580,23 +552,9 @@ enum FontType<'a> {
 }
 
 #[derive(Clone, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "Type 3 glyph callbacks retain their parsed font and code mapping for deferred rendering"
-  )
-)]
 struct Type3Face<'a>(Rc<Type3<'a>>);
 
 impl<'a> Type3Face<'a> {
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "the Type 3 font allocation is retained by the glyphs the existing Device API can save"
-    )
-  )]
   fn new(font: Type3<'a>) -> Result<Self, Never> {
     Ok(Self(Rc::new(font)))
   }
@@ -690,13 +648,6 @@ impl FontStretch {
 }
 
 mod flags {
-  #![cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "The bitflags macro emits fixed trait and conversion signatures for this PDF flags type"
-    )
-  )]
 
   bitflags::bitflags! {
     #[derive(Debug)]

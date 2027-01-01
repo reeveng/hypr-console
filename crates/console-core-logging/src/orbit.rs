@@ -5,10 +5,6 @@ use core::fmt;
 use console_core_never::Never;
 use console_operating_system_error_reporting::{ReportLevel, keep};
 
-#[allow(
-  unused_imports,
-  reason = "the platform supplies outbox handles when it supports Orbit"
-)]
 pub use console_operating_system_error_reporting::outbox::*;
 
 pub(super) fn keep_error(module: &str, message: fmt::Arguments<'_>) -> Result<(), Never> {

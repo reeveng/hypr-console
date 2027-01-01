@@ -5,6 +5,9 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[package.metadata.console]
+freestanding = "alloc"
+
 [lib]
 name = "console_core_shapes"
 path = "src/lib.rs"
@@ -12,7 +15,7 @@ path = "src/lib.rs"
 [dependencies]
 console-core-arithmetic.workspace = true
 console-core-pixel-buffers.workspace = true
-console-core-color.workspace = true
+console-core-color = { path = "../console-core-color", default-features = false }
 console-core-fonts.workspace = true
 console-core-geometry.workspace = true
 console-core-never.workspace = true

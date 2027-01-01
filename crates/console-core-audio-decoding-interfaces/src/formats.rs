@@ -141,13 +141,6 @@ pub struct Packet {
   pub data: Box<[u8]>,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit024_no_swappable_params",
-  allow(
-    explicit024_no_swappable_params,
-    reason = "a timestamp and a duration are the two numbers every demuxer already passes to make a packet, in this order"
-  )
-)]
 impl Packet {
   #[must_use]
   pub fn new_from_slice(
@@ -252,13 +245,6 @@ pub mod util {
     Range(SeekPoint, SeekPoint),
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    allow(
-      explicit024_no_swappable_params,
-      reason = "a timestamp and a byte offset are the two numbers every demuxer already hands an index, in this order"
-    )
-  )]
   impl SeekIndex {
     #[must_use]
     pub fn new() -> std::result::Result<SeekIndex, console_core_never::Never> {

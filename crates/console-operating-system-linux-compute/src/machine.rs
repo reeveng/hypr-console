@@ -15,8 +15,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::{fmt, io};
 
-use console_core_effect::async_effect::{JoinMode, ScopedDriver};
-use console_core_effect::{Cause, Effect, Exit};
+use console_core_effect_hosted::async_effect::{JoinMode, ScopedDriver};
+use console_core_effect_hosted::{Cause, Effect, Exit};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, fixed_index, index};
 
@@ -153,13 +153,6 @@ impl From<Error> for ComputeError {
 
 type Authorize<E, R> = dyn Fn(Continuation, u32) -> Decision<E, R> + Send + Sync;
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "the effect runtime gives each run shared services and the projection selects the compute service for the pending dispatch"
-  )
-)]
 pub struct Machine<E, R> {
   workload: &'static str,
   program: Program,
@@ -198,13 +191,6 @@ where
   #[doc = "Register a trusted portable kernel and its CPU authorization function."]
   #[doc = "Each lane reads its state and event from consecutive words. The kernel only proposes a decision word."]
   #[doc = "The authorization function validates that word against the current continuation and may construct a typed effect using host authority. It must not perform an effect itself."]
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "the runtime supplies shared services and the projection retains the selected compute service until the request finishes"
-    )
-  )]
   pub fn new(
     workload: &'static str,
     program: Program,
@@ -221,13 +207,6 @@ where
   }
 
   #[doc = "Use a bounded state/event table. The host checks returned decisions against the registered table before authorization."]
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "the runtime supplies shared services and the projection retains the selected compute service until the request finishes"
-    )
-  )]
   pub fn from_table(
     workload: &'static str,
     table: TransitionTable,
@@ -249,13 +228,6 @@ where
 
   #[doc = "Run a bounded group of independent machines, returning results in input order."]
   #[doc = "Each dispatch batches only ready lanes. An effect reply makes its lane ready independently."]
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "the reusable effect recipe retains the registered machine and lends it to each run without copying its transition table"
-    )
-  )]
   pub fn run(self, initial: Vec<Continuation>, limits: Limits) -> Effect<Vec<u32>, E, R> {
     let machine = Arc::new(self);
     Effect::with_scoped_driver(move |driver| {
@@ -268,13 +240,6 @@ where
     })
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "each dispatch retains the registered kernel independently until the compute owner completes it"
-    )
-  )]
   async fn schedule(
     self: &Arc<Self>,
     driver: &ScopedDriver<E, R>,
@@ -383,13 +348,6 @@ where
     Exit::Failure(Cause::Fail(E::from(error)))
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "the compute owner runs this request with the registered program and shader path alive for its entire lifetime"
-    )
-  )]
   fn dispatch(self: &Arc<Self>, ready: &[ReadyLane]) -> Result<Effect<Vec<u32>, E, R>, Error> {
     let (table_words, parameters): (&[u32], [u32; 2]) = match &self.table {
       Some(table) => (

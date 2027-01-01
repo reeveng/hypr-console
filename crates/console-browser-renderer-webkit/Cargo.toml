@@ -12,13 +12,13 @@ license = "AGPL-3.0-or-later"
 console-core-iteration = { path = "../console-core-iteration" }
 console-core-arithmetic = { path = "../console-core-arithmetic" }
 console-browser-renderer = { path = "../console-browser-renderer" }
-console-core-atomic-writes = { path = "../console-core-atomic-writes" }
+console-operating-system-atomic-writes = { path = "../console-operating-system-atomic-writes" }
 console-core-geometry = { path = "../console-core-geometry" }
 console-core-logging = { path = "../console-core-logging", features = ["std"] }
 console-core-never = { path = "../console-core-never" }
 console-core-number-conversion = { path = "../console-core-number-conversion" }
 console-core-pixel-buffers = { path = "../console-core-pixel-buffers" }
-console-core-temporary-directories = { path = "../console-core-temporary-directories" }
+console-operating-system-temporary-directories = { path = "../console-operating-system-temporary-directories" }
 console-core-web-engine = { path = "../console-core-web-engine" }
 console-input-key-symbols = { path = "../console-input-key-symbols" }
 

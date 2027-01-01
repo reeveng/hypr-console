@@ -8,13 +8,13 @@
 //! machine. What is here is the machine: the bus, the kernel's list of devices,
 //! and the table in someone's home.
 
-use console_core_atomic_writes::LocalFiles;
+use console_operating_system_atomic_writes::LocalFiles;
 use std::path::Path;
 
 use console_core_never::Never;
 use console_input_bindings::bound::{Binding, Input, Played, Shortcut};
 use console_input_bindings::moved::{Tasks, path_in};
-use console_input_controller::actions::Table;
+use console_input_actions::actions::Table;
 use console_input_gamepad::devices::Has;
 use console_input_gamepad::front::{
   DEVICES, Front, Read, capabilities_command, load_profile_command, one_said,
@@ -69,8 +69,8 @@ impl Standing {
 }
 
 pub fn check_buttons(_root: &Path, home: &str) -> Result<Standing, Never> {
-  let devices = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_text(DEVICES),
+  let devices = match console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_text(DEVICES),
   ) {
     Ok(said) => said,
 
@@ -91,8 +91,8 @@ pub fn check_buttons(_root: &Path, home: &str) -> Result<Standing, Never> {
 
 fn check_front(home: &str, front: &Front) -> Result<Standing, Never> {
   let Ok(at) = path_in(Path::new(home));
-  let router = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::metadata(&at),
+  let router = match console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::metadata(&at),
   ) {
     Ok(_router_file) => RouterFile::Present,
     Err(_router_unavailable) => RouterFile::Absent,
@@ -190,7 +190,7 @@ pub fn wrote_router() -> Result<Option<String>, Never> {
 
     let Ok(yaml) = router.yaml();
 
-    match LocalFiles::run(console_core_atomic_writes::whole(
+    match LocalFiles::run(console_operating_system_atomic_writes::whole(
         std::path::Path::new(&live),
         yaml.as_bytes(),
       )) {
@@ -222,7 +222,7 @@ fn again(
 }
 
 fn profile_at(path: &Path) -> Result<RouterFile, Never> {
-  let metadata = LocalFiles::run(console_core_atomic_writes::filesystem::metadata(path));
+  let metadata = LocalFiles::run(console_operating_system_atomic_writes::filesystem::metadata(path));
   Ok(match metadata {
     Ok(entry) => match entry.is_file().then_some(entry) {
       Some(_) => RouterFile::Present,
@@ -250,8 +250,8 @@ pub fn wear_again() -> Result<(), Never> {
 pub fn read(home: &str) -> Result<Tasks, Never> {
   let Ok(at) = path_in(Path::new(home));
 
-  let said = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_text(&at),
+  let said = match console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_text(&at),
   ) {
     Ok(said) => said,
     Err(_unreadable) => return Tasks::none(),

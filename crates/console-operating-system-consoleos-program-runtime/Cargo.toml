@@ -5,6 +5,9 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[package.metadata.console]
+freestanding = "alloc"
+
 [dependencies]
 console-operating-system-consoleos-login = { path = "../console-operating-system-consoleos-login" }
 console-operating-system-consoleos-file-versions.workspace = true

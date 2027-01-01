@@ -20,13 +20,6 @@ pub type Dav1dContext = RawArc<Rav1dContext>;
 #[cfg(feature = "c-ffi")]
 pub type Dav1dRef = ();
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "bitflags generates primitive value accessors for the existing filter and event masks"
-  )
-)]
 mod codec_flags {
   use bitflags::bitflags;
 
@@ -154,28 +147,20 @@ pub struct Dav1dSettings {
 }
 
 #[cfg(feature = "c-ffi")]
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "the settings ABI includes the target's native allocator and logger pointer fields"
-  )
-)]
 mod settings_abi {
   use super::Dav1dSettings;
-  use console_core_application_programming_interface_compatibility::NativeSize;
   use core::mem::{align_of, offset_of, size_of};
 
-  const POINTER_BYTES: NativeSize = size_of::<*const ()>();
-  const SETTINGS_ALIGN: NativeSize = align_of::<*const ()>();
-  const ALLOCATOR: NativeSize = 24;
-  const LOGGER: NativeSize = ALLOCATOR.wrapping_add(POINTER_BYTES.wrapping_mul(3));
-  const STRICTNESS: NativeSize = LOGGER.wrapping_add(POINTER_BYTES.wrapping_mul(2));
-  const INVISIBLE: NativeSize = STRICTNESS.wrapping_add(4);
-  const FILTERS: NativeSize = INVISIBLE.wrapping_add(4);
-  const FRAME_TYPE: NativeSize = FILTERS.wrapping_add(4);
-  const RESERVED: NativeSize = FRAME_TYPE.strict_add(4);
-  const SETTINGS_BYTES: NativeSize = RESERVED.wrapping_add(16);
+  const POINTER_BYTES: usize = size_of::<*const ()>();
+  const SETTINGS_ALIGN: usize = align_of::<*const ()>();
+  const ALLOCATOR: usize = 24;
+  const LOGGER: usize = ALLOCATOR.wrapping_add(POINTER_BYTES.wrapping_mul(3));
+  const STRICTNESS: usize = LOGGER.wrapping_add(POINTER_BYTES.wrapping_mul(2));
+  const INVISIBLE: usize = STRICTNESS.wrapping_add(4);
+  const FILTERS: usize = INVISIBLE.wrapping_add(4);
+  const FRAME_TYPE: usize = FILTERS.wrapping_add(4);
+  const RESERVED: usize = FRAME_TYPE.strict_add(4);
+  const SETTINGS_BYTES: usize = RESERVED.wrapping_add(16);
 
   const _: () = {
     assert!(size_of::<Dav1dSettings>() == SETTINGS_BYTES);
@@ -197,13 +182,6 @@ mod settings_abi {
 }
 
 #[repr(C)]
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  expect(
-    explicit048_no_unreal_state,
-    reason = "grain synthesis, layer copying, invisible frame output and logging are independent decoder options"
-  )
-)]
 pub(crate) struct Rav1dSettings {
   pub n_threads: c_int,
   pub max_frame_delay: c_int,

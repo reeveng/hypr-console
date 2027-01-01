@@ -10,6 +10,7 @@ name = "console_core_never"
 path = "src/lib.rs"
 
 [package.metadata.console]
+freestanding = "core"
 portable = true
 
 [dependencies]

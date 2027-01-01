@@ -5,9 +5,9 @@ use crate::page::{Page, Row};
 use console_core_arithmetic::WithinLimitsAdd;
 use console_core_never::Never;
 use console_core_number_conversion::index;
-use console_events_client::again::Worth;
-use console_events_client::subscription;
-use console_events_client::subscription::{Delivery, Endpoint, Received, Subscriptions};
+use console_device_events_client::again::Worth;
+use console_device_events_client::subscription;
+use console_device_events_client::subscription::{Delivery, Endpoint, Received, Subscriptions};
 use console_program_contract::EventGroup;
 use std::collections::BTreeSet;
 use std::sync::mpsc;
@@ -153,7 +153,7 @@ pub(super) struct Reading {
 
 #[derive(Default)]
 pub(super) struct RowReader {
-  worker: Option<console_concurrency::LatestValue<RowRead>>,
+  worker: Option<console_operating_system_workers::LatestValue<RowRead>>,
 }
 
 struct RowRead {
@@ -181,7 +181,7 @@ impl RowReader {
   }
 
   fn submit(&mut self, request: RowRead) -> std::io::Result<()> {
-    use console_concurrency::{LatestValue, WorkerStopped};
+    use console_operating_system_workers::{LatestValue, WorkerStopped};
 
     let worker = match &mut self.worker {
       Some(worker) => worker,

@@ -3,7 +3,7 @@
 use console_core_arithmetic::WithinLimitsMultiply;
 use console_core_geometry::{Point, Size};
 use console_core_never::Never;
-use console_core_number_conversion::{fixed_index, index, wrapped};
+use console_core_number_conversion::{index, wrapped};
 use console_core_pixel_buffers::{RowLayout, RowLayoutError, copy_clamped_window};
 use std::sync::{Arc, OnceLock};
 
@@ -441,26 +441,23 @@ impl Frame {
   ) -> Result<(), RowLayoutError> {
     let dimensions = match plane {
       Plane::Luma => Size {
-        width: self.width,
-        height: self.height,
+        width: u64::from(self.width),
+        height: u64::from(self.height),
       },
       Plane::Cb | Plane::Cr => Size {
-        width: self.cwidth,
-        height: self.cheight,
+        width: u64::from(self.cwidth),
+        height: u64::from(self.cheight),
       },
     };
-    let Ok(width) = index(dimensions.width);
-    let Ok(height) = index(dimensions.height);
     let layout = RowLayout::new(window.size, 0, window.stride)?;
     copy_clamped_window(
-      Size { width, height },
+      dimensions,
       Point {
         x: i64::from(window.origin.x),
         y: i64::from(window.origin.y),
       },
       (&layout, out),
-      |source_y, columns| {
-        let Ok(y) = fixed_index(source_y);
+      |y, columns| {
         let (band, line) = match plane {
           Plane::Luma => (y.wrapping_div(16), y.wrapping_rem(16)),
           Plane::Cb | Plane::Cr => (y.wrapping_div(8), y.wrapping_rem(8)),
@@ -473,11 +470,9 @@ impl Frame {
           Plane::Cb => &strip.cb,
           Plane::Cr => &strip.cr,
         };
-        let Ok(column_start) = fixed_index(columns.start);
-        let Ok(column_end) = fixed_index(columns.end);
-        let offset = line.checked_mul(u64::from(dimensions.width))?;
-        let start = offset.checked_add(column_start)?;
-        let end = offset.checked_add(column_end)?;
+        let offset = line.checked_mul(dimensions.width)?;
+        let start = offset.checked_add(columns.start)?;
+        let end = offset.checked_add(columns.end)?;
         let Ok(native_start) = index(start);
         let Ok(native_end) = index(end);
         samples.get(native_start..native_end)
@@ -492,7 +487,7 @@ impl Frame {
 
   pub fn copy_cropped(&self, [x, y, width, height]: [u64; 4]) -> Result<CroppedPlanes, Never> {
     let Ok(allocate) = plane_allocator();
-    let Ok(y_capacity) = index(width.wrapping_mul(height));
+    let y_capacity = width.wrapping_mul(height);
     let mut luma = allocate(y_capacity);
     let stride = u64::from(self.width);
 
@@ -512,7 +507,7 @@ impl Frame {
     let chroma_y = y.wrapping_div(2);
     let chroma_width = width.div_ceil(2);
     let chroma_height = height.div_ceil(2);
-    let Ok(chroma_capacity) = index(chroma_width.wrapping_mul(chroma_height));
+    let chroma_capacity = chroma_width.wrapping_mul(chroma_height);
     let mut cb = allocate(chroma_capacity);
     let mut cr = allocate(chroma_capacity);
     let chroma_stride = u64::from(self.cwidth);
@@ -581,76 +576,34 @@ fn source_range<T>(source: &[T], range: core::ops::Range<u64>) -> Result<&[T], N
   })
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit044_no_ambient_value",
-  expect(
-    explicit044_no_ambient_value,
-    reason = "the compatibility allocation hook is process-wide by its public contract and is fixed at first registration"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit068_no_global_mutable_state",
-  expect(
-    explicit068_no_global_mutable_state,
-    reason = "the compatibility hook accepts one process-wide allocator function and the registered callback cannot subsequently be changed"
-  )
-)]
 static PLANE_ALLOCATOR: std::sync::OnceLock<PlaneAllocator> = std::sync::OnceLock::new();
 
 pub fn set_plane_allocator(
-  alloc: fn(
-    ::console_core_application_programming_interface_compatibility::NativeSize,
-  ) -> Vec<u8>,
+  alloc: fn(u64) -> Vec<u8>,
 ) -> core::result::Result<(), console_core_never::Never> {
   let _registered = PLANE_ALLOCATOR.get_or_init(|| alloc);
 
   Ok(())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "The existing public plane allocation callback accepts a native Vec capacity"
-  )
-)]
-type PlaneAllocator =
-  fn(console_core_application_programming_interface_compatibility::NativeSize) -> Vec<u8>;
+type PlaneAllocator = fn(u64) -> Vec<u8>;
 
 fn plane_allocator() -> Result<PlaneAllocator, Never> {
   Ok(match PLANE_ALLOCATOR.get() {
     Some(allocator) => *allocator,
-    None => Vec::with_capacity,
+    None => |capacity| {
+      let Ok(size) = index(capacity);
+      Vec::with_capacity(size)
+    },
   })
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "Decode workers publish independent immutable rows while reference lists and the display queue retain the same frame"
-  )
-)]
 pub type FrameRef = Arc<Frame>;
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "Frame storage is readable concurrently by reference workers and the display queue while its owner publishes rows"
-  )
-)]
 pub(crate) fn share_frame(frame: Frame) -> Result<FrameRef, Never> {
   Ok(Arc::new(frame))
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "Readers retain a published frame through DPB eviction and completion of queued workers"
-  )
-)]
 pub(crate) fn retain_frame(frame: &FrameRef) -> Result<FrameRef, Never> {
   Ok(Arc::clone(frame))
 }

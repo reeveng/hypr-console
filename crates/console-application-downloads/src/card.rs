@@ -26,7 +26,7 @@
 //! `send`, and the effects it answers with are carried out in the callback
 //! holding the surface.
 
-use console_core_atomic_writes::LocalFiles;
+use console_operating_system_atomic_writes::LocalFiles;
 use console_core_iteration::reject::*;
 use std::path::Path;
 
@@ -39,9 +39,9 @@ use crate::standing::{
   Tab, Transfer, closes, media,
 };
 use crate::store::{self, Kind};
-use console_actor::Actor;
+use console_core_concurrency_actors::Actor;
 use console_core_never::Never;
-use console_core_places::LocalPlaces;
+use console_device_locations::LocalPlaces;
 use console_panel_user_interface::background_job::{self, Submission};
 use console_panel_user_interface::card::Card;
 use console_panel_user_interface::page::{
@@ -52,7 +52,7 @@ use console_program_contract::background_job::Work;
 type Panel = Actor<Downloads>;
 
 fn download_folder(kind: Kind) -> Result<std::path::PathBuf, Never> {
-  console_core_atomic_writes::Effect::run(getting::into(kind), &mut (LocalPlaces, LocalFiles))
+  console_operating_system_atomic_writes::Effect::run(getting::into(kind), &mut (LocalPlaces, LocalFiles))
 }
 
 fn at(held: &Panel, tab: u32) -> Result<Tab, Never> {
@@ -102,7 +102,7 @@ fn carry(effect: &DownloadsEffect, showing: &dyn Showing) -> Result<(), Never> {
 fn carry_output(output: Output<'_>, showing: &dyn Showing) -> Result<(), Never> {
   match output {
     Output::Feedback(feedback) => show_feedback(feedback, showing),
-    Output::SearchWork(_) => Ok(()),
+    Output::SearchWork => Ok(()),
     Output::Transfer(Transfer::Background(action)) => showing.submit_background_job(Submission {
       action: action.clone(),
       application: console_notifications_client::Application("Downloads"),
@@ -154,7 +154,7 @@ fn looked_found_at(kind: Kind) -> Result<Looked, Never> {
 
   let Ok(at) = store::found_at(&cache_3, kind);
 
-  let said = match LocalFiles::run(console_core_atomic_writes::read_text(&at)) {
+  let said = match LocalFiles::run(console_operating_system_atomic_writes::read_text(&at)) {
     Ok(said) => said,
     Err(_unreadable) => return Ok(Looked::default()),
   };
@@ -330,7 +330,7 @@ fn picture(cache: &Path, found: &Found) -> Result<Picture, Never> {
   let Ok(at) = store::picture_of(cache, &found.id);
 
   Ok(match at {
-    Some(at_2) => match LocalFiles::run(console_core_atomic_writes::read_prefix(&at_2, 1)) {
+    Some(at_2) => match LocalFiles::run(console_operating_system_atomic_writes::read_prefix(&at_2, 1)) {
       Ok(_header) => Picture::At(at_2),
       Err(_not_cached) => Picture::Space,
     },
@@ -549,7 +549,7 @@ fn page(held: &Panel, tab: u32, kind: Kind, searches: &Searches) -> Result<Page,
 pub const WHO: &str = "downloads";
 
 pub fn card(arguments: &[String]) -> Result<Card, Never> {
-  let (searches, owner) = match console_concurrency::HostWorkers::run(Searches::open()) {
+  let (searches, owner) = match console_operating_system_workers::HostWorkers::run(Searches::open()) {
     Ok(opened) => opened,
     Err(fault) => return Card::unavailable(&fault),
   };
@@ -557,7 +557,7 @@ pub fn card(arguments: &[String]) -> Result<Card, Never> {
   let done = card.done;
   let card_2 = Card {
     done: Box::new(move || {
-      let Ok(()) = console_concurrency::HostWorkers::run(owner.close());
+      let Ok(()) = console_operating_system_workers::HostWorkers::run(owner.close());
       done()
     }),
     ..card

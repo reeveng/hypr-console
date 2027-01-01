@@ -19,13 +19,6 @@ use console_core_never::Never;
 
 use super::{i32x8, lanes::lane_operator, u32x8};
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "the six lane comparisons share the same SIMD and scalar mask construction"
-  )
-)]
 macro_rules! compare {
   ($name:ident, $simd:ident, $comparison:tt) => {
     #[inline]
@@ -50,13 +43,6 @@ pub struct f32x8([f32; 8]);
 
 impl f32x8 {
   #[inline]
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "the generic SIMD broadcast preserves the units of its caller's lane value"
-    )
-  )]
   pub fn splat(value: f32) -> Result<Self, Never> {
     Ok(Self([value; 8]))
   }

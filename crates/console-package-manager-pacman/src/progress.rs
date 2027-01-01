@@ -32,7 +32,7 @@ pub enum PacmanOutput {
 }
 
 pub(super) fn parse_line(line: &str) -> Result<PacmanOutput, Never> {
-  let Ok(plain) = console_terminal_progress::plain(line);
+  let Ok(plain) = console_program_terminal_progress::plain(line);
   let said = plain.trim();
 
   let downloading = match said.strip_suffix("downloading...") {

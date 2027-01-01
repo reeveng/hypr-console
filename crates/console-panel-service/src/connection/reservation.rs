@@ -3,7 +3,9 @@
 
 use console_core_computer_concepts::Equality;
 use console_core_state_machine::identity::{Operation, Tagged};
-use console_core_state_machine::{Never, SingleEffectMachine, SingleTransition, effect_services};
+use console_core_state_machine::{
+  EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Task {
@@ -33,11 +35,18 @@ pub(super) enum Work {
   Revoke,
 }
 
-effect_services! {
-  Work {
-    Self::Submit(_) => [WorkQueue, Channels, Display, Panels],
-    Self::Deliver => [],
-    Self::Revoke => [WorkQueue, Channels],
+impl EffectDependencies for Work {
+  fn services(&self) -> Result<&'static [Service], Never> {
+    Ok(match self {
+      Self::Submit(_) => &[
+        Service::WorkQueue,
+        Service::Channels,
+        Service::Display,
+        Service::Panels,
+      ],
+      Self::Deliver => &[],
+      Self::Revoke => &[Service::WorkQueue, Service::Channels],
+    })
   }
 }
 

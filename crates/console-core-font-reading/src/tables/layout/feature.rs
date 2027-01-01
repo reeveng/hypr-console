@@ -21,7 +21,8 @@ impl<'a> FeatureList<'a> {
 
         let feature = rec.feature(value_1)?;
 
-        Ok(TaggedElement::new(feature_tag, feature))
+        let Ok(parsed_new) = TaggedElement::new(feature_tag, feature);
+        Ok(parsed_new)
       })
   }
 }

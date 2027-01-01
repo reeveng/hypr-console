@@ -212,20 +212,6 @@ impl Context {
   }
 
   #[inline(always)]
-  #[cfg_attr(
-    dylint_lib = "explicit014_no_index_slice",
-    allow(
-      explicit014_no_index_slice,
-      reason = "the packed context is private; checked resets and the 47-state table keep its index within 0..=46"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    allow(
-      explicit051_no_machine_width,
-      reason = "the table lookup requires usize; the state remains a checked u8 and the shared decoder must stay no_std"
-    )
-  )]
   fn entry(&self) -> Result<&'static QeData, Never> {
     Ok(&QE_TABLE[usize::from(self.0 & 0x7F)])
   }

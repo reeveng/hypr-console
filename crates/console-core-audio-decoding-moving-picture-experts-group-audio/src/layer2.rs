@@ -31,13 +31,6 @@ enum Packing {
   Single,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "c and d are the standard's dimensionless requantization multiplier and offset"
-  )
-)]
 struct QuantClass {
   c: f32,
   d: f32,

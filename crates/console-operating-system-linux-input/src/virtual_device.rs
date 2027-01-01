@@ -322,13 +322,6 @@ impl AsRef<Path> for ChildName<'_> {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit040_no_torn_write",
-  allow(
-    explicit040_no_torn_write,
-    reason = "uinput is a character device rather than a file: what is written is a device being described and then events, nothing is kept, and there is no file beside it to rename over it"
-  )
-)]
 fn uinput() -> Result<File, Unmade> {
   open_nonblocking_read_write(Path::new(UINPUT))
     .map_err(|why| Unmade::NoUinput(io::Error::from(why)))

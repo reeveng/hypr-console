@@ -3,31 +3,10 @@ use console_core_arithmetic::WithinLimitsAdd;
 use console_core_never::Never;
 use console_core_number_conversion::index;
 
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "Rust array lengths and slice chunk const parameters have native width"
-  )
-)]
 pub(crate) const SIMD_WIDTH: usize = 8;
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "JPEG 2000 component and wavelet samples use the scale of their encoded component"
-  )
-)]
 pub(crate) struct Sample(pub(crate) f32);
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "color and wavelet gains are dimensionless scale factors"
-  )
-)]
 pub(crate) struct Gain(pub(crate) f32);
 
 pub(crate) struct MultiplyAdd {

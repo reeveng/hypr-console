@@ -10,9 +10,6 @@ use crate::{ColorSpace, GradientStop, Point, Shader, SpreadMode, Transform};
 use super::gradient::{DEGENERATE_THRESHOLD, Gradient, GradientTransform, SingularTransform};
 use crate::pipeline::{RasterPipelineBuilder, Stage};
 
-#[cfg(all(not(feature = "std"), feature = "no-std-float"))]
-use console_core_paths::NoStdFloat;
-
 #[derive(Clone, PartialEq, Debug)]
 pub struct SweepGradient {
   pub(crate) base: Gradient,
@@ -20,13 +17,6 @@ pub struct SweepGradient {
 }
 
 #[derive(Clone, PartialEq, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "each endpoint is measured in turns around the sweep center"
-  )
-)]
 struct SweepTurns {
   start: f32,
   end: f32,
@@ -36,20 +26,6 @@ impl SweepGradient {
   #[expect(
     clippy::new_ret_no_self,
     reason = "a degenerate gradient can be represented by a solid-color shader"
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "callers supply sweep endpoints in established start and end order"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "the public constructor takes sweep angles in degrees"
-    )
   )]
   pub fn new(
     center: Point,

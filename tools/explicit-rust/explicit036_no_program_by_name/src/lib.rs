@@ -13,7 +13,7 @@ dylint_linting::declare_late_lint! {
     /// EXPLICIT036: a program this desktop runs is named by a variant, not by a
     /// string spelled at the call.
     ///
-    /// `console-core-external-programs` holds one variant per program this
+    /// `console-device-external-programs` holds one variant per program this
     /// desktop runs and did not write, and an `Origin` beside each saying where
     /// it comes from -- which is what makes the list worth holding rather than
     /// a tidier way to spell the same words. A test crosses that list with the
@@ -92,7 +92,7 @@ impl<'tcx> LateLintPass<'tcx> for Explicit036NoProgramByName {
             format!("`{named}` is spelled here, so nothing holds this desktop to having it"),
             None,
             "a program this desktop runs and did not write is a variant of \
-             `console_core_external_programs::Program`, with the `Origin` that says where it comes from; \
+             `console_device_external_programs::Program`, with the `Origin` that says where it comes from; \
              a program of our own is on the device only because the manifest names it. Either way the \
              name is answered for somewhere, and a literal here is answered for nowhere",
         );

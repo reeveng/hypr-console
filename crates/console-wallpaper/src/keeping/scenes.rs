@@ -22,9 +22,9 @@ pub enum SceneAction {
   Restart,
   #[words(argument = "stop")]
   Stop,
-  #[words(argument = "freeze")]
+  #[words(argument = "pause")]
   Pause,
-  #[words(argument = "thaw")]
+  #[words(argument = "resume")]
   Resume,
 }
 
@@ -176,7 +176,13 @@ impl Scenes {
     })
   }
 
+  #[doc = "A controller restart can bring its bound scene up alongside it. Confirm the first hidden selection with a stop before relying on the stopped state."]
   fn select(&mut self, desired: Target) -> Result<Option<Command>, Never> {
+    match (self.issued, &desired) {
+      (0, Target::Paused(_)) => self.playback = State::Unknown,
+      _ => {}
+    }
+
     let current = match &self.playback {
       State::Applying { .. } => {
         self.follow_up = Selection::Changed(desired);
@@ -332,7 +338,6 @@ mod tests {
     let sea = |covered| Select(Some(PathBuf::from("sea")), covered);
 
     for (request, expected) in [
-      (sea(Covered::Yes), None),
       (sea(Covered::No), Some((1, Start))),
       (sea(Covered::Yes), None),
       (Finished(JobId(1), Applied), Some((2, Pause))),

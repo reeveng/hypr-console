@@ -64,10 +64,10 @@
 use console_core_arithmetic::{
   Percent, WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
 };
-use console_core_atomic_writes::LocalFiles;
 use console_core_iteration::reject::*;
 use console_core_time::Duration;
 use console_operating_system::processor_budget::{SystemProcessorBudget, cores};
+use console_operating_system_atomic_writes::LocalFiles;
 use std::collections::BTreeMap;
 #[path = "books/recovery.rs"]
 mod recovery;
@@ -95,14 +95,16 @@ use console_application_books::reading::{self, Destination, End, PagePosition, T
 use console_core_arguments::{Command, Flag, Operands, Presence, Takes};
 use console_core_color::Oklch;
 use console_core_color::palette::Wearing;
-use console_core_external_programs::Program;
 use console_core_geometry::LineSegment;
 use console_core_geometry::{Point, Size};
-use console_core_internal_programs::InternalProgram;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_core_state_machine::MultiEffectMachine;
-use console_events_client::subscription::Received;
+use console_device_events_client::subscription::Received;
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::Program;
+use console_device_internal_programs::InternalCommand as _;
+use console_device_internal_programs::InternalProgram;
 use console_input_keyboard_client::remote::{self, AutomaticAction};
 use console_input_text::{InputDeletion, TextField};
 use console_operating_system::program_lifetime::BoundToParent;
@@ -492,8 +494,9 @@ impl Document for App {
 
   fn drive(&mut self, surface: &mut Surface, session: &mut Session) -> Result<(), SurfaceError> {
     let Ok(shelf) = library::books_folder(&self.library.home);
-    let Ok(changes) = console_events_client::subscription::LocalSubscriptions::run(
-      console_events_client::subscription::connect(&[EventGroup::Path(shelf)]),
+    let Ok(encoded) = console_operating_system::files::file_paths::encode(&shelf);
+    let Ok(changes) = console_device_events_client::subscription::LocalSubscriptions::run(
+      console_device_events_client::subscription::connect(&[EventGroup::Path(encoded)]),
     );
     let Ok(arriving) = changes.received();
 
@@ -572,8 +575,8 @@ fn catalogue_path(home: &Path) -> Result<PathBuf, Never> {
 
 fn modified(at: &Path) -> Result<Option<SystemTime>, Never> {
   Ok(
-    match console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::metadata(at),
+    match console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::metadata(at),
     )
     .and_then(|found| found.modified())
     {
@@ -614,7 +617,7 @@ impl From<bool> for Modification {
 impl Library {
   fn of(home: PathBuf) -> Result<Library, Never> {
     let Ok(at) = progress::path(&home);
-    let Ok(contents) = LocalFiles::run(console_core_atomic_writes::read(&at));
+    let Ok(contents) = LocalFiles::run(console_operating_system_atomic_writes::read(&at));
 
     let locations = match contents.text() {
       Ok(Some(contents_2)) => {
@@ -747,7 +750,7 @@ impl Library {
     let Ok(at) = progress::path(&self.home);
     let Ok(text) = progress::serialize(&self.locations);
 
-    match LocalFiles::run(console_core_atomic_writes::whole_with_folders(
+    match LocalFiles::run(console_operating_system_atomic_writes::whole_with_folders(
       &at,
       text.as_bytes(),
     )) {
@@ -763,7 +766,7 @@ impl Library {
 
 fn spawn_detached(program: InternalProgram, arguments: &[&str]) -> Result<(), Never> {
   let Ok(mut command) =
-    console_core_internal_programs::LocalInternalPrograms::run(program.command());
+    console_device_internal_programs::LocalInternalPrograms::run(program.command());
 
   command.args(arguments).stdout(std::process::Stdio::null());
 
@@ -836,7 +839,7 @@ impl App {
   fn resume_open_book(&mut self) -> Result<(), Never> {
     let Ok(open) = progress::open_path(&self.library.home);
 
-    match LocalFiles::run(console_core_atomic_writes::read_bytes(&open)) {
+    match LocalFiles::run(console_operating_system_atomic_writes::read_bytes(&open)) {
       Ok(previous) => {
         let Ok(named) = Self::resume_open_book_named(&previous);
         self.open_path(Path::new(named))
@@ -916,7 +919,9 @@ impl App {
 
         let Ok(_update) = self.annotate(AnnotationEvent::Loaded(notes));
 
-        match LocalFiles::run(console_core_atomic_writes::whole_with_folders(&open, &held)) {
+        match LocalFiles::run(console_operating_system_atomic_writes::whole_with_folders(
+          &open, &held,
+        )) {
           Ok(()) => {}
           Err(fault) => {
             console_core_logging::warn!("books: which book is open was not kept: {fault}")
@@ -972,8 +977,8 @@ impl App {
   }
 
   fn put_open(open: &PathBuf) -> Result<Update, Never> {
-    match console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::remove_file(open),
+    match console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::remove_file(open),
     ) {
       Ok(()) => {}
       Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
@@ -2060,8 +2065,9 @@ fn paginate_chapter(
 }
 
 fn document_page_count(at: &Path) -> Result<u32, BookError> {
-  let document = console_core_atomic_writes::LocalFiles::run(portable_document::opened(at))
-    .map_err(|fault| BookError::Document(at.to_path_buf(), fault))?;
+  let document =
+    console_operating_system_atomic_writes::LocalFiles::run(portable_document::opened(at))
+      .map_err(|fault| BookError::Document(at.to_path_buf(), fault))?;
   let Ok(pages) = document.page_count();
 
   Ok(pages.max(1))
@@ -2848,10 +2854,8 @@ fn decode_image(
   };
   let at = cache.join(checked);
 
-  match LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
-    cache,
-  ))
-  .map(|()| LocalFiles::run(console_core_atomic_writes::whole(&at, bytes)))
+  match LocalFiles::run(console_operating_system_atomic_writes::filesystem::create_folders(cache))
+    .map(|()| LocalFiles::run(console_operating_system_atomic_writes::whole(&at, bytes)))
   {
     Ok(Ok(())) => {}
     Ok(Err(fault)) => {
@@ -2872,7 +2876,7 @@ fn decode_image(
 fn decode_cores(within: Size<u32>, at: &PathBuf) -> Result<Option<Pixels>, Never> {
   let Ok(cores) = SystemProcessorBudget::run(cores());
   Ok(
-    match console_pictures::LocalPictureSources::run(console_pictures::decoded(cores, at, within))
+    match console_media_pictures::LocalPictureSources::run(console_media_pictures::decoded(cores, at, within))
     {
       Ok(pixels) => pixels,
       Err(fault) => {
@@ -2890,7 +2894,7 @@ fn render_document_page(
   within: Size<u32>,
 ) -> Result<Option<Pixels>, Never> {
   Ok(
-    match console_core_atomic_writes::LocalFiles::run(portable_document::opened(at)) {
+    match console_operating_system_atomic_writes::LocalFiles::run(portable_document::opened(at)) {
       Ok(document) => match document.drawn(page, portable_document::Scale::Tall(within.height)) {
         Ok(drawn) => drawn,
         Err(fault) => {
@@ -2987,7 +2991,7 @@ impl Reader {
       None => return Ok(Vec::new()),
     };
 
-    let Ok(contents) = LocalFiles::run(console_core_atomic_writes::read(&at));
+    let Ok(contents) = LocalFiles::run(console_operating_system_atomic_writes::read(&at));
 
     Ok(match contents.text() {
       Ok(Some(text)) => {
@@ -3046,10 +3050,13 @@ impl Reader {
   fn write_to(&self, at: &Path, text: &str) -> Result<Edits, Never> {
     let result = match self.destination {
       recovery::Destination::Original => LocalFiles::run(
-        console_core_atomic_writes::whole_with_folders(at, text.as_bytes()),
+        console_operating_system_atomic_writes::whole_with_folders(at, text.as_bytes()),
       ),
       recovery::Destination::NewCopy => LocalFiles::run(
-        console_core_atomic_writes::whole_in_new_file_with_folders(at, text.as_bytes()),
+        console_operating_system_atomic_writes::whole_in_new_file_with_folders(
+          at,
+          text.as_bytes(),
+        ),
       ),
     };
 
@@ -3124,7 +3131,7 @@ impl Reader {
       None => return Ok(None),
     };
 
-    let Ok(size) = console_pictures::fit_within(
+    let Ok(size) = console_media_pictures::fit_within(
       Size {
         width: pixels.width,
         height: pixels.height,
@@ -3999,7 +4006,7 @@ impl Reader {
     };
     let base = folder.join(checked);
     let Ok(out) = beside(&base, "tsv");
-    let Ok(kept) = LocalFiles::run(console_core_atomic_writes::read(&out));
+    let Ok(kept) = LocalFiles::run(console_operating_system_atomic_writes::read(&out));
 
     match kept.text() {
       Ok(Some(table)) => {
@@ -4111,9 +4118,9 @@ impl Reader {
   fn words_folder(&self) -> Result<PathBuf, Never> {
     let folder = self.cache.join("words");
 
-    match LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
-      &folder,
-    )) {
+    match LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::create_folders(&folder),
+    ) {
       Ok(()) => {}
       Err(fault) => eprintln!("books: {}: {fault}", folder.display()),
     }
@@ -4139,18 +4146,21 @@ impl Reader {
 
   fn finish_portable_document(&self, base: &Path) -> Result<Option<PathBuf>, Never> {
     let Ok(at) = beside(base, "png");
-    let png =
-      console_core_atomic_writes::LocalFiles::run(portable_document::opened(&self.book.path))
-        .and_then(|document| {
-          document.png(
-            self.section,
-            portable_document::Scale::DotsPerInch(RECOGNIZED_AT),
-          )
-        });
+    let png = console_operating_system_atomic_writes::LocalFiles::run(portable_document::opened(
+      &self.book.path,
+    ))
+    .and_then(|document| {
+      document.png(
+        self.section,
+        portable_document::Scale::DotsPerInch(RECOGNIZED_AT),
+      )
+    });
 
     Ok(
       match png.map(|png_2| {
-        png_2.map(|png_3| LocalFiles::run(console_core_atomic_writes::whole(&at, &png_3)))
+        png_2.map(|png_3| {
+          LocalFiles::run(console_operating_system_atomic_writes::whole(&at, &png_3))
+        })
       }) {
         Ok(Some(Ok(()))) => Some(at),
         Ok(Some(Err(fault))) => {
@@ -4179,7 +4189,7 @@ impl Reader {
       match comic
         .archive
         .extract(named)
-        .map(|bytes| LocalFiles::run(console_core_atomic_writes::whole(&at, &bytes)))
+        .map(|bytes| LocalFiles::run(console_operating_system_atomic_writes::whole(&at, &bytes)))
       {
         Ok(Ok(())) => Some(at),
         Ok(Err(fault)) => {
@@ -4238,7 +4248,7 @@ impl Reader {
   }
 
   fn poll_live_text_paragraphs(out: &PathBuf) -> Result<Vec<Paragraph>, Never> {
-    let Ok(kept) = LocalFiles::run(console_core_atomic_writes::read(out));
+    let Ok(kept) = LocalFiles::run(console_operating_system_atomic_writes::read(out));
 
     Ok(match kept.text() {
       Ok(Some(table)) => {
@@ -4273,7 +4283,7 @@ impl Reader {
       base,
       asked,
     } = recognized;
-    let Ok(kept) = LocalFiles::run(console_core_atomic_writes::read(&asked));
+    let Ok(kept) = LocalFiles::run(console_operating_system_atomic_writes::read(&asked));
 
     let Ok(script) = match kept.text() {
       Ok(Some(answered)) => live_text::script(&answered),
@@ -4327,7 +4337,7 @@ impl LocalRecognition {
   fn run<Value, Error>(
     effect: impl console_operating_system::Effect<Value, Error, Self>,
   ) -> Result<Value, Error> {
-    console_operating_system::Effect::run(effect.provide_service(Self), &mut ())
+    console_operating_system::Effect::run(effect.provide(Self), &mut ())
   }
 }
 
@@ -4378,13 +4388,16 @@ fn beside(base: &Path, ending: &str) -> Result<PathBuf, Never> {
 }
 
 #[must_use = "this effect does nothing until it is run"]
-fn text_layer<Dependency: console_core_atomic_writes::filesystem::FileSystem>(
+fn text_layer<Dependency: console_operating_system_atomic_writes::filesystem::FileSystem>(
   at: &Path,
   section: u32,
-) -> impl console_core_atomic_writes::Effect<Vec<Paragraph>, Never, Dependency> {
+) -> impl console_operating_system_atomic_writes::Effect<Vec<Paragraph>, Never, Dependency> {
   move |files: &mut Dependency| {
     Ok(
-      match console_core_atomic_writes::Effect::run(portable_document::opened(at), files) {
+      match console_operating_system_atomic_writes::Effect::run(
+        portable_document::opened(at),
+        files,
+      ) {
         Ok(document) => {
           let Ok(paragraphs) = document.text(section);
 
@@ -4533,7 +4546,7 @@ fn letter_at(line: &pages::Line, across: i32, appearance: Appearance) -> Result<
 }
 
 fn centered_picture(pixels: Pixels, area: Size<u32>) -> Result<Shape, Never> {
-  let Ok(size) = console_pictures::fit_within(
+  let Ok(size) = console_media_pictures::fit_within(
     Size {
       width: pixels.width,
       height: pixels.height,
@@ -5634,33 +5647,33 @@ mod tests {
   #[test]
   fn a_book_that_lands_in_books_while_the_library_is_open_is_on_the_shelf()
   -> Result<(), Box<dyn std::error::Error>> {
-    let home = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("books-landing"),
+    let home = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("books-landing"),
     )?;
     let Ok(folder) = library::books_folder(&home);
-    LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
-      &folder,
-    ))?;
+    LocalFiles::run(console_operating_system_atomic_writes::filesystem::create_folders(&folder))?;
     let Ok(mut open) = Library::of(home.clone());
 
     let Ok(before) = open.visible_books();
     assert!(before.is_empty());
 
     let book = folder.join("Meditations [2680].epub");
-    LocalFiles::run(console_core_atomic_writes::whole(&book, b""))?;
-    let Ok(music) =
-      console_core_places::LocalPlaces::run(console_core_places::Folder::Music.under(&home));
+    LocalFiles::run(console_operating_system_atomic_writes::whole(&book, b""))?;
+    let Ok(music) = console_device_locations::LocalPlaces::run(
+      console_device_locations::Folder::Music.under(&home),
+    );
     let song = music.join("Africa [x].opus");
 
+    let Ok(watched) = console_operating_system::files::file_paths::encode(&folder);
     let Ok(elsewhere) = open.apply_change(&Change {
-      event_group: EventGroup::Path(folder.clone()),
+      event_group: EventGroup::Path(watched.clone()),
       text: song.display().to_string(),
     });
 
     assert_eq!(elsewhere, Update::None, "a song is not a book");
 
     let Ok(landed) = open.apply_change(&Change {
-      event_group: EventGroup::Path(folder.clone()),
+      event_group: EventGroup::Path(watched.clone()),
       text: book.display().to_string(),
     });
 
@@ -5672,9 +5685,9 @@ mod tests {
     let Ok(after) = open.visible_books();
     assert_eq!(after.len(), 1);
 
-    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
-      &home,
-    ))?;
+    LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::remove_folder_tree(&home),
+    )?;
 
     Ok(())
   }
@@ -5682,8 +5695,8 @@ mod tests {
   #[test]
   fn covers_made_while_the_library_is_open_are_drawn_without_a_press()
   -> Result<(), Box<dyn std::error::Error>> {
-    let home = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("books-covers"),
+    let home = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("books-covers"),
     )?;
     let Ok(mut open) = Library::of(home.clone());
     let store = home.join("pictures");
@@ -5695,7 +5708,9 @@ mod tests {
       "nothing has been made yet"
     );
 
-    LocalFiles::run(console_core_atomic_writes::whole(&store, b"covers"))?;
+    LocalFiles::run(console_operating_system_atomic_writes::whole(
+      &store, b"covers",
+    ))?;
 
     assert_eq!(
       open.redraw_if_covers_changed(),
@@ -5708,9 +5723,9 @@ mod tests {
       "the same covers drawn twice"
     );
 
-    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
-      &home,
-    ))?;
+    LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::remove_folder_tree(&home),
+    )?;
 
     Ok(())
   }
@@ -5718,8 +5733,8 @@ mod tests {
   #[test]
   fn a_book_is_read_on_the_page_and_in_the_ink_that_were_chosen()
   -> Result<(), Box<dyn std::error::Error>> {
-    let palette = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(concat!(
+    let palette = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read_text(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../files/usr/local/lib/console/palette.sh"
       )),
@@ -5857,7 +5872,7 @@ mod tests {
   enum Error {
     NotFound(&'static str),
     Disk(std::io::Error),
-    TemporaryDirectory(console_core_temporary_directories::Unmade),
+    TemporaryDirectory(console_operating_system_temporary_directories::Unmade),
     Palette(console_core_color::palette::PaletteError),
   }
 
@@ -5884,8 +5899,8 @@ mod tests {
     }
   }
 
-  impl From<console_core_temporary_directories::Unmade> for Error {
-    fn from(fault: console_core_temporary_directories::Unmade) -> Self {
+  impl From<console_operating_system_temporary_directories::Unmade> for Error {
+    fn from(fault: console_operating_system_temporary_directories::Unmade) -> Self {
       Error::TemporaryDirectory(fault)
     }
   }
@@ -5897,11 +5912,11 @@ mod tests {
   }
 
   fn reading(named: &str) -> Result<(App, PathBuf), Error> {
-    let home = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh(named),
+    let home = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh(named),
     )?;
-    let palette = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(concat!(
+    let palette = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read_text(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../files/usr/local/lib/console/palette.sh"
       )),
@@ -5975,9 +5990,9 @@ mod tests {
       Ok(Update::None)
     ));
     assert_eq!(app.library.search.text(), Ok("story"));
-    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
-      home,
-    ))?;
+    LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::remove_folder_tree(home),
+    )?;
     Ok(())
   }
 
@@ -6028,8 +6043,8 @@ mod tests {
   fn kept(app: &App) -> Result<String, Error> {
     let reader = reader(app)?;
     let at = reader.notes_at.as_ref().ok_or("the notes have a file")?;
-    let text = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(at),
+    let text = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read_text(at),
     )?;
 
     Ok(text)
@@ -6042,15 +6057,16 @@ mod tests {
     let to = letter_on_the_page(&app, "precisely")?;
     let Ok(()) = drag(&mut app, from, to);
     let path = prepare_path(&app)?;
-    let notes = LocalFiles::run(console_core_atomic_writes::filesystem::link_metadata(path));
+    let notes =
+      LocalFiles::run(console_operating_system_atomic_writes::filesystem::link_metadata(path));
     assert!(
       matches!(notes, Err(fault) if fault.kind() == std::io::ErrorKind::NotFound),
       "nothing was written"
     );
 
-    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
-      &home,
-    ))?;
+    LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::remove_folder_tree(&home),
+    )?;
 
     Ok(())
   }
@@ -6079,9 +6095,9 @@ mod tests {
     );
     assert!(!taken_off.contains("=="), "{taken_off}");
 
-    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
-      &home,
-    ))?;
+    LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::remove_folder_tree(&home),
+    )?;
 
     Ok(())
   }
@@ -6156,9 +6172,9 @@ mod tests {
       "the stroke is drawn where the hand was"
     );
 
-    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
-      &home,
-    ))?;
+    LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::remove_folder_tree(&home),
+    )?;
 
     Ok(())
   }
@@ -6255,9 +6271,9 @@ mod tests {
       "the stroke starts where it did beside the word, grown with the text"
     );
 
-    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
-      home,
-    ))?;
+    LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::remove_folder_tree(home),
+    )?;
 
     Ok(())
   }
@@ -6304,9 +6320,9 @@ mod tests {
 
     assert!(restored.contains("==Ishmael.=="), "{restored}");
 
-    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
-      &home,
-    ))?;
+    LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::remove_folder_tree(&home),
+    )?;
 
     Ok(())
   }
@@ -6332,9 +6348,9 @@ mod tests {
     let Ok(_update) = app.press(Rail::Redo, ROOM);
     assert_eq!(app.annotations.notes.len(), 0, "redo took it off again");
 
-    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
-      &home,
-    ))?;
+    LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::remove_folder_tree(&home),
+    )?;
 
     Ok(())
   }
@@ -6386,9 +6402,9 @@ mod tests {
       "undo put back the last thing rubbed out"
     );
 
-    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
-      &home,
-    ))?;
+    LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::remove_folder_tree(&home),
+    )?;
 
     Ok(())
   }
@@ -6415,9 +6431,9 @@ mod tests {
       ]
     );
 
-    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
-      &home,
-    ))?;
+    LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::remove_folder_tree(&home),
+    )?;
 
     Ok(())
   }
@@ -6443,9 +6459,9 @@ mod tests {
       "down picked a paragraph rather than turning the page"
     );
 
-    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
-      &home,
-    ))?;
+    LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::remove_folder_tree(&home),
+    )?;
 
     Ok(())
   }
@@ -6472,9 +6488,9 @@ mod tests {
     let (mut app, home) = reading("books-draft")?;
     let result = recover_annotation(&mut app, &home);
     drop(app);
-    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
-      home,
-    ))?;
+    LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::remove_folder_tree(home),
+    )?;
     result
   }
 
@@ -6508,7 +6524,7 @@ mod tests {
     path: PathBuf,
     expected: Vec<Note>,
   ) -> Result<(), Error> {
-    LocalFiles::run(console_core_atomic_writes::whole_with_folders(
+    LocalFiles::run(console_operating_system_atomic_writes::whole_with_folders(
       &path,
       b"# External\n",
     ))
@@ -6532,7 +6548,7 @@ mod tests {
   }
 
   fn check_external(path: &Path) -> Result<(), Error> {
-    let external = LocalFiles::run(console_core_atomic_writes::read_text(path))?;
+    let external = LocalFiles::run(console_operating_system_atomic_writes::read_text(path))?;
     assert_eq!(external, "# External\n");
     Ok(())
   }
@@ -6552,9 +6568,9 @@ mod tests {
 
     let Ok(_) = app.key_pressed(Keysym::b, ROOM);
     assert_eq!(app.edits(), Ok(Edits::Saved));
-    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
-      home,
-    ))?;
+    LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::remove_folder_tree(home),
+    )?;
     Ok(())
   }
 
@@ -6682,9 +6698,9 @@ mod tests {
 
     assert!(matches!(app.view, View::Library), "and then the book");
 
-    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
-      home,
-    ))?;
+    LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::remove_folder_tree(home),
+    )?;
 
     Ok(())
   }
@@ -6754,9 +6770,9 @@ mod tests {
       "{highlighted}"
     );
 
-    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
-      &home,
-    ))?;
+    LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::remove_folder_tree(&home),
+    )?;
 
     Ok(())
   }
@@ -6774,26 +6790,26 @@ mod tests {
     let fixture =
       FileName::new("a-comic.cbz").map_err(|_invalid| Error::NotFound("book fixture name"))?;
     let (mut app, home) = opening("books-comic", fixture)?;
-    let Ok(patience) = console_waiting::Schedule::asking_every(
+    let Ok(patience) = console_operating_system_waiting::Schedule::asking_every(
       Duration::from_secs(30),
       Duration::from_millis(100),
     );
-    let Ok(recognized) = console_waiting::clock::LiveClock::run(console_waiting::until_handed(
+    let Ok(recognized) = console_operating_system_waiting::clock::LiveClock::run(console_operating_system_waiting::until_handed(
       patience,
       &mut app,
       |app_2| {
         let Ok(update) = app_2.poll_live_text();
 
         Ok(match update {
-          Update::Redraw => console_waiting::Ready::Yes,
-          Update::None | Update::Exit => console_waiting::Ready::NotYet,
+          Update::Redraw => console_operating_system_waiting::Ready::Yes,
+          Update::None | Update::Exit => console_operating_system_waiting::Ready::NotYet,
         })
       },
     ));
 
     assert_eq!(
       recognized,
-      console_waiting::Outcome::Happened,
+      console_operating_system_waiting::Outcome::Happened,
       "tesseract read the page"
     );
 
@@ -6811,9 +6827,9 @@ mod tests {
       "{highlighted}"
     );
 
-    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
-      home,
-    ))?;
+    LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::remove_folder_tree(home),
+    )?;
 
     Ok(())
   }

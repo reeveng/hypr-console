@@ -3,7 +3,9 @@
 //! Relative controls skip a write at the limit. An explicit percentage
 //! still sets the level when the reported percentage matches.
 
+pub use crate::preferences;
 use console_core_iteration::reject::*;
+use preferences::Leveling;
 use std::collections::{BTreeMap, BTreeSet};
 
 use console_core_never::Never;
@@ -133,8 +135,14 @@ impl VolumeTarget {
   }
 }
 
-pub const AUTOMATIC_LEVELING: &str = "console.balanced-playback.automatic-leveling";
-pub const NIGHT_MODE: &str = "console.balanced-playback.night-mode";
+pub const AUTOMATIC_LEVELING: &str = {
+  let Ok(key) = Leveling::Automatic.key();
+  key
+};
+pub const NIGHT_MODE: &str = {
+  let Ok(key) = Leveling::Night.key();
+  key
+};
 pub(crate) const APP_LEVELING: &str = "console-balanced-playback";
 
 #[must_use]
@@ -213,31 +221,8 @@ impl From<bool> for ValueFlag {
 pub fn automatic_leveling(
   report: &str,
 ) -> core::result::Result<Option<console_core_controls::Switch>, Never> {
-  let word = leveled_word(report)?;
-
-  match word {
-    Some(next) => switch_value(next),
-    None => Ok(None),
-  }
-}
-
-fn leveled_word(report: &str) -> Result<Option<&str>, Never> {
-  let value = match report.strip_prefix("Value: ") {
-    Some(value) => value,
-    None => return Ok(None),
-  };
-
-  Ok(value.split_whitespace().next())
-}
-
-fn switch_value(next: &str) -> Result<Option<console_core_controls::Switch>, Never> {
-  use console_core_controls::Switch;
-
-  Ok(match next {
-    "true" => Some(Switch::On),
-    "false" => Some(Switch::Off),
-    _ => None,
-  })
+  let Ok(setting) = Leveling::Automatic.preference();
+  Ok(setting.reported(report).ok())
 }
 
 impl Thing {

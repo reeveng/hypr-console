@@ -26,6 +26,9 @@ categories = ["no-std"]
 license = "AGPL-3.0-or-later"
 repository = "https://github.com/servo/rust-url"
 
+[package.metadata.console]
+freestanding = "alloc"
+
 [package.metadata.docs.rs]
 rustdoc-args = ["--generate-link-to-definition"]
 
@@ -49,8 +52,8 @@ path = "../console-core-percent-decoding"
 [dependencies.console-core-never]
 workspace = true
 
-[dependencies.console-content-types]
-path = "../console-content-types"
+[dependencies.console-core-content-types]
+path = "../console-core-content-types"
 default-features = false
 
 [lints]

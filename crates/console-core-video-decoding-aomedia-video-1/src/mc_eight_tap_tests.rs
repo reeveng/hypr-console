@@ -45,13 +45,6 @@ enum RowOrder {
 const PIXEL_PADDING: u8 = 123;
 const PREDICTOR_PADDING: i16 = -30_000;
 
-#[cfg_attr(
-  dylint_lib = "explicit088_no_arriving_length",
-  expect(
-    explicit088_no_arriving_length,
-    reason = "fixture lengths are derived from validated AV1 blocks or the fixed test sizes, with at most 128 samples across and seven extra input rows"
-  )
-)]
 fn seeded<T: Clone>(sample: T, length: u64) -> Result<Vec<T>, Never> {
   let Ok(count) = index(length);
 

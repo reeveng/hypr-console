@@ -1,16 +1,16 @@
 //! What a battery running out puts on the screen, and how the machine stops.
-//! `console_battery` decides when to warn or stop. The configurable stop gives
+//! `console_core_battery` decides when to warn or stop. The configurable stop gives
 //! the user time to plug in, then hibernates if the machine has a resume device
 //! or shuts down cleanly. At the final safeguard, the machine acts without a
 //! countdown. Suspend can hold the session in RAM while there is power left.
 
 use console_core_time::Duration;
 
-use console_battery::Action::{Configured, Emergency};
-use console_battery::{Action, Step};
-use console_core_atomic_writes::Effect;
-use console_core_atomic_writes::filesystem::{FileSystem, read_text};
-use console_core_external_programs::Program;
+use console_core_battery::Action::{Configured, Emergency};
+use console_core_battery::{Action, Step};
+use console_operating_system_atomic_writes::Effect;
+use console_operating_system_atomic_writes::filesystem::{FileSystem, read_text};
+use console_device_external_programs::Program;
 use console_core_never::Never;
 use console_notifications_client::saying::{Content, Notification};
 

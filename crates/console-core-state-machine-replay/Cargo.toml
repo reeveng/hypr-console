@@ -1,0 +1,27 @@
+[package]
+name = "console-core-state-machine-replay"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[package.metadata.console]
+freestanding = "core"
+
+[features]
+default = ["alloc"]
+alloc = [
+  "console-core-state-machine-contract/alloc",
+  "dep:console-core-arithmetic",
+  "dep:console-core-never",
+  "dep:console-core-number-conversion",
+]
+
+[dependencies]
+console-core-arithmetic = { workspace = true, optional = true }
+console-core-never = { workspace = true, optional = true }
+console-core-number-conversion = { workspace = true, optional = true }
+console-core-state-machine-contract = { path = "../console-core-state-machine-contract" }
+
+[lints]
+workspace = true

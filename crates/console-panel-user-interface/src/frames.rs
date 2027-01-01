@@ -48,12 +48,12 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, TryLockError};
 
-use console_concurrency::{LatestValue, WorkerStopped};
 use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_shapes::Pixels;
 use console_operating_system_descriptors::{Conditions, WatchSource, wait_sources};
-use console_waiting::{Schedule, clock::LiveClock};
+use console_operating_system_waiting::{Schedule, clock::LiveClock};
+use console_operating_system_workers::{LatestValue, WorkerStopped};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum FrameState {
@@ -201,40 +201,12 @@ pub enum FrameReceived {
   No,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit044_no_ambient_value",
-  allow(
-    explicit044_no_ambient_value,
-    reason = "the one picture on the screen, handed from the thread that decoded or played it to the loop that draws it; the loop builds its rows from a page it did not write, so there is no value of its own this could be carried in"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit068_no_global_mutable_state",
-  expect(
-    explicit068_no_global_mutable_state,
-    reason = "the wake dispatcher stores the latest compositor observation shared by all process-local surfaces"
-  )
-)]
 static LOOKING_AT: Mutex<Resident> = Mutex::new(Resident {
   frame: None,
   pending: LatestOperation::EMPTY,
   worker: None,
 });
 
-#[cfg_attr(
-  dylint_lib = "explicit044_no_ambient_value",
-  allow(
-    explicit044_no_ambient_value,
-    reason = "panel producers publish notices without owning the active surfaces, which can overlap during handoff"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit068_no_global_mutable_state",
-  expect(
-    explicit068_no_global_mutable_state,
-    reason = "each drawing thread registers its own wake socket and producers notify every live listener"
-  )
-)]
 static LISTENERS: Mutex<Vec<UnixStream>> = Mutex::new(Vec::new());
 
 pub struct WakeReceiver(UnixStream);
@@ -303,8 +275,10 @@ fn listeners() -> io::Result<MutexGuard<'static, Vec<UnixStream>>> {
 
   let Ok(mut clock) = LiveClock::started();
   let Ok(schedule) = Schedule::asking_every(Duration::from_millis(100), Duration::from_millis(1));
-  let waiting = console_waiting::Effect::run(
-    console_waiting::until_some_handed_result(schedule, &mut (), |_| try_listeners()),
+  let waiting = console_operating_system_waiting::Effect::run(
+    console_operating_system_waiting::until_some_handed_result(schedule, &mut (), |_| {
+      try_listeners()
+    }),
     &mut clock,
   )?;
 
@@ -388,7 +362,10 @@ fn read_wakes(told: BorrowedFd<'_>) -> Result<WakeState, Never> {
 
     match console_operating_system_descriptors::read_available(told, read.as_mut_slice()) {
       Ok(0) => None,
-      Ok(many) => Some(read.into_iter().take(many)),
+      Ok(many) => {
+        let Ok(end) = console_core_number_conversion::index(many);
+        Some(read.into_iter().take(end))
+      }
       Err(fault) => {
         let Ok(()) = report_wake_error(
           "reading the wake queue",
@@ -433,13 +410,6 @@ pub(crate) fn snapshot(
 }
 
 fn held_frame() -> Result<Option<MutexGuard<'static, Resident>>, Never> {
-  #[cfg_attr(
-    dylint_lib = "explicit057_no_unbounded_wait",
-    expect(
-      explicit057_no_unbounded_wait,
-      reason = "the resident frame lock covers only bounded memory transfers and synchronous rendering views; image decoding and filesystem I/O run after releasing it"
-    )
-  )]
   let holding = LOOKING_AT.lock();
 
   Ok(match holding {
@@ -509,7 +479,7 @@ fn submit_decode(
 fn decode(request: Decode) -> Result<(), Never> {
   let Ok(cores) = SystemProcessorBudget::run(cores());
   let decoded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-    console_pictures::LocalPictureSources::run(console_pictures::decoded(
+    console_media_pictures::LocalPictureSources::run(console_media_pictures::decoded(
       cores,
       &request.of,
       request.within,
@@ -797,31 +767,10 @@ impl Resident {
 }
 
 #[cfg(test)]
-#[cfg_attr(
-  dylint_lib = "explicit044_no_ambient_value",
-  allow(
-    explicit044_no_ambient_value,
-    reason = "the picture on the screen is one per process and the tests share the process, so the tests that look at it take turns"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit068_no_global_mutable_state",
-  expect(
-    explicit068_no_global_mutable_state,
-    reason = "these tests share the process wake endpoints and must serialize changes to that fixture"
-  )
-)]
 static ONE_TEST_AT_A_TIME: Mutex<()> = Mutex::new(());
 
 #[cfg(test)]
 pub(crate) fn serial_fixture() -> Result<MutexGuard<'static, ()>, Never> {
-  #[cfg_attr(
-    dylint_lib = "explicit057_no_unbounded_wait",
-    expect(
-      explicit057_no_unbounded_wait,
-      reason = "these finite tests must take turns using the single process wake channel and release the guard before returning"
-    )
-  )]
   let turn = ONE_TEST_AT_A_TIME.lock();
 
   Ok(console_core_synchronization::nonpoison::unpoison(turn))
@@ -839,7 +788,9 @@ pub(crate) fn a_red_picture(
     &console_core_portable_network_graphics_files::Picture { size, bytes: rgba },
   )?;
 
-  console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(at, &written))?;
+  console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::whole(at, &written),
+  )?;
 
   Ok(())
 }
@@ -910,8 +861,8 @@ mod tests {
   }
 
   fn fresh_picture() -> Result<std::path::PathBuf, Failure> {
-    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("panel-frames"),
+    let folder = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("panel-frames"),
     )?;
     let at = folder.join("panel-frames.png");
     a_red_picture(
@@ -942,9 +893,9 @@ mod tests {
     );
 
     let told = Cell::new(FrameReceived::No);
-    let Ok(patience) = console_waiting::Schedule::of(Duration::from_secs(20));
-    let Ok(drawn) =
-      console_waiting::clock::LiveClock::run(console_waiting::until_some(patience, || {
+    let Ok(patience) = console_operating_system_waiting::Schedule::of(Duration::from_secs(20));
+    let Ok(drawn) = console_operating_system_waiting::clock::LiveClock::run(
+      console_operating_system_waiting::until_some(patience, || {
         let Ok(heard) = waking.state();
 
         match heard.card {
@@ -953,9 +904,10 @@ mod tests {
         }
 
         current(&at, space)
-      }));
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::remove_file(&at),
+      }),
+    );
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::remove_file(&at),
     )?;
 
     let drawn_2 = drawn.ok_or("the picture was never decoded")?;

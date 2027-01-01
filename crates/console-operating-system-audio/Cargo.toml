@@ -8,13 +8,13 @@ license.workspace = true
 [dependencies]
 console-core-audio-stream-contract.workspace = true
 console-core-time.workspace = true
-console-core-external-programs.workspace = true
+console-device-external-programs.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }
 console-core-state-machine.workspace = true
 console-program-lifetime.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
-console-core-processes.workspace = true
+console-operating-system-processes.workspace = true
 console-operating-system.workspace = true
 
 [lints]

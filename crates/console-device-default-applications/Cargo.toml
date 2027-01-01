@@ -1,0 +1,52 @@
+[package]
+name = "console-device-default-applications"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[package.metadata.console]
+host-services = ["Configuration"]
+
+[lib]
+name = "console_device_default_applications"
+path = "src/lib.rs"
+
+[[bin]]
+name = "console-engine"
+path = "src/bin/console-engine.rs"
+
+[[bin]]
+name = "console-browser"
+path = "src/bin/console-browser.rs"
+
+[[bin]]
+name = "console-open"
+path = "src/bin/console-open.rs"
+
+[dependencies]
+console-core-schema.workspace = true
+console-core-iteration.workspace = true
+console-core-logging = { workspace = true, features = ["std"] }
+console-core-content-types.workspace = true
+console-device-applications.workspace = true
+console-operating-system.workspace = true
+console-bus-freedesktop.workspace = true
+console-core-arguments.workspace = true
+console-device-external-programs.workspace = true
+console-operating-system-file-uniform-resource-locators.workspace = true
+console-device-locations.workspace = true
+console-operating-system-atomic-writes.workspace = true
+console-core-never.workspace = true
+console-core-time.workspace = true
+console-operating-system-waiting.workspace = true
+console-device-preferences.workspace = true
+console-core-words.workspace = true
+console-program-lifetime.workspace = true
+serde_json = "1"
+
+[dev-dependencies]
+console-operating-system-temporary-directories.workspace = true
+
+[lints]
+workspace = true

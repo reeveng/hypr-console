@@ -27,13 +27,6 @@ impl<T: ?Sized> Clone for SendSyncNonNull<T> {
 impl<T: ?Sized> Copy for SendSyncNonNull<T> {}
 
 #[cfg_attr(
-  dylint_lib = "explicit069_lock_discipline",
-  expect(
-    explicit069_lock_discipline,
-    reason = "safe construction admits shared references to Send + Sync pointees and raw pointer access still requires the caller to prove its lifetime and access rules"
-  )
-)]
-#[cfg_attr(
   dylint_lib = "explicit058_contain_unsafe",
   expect(
     explicit058_contain_unsafe,
@@ -44,13 +37,6 @@ impl<T: ?Sized> Copy for SendSyncNonNull<T> {}
 // to establish validity and the pointee's access rules on the receiving thread.
 unsafe impl<T: ?Sized> Send for SendSyncNonNull<T> {}
 
-#[cfg_attr(
-  dylint_lib = "explicit069_lock_discipline",
-  expect(
-    explicit069_lock_discipline,
-    reason = "cloning and sharing only copy a pointer; typed access is unsafe and its caller must uphold the pointee access rules"
-  )
-)]
 #[cfg_attr(
   dylint_lib = "explicit058_contain_unsafe",
   expect(

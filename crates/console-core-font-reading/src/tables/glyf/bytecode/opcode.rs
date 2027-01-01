@@ -17,13 +17,6 @@ struct Encoding {
   length: i32,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "one row defines the parity-protected variant, both wire conversions, the mnemonic and the instruction length for each of the 256 opcodes"
-  )
-)]
 macro_rules! opcodes {
   ($($byte:literal => $variant:ident = $tag:literal, $name:literal, $length:literal;)+) => {
     #[derive(Copy, Clone, PartialEq, Eq, Hash, Debug)]
@@ -318,51 +311,27 @@ impl Opcode {
   }
 
   #[inline]
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Opcode::from_byte` method supports direct construction or chaining with its existing Self return"
-    )
-  )]
-  pub fn from_byte(byte: u8) -> Self {
+  pub fn from_byte(byte: u8) -> Result<Self, console_core_never::Never> {
     let Ok(opcode) = Self::decode(byte);
 
-    opcode
+    Ok(opcode)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Opcode::name` method returns a borrow tied to the source lifetime directly"
-    )
-  )]
-  pub fn name(self) -> &'static str {
+  pub fn name(self) -> Result<&'static str, console_core_never::Never> {
     let Ok(encoding) = self.encoding();
 
-    encoding.name
+    Ok(encoding.name)
   }
 
   #[inline]
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Opcode::operand_encoding` method returns `OperandEncoding` directly in the existing parser interface"
-    )
-  )]
-  pub fn operand_encoding(self) -> OperandEncoding {
+  pub fn operand_encoding(self) -> Result<OperandEncoding, console_core_never::Never> {
     let Ok(byte) = self.to_byte();
 
-    match byte {
+    Ok(match byte {
       0x40 | 0xB0..=0xB7 => OperandEncoding::Bytes,
       0x41 | 0xB8..=0xBF => OperandEncoding::WordArray,
       _ => OperandEncoding::NoInlineOperands,
-    }
+    })
   }
 
   #[must_use]
@@ -389,7 +358,10 @@ impl Ord for Opcode {
 
 impl core::fmt::Display for Opcode {
   fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-    write!(f, "{}", self.name())
+    write!(f, "{}", {
+      let Ok(parsed) = self.name();
+      parsed
+    })
   }
 }
 
@@ -402,7 +374,7 @@ mod tests {
     let mut previous = None;
 
     for byte in u8::MIN..=u8::MAX {
-      let opcode = Opcode::from_byte(byte);
+      let Ok(opcode) = Opcode::from_byte(byte);
       let Ok(encoded) = opcode.to_byte();
       assert_eq!(encoded, byte);
 

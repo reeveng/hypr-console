@@ -3,7 +3,7 @@
 //! complete quoted value has been consumed.
 
 use alloc::{borrow::ToOwned, collections::BTreeSet, string::String, vec::Vec};
-use console_content_types::MimeType;
+use console_core_content_types::MimeType;
 use console_core_never::Never;
 use core::fmt::{self, Write};
 use core::str::{FromStr, Split};

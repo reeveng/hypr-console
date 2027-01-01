@@ -1,10 +1,3 @@
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  allow(
-    explicit080_macro_budget,
-    reason = "a mask is a word of bits, and the operators every mask answers are written once here rather than once per mask"
-  )
-)]
 macro_rules! bitmask {
   ($ty:ty) => {
     impl std::ops::BitOr for $ty {

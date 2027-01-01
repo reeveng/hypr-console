@@ -182,22 +182,19 @@ where
 }
 
 #[must_use = "iterators are lazy and must be consumed"]
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "the published `tokens` function returns its iterator or trait value directly for existing callers to compose"
-  )
-)]
-pub fn tokens(dict_data: &[u8]) -> impl Iterator<Item = Result<Token, Error>> + '_ + Clone {
+pub fn tokens(
+  dict_data: &[u8],
+) -> Result<impl Iterator<Item = Result<Token, Error>> + '_ + Clone, console_core_never::Never> {
   let Ok(data) = crate::FontData::new(dict_data);
   let Ok(cursor) = data.cursor();
-  core::iter::repeat_n((), dict_data.len()).scan(cursor, |cursor_2, ()| {
-    match cursor_2.remaining_bytes() {
-      Ok(0) => None,
-      Ok(_remaining) => Some(parse_token(cursor_2)),
-    }
-  })
+  Ok(
+    core::iter::repeat_n((), dict_data.len()).scan(cursor, |cursor_2, ()| {
+      match cursor_2.remaining_bytes() {
+        Ok(0) => None,
+        Ok(_remaining) => Some(parse_token(cursor_2)),
+      }
+    }),
+  )
 }
 
 fn parse_token(cursor: &mut Cursor) -> Result<Token, Error> {
@@ -301,134 +298,138 @@ pub enum Entry {
 }
 
 #[must_use = "iterators are lazy and must be consumed"]
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "the published `entries` function returns its iterator or trait value directly for existing callers to compose"
-  )
-)]
 pub fn entries<'a>(
   dict_data: &'a [u8],
   blend_state: Option<BlendState<'a>>,
-) -> impl Iterator<Item = Result<Entry, Error>> + 'a {
+) -> Result<impl Iterator<Item = Result<Entry, Error>> + 'a, console_core_never::Never> {
   let Ok(data) = crate::FontData::new(dict_data);
   let Ok(cursor) = data.cursor();
-  let initial = (cursor, Stack::new(), None, blend_state, 0);
-  core::iter::repeat_n((), dict_data.len()).scan(initial, move |state, ()| {
-    let (cursor_3, stack, last_bcd_components, blend_state_2, cursor_pos) = state;
-    let Ok(remaining) = cursor_3.remaining_bytes();
+  let initial = (
+    cursor,
+    {
+      let Ok(parsed) = Stack::new();
+      parsed
+    },
+    None,
+    blend_state,
+    0,
+  );
+  Ok(
+    core::iter::repeat_n((), dict_data.len()).scan(initial, move |state, ()| {
+      let (cursor_3, stack, last_bcd_components, blend_state_2, cursor_pos) = state;
+      let Ok(remaining) = cursor_3.remaining_bytes();
 
-    for _ in 0..remaining {
-      let Ok(value_5) = cursor_3.remaining_bytes();
+      for _ in 0..remaining {
+        let Ok(value_5) = cursor_3.remaining_bytes();
 
-      match value_5 {
-        0 => {
-          return None;
+        match value_5 {
+          0 => {
+            return None;
+          }
+          _ => {}
         }
-        _ => {}
-      }
 
-      let token = match parse_token(cursor_3) {
-        Ok(token) => token,
-        Err(Error::InvalidDictOperator(_)) => {
-          stack.clear();
-          continue;
-        }
-        Err(e) => return Some(Err(e)),
-      };
+        let token = match parse_token(cursor_3) {
+          Ok(token) => token,
+          Err(Error::InvalidDictOperator(_)) => {
+            let Ok(()) = stack.clear();
+            continue;
+          }
+          Err(e) => return Some(Err(e)),
+        };
 
-      match token {
-        Token::Operand(number, bcd_components) => {
-          *last_bcd_components = bcd_components;
+        match token {
+          Token::Operand(number, bcd_components) => {
+            *last_bcd_components = bcd_components;
 
-          match stack.push(number) {
-            Ok(_) => continue,
-            Err(e) => return Some(Err(e)),
+            match stack.push(number) {
+              Ok(_) => continue,
+              Err(e) => return Some(Err(e)),
+            }
+          }
+          Token::Operator(op) => {
+            use Operator::*;
+
+            match op {
+              VariationStoreIndex => {
+                let store = match blend_state_2.as_mut() {
+                  Some(active) => active,
+                  None => return Some(Err(Error::MissingBlendState)),
+                };
+                let operand = match stack.get_i32(0) {
+                  Ok(value) => value,
+                  Err(error) => return Some(Err(error)),
+                };
+                let Ok(index) = console_core_number_conversion::wrapped::<_, u16>(operand);
+
+                match store.set_store_index(index) {
+                  Ok(()) => {}
+                  Err(error) => return Some(Err(error)),
+                }
+              }
+              Blend => {
+                let active = match blend_state_2.as_ref() {
+                  Some(active) => active,
+                  None => return Some(Err(Error::MissingBlendState)),
+                };
+
+                match stack.apply_blend(active) {
+                  Ok(()) => continue,
+                  Err(error) => return Some(Err(error)),
+                }
+              }
+              BlueScale => match last_bcd_components.take() {
+                Some(components) => {
+                  stack
+                    .pop_fixed()
+                    .map_or_else(|_invalid_bcd_operand| None, Some)?;
+                  let Ok(scaled) = components.value(BcdValueScale::BlueScale);
+                  stack
+                    .push(scaled)
+                    .map_or_else(|_operand_stack_full| None, Some)?;
+                }
+                None => {}
+              },
+              FontMatrix => {
+                let Ok(()) = stack.clear();
+                *last_bcd_components = None;
+                let Ok(source) = crate::FontData::new(dict_data);
+                let Ok(mut matrix_cursor) = source.cursor();
+                let Ok(()) = matrix_cursor.advance_by(*cursor_pos);
+                let Ok(parse) = ScaledFontMatrix::parse(&mut matrix_cursor);
+
+                match parse {
+                  Some(matrix) => return Some(Ok(Entry::FontMatrix(matrix))),
+                  None => continue,
+                }
+              }
+              Version | Notice | FullName | FamilyName | Weight | FontBbox
+              | CharstringsOffset | PrivateDictRange | VariationStoreOffset | Copyright
+              | IsFixedPitch | ItalicAngle | UnderlinePosition | UnderlineThickness
+              | PaintType | CharstringType | StrokeWidth | FdArrayOffset | FdSelectOffset
+              | BlueValues | OtherBlues | FamilyBlues | FamilyOtherBlues | SubrsOffset
+              | BlueShift | BlueFuzz | LanguageGroup | ExpansionFactor | Encoding | Charset
+              | UniqueId | Xuid | SyntheticBase | PostScript | BaseFontName | BaseFontBlend
+              | Ros | CidFontVersion | CidFontRevision | CidFontType | CidCount | UidBase
+              | FontName | StdHw | StdVw | DefaultWidthX | NominalWidthX | StemSnapH
+              | StemSnapV | ForceBold | InitialRandomSeed => {}
+            }
+
+            *last_bcd_components = None;
+            let entry = parse_entry(op, stack);
+            let Ok(()) = stack.clear();
+            *cursor_pos = match cursor_3.position() {
+              Ok(value) => value,
+              Err(_invalid_dict_position) => Default::default(),
+            };
+            return Some(entry);
           }
         }
-        Token::Operator(op) => {
-          use Operator::*;
-
-          match op {
-            VariationStoreIndex => {
-              let store = match blend_state_2.as_mut() {
-                Some(active) => active,
-                None => return Some(Err(Error::MissingBlendState)),
-              };
-              let operand = match stack.get_i32(0) {
-                Ok(value) => value,
-                Err(error) => return Some(Err(error)),
-              };
-              let Ok(index) = console_core_number_conversion::wrapped::<_, u16>(operand);
-
-              match store.set_store_index(index) {
-                Ok(()) => {}
-                Err(error) => return Some(Err(error)),
-              }
-            }
-            Blend => {
-              let active = match blend_state_2.as_ref() {
-                Some(active) => active,
-                None => return Some(Err(Error::MissingBlendState)),
-              };
-
-              match stack.apply_blend(active) {
-                Ok(()) => continue,
-                Err(error) => return Some(Err(error)),
-              }
-            }
-            BlueScale => match last_bcd_components.take() {
-              Some(components) => {
-                stack
-                  .pop_fixed()
-                  .map_or_else(|_invalid_bcd_operand| None, Some)?;
-                let Ok(scaled) = components.value(BcdValueScale::BlueScale);
-                stack
-                  .push(scaled)
-                  .map_or_else(|_operand_stack_full| None, Some)?;
-              }
-              None => {}
-            },
-            FontMatrix => {
-              stack.clear();
-              *last_bcd_components = None;
-              let Ok(source) = crate::FontData::new(dict_data);
-              let Ok(mut matrix_cursor) = source.cursor();
-              let Ok(()) = matrix_cursor.advance_by(*cursor_pos);
-              let Ok(parse) = ScaledFontMatrix::parse(&mut matrix_cursor);
-
-              match parse {
-                Some(matrix) => return Some(Ok(Entry::FontMatrix(matrix))),
-                None => continue,
-              }
-            }
-            Version | Notice | FullName | FamilyName | Weight | FontBbox | CharstringsOffset
-            | PrivateDictRange | VariationStoreOffset | Copyright | IsFixedPitch
-            | ItalicAngle | UnderlinePosition | UnderlineThickness | PaintType
-            | CharstringType | StrokeWidth | FdArrayOffset | FdSelectOffset | BlueValues
-            | OtherBlues | FamilyBlues | FamilyOtherBlues | SubrsOffset | BlueShift
-            | BlueFuzz | LanguageGroup | ExpansionFactor | Encoding | Charset | UniqueId
-            | Xuid | SyntheticBase | PostScript | BaseFontName | BaseFontBlend | Ros
-            | CidFontVersion | CidFontRevision | CidFontType | CidCount | UidBase | FontName
-            | StdHw | StdVw | DefaultWidthX | NominalWidthX | StemSnapH | StemSnapV
-            | ForceBold | InitialRandomSeed => {}
-          }
-
-          *last_bcd_components = None;
-          let entry = parse_entry(op, stack);
-          stack.clear();
-          *cursor_pos = match cursor_3.position() {
-            Ok(value) => value,
-            Err(_invalid_dict_position) => Default::default(),
-          };
-          return Some(entry);
-        }
       }
-    }
 
-    None
-  })
+      None
+    }),
+  )
 }
 
 fn parse_entry(op: Operator, stack: &mut Stack) -> Result<Entry, Error> {
@@ -552,20 +553,44 @@ fn parse_entry(op: Operator, stack: &mut Stack) -> Result<Entry, Error> {
       migrated_value
     }),
     BlueValues => {
-      stack.apply_delta_prefix_sum();
-      Entry::BlueValues(Blues::new(stack.fixed_values()))
+      let Ok(()) = stack.apply_delta_prefix_sum();
+      Entry::BlueValues({
+        let Ok(parsed) = Blues::new({
+          let Ok(parsed) = stack.fixed_values();
+          parsed
+        });
+        parsed
+      })
     }
     OtherBlues => {
-      stack.apply_delta_prefix_sum();
-      Entry::OtherBlues(Blues::new(stack.fixed_values()))
+      let Ok(()) = stack.apply_delta_prefix_sum();
+      Entry::OtherBlues({
+        let Ok(parsed) = Blues::new({
+          let Ok(parsed) = stack.fixed_values();
+          parsed
+        });
+        parsed
+      })
     }
     FamilyBlues => {
-      stack.apply_delta_prefix_sum();
-      Entry::FamilyBlues(Blues::new(stack.fixed_values()))
+      let Ok(()) = stack.apply_delta_prefix_sum();
+      Entry::FamilyBlues({
+        let Ok(parsed) = Blues::new({
+          let Ok(parsed) = stack.fixed_values();
+          parsed
+        });
+        parsed
+      })
     }
     FamilyOtherBlues => {
-      stack.apply_delta_prefix_sum();
-      Entry::FamilyOtherBlues(Blues::new(stack.fixed_values()))
+      let Ok(()) = stack.apply_delta_prefix_sum();
+      Entry::FamilyOtherBlues({
+        let Ok(parsed) = Blues::new({
+          let Ok(parsed) = stack.fixed_values();
+          parsed
+        });
+        parsed
+      })
     }
     SubrsOffset => Entry::SubrsOffset({
       let pop_i32 = stack.pop_i32()?;
@@ -702,12 +727,24 @@ fn parse_entry(op: Operator, stack: &mut Stack) -> Result<Entry, Error> {
       Entry::NominalWidthX(pop_fixed)
     }
     StemSnapH => {
-      stack.apply_delta_prefix_sum();
-      Entry::StemSnapH(StemSnaps::new(stack.fixed_values()))
+      let Ok(()) = stack.apply_delta_prefix_sum();
+      Entry::StemSnapH({
+        let Ok(parsed) = StemSnaps::new({
+          let Ok(parsed) = stack.fixed_values();
+          parsed
+        });
+        parsed
+      })
     }
     StemSnapV => {
-      stack.apply_delta_prefix_sum();
-      Entry::StemSnapV(StemSnaps::new(stack.fixed_values()))
+      let Ok(()) = stack.apply_delta_prefix_sum();
+      Entry::StemSnapV({
+        let Ok(parsed) = StemSnaps::new({
+          let Ok(parsed) = stack.fixed_values();
+          parsed
+        });
+        parsed
+      })
     }
     ForceBold => {
       let pop_i32 = stack.pop_i32()?;
@@ -760,7 +797,8 @@ mod tests {
     let top_dict_data = console_core_font_fixtures::cff2::EXAMPLE
       .get(5..12)
       .ok_or(crate::ReadError::OutOfBounds)?;
-    let tokens: Vec<_> = tokens(top_dict_data).collect::<Result<_, _>>()?;
+    let Ok(parsed_tokens) = tokens(top_dict_data);
+    let tokens: Vec<_> = parsed_tokens.collect::<Result<_, _>>()?;
     let expected: &[Token] = &[
             <crate::ps::cff::dict::Token as ::core::convert::From<::core::primitive::i32>>::from(
                 68,
@@ -791,7 +829,8 @@ mod tests {
     let top_dict_data = console_core_font_fixtures::cff2::EXAMPLE
       .get(0x5..=0xB)
       .ok_or(crate::ReadError::OutOfBounds)?;
-    let entries: Vec<_> = entries(top_dict_data, None).collect::<Result<_, _>>()?;
+    let Ok(parsed_entries) = entries(top_dict_data, None);
+    let entries: Vec<_> = parsed_entries.collect::<Result<_, _>>()?;
     let expected: &[Entry] = &[
       FdArrayOffset(68),
       CharstringsOffset(56),
@@ -817,8 +856,8 @@ mod tests {
     let coords = &[F2Dot14::ZERO];
     let blend_state =
       crate::test_support::fixture_value(BlendState::new(store, coords, 0), "CFF2 blend state")?;
-    let entries: Vec<_> =
-      entries(private_dict_data, Some(blend_state)).collect::<Result<_, _>>()?;
+    let Ok(parsed_entries_2) = entries(private_dict_data, Some(blend_state));
+    let entries: Vec<_> = parsed_entries_2.collect::<Result<_, _>>()?;
 
     let fixture_fixed = |&value: &f64| {
       let Ok(fixed) = Fixed::from_f64(value);
@@ -830,28 +869,46 @@ mod tests {
     let Ok(std_hw) = Fixed::from_i32(55);
     let Ok(std_vw) = Fixed::from_i32(80);
     let expected: &[Entry] = &[
-      BlueValues(Blues::new(
-        [
-          -20.0, 0.0, 472.0, 490.0, 525.0, 540.0, 645.0, 660.0, 670.0, 690.0, 730.0, 750.0,
-        ]
-        .iter()
-        .map(fixture_fixed),
-      )),
-      OtherBlues(Blues::new([-250.0, -240.0].iter().map(fixture_fixed))),
-      FamilyBlues(Blues::new(
-        [
-          -20.0, 0.0, 473.0, 491.0, 525.0, 540.0, 644.0, 659.0, 669.0, 689.0, 729.0, 749.0,
-        ]
-        .iter()
-        .map(fixture_fixed),
-      )),
-      FamilyOtherBlues(Blues::new([-249.0, -239.0].iter().map(fixture_fixed))),
+      BlueValues({
+        let Ok(parsed) = Blues::new(
+          [
+            -20.0, 0.0, 472.0, 490.0, 525.0, 540.0, 645.0, 660.0, 670.0, 690.0, 730.0, 750.0,
+          ]
+          .iter()
+          .map(fixture_fixed),
+        );
+        parsed
+      }),
+      OtherBlues({
+        let Ok(parsed) = Blues::new([-250.0, -240.0].iter().map(fixture_fixed));
+        parsed
+      }),
+      FamilyBlues({
+        let Ok(parsed) = Blues::new(
+          [
+            -20.0, 0.0, 473.0, 491.0, 525.0, 540.0, 644.0, 659.0, 669.0, 689.0, 729.0, 749.0,
+          ]
+          .iter()
+          .map(fixture_fixed),
+        );
+        parsed
+      }),
+      FamilyOtherBlues({
+        let Ok(parsed) = Blues::new([-249.0, -239.0].iter().map(fixture_fixed));
+        parsed
+      }),
       BlueScale(blue_scale),
       BlueFuzz(Fixed::ZERO),
       StdHw(std_hw),
       StdVw(std_vw),
-      StemSnapH(StemSnaps::new([40.0, 55.0].iter().map(fixture_fixed))),
-      StemSnapV(StemSnaps::new([80.0, 90.0].iter().map(fixture_fixed))),
+      StemSnapH({
+        let Ok(parsed) = StemSnaps::new([40.0, 55.0].iter().map(fixture_fixed));
+        parsed
+      }),
+      StemSnapV({
+        let Ok(parsed) = StemSnaps::new([80.0, 90.0].iter().map(fixture_fixed));
+        parsed
+      }),
       SubrsOffset(114),
     ];
     assert_eq!(&entries, expected);
@@ -867,17 +924,35 @@ mod tests {
       FontRef::new(console_core_font_fixtures::NOTO_SERIF_DISPLAY_TRIMMED),
       "fixture value",
     )?;
-    let top_dict_data =
-      { crate::test_support::fixture_value(fixture_value.cff(), "fixture value")? }
-        .top_dicts()
-        .get(0)?;
-    let entries: Vec<_> = entries(top_dict_data, None).collect::<Result<_, _>>()?;
+    let top_dict_data = {
+      let Ok(parsed) =
+        { crate::test_support::fixture_value(fixture_value.cff(), "fixture value")? }.top_dicts();
+      parsed
+    }
+    .get(0)?;
+    let Ok(parsed_entries_3) = entries(top_dict_data, None);
+    let entries: Vec<_> = parsed_entries_3.collect::<Result<_, _>>()?;
     let expected = &[
-      Version(Sid::new(391)),
-      Notice(Sid::new(392)),
-      Copyright(Sid::new(393)),
-      FullName(Sid::new(394)),
-      FamilyName(Sid::new(395)),
+      Version({
+        let Ok(parsed) = Sid::new(391);
+        parsed
+      }),
+      Notice({
+        let Ok(parsed) = Sid::new(392);
+        parsed
+      }),
+      Copyright({
+        let Ok(parsed) = Sid::new(393);
+        parsed
+      }),
+      FullName({
+        let Ok(parsed) = Sid::new(394);
+        parsed
+      }),
+      FamilyName({
+        let Ok(parsed) = Sid::new(395);
+        parsed
+      }),
       FontBbox([-693.0, -470.0, 2797.0, 1048.0].map(|argument| {
         let Ok(value_11) = Fixed::from_f64(argument);
 
@@ -897,7 +972,8 @@ mod tests {
       console_core_font_fixtures::be_buffer! { (29u8), (-1i32), (29u8), (-1i32), (18u8) }
         .to_vec();
 
-    let _ = entries(&private_dict, None).count();
+    let Ok(parsed_entries_4) = entries(&private_dict, None);
+    let _ = parsed_entries_4.count();
   }
 
   #[test]
@@ -906,8 +982,9 @@ mod tests {
       30u8, 10, 0, 31, 139, 30, 10, 0, 1, 103, 255, 30, 10, 0, 31, 139, 139, 12, 7,
     ];
     let matrix = {
+      let Ok(mut parsed_entries_5) = entries(&dict_data, None);
       let fixture_value =
-        crate::test_support::fixture_value(entries(&dict_data, None).next(), "fixture value")?;
+        crate::test_support::fixture_value(parsed_entries_5.next(), "fixture value")?;
       let outcome_matrix = fixture_value?;
 
       match outcome_matrix {
@@ -998,6 +1075,13 @@ mod tests {
       30u8, 0x0F, 30, 0x0F, 30, 0x0F, 30, 0x0F, 30, 0x0F, 30, 0x0F, 12, 7,
     ];
 
-    assert!(entries(&dict_data, None).next().is_none());
+    assert!(
+      {
+        let Ok(parsed) = entries(&dict_data, None);
+        parsed
+      }
+      .next()
+      .is_none()
+    );
   }
 }

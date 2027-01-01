@@ -13,7 +13,7 @@ name = "console-dev-tools"
 required-features = ["tools"]
 
 [features]
-catalogue = ["flatpak", "system", "tools", "user", "dep:console-core-atomic-writes", "dep:console-core-external-programs", "dep:console-core-logging", "dep:console-core-number-conversion", "dep:console-core-schema", "dep:console-core-search", "dep:console-core-words"]
+catalogue = ["flatpak", "system", "tools", "user", "dep:console-operating-system-atomic-writes", "dep:console-device-external-programs", "dep:console-core-logging", "dep:console-core-number-conversion", "dep:console-core-schema", "dep:console-core-search", "dep:console-core-words"]
 flatpak = ["dep:console-package-manager-flatpak"]
 user = ["dep:console-package-manager-nix"]
 system = ["dep:console-package-manager-pacman"]
@@ -22,8 +22,8 @@ tools = ["dep:console-core-never", "dep:console-package-manager-mise", "dep:cons
 [dependencies]
 console-core-iteration.workspace = true
 console-program-lifetime.workspace = true
-console-core-atomic-writes = { workspace = true, optional = true }
-console-core-external-programs = { workspace = true, optional = true }
+console-operating-system-atomic-writes = { workspace = true, optional = true }
+console-device-external-programs = { workspace = true, optional = true }
 console-core-logging = { workspace = true, features = ["std"], optional = true }
 console-core-number-conversion = { workspace = true, optional = true }
 console-core-schema = { workspace = true, optional = true }

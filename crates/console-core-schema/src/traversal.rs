@@ -119,8 +119,10 @@ mod tests {
   #[derive(Clone, Copy, PartialEq, Eq, Debug)]
   struct Read(u8);
 
-  console_core_state_machine::effect_services! {
-    Read { Self(_) => [], }
+  impl EffectDependencies for Read {
+    fn services(&self) -> Result<&'static [console_core_state_machine::Service], Never> {
+      Ok(&[])
+    }
   }
 
   #[test]

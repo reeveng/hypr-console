@@ -3,9 +3,11 @@
 use std::io;
 use std::process::ExitCode;
 
-use console_core_external_programs::{LocalPrograms, Program, Programs};
-use console_core_internal_programs::InternalProgram;
-use console_core_internal_programs::LocalInternalPrograms;
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::{LocalPrograms, Program, Programs};
+use console_device_internal_programs::InternalCommand as _;
+use console_device_internal_programs::InternalProgram;
+use console_device_internal_programs::LocalInternalPrograms;
 use console_core_never::Never;
 use console_core_state_machine::{
   EffectDependencies, Service, SingleEffectMachine, SingleTransition,
@@ -267,7 +269,7 @@ impl Request {
   #[must_use = "this effect does nothing until it is run"]
   fn perform<Dependency: Programs>(
     self,
-  ) -> impl console_core_external_programs::Effect<(), io::Error, Dependency> {
+  ) -> impl console_device_external_programs::Effect<(), io::Error, Dependency> {
     move |programs: &mut Dependency| self.request_power(programs)
   }
 
@@ -289,7 +291,7 @@ impl Request {
 
     match self {
       Self::Sleep => systemctl(&[verb]),
-      Self::Lock => systemctl(&["--user", verb, console_lock_screen::LOCK_SERVICE]),
+      Self::Lock => systemctl(&["--user", verb, console_device_lock_configuration::LOCK_SERVICE]),
       Self::Hibernate => resume(&[verb]),
       Self::Restart | Self::ShutDown | Self::LogOut => {
         resume(&["finish", "--show-progress", verb])
@@ -389,7 +391,7 @@ mod tests {
     assert!(
       lock
         .get_args()
-        .eq(["--user", "start", console_lock_screen::LOCK_SERVICE])
+        .eq(["--user", "start", console_device_lock_configuration::LOCK_SERVICE])
     );
   }
 

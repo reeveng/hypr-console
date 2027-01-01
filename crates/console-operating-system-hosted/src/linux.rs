@@ -2,7 +2,7 @@
 
 pub use console_operating_system_linux::{
   battery, compute_kernel, compute_map, descriptor_wait, events, file_changes, gio,
-  hypertext_transfer, latch, mounts, notification, processes, program_lifetime, program_runtime,
+  hypertext_transfer, latch, mounts, notification, processor_boost, processes, program_lifetime, program_runtime,
   recovery, resource_usage, screen_capture, shared_memory, sockets, systemd, timer,
   unix_datagram, unix_stream,
 };

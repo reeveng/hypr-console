@@ -41,10 +41,10 @@
 use console_bluetooth_client::agent::{Capability, Rejection};
 use console_bluetooth_client::device::{self, Device};
 use console_bluetooth_client::objects;
-use console_bus::connection::ConnectionError;
-use console_bus::messages::Message;
-use console_bus::properties::ObjectPath;
-use console_bus::replies::Received;
+use console_bus_freedesktop::connection::ConnectionError;
+use console_bus_freedesktop::messages::Message;
+use console_bus_freedesktop::properties::ObjectPath;
+use console_bus_freedesktop::replies::Received;
 use console_core_media_access_control_addresses::Address;
 use console_core_state_machine::{
   EffectCollector, EffectDependencies, MultiEffectMachine, Never, Service,
@@ -685,8 +685,8 @@ mod tests {
   use super::*;
 
   use console_bluetooth_client::agent::PinCode;
-  use console_bus::messages::{Kind, Value, Whom};
-  use console_bus::properties::PropertyName;
+  use console_bus_freedesktop::messages::{Kind, Value, Whom};
+  use console_bus_freedesktop::properties::PropertyName;
   use console_core_state_machine::run;
 
   const AGENT: &str = "/console/bluetooth/agent";

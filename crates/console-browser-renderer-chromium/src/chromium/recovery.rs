@@ -11,7 +11,7 @@ use console_browser_downloads::{
 };
 use console_browser_renderer::Effect;
 use console_browser_renderer::privacy::{self, Retention};
-use console_core_atomic_writes::{LocalFiles, rename_without_overwriting};
+use console_operating_system_atomic_writes::{LocalFiles, rename_without_overwriting};
 use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
 use console_core_state_machine::{
@@ -112,7 +112,7 @@ impl Retry {
 
   fn retrieve(&self, profile: &Path) -> io::Result<(Staging, Id)> {
     LocalFiles::run(
-      console_core_atomic_writes::filesystem::create_private_directory(&profile.join("selected")),
+      console_operating_system_atomic_writes::filesystem::create_private_directory(&profile.join("selected")),
     )?;
     let mut pipe =
       LocalDebuggingTransport::run(Pipe::start(profile.to_owned(), Diagnostics::Disabled))?;

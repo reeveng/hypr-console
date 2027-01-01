@@ -1416,19 +1416,19 @@ mod speed {
       ("horizontal", Orientation::Horizontal),
       ("vertical", Orientation::Vertical),
     ] {
-      let Ok(start) = console_waiting::clock::SystemMonotonicClock::observe();
+      let Ok(start) = console_operating_system_waiting::clock::SystemMonotonicClock::observe();
       let count = run_filter(&mut pixels, direction)?;
-      let Ok(elapsed) = console_waiting::clock::SystemMonotonicClock::elapsed_since(start);
+      let Ok(elapsed) = console_operating_system_waiting::clock::SystemMonotonicClock::elapsed_since(start);
       println!(
         "{name}: {:.1} ns/edge",
         elapsed.as_secs_f64() * 1e9 / f64::from(count)
       );
     }
 
-    let Ok(start) = console_waiting::clock::SystemMonotonicClock::observe();
+    let Ok(start) = console_operating_system_waiting::clock::SystemMonotonicClock::observe();
     let count = run_scalar(&mut pixels)?;
     let checksum = pixels.into_iter().map(u64::from).sum::<u64>();
-    let Ok(elapsed) = console_waiting::clock::SystemMonotonicClock::elapsed_since(start);
+    let Ok(elapsed) = console_operating_system_waiting::clock::SystemMonotonicClock::elapsed_since(start);
     println!(
       "scalar reference (both): {:.1} ns/edge (checksum {checksum})",
       elapsed.as_secs_f64() * 1e9 / f64::from(count)

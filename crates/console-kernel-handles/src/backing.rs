@@ -43,22 +43,8 @@ impl Backing {
     let _layout =
       Layout::array::<Span>(objects).map_err(|_too_large| HandleError::NoResources)?;
 
-    #[cfg_attr(
-      dylint_lib = "explicit066_no_heap_after_init",
-      expect(
-        explicit066_no_heap_after_init,
-        reason = "live-span bookkeeping is reserved during Kernel::boot_with_memory_backing"
-      )
-    )]
     let mut live = Vec::new();
 
-    #[cfg_attr(
-      dylint_lib = "explicit088_no_arriving_length",
-      expect(
-        explicit088_no_arriving_length,
-        reason = "this is a trusted boot limit and Layout::array checks the byte capacity against the allocator's representable range"
-      )
-    )]
     let reservation = live.try_reserve_exact(objects);
 
     reservation.map_err(|_no_reserve| HandleError::NoResources)?;
@@ -142,13 +128,6 @@ impl Backing {
 
     let end =
       checked_index(initialized.max(span.end)).map_err(|_too_far| HandleError::BadState)?;
-    #[cfg_attr(
-      dylint_lib = "explicit088_no_arriving_length",
-      expect(
-        explicit088_no_arriving_length,
-        reason = "claim checked the requested end against the boot reservation, and initialized bytes are already within that limit"
-      )
-    )]
     self.bytes.resize(end, 0);
 
     Ok(())
@@ -200,22 +179,8 @@ fn reserve_bytes(ByteCount(count): ByteCount) -> Result<Vec<u8>, HandleError> {
   let length = checked_index(count).map_err(|_too_long| HandleError::NoResources)?;
   let _layout = Layout::array::<u8>(length).map_err(|_too_large| HandleError::NoResources)?;
 
-  #[cfg_attr(
-    dylint_lib = "explicit066_no_heap_after_init",
-    expect(
-      explicit066_no_heap_after_init,
-      reason = "the byte buffer is allocated by Backing::reserve_at_boot before the kernel starts keeping objects"
-    )
-  )]
   let mut bytes = Vec::new();
 
-  #[cfg_attr(
-    dylint_lib = "explicit088_no_arriving_length",
-    expect(
-      explicit088_no_arriving_length,
-      reason = "this is a trusted boot limit and Layout::array checks it against the allocator's representable range"
-    )
-  )]
   let reservation = bytes.try_reserve_exact(length);
   reservation.map_err(|_no_reserve| HandleError::NoResources)?;
 

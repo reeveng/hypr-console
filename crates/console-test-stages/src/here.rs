@@ -25,7 +25,7 @@ use console_input_gamepad::devices::{Devices, TriggerTravel};
 use console_input_gamepad::go::{DragSeconds, LegionGo};
 use console_input_gamepad::router::every_profile;
 use console_input_gamepad::world::World;
-use console_waiting::clock::TestClock;
+use console_operating_system_waiting::clock::TestClock;
 
 use crate::Error;
 use crate::checking::{CheckResult, same};
@@ -43,7 +43,7 @@ pub struct Here {
   commands: Vec<Vec<String>>,
   dispatches: Vec<CompositorAction>,
   written: Vec<Output>,
-  told: Vec<console_onscreen::PadInput>,
+  told: Vec<console_input_home_screen::PadInput>,
   using: Option<console_input_bindings::bound::Input>,
   layers: Option<Vec<console_compositor::Layer>>,
   awake: WakeState,
@@ -227,19 +227,19 @@ impl Here {
     }
   }
 
-  fn hear(&mut self, said: console_onscreen::PadInput) -> Result<(), Never> {
+  fn hear(&mut self, said: console_input_home_screen::PadInput) -> Result<(), Never> {
     self.told.push(said);
     self.awake = match said {
-      console_onscreen::PadInput::Back => WakeState::No,
-      console_onscreen::PadInput::Up
-      | console_onscreen::PadInput::Down
-      | console_onscreen::PadInput::Left
-      | console_onscreen::PadInput::Right
-      | console_onscreen::PadInput::Pressed
-      | console_onscreen::PadInput::More
-      | console_onscreen::PadInput::Again
-      | console_onscreen::PadInput::Payload
-      | console_onscreen::PadInput::Off => WakeState::Yes,
+      console_input_home_screen::PadInput::Back => WakeState::No,
+      console_input_home_screen::PadInput::Up
+      | console_input_home_screen::PadInput::Down
+      | console_input_home_screen::PadInput::Left
+      | console_input_home_screen::PadInput::Right
+      | console_input_home_screen::PadInput::Pressed
+      | console_input_home_screen::PadInput::More
+      | console_input_home_screen::PadInput::Again
+      | console_input_home_screen::PadInput::Payload
+      | console_input_home_screen::PadInput::Off => WakeState::Yes,
     };
 
     self.reckons()
@@ -318,7 +318,7 @@ impl Here {
     Ok(())
   }
 
-  pub fn pad_inputs(&self) -> Result<&[console_onscreen::PadInput], Never> {
+  pub fn pad_inputs(&self) -> Result<&[console_input_home_screen::PadInput], Never> {
     Ok(&self.told)
   }
 }

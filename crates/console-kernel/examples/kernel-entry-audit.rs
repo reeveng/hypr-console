@@ -3,7 +3,8 @@
 use console_core_computer_concepts::Equality;
 use std::io;
 
-use console_core_external_programs::{LocalPrograms, Program};
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::{LocalPrograms, Program};
 use console_core_number_conversion::fixed_index;
 use console_program_lifetime::{Effect, capture_output};
 

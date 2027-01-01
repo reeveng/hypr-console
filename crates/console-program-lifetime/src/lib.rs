@@ -8,6 +8,7 @@
 //! platform adapter supplies process-tree cleanup and interruption by identity.
 
 #![cfg_attr(not(any(feature = "host", test)), no_std)]
+#![forbid(unsafe_code)]
 
 pub mod layer {
   pub use console_program_lifetime_layer::*;
@@ -22,7 +23,7 @@ pub mod threads;
 pub mod wait;
 
 #[cfg(feature = "host")]
-pub use console_core_processes::{capture_output, wait_for_exit};
+pub use console_operating_system_processes::{capture_output, wait_for_exit};
 pub use console_core_state_machine::portable::Effect;
 #[cfg(feature = "host")]
 pub use process::*;

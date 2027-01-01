@@ -41,23 +41,9 @@ use console_core_never::Never;
 use console_core_number_conversion::fitted;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the float measures a fraction of the page along one of its axes"
-  )
-)]
 pub struct PageFraction(pub f64);
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the float is a coordinate or distance in the original OCR raster pixels"
-  )
-)]
 struct PagePixels(f64);
 
 #[derive(Debug, Clone, Copy, PartialEq)]

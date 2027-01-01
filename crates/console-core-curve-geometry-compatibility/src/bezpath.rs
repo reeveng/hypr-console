@@ -6,7 +6,6 @@
 use core::cmp::Ordering::{Equal, Greater, Less};
 use core::iter::{Extend, FromIterator};
 pub(crate) mod traversal;
-use console_core_application_programming_interface_compatibility::NativeSize;
 use console_core_state_machine::{Never, SingleEffectMachine};
 use core::ops::{Mul, Range};
 use traversal::Cursor;
@@ -51,13 +50,6 @@ pub enum PathSeg {
   Cubic(CubicBez),
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  allow(
-    explicit067_no_unit_less_quantity,
-    reason = "Kurbo clients supply LineIntersection coordinates and curve parameters as f64"
-  )
-)]
 #[derive(Debug, Clone, Copy)]
 pub struct LineIntersection {
   pub line_t: f64,
@@ -65,33 +57,12 @@ pub struct LineIntersection {
   pub segment_t: f64,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  allow(
-    explicit067_no_unit_less_quantity,
-    reason = "Kurbo clients supply MinDistance coordinates and curve parameters as f64"
-  )
-)]
 pub struct MinDistance {
   pub distance: f64,
   pub t1: f64,
   pub t2: f64,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  allow(
-    explicit002_infallible_result,
-    reason = "BezPath preserves its signature because Kurbo clients use its return values directly"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit007_no_bool_return",
-  allow(
-    explicit007_no_bool_return,
-    reason = "BezPath preserves its signature because Kurbo callers use these predicates directly in iterator adapters and geometric tests"
-  )
-)]
 impl BezPath {
   #[inline(always)]
   #[must_use]
@@ -100,8 +71,9 @@ impl BezPath {
   }
 
   #[must_use]
-  pub fn with_capacity(capacity: NativeSize) -> BezPath {
-    BezPath(Vec::with_capacity(capacity.min(4096)))
+  pub fn with_capacity(capacity: u64) -> BezPath {
+    let Ok(limit) = console_core_number_conversion::index(capacity.min(4096));
+    BezPath(Vec::with_capacity(limit))
   }
 
   #[must_use]
@@ -182,13 +154,15 @@ impl BezPath {
     segments(self.iter())
   }
 
-  pub fn truncate(&mut self, len: NativeSize) {
-    self.0.truncate(len);
+  pub fn truncate(&mut self, len: u64) {
+    let Ok(length) = console_core_number_conversion::index(len);
+    self.0.truncate(length);
   }
 
   #[must_use]
-  pub fn get_seg(&self, ix: NativeSize) -> Option<PathSeg> {
-    let (before, tail) = self.0.split_at_checked(ix)?;
+  pub fn get_seg(&self, ix: u64) -> Option<PathSeg> {
+    let position = console_core_number_conversion::checked_index(ix).ok()?;
+    let (before, tail) = self.0.split_at_checked(position)?;
     let &element = tail.first()?;
     Self::segment_after(before, element)
   }
@@ -396,20 +370,6 @@ impl Extend<PathEl> for BezPath {
 
 const TO_QUAD_TOL: f64 = 0.1;
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  allow(
-    explicit002_infallible_result,
-    reason = "flatten preserves its signature because Kurbo clients use its return values directly"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  allow(
-    explicit067_no_unit_less_quantity,
-    reason = "Kurbo clients supply flatten coordinates and curve parameters as f64"
-  )
-)]
 pub fn flatten(
   path: impl IntoIterator<Item = PathEl>,
   tolerance: f64,
@@ -676,13 +636,6 @@ impl<I: Iterator<Item = PathEl>> Iterator for CloseSubpaths<I> {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  allow(
-    explicit002_infallible_result,
-    reason = "segments preserves its signature because Kurbo clients use its return values directly"
-  )
-)]
 #[must_use = "Path iteration is lazy. Consume the iterator to visit its elements."]
 pub fn segments<I>(elements: I) -> Segments<I::IntoIter>
 where
@@ -851,27 +804,6 @@ impl ParamCurveExtrema for PathSeg {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  allow(
-    explicit002_infallible_result,
-    reason = "PathSeg preserves its signature because Kurbo clients use its return values directly"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit007_no_bool_return",
-  allow(
-    explicit007_no_bool_return,
-    reason = "PathSeg preserves its signature because Kurbo callers use these predicates directly in iterator adapters and geometric tests"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  allow(
-    explicit067_no_unit_less_quantity,
-    reason = "Kurbo clients supply PathSeg coordinates and curve parameters as f64"
-  )
-)]
 impl PathSeg {
   #[must_use]
   pub fn as_path_el(&self) -> PathEl {
@@ -1160,34 +1092,6 @@ impl PathSeg {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  allow(
-    explicit002_infallible_result,
-    reason = "LineIntersection preserves its signature because Kurbo clients use its return values directly"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit007_no_bool_return",
-  allow(
-    explicit007_no_bool_return,
-    reason = "LineIntersection preserves its signature because Kurbo callers use these predicates directly in iterator adapters and geometric tests"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit024_no_swappable_params",
-  allow(
-    explicit024_no_swappable_params,
-    reason = "Kurbo clients call LineIntersection with the upstream positional argument order"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  allow(
-    explicit067_no_unit_less_quantity,
-    reason = "Kurbo clients supply LineIntersection coordinates and curve parameters as f64"
-  )
-)]
 impl LineIntersection {
   #[inline(always)]
   fn new(line_t: f64, segment_t: f64) -> Result<Self, console_core_never::Never> {
@@ -1291,20 +1195,6 @@ impl Shape for BezPath {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  allow(
-    explicit002_infallible_result,
-    reason = "PathEl preserves its signature because Kurbo clients use its return values directly"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit007_no_bool_return",
-  allow(
-    explicit007_no_bool_return,
-    reason = "PathEl preserves its signature because Kurbo callers use these predicates directly in iterator adapters and geometric tests"
-  )
-)]
 impl PathEl {
   #[must_use]
   fn control_points(self) -> [Option<Point>; 3] {
@@ -1651,7 +1541,8 @@ mod tests {
   fn test_get_seg() {
     let circle = Circle::new((10.0, 10.0), 2.0).to_path(DEFAULT_ACCURACY);
     let segments = circle.path_segments(DEFAULT_ACCURACY).collect::<Vec<_>>();
-    let get_segs = (1..circle.elements().len())
+    let Ok(length) = console_core_number_conversion::fixed_index(circle.elements().len());
+    let get_segs = (1..length)
       .map_while(|i| circle.get_seg(i))
       .collect::<Vec<_>>();
     assert_eq!(segments, get_segs);

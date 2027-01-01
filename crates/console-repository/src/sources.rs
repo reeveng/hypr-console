@@ -16,12 +16,12 @@
 use console_core_arithmetic::WithinLimitsAdd;
 use std::path::{Path, PathBuf};
 
-use console_core_atomic_writes::filesystem::{self, FileSystem};
-use console_core_atomic_writes::{Effect, LocalFiles};
-use console_core_directory_listing::{Descend, Directories, LocalDirectories};
+use console_operating_system_atomic_writes::filesystem::{self, FileSystem};
+use console_operating_system_atomic_writes::{Effect, LocalFiles};
+use console_operating_system_directory_listing::{Descend, Directories, LocalDirectories};
 use console_core_never::Never;
 
-use crate::RelativePath;
+use console_operating_system_relative_paths::RelativePath;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Word<'a>(pub &'a str);
@@ -82,6 +82,8 @@ impl PlatformRole {
       | "wall-clock-local"
       | "standard-library-processor-budget"
       | "standard-library-wall-clock"
+      | "atomic-writes"
+      | "signals"
       | "audio"
       | "dependency-check"
       | "descriptors"
@@ -128,7 +130,7 @@ fn collect(
   files: &mut impl FileSystem,
   mut directories: &impl Directories,
 ) -> Result<Vec<PathBuf>, Never> {
-  let Ok(listing) = console_core_directory_listing::recursive(at, |path| {
+  let Ok(listing) = console_operating_system_directory_listing::recursive(at, |path| {
     match path.file_name().and_then(std::ffi::OsStr::to_str) {
       Some("target" | ".git") => Descend::Past,
       Some(_) | None => Descend::Into,

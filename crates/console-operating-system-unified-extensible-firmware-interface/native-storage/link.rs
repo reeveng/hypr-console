@@ -33,6 +33,12 @@ fn transfer(
 
 #[cfg(not(test))]
 fn serve(entry: frame::Entry) -> ! {
+  // The QEMU session can withhold the first syscall to exercise timer preemption.
+  if entry.extension == 1 {
+    loop {
+      core::hint::spin_loop();
+    }
+  }
   let gate = entry.call;
   let transferred = transfer(gate.argument, gate.value, gate.extra, |action, value| {
     x86_64::invoke(frame::Call {

@@ -1,6 +1,6 @@
 //! Translate validated input preferences for startup and live reconfiguration.
 use console_core_never::Never;
-use console_defaults::input::{Acceleration, CapsLock, Placement, Value};
+use console_device_preferences::input::{Acceleration, CapsLock, Placement, Value};
 
 use crate::{DispatchResult, Effect, Request, reload_configuration, request, socket::Connection};
 
@@ -45,11 +45,11 @@ pub fn apply<Session: Connection>(value: Value) -> impl Effect<DispatchResult, N
 #[cfg(test)]
 mod tests {
   use super::*;
-  use console_defaults::input::Speed;
+  use console_device_preferences::input::Speed;
 
   #[test]
   fn pointer_fields_are_bounded_and_device_default_omits_the_profile()
-  -> Result<(), console_defaults::input::InvalidSpeed> {
+  -> Result<(), console_device_preferences::input::InvalidSpeed> {
     for (entered, expected) in [
       ("-100", "-1.00"),
       ("0", "0.00"),

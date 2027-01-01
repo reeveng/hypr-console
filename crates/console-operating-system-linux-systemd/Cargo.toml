@@ -10,18 +10,19 @@ description = "Run commands in systemd user scopes."
 host-services = ["Configuration", "FileSystem"]
 
 [target.'cfg(target_os = "linux")'.dependencies]
-console-core-atomic-writes.workspace = true
+console-operating-system-atomic-writes.workspace = true
 console-core-effect.workspace = true
-console-core-external-programs.workspace = true
+console-device-external-programs.workspace = true
 console-core-never.workspace = true
-console-core-places.workspace = true
-console-core-processes.workspace = true
+console-device-locations.workspace = true
+console-operating-system-processes.workspace = true
 console-core-time.workspace = true
 console-program-runtime.workspace = true
-rustix.workspace = true
 
 [lints]
 workspace = true
 
 [dependencies]
+console-operating-system-unix.workspace = true
+console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
 console-core-iteration.workspace = true

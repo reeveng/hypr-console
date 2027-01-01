@@ -9,7 +9,7 @@
 
 use console_core_markup_tokens::Token;
 
-use console_core_external_programs::Program;
+use console_device_external_programs::Program;
 use console_core_never::Never;
 
 use crate::looking::{Found, MANY};

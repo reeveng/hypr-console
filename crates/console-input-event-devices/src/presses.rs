@@ -19,11 +19,43 @@ use crate::keys::KeyCode;
 const PRESSED: i32 = 1;
 const REPEATED: i32 = 2;
 
-console_core_state_machine::message_groups! {
-  #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-  pub enum ButtonPress => pub enum ButtonAction {
-    Movement { Up, Down, Left, Right },
-    Selection { Choose, Back },
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ButtonPress {
+  Up,
+  Down,
+  Left,
+  Right,
+  Choose,
+  Back,
+}
+
+pub enum ButtonAction {
+  Movement(Movement),
+  Selection(Selection),
+}
+
+pub enum Movement {
+  Up,
+  Down,
+  Left,
+  Right,
+}
+
+pub enum Selection {
+  Choose,
+  Back,
+}
+
+impl From<ButtonPress> for ButtonAction {
+  fn from(message: ButtonPress) -> Self {
+    match message {
+      ButtonPress::Up => Self::Movement(Movement::Up),
+      ButtonPress::Down => Self::Movement(Movement::Down),
+      ButtonPress::Left => Self::Movement(Movement::Left),
+      ButtonPress::Right => Self::Movement(Movement::Right),
+      ButtonPress::Choose => Self::Selection(Selection::Choose),
+      ButtonPress::Back => Self::Selection(Selection::Back),
+    }
   }
 }
 

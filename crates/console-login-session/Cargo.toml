@@ -14,14 +14,14 @@ name = "console_login_session"
 path = "src/lib.rs"
 
 [dependencies]
-console-core-application-programming-interface-compatibility.workspace = true
+console-core-secret-erasure.workspace = true
 console-core-failures.workspace = true
 console-core-never.workspace = true
 console-core-state-machine.workspace = true
 console-core-number-conversion.workspace = true
 
 [dev-dependencies]
-console-core-atomic-writes.workspace = true
+console-operating-system-atomic-writes.workspace = true
 
 [lints]
 workspace = true

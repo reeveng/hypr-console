@@ -21,7 +21,7 @@ use console_input_gamepad::devices::Devices;
 use console_input_gamepad::go::LegionGo;
 use console_input_gamepad::router::every_profile;
 use console_input_gamepad::world::World;
-use console_waiting::clock::TestClock;
+use console_operating_system_waiting::clock::TestClock;
 
 pub type Go = LegionGo<World, TestClock>;
 
@@ -138,7 +138,7 @@ pub struct Did {
   pub commands: Vec<Vec<String>>,
   pub dispatches: Vec<CompositorAction>,
   pub written: Vec<Output>,
-  pub told: Vec<console_onscreen::PadInput>,
+  pub told: Vec<console_input_home_screen::PadInput>,
   pub using: Vec<console_input_bindings::bound::Input>,
   pub reconnected: Vec<console_input_controller::effect::Reconnected>,
 }

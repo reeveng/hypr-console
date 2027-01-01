@@ -25,7 +25,6 @@
 
 mod tables;
 
-use console_core_application_programming_interface_compatibility::NativeSize;
 use core::iter::FusedIterator;
 use core::ops::ControlFlow;
 
@@ -193,8 +192,12 @@ impl<I: Iterator<Item = (Index, char)>, Index: Copy> FusedIterator for LineBreak
 
 pub fn linebreaks(
   s: &str,
-) -> Result<impl Iterator<Item = (NativeSize, BreakOpportunity)> + Clone + '_, Never> {
-  linebreaks_iter(s.char_indices(), s.len())
+) -> Result<impl Iterator<Item = (u64, BreakOpportunity)> + Clone + '_, Never> {
+  let Ok(breaks) = linebreaks_iter(s.char_indices(), s.len());
+  Ok(breaks.map(|(position, opportunity)| {
+    let Ok(offset) = console_core_number_conversion::fixed_index(position);
+    (offset, opportunity)
+  }))
 }
 
 pub fn linebreaks_iter<I: Iterator<Item = (Index, char)>, Index: Copy>(

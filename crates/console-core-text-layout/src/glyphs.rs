@@ -81,8 +81,8 @@ pub struct GlyphImage {
 }
 
 type Hinted = (
-  console_core_font_database::ID,
-  console_core_font_database::Weight,
+  console_operating_system_font_database::ID,
+  console_operating_system_font_database::Weight,
   u32,
 );
 
@@ -221,13 +221,6 @@ impl fmt::Debug for GlyphCache {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the shear factor for synthetic italic is dimensionless"
-  )
-)]
 struct Slant(f32);
 
 impl Slant {

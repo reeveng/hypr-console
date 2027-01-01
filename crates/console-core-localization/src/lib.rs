@@ -109,18 +109,11 @@ pub struct LocalLocale;
 
 impl LocalLocale {
   pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
-    effect.provide_service(Self).run(&mut ())
+    effect.provide(Self).run(&mut ())
   }
 }
 
 impl LocaleEnvironment for LocalLocale {
-  #[cfg_attr(
-    dylint_lib = "explicit026_env_read_once",
-    allow(
-      explicit026_env_read_once,
-      reason = "the locale provider owns locale environment settings"
-    )
-  )]
   fn setting(&mut self, name: &str) -> Result<Option<String>, Never> {
     Ok(match std::env::var(name) {
       Ok(value) => Some(value),

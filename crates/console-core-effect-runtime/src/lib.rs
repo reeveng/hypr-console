@@ -37,7 +37,7 @@ use console_core_never::Never;
 use console_core_schedules::{Cursor, Decision, Elapsed, Policy};
 use console_core_state_machine::portable;
 pub use console_program_lifetime::{Cause, Defect, Exit};
-use console_waiting::clock::LiveClock;
+use console_operating_system_waiting::clock::LiveClock;
 
 pub use body::{AsyncClock, yield_now};
 pub use collection::{Concurrency, PendingEffects};
@@ -426,6 +426,12 @@ where
         }
       }
     })
+  }
+
+  /// Bind a service without running the recipe. Each run has its own scope
+  /// and shares the supplied service with other runs of this recipe.
+  pub fn provide(self, service: R) -> Effect<A, E> {
+    AsyncLayer::value(service).provide(self)
   }
 
   #[doc = "Project the service requirement out of a wider, statically typed environment."]

@@ -24,13 +24,6 @@ where
   _phantom: PhantomData<K>,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "each DSP table uses its enum variant count as the const generic, keeping the table length synchronized with its keys"
-  )
-)]
 macro_rules! enum_map_ty {
     ($K:ty, $V:ty) => {
         $crate::src::enum_map::EnumMap<$K, $V, { <$K as ::strum::EnumCount>::COUNT }>
@@ -79,13 +72,6 @@ where
 {
   type Output = V;
 
-  #[cfg_attr(
-    dylint_lib = "explicit014_no_index_slice",
-    expect(
-      explicit014_no_index_slice,
-      reason = "each EnumKey implementation maps its closed set of variants to the contiguous slots of this exact array"
-    )
-  )]
   fn index(&self, index: K) -> &Self::Output {
     let Ok(slot) = console_core_number_conversion::index(index.ordinal());
     &self.array[slot]
@@ -96,13 +82,6 @@ impl<K, V, const N: usize> IndexMut<K> for EnumMap<K, V, N>
 where
   K: EnumKey<N>,
 {
-  #[cfg_attr(
-    dylint_lib = "explicit014_no_index_slice",
-    expect(
-      explicit014_no_index_slice,
-      reason = "the mutable DSP table uses the same closed enum keys and array length as its immutable lookup"
-    )
-  )]
   fn index_mut(&mut self, index: K) -> &mut Self::Output {
     let Ok(slot) = console_core_number_conversion::index(index.ordinal());
     &mut self.array[slot]

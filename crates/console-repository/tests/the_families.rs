@@ -1,18 +1,9 @@
 //! What a family of crates is allowed to depend on, held against every
 //! manifest in the tree.
 //!
-//! `console-core-*` is the bottom of this workspace: arithmetic, types, and the
-//! one or two places that ask the machine a question nothing else can answer
-//! for them. Everything else may reach down into it and it reaches down into
-//! nothing, which is what makes a core crate a thing another crate can take
-//! without taking the desktop with it.
-//!
-//! Nothing was enforcing that. It was true, and it was true the way a rule kept
-//! by memory is true -- the former reconnect worker started a thread, and a sweep
-//! for EXPLICIT035 nearly gave it a dependency on `console-program-lifetime`
-//! before anyone noticed which family it was in. A dependency added in a hurry
-//! is exactly how a layer goes, and nothing about it looks wrong in the diff it
-//! arrives in.
+//! Core libraries can depend on other core libraries. Hosted operations go
+//! through the specific shared interfaces listed below. A test fixture that
+//! launches a desktop tool gives the library no such dependency.
 //!
 //! `cargo dylint` cannot ask this. A lint sees one crate being compiled and the
 //! names it spells, not the shape of the tree above it, so the question of who
@@ -29,17 +20,8 @@
 //! `console-input-controller` is the pad someone holds, and neither word is
 //! standing in for what its crate does.
 //!
-//! The third question is what a core crate may reach for rather than what it
-//! may depend on. `console-core-*` is described as arithmetic and types with no
-//! machine in them, and five of them name one: the file writer EXPLICIT040
-//! points at, the two crates that are the only holders of a `Command`, the
-//! place `HOME` is read once, and the place the locale variables are. Each of
-//! those is the crate that owns that question, which is the whole reason the
-//! other crates do not have to ask it -- so the rule is not that a core crate
-//! reaches nothing, it is that reaching is a thing someone wrote down. The
-//! list below is that writing, and a sixth core crate reaching for the
-//! filesystem, the environment or a process is red until it is either an edge
-//! on this list or not a core crate.
+//! Check direct use of standard library host types separately from dependencies.
+//! Each occurrence needs a reason, even when a caller supplies the open file.
 //!
 //! Whether a name is idiomatic and describes its job in a few words still
 //! takes a human reading. The walk that asks those questions is beside the
@@ -51,52 +33,95 @@ use std::error::Error;
 use std::path::{Path, PathBuf};
 
 use console_core_never::Never;
-use console_repository::{LocalFiles, RelativePath, root};
+use console_operating_system_relative_paths::RelativePath;
+use console_repository::{LocalFiles, root};
 
 const FAMILY: &str = "console-core-";
 
 const TEST_PROVIDERS: &[(&str, &str)] = &[
   (
-    "console-core-atomic-writes",
-    "console-application-calculator-configuration",
+    "console-core-concurrency-actors",
+    "console-operating-system-atomic-writes",
   ),
-  ("console-core-atomic-writes", "console-program-runtime"),
-  ("console-core-font-configuration", "console-waiting"),
-  ("console-core-integer-sets", "console-waiting"),
+  (
+    "console-core-concurrency-actors",
+    "console-operating-system-temporary-directories",
+  ),
+  (
+    "console-core-concurrency-actors",
+    "console-operating-system-workers",
+  ),
+  (
+    "console-core-concurrency-actors",
+    "console-operating-system-waiting",
+  ),
+  (
+    "console-core-audio-decoding-metadata",
+    "console-operating-system-atomic-writes",
+  ),
+  (
+    "console-core-audio-decoding-metadata",
+    "console-operating-system-temporary-directories",
+  ),
+  (
+    "console-core-byte-sources",
+    "console-operating-system-atomic-writes",
+  ),
+  (
+    "console-core-byte-sources",
+    "console-operating-system-temporary-directories",
+  ),
+  (
+    "console-core-curve-geometry-compatibility",
+    "console-operating-system-waiting",
+  ),
+  ("console-core-extensible-markup", "console-program-lifetime"),
+  (
+    "console-core-font-metrics",
+    "console-operating-system-atomic-writes",
+  ),
+  (
+    "console-core-font-reading",
+    "console-operating-system-atomic-writes",
+  ),
+  (
+    "console-core-integer-sets",
+    "console-operating-system-waiting",
+  ),
+  (
+    "console-core-video-decoding",
+    "console-operating-system-workers",
+  ),
   (
     "console-core-video-decoding-advanced-video-coding",
-    "console-waiting",
+    "console-operating-system-waiting",
   ),
   (
     "console-core-video-decoding-aomedia-video-1",
-    "console-waiting",
+    "console-device-external-programs",
+  ),
+  (
+    "console-core-video-decoding-aomedia-video-1",
+    "console-operating-system-atomic-writes",
+  ),
+  (
+    "console-core-video-decoding-aomedia-video-1",
+    "console-operating-system-processes",
   ),
   (
     "console-core-video-decoding-aomedia-video-1",
     "console-program-lifetime",
   ),
+  (
+    "console-core-video-decoding-aomedia-video-1",
+    "console-operating-system-waiting",
+  ),
 ];
 
 const HOST_PROVIDERS: &[(&str, &str)] = &[
-  ("console-core-effect", "console-program-lifetime"),
-  ("console-core-effect", "console-waiting"),
-  ("console-core-tracing", "console-waiting"),
   (
-    "console-core-external-programs",
-    "console-operating-system-files-local",
-  ),
-  (
-    "console-core-internal-programs",
-    "console-operating-system-files-local",
-  ),
-  ("console-core-font-database", "console-concurrency"),
-  (
-    "console-core-video-decoding-aomedia-video-1",
-    "console-concurrency",
-  ),
-  (
-    "console-core-atomic-writes",
-    "console-operating-system-atomic-writes",
+    "console-core-concurrency-actors",
+    "console-operating-system-atomic-write-contracts",
   ),
   (
     "console-core-byte-sources",
@@ -106,27 +131,57 @@ const HOST_PROVIDERS: &[(&str, &str)] = &[
     "console-core-byte-streams",
     "console-operating-system-files-local",
   ),
+  ("console-core-effect", "console-program-lifetime"),
   (
-    "console-core-font-database",
-    "console-operating-system-files-local",
+    "console-core-effect-hosted",
+    "console-operating-system-waiting",
   ),
+  ("console-core-effect-hosted", "console-program-lifetime"),
+  (
+    "console-core-effect-clock",
+    "console-operating-system-waiting",
+  ),
+  ("console-core-effect-fiber", "console-program-lifetime"),
+  ("console-core-effect-runtime", "console-program-lifetime"),
+  (
+    "console-core-effect-runtime",
+    "console-operating-system-waiting",
+  ),
+  ("console-core-effect-scheduler", "console-program-lifetime"),
+  ("console-core-effect-supervisor", "console-program-lifetime"),
   (
     "console-core-logging",
     "console-operating-system-error-reporting",
   ),
   (
-    "console-core-processes",
-    "console-operating-system-processes",
+    "console-core-path-rasterizer",
+    "console-operating-system-atomic-writes",
   ),
   (
     "console-core-randomness",
     "console-operating-system-randomness",
   ),
   (
-    "console-core-temporary-directories",
-    "console-operating-system-files-local",
+    "console-core-scalable-vector-graphics",
+    "console-operating-system-atomic-writes",
+  ),
+  (
+    "console-core-scalable-vector-graphics",
+    "console-operating-system-font-database",
+  ),
+  (
+    "console-core-text-layout",
+    "console-operating-system-atomic-writes",
+  ),
+  (
+    "console-core-text-layout",
+    "console-operating-system-font-database",
   ),
   ("console-core-text-layout", "console-operating-system-fonts"),
+  (
+    "console-core-video-decoding-aomedia-video-1",
+    "console-operating-system-workers",
+  ),
   (
     "console-core-video-decoding-aomedia-video-1",
     "console-operating-system-error-numbers",
@@ -136,8 +191,8 @@ const HOST_PROVIDERS: &[(&str, &str)] = &[
 fn manifests() -> Result<BTreeMap<String, String>, Box<dyn Error>> {
   let mut held = BTreeMap::new();
   let root = LocalFiles::run(root())?;
-  let crates = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_directory(root.join("crates")),
+  let crates = console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_directory(root.join("crates")),
   )?;
 
   for at in crates.flatten().map(|entry| entry.path()) {
@@ -147,8 +202,8 @@ fn manifests() -> Result<BTreeMap<String, String>, Box<dyn Error>> {
       None => continue,
     };
 
-    let said = match console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(&manifest),
+    let said = match console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read_text(&manifest),
     ) {
       Ok(said) => said,
       Err(_nothing_there) => continue,
@@ -259,26 +314,24 @@ fn a_core_crate_depends_on_nothing_but_the_core() -> Result<(), Box<dyn Error>> 
 
       on.into_iter()
         .reject(move |(kind, dependency)| {
-          let file_transactions = match (named.as_str(), kind, dependency.as_str()) {
- ("console-core-directory-listing" | "console-core-places", DependencyKind::Library, "console-operating-system-files-local") => said.contains("console-operating-system-files-local = { workspace = true, features = [\"transactions\"] }"),
- _ => false,
-};
           let Ok(compute) = hosted_compute(named);
           let hosted = match (dependency.as_str(), compute) {
- ("console-operating-system", Some((feature,edge))) => [feature,edge].into_iter().all(|needle| said.contains(needle)),
- _ => false,
-};
-          let media_types = match (dependency.as_str(), named.as_str()) {
- ("console-content-types", "console-core-audio-decoding-metadata" | "console-core-electronic-publication-files" | "console-core-uniform-resource-locators") => {
-   let inline = said.lines().flat_map(|line| line.strip_prefix("console-content-types = ")).any(|line| line.contains("default-features = false"));
-   let table = said.contains("[dependencies.console-content-types]\npath = \"../console-content-types\"\ndefault-features = false");
-   (inline,table) != (false,false)
- }
- _ => false,
-};
-          let test_provider = matches!((kind, TEST_PROVIDERS.contains(&(named.as_str(), dependency.as_str()))), (DependencyKind::Test,true));
+            ("console-operating-system", Some((feature, edge))) => [feature, edge]
+              .into_iter()
+              .all(|needle| said.contains(needle)),
+            _ => false,
+          };
+          let pair = (named.as_str(), dependency.as_str());
+          let fixture = matches!(kind, DependencyKind::Test) && TEST_PROVIDERS.contains(&pair);
 
-          [dependency.starts_with(FAMILY), test_provider, file_transactions, hosted, media_types, HOST_PROVIDERS.contains(&(named.as_str(), dependency.as_str()))].into_iter().any(core::convert::identity)
+          [
+            dependency.starts_with(FAMILY),
+            fixture,
+            hosted,
+            HOST_PROVIDERS.contains(&pair),
+          ]
+          .into_iter()
+          .any(core::convert::identity)
         })
         .map(move |(_, target)| format!("{named} -> {target}"))
     })
@@ -430,7 +483,11 @@ fn no_crate_is_named_for_the_mechanism_it_happens_to_be() -> Result<(), Box<dyn 
 
 const MACHINE: [&str; 3] = ["std::fs", "std::env", "std::process"];
 
-const EDGES: [(&str, &str); 19] = [
+const EDGES: &[(&str, &str)] = &[
+  (
+    "console-core-effect-filesystem",
+    "the caller's nonblocking file provider returns an open file",
+  ),
   (
     "console-core-filesystem-contract",
     "the nonblocking file provider returns an open file",
@@ -456,32 +513,8 @@ const EDGES: [(&str, &str); 19] = [
     "a program's edge, where its words come in and its exit code goes out, written once",
   ),
   (
-    "console-core-external-programs",
-    "the one list of programs this desktop did not write",
-  ),
-  (
-    "console-core-internal-programs",
-    "the other list, and where a staged binary is found",
-  ),
-  (
-    "console-core-places",
-    "where `HOME` is read, once, for the whole tree",
-  ),
-  (
     "console-core-localization",
     "where the locale variables are read, once",
-  ),
-  (
-    "console-core-temporary-directories",
-    "an empty directory of this process's own, made once",
-  ),
-  (
-    "console-core-font-configuration",
-    "font configuration files are read from the filesystem",
-  ),
-  (
-    "console-core-font-database",
-    "font files are read from the filesystem and environment variables locate them",
   ),
   (
     "console-core-font-reading",
@@ -527,15 +560,15 @@ fn a_core_crate_reaches_the_machine_only_where_it_is_the_edge() -> Result<(), Bo
   let reaching: Vec<String> = held
     .keys()
     .reject(|named| !named.starts_with(FAMILY))
-    .reject(|named| allowed.contains(&named.as_str()))
     .flat_map(|named| {
       let Ok(files) = crate_sources(&root, named);
+      let edge = allowed.contains(&named.as_str());
 
       files
         .into_iter()
         .flat_map(|at| {
-          match console_core_atomic_writes::LocalFiles::run(
-            console_core_atomic_writes::filesystem::read_text(&at),
+          match console_operating_system_atomic_writes::LocalFiles::run(
+            console_operating_system_atomic_writes::filesystem::read_text(&at),
           ) {
             Ok(said) => Some((at, said)),
             Err(_unreadable_is_not_reaching) => None,
@@ -544,6 +577,8 @@ fn a_core_crate_reaches_the_machine_only_where_it_is_the_edge() -> Result<(), Bo
         .flat_map(move |(at, said)| {
           MACHINE
             .iter()
+            .reject(move |_| edge)
+            .chain(["std::os::"].iter())
             .reject(|reach| !said.contains(*reach))
             .map(|reach| format!("{named} names {reach} in {}", at.display()))
             .collect::<Vec<String>>()
@@ -567,14 +602,14 @@ fn every_edge_named_here_is_still_a_core_crate_that_reaches() -> Result<(), Box<
   let stale: Vec<String> = EDGES
     .iter()
     .reject(|(named, _why)| {
-      let gone = !held.contains_key(*named);
+      let gone = !held.contains_key(*named) || !named.starts_with(FAMILY);
 
       let Ok(files) = crate_sources(&root, named);
       let quiet = files
         .into_iter()
         .flat_map(|at| {
-          match console_core_atomic_writes::LocalFiles::run(
-            console_core_atomic_writes::filesystem::read_text(at),
+          match console_operating_system_atomic_writes::LocalFiles::run(
+            console_operating_system_atomic_writes::filesystem::read_text(at),
           ) {
             Ok(said) => Some(said),
             Err(_unreadable_is_quiet) => None,

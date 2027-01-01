@@ -33,6 +33,9 @@ categories = ["graphics"]
 license = "AGPL-3.0-or-later"
 repository = "https://github.com/linebender/tiny-skia/tree/master/path"
 
+[package.metadata.console]
+freestanding = "alloc"
+
 [features]
 default = ["std"]
 no-std-float = ["libm"]

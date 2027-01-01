@@ -340,13 +340,6 @@ fn gray_scale(
   let Ok(planes) = bits_per_pixel(patterns);
   let size = header.grid;
   let Ok(count) = index(u64::from(size.width).within_limits_multiply(u64::from(size.height)));
-  #[cfg_attr(
-    dylint_lib = "explicit088_no_arriving_length",
-    expect(
-      explicit088_no_arriving_length,
-      reason = "the halftone header parser rejects grids whose dimensions or total cell count exceed MAX_DIMENSION or MAX_PIXELS"
-    )
-  )]
   let mut values = vec![0u32; count];
   let Ok(bits) = header.template.context_bits();
   let mut contexts = arithmetic::contexts(bits)?;

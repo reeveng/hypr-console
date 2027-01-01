@@ -10,8 +10,8 @@ description = "Directory and recursive file watches using Linux inotify."
 host-services = ["FileSystem", "System"]
 
 [target.'cfg(target_os = "linux")'.dependencies]
-console-core-atomic-writes.workspace = true
-console-core-directory-listing.workspace = true
+console-operating-system-atomic-writes.workspace = true
+console-operating-system-directory-listing.workspace = true
 console-core-iteration.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }
 console-core-never.workspace = true
@@ -25,7 +25,7 @@ console-operating-system-files-local = { workspace = true, features = ["transact
 rustix.workspace = true
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
-console-core-temporary-directories.workspace = true
+console-operating-system-temporary-directories.workspace = true
 
 [lints]
 workspace = true

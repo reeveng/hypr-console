@@ -87,13 +87,6 @@ pub struct CaseSetter<const UP_TO: usize, const WITH_DEFAULT: bool> {
 
 impl<const UP_TO: usize, const WITH_DEFAULT: bool> CaseSetter<UP_TO, WITH_DEFAULT> {
   #[inline]
-  #[cfg_attr(
-    dylint_lib = "explicit014_no_index_slice",
-    expect(
-      explicit014_no_index_slice,
-      reason = "the caller passes either a reserved segment-map row or a width-checked transform map row"
-    )
-  )]
   pub fn set<T: Copy>(
     &self,
     buf: &mut [T],
@@ -119,13 +112,6 @@ impl<const UP_TO: usize, const WITH_DEFAULT: bool> CaseSetter<UP_TO, WITH_DEFAUL
   }
 
   #[inline(always)]
-  #[cfg_attr(
-    dylint_lib = "explicit014_no_index_slice",
-    expect(
-      explicit014_no_index_slice,
-      reason = "the block geometry limits the left context update to the fixed-width context buffer"
-    )
-  )]
   pub fn set_exclusive<T, V>(
     &self,
     buf: &mut DisjointMut<T>,
@@ -159,13 +145,6 @@ impl<const UP_TO: usize, const WITH_DEFAULT: bool> CaseSet<UP_TO, WITH_DEFAULT> 
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "a shared field list updates the corresponding left-exclusive and above-disjoint AV1 block contexts without repeating their ownership rules"
-  )
-)]
 macro_rules! case_set_al {
     (
         <$UP:literal, $WD:literal>

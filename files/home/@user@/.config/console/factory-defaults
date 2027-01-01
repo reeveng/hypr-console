@@ -22,6 +22,19 @@ automatic-on-screen-keyboard=on
 automatic-close-on-screen-keyboard=on
 # Shortcut assignments use [jobs] in buttons.toml.
 
+# Touchpad feedback when switching controller profiles
+controller-router-haptics=off
+controller-game-haptics=on
+
+# Brightness in thousandths of the panel maximum
+brightness-minimum=49
+brightness-maximum=977
+brightness-step=92
+follow-light=yes
+
+# Day and night Kelvin, dusk and dawn minutes, step minutes, fallback UTC sunset and sunrise
+night-light-schedule=6500 3000 120 30 3 19:30 07:00
+
 clock=24
 search=duckduckgo
 picture-editor=org.kde.krita.desktop

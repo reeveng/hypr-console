@@ -1,8 +1,9 @@
-use console_core_atomic_writes::LocalFiles;
+use console_operating_system_atomic_writes::LocalFiles;
 use std::path::Path;
 use std::process::Output;
 
-use console_core_external_programs::Program;
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::Program;
 
 const PUBLISHER: &str = env!("CARGO_BIN_EXE_console-manifest-publish");
 const EMAIL: &str = "release-fixture@example.invalid";
@@ -23,7 +24,7 @@ fn an_offline_export_accepts_clean_files_and_refuses_the_local_git_email()
   assert!(diagnostics.contains("docs/note.txt contains the configured Git email"));
   assert!(!diagnostics.contains(EMAIL));
 
-  let removed = LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+  let removed = LocalFiles::run(console_operating_system_atomic_writes::filesystem::remove_folder_tree(
     fixture,
   ));
   removed?;
@@ -33,17 +34,17 @@ fn an_offline_export_accepts_clean_files_and_refuses_the_local_git_email()
 
 fn source_tree(fixture: &Path) -> Result<std::path::PathBuf, Box<dyn std::error::Error>> {
   let source = fixture.join("source");
-  let docs = LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+  let docs = LocalFiles::run(console_operating_system_atomic_writes::filesystem::create_folders(
     source.join("docs"),
   ));
   docs?;
-  let manifest = LocalFiles::run(console_core_atomic_writes::whole(
+  let manifest = LocalFiles::run(console_operating_system_atomic_writes::whole(
     &source.join("desktop.conf"),
     b"[desktop]\n",
   ));
   manifest?;
   let note = source.join("docs/note.txt");
-  let clean = LocalFiles::run(console_core_atomic_writes::whole(
+  let clean = LocalFiles::run(console_operating_system_atomic_writes::whole(
     &note,
     b"A release note.\n",
   ));
@@ -67,8 +68,8 @@ fn prepared() -> Result<
   (std::path::PathBuf, std::path::PathBuf, std::path::PathBuf),
   Box<dyn std::error::Error>,
 > {
-  let empty = console_core_temporary_directories::LocalTemporaryDirectories::run(
-    console_core_temporary_directories::fresh("publish-local-privacy"),
+  let empty = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+    console_operating_system_temporary_directories::fresh("publish-local-privacy"),
   );
   let fixture = empty?;
   let source = source_tree(&fixture)?;
@@ -83,7 +84,7 @@ fn dirty_export(
   note: &Path,
 ) -> Result<Output, Box<dyn std::error::Error>> {
   let text = format!("Personal contact {EMAIL}.\n");
-  let identifiable = LocalFiles::run(console_core_atomic_writes::whole(note, text.as_bytes()));
+  let identifiable = LocalFiles::run(console_operating_system_atomic_writes::whole(note, text.as_bytes()));
   identifiable?;
   publish(source, export).map_err(Into::into)
 }
@@ -105,7 +106,7 @@ fn publish(source: &Path, export: &Path) -> std::io::Result<Output> {
   console_program_lifetime::Effect::run(
     console_program_lifetime::capture_output(),
     {
-      let Ok(prepared_command) = console_core_external_programs::command_for(PUBLISHER);
+      let Ok(prepared_command) = console_device_external_programs::command_for(PUBLISHER);
       prepared_command
     }
     .current_dir(source)

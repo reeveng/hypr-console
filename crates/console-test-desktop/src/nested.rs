@@ -18,11 +18,11 @@
 use console_core_arithmetic::WithinLimitsAdd;
 use console_core_geometry::Size;
 use console_core_initialization_files::{Key, Under, field};
-use console_core_internal_programs::InternalProgram;
+use console_device_internal_programs::InternalProgram;
 use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::whole_u32;
-use console_screen::Screen;
+use console_device_screen::Screen;
 
 pub const UNIT: &str = "files/etc/systemd/user/console-input-keyboard.service";
 
@@ -46,8 +46,8 @@ pub enum Wallpaper {
 }
 
 pub fn start_session(at: &std::path::Path) -> std::io::Result<()> {
-  let keyboard = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_text(at.with_file_name(KEYBOARD)),
+  let keyboard = match console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_text(at.with_file_name(KEYBOARD)),
   ) {
     Ok(unit) => unit,
     Err(cause) => return missing_keyboard(cause),
@@ -69,13 +69,13 @@ fn missing_keyboard(cause: std::io::Error) -> std::io::Result<()> {
 fn wait_for_screens() -> Result<(), Never> {
   use std::collections::BTreeSet;
 
-  let Ok(schedule) = console_waiting::Schedule::asking_every(
+  let Ok(schedule) = console_operating_system_waiting::Schedule::asking_every(
     console_core_time::Duration::from_secs(8),
     console_core_time::Duration::from_millis(250),
   );
   let previous = BTreeSet::new();
   let steady = 0_u32;
-  let Ok(_) = console_waiting::clock::LiveClock::run(console_waiting::until_some_handed(
+  let Ok(_) = console_operating_system_waiting::clock::LiveClock::run(console_operating_system_waiting::until_some_handed(
     schedule,
     &mut (previous, steady),
     steady_screens,
@@ -119,7 +119,7 @@ fn raise_session(keyboard: &str) -> Result<(), Never> {
 fn launch(program: &str, arguments: &[&str]) -> Result<(), Never> {
   use std::process::Stdio;
 
-  let Ok(mut child) = console_core_external_programs::command_for(program);
+  let Ok(mut child) = console_device_external_programs::command_for(program);
   child.args(arguments).stdin(Stdio::null());
 
   match console_program_lifetime::Effect::run(console_program_lifetime::let_go(), &mut child) {
@@ -132,13 +132,6 @@ fn launch(program: &str, arguments: &[&str]) -> Result<(), Never> {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the compositor's output scale is a dimensionless ratio of device pixels to logical pixels"
-  )
-)]
 #[derive(Debug, Clone, Copy)]
 pub struct Scale(pub f64);
 
@@ -276,7 +269,7 @@ mod tests {
     },
     refresh: 144,
     scale: 2.5,
-    transform: console_screen::Transform::Degrees90,
+    transform: console_device_screen::Transform::Degrees90,
   };
 
   #[test]

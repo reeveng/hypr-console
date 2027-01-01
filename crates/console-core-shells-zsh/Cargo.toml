@@ -11,6 +11,7 @@ console-core-shells-contract.workspace = true
 console-core-shells-posix.workspace = true
 
 [package.metadata.console]
+freestanding = "core"
 portable = true
 
 [lints]

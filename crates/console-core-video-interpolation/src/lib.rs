@@ -90,24 +90,15 @@ fn filter_8tap_u16_row_for_sample(
   Ok(sum)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "AV1 and VP9 use this scalar convolution in their sample kernels. The primitive return type preserves the shared arithmetic API on every architecture"
-  )
-)]
 #[inline]
 #[must_use]
 pub fn convolve8<C: Copy + Into<i32>>(
   coefficients: &[C; 8],
-  mut sample_at: impl FnMut(
-    ::console_core_application_programming_interface_compatibility::NativeSize,
-  ) -> i32,
+  mut sample_at: impl FnMut(u32) -> i32,
 ) -> i32 {
   let mut sum = 0_i32;
 
-  for (tap, coefficient) in coefficients.iter().copied().enumerate() {
+  for (tap, &coefficient) in (0_u32..8).zip(coefficients) {
     let weight = <C as Into<i32>>::into(coefficient);
     let sample = sample_at(tap);
     sum = sum.wrapping_add(weight.wrapping_mul(sample));
@@ -133,13 +124,6 @@ pub fn try_convolve8<C: Copy + Into<i32>, E>(
   Ok(sum)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "the rounding operation is a const scalar primitive used directly by existing AV1 and VP9 arithmetic kernels"
-  )
-)]
 #[inline]
 #[must_use]
 pub const fn round_shift(value: i32, shift: u32) -> i32 {

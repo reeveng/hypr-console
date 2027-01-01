@@ -29,13 +29,6 @@ use zerocopy::KnownLayout;
 
 use crate::src::enum_map::DefaultValue;
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "bitflags generates the edge queries used by the restoration backends"
-  )
-)]
 mod restoration_edges {
   use bitflags::bitflags;
 

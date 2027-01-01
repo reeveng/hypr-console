@@ -28,24 +28,25 @@
 //! that drifts.
 
 use crate::ui::painting::Run;
-use console_core_arithmetic::{
-  WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
-};
+use console_core_arithmetic::{WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_color::Oklch;
 use console_core_color::palette::Wearing;
 use console_core_fonts::{Font, Weight};
 use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_schema::Effect;
-use console_defaults::{LocalDefaults, Store};
+use console_device_preferences::{LocalDefaults, Store};
 
 use super::Style;
-use console_core_number_conversion::{Float, whole_u32};
-use console_core_words::Words;
+use console_core_number_conversion::Float;
 
+#[cfg(test)]
 mod schemas;
 
-pub use schemas::{DESKTOP, FACE, InvalidPaint, PaintSchema, SIZE, SizeSchema};
+pub use console_device_reading_preferences::{
+  ColorRole, DESKTOP, FACE, InvalidPaint, Paint, PaintSchema, SIZE, SizeSchema, TYPEFACES,
+  TextScale, TextSize, Typeface, serialize,
+};
 
 const ACROSS: u32 = 10;
 
@@ -75,108 +76,6 @@ const SHADES: [Oklch; 4] = [
     ..Oklch::BLACK
   },
 ];
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the float is the relative magnification of the reader text size"
-  )
-)]
-pub struct TextScale(pub f64);
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Paint {
-  Desktop,
-  Chosen(Oklch),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Words)]
-#[schema(word)]
-pub enum ColorRole {
-  #[words(word = "background", key = "books-background")]
-  Background,
-  #[words(word = "text", key = "books-text")]
-  Text,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Words)]
-#[schema(word)]
-pub enum Typeface {
-  #[default]
-  #[words(word = "serif", says = "Serif")]
-  Serif,
-  #[words(word = "sans-serif", says = "Sans Serif")]
-  SansSerif,
-  #[words(word = "monospaced", says = "Monospaced")]
-  Monospaced,
-  #[words(word = "fantasque", says = "Fantasque")]
-  Fantasque,
-}
-
-pub const TYPEFACES: &[Typeface] = Typeface::VARIANTS;
-
-impl Typeface {
-  #[must_use]
-  pub fn family(self) -> Result<&'static str, Never> {
-    Ok(match self {
-      Typeface::Serif => console_core_fonts::SERIF,
-      Typeface::SansSerif => console_core_fonts::LETTERS,
-      Typeface::Monospaced => console_core_fonts::MONOSPACED,
-      Typeface::Fantasque => console_core_fonts::ICONS,
-    })
-  }
-
-  pub fn choose(self) -> Result<(), Never> {
-    LocalDefaults::run(FACE.choose(self))
-  }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct TextSize(pub u32);
-
-impl Default for TextSize {
-  fn default() -> Self {
-    SIZE.fallback
-  }
-}
-
-impl TextSize {
-  pub const SMALLEST: TextSize = TextSize(14);
-
-  pub const LARGEST: TextSize = TextSize(44);
-
-  const STEP: u32 = 2;
-
-  fn within(size: u32) -> Result<TextSize, Never> {
-    Ok(TextSize(
-      size.clamp(TextSize::SMALLEST.0, TextSize::LARGEST.0),
-    ))
-  }
-
-  pub fn larger(self) -> Result<TextSize, Never> {
-    TextSize::within(self.0.within_limits_add(TextSize::STEP))
-  }
-
-  pub fn smaller(self) -> Result<TextSize, Never> {
-    TextSize::within(self.0.within_limits_subtract(TextSize::STEP))
-  }
-
-  pub fn scaled(self, by: TextScale) -> Result<TextSize, Never> {
-    let Ok(size) = whole_u32(f64::from(self.0) * by.0);
-
-    TextSize::within(size)
-  }
-
-  pub fn heading(self) -> Result<u32, Never> {
-    Ok(self.0.within_limits_multiply(15).within_limits_divide(11))
-  }
-
-  pub fn choose(self) -> Result<(), Never> {
-    LocalDefaults::run(SIZE.choose(self))
-  }
-}
 
 pub const READING_WIDE: u32 = 720;
 
@@ -290,7 +189,7 @@ impl Appearance {
   #[must_use = "read one defaults snapshot for the entire appearance"]
   pub fn load<S: Store>() -> impl Effect<Appearance, Never, S> {
     |store: &mut S| {
-      let Ok(profile) = console_defaults::snapshot().run(store);
+      let Ok(profile) = console_device_preferences::snapshot().run(store);
       let Ok(page) = ColorRole::Background.key();
       let Ok(ink) = ColorRole::Text.key();
       let Ok(background) = profile.value(page);
@@ -320,21 +219,6 @@ impl Appearance {
       typeface,
       text_size,
     })
-  }
-}
-
-#[must_use]
-pub fn serialize(paint: Paint) -> Result<String, Never> {
-  Ok(match paint {
-    Paint::Desktop => DESKTOP.to_string(),
-    Paint::Chosen(color) => format!("{} {} {}", color.lightness, color.chroma, color.hue),
-  })
-}
-
-impl ColorRole {
-  pub fn choose(self, paint: Paint) -> Result<(), Never> {
-    let Ok(preference) = self.preference();
-    LocalDefaults::run(preference.choose(paint))
   }
 }
 

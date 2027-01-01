@@ -87,19 +87,19 @@
 //! ```
 
 use console_core_arithmetic::WithinLimitsSubtract;
-use console_core_atomic_writes::filesystem::TemporaryPath;
-use console_core_internal_programs::LocalInternalPrograms;
+use console_operating_system_atomic_writes::filesystem::TemporaryPath;
+use console_device_internal_programs::LocalInternalPrograms;
 use console_core_iteration::reject::*;
-use console_core_places::LocalPlaces;
+use console_device_locations::LocalPlaces;
 use std::path::Path;
 
-use console_core_directory_listing::Descend;
+use console_operating_system_directory_listing::Descend;
 use console_core_geometry::Point;
 use console_core_never::Never;
 use console_panel_user_interface::description::{
   self, Bare, Description, Line, Offers, Reachable, Spot,
 };
-use console_repository::RelativePath;
+use console_operating_system_relative_paths::RelativePath;
 
 use crate::{Error, RuntimeName, missing_is_removed};
 
@@ -109,7 +109,7 @@ const ONE_AT_A_TIME: &str = "console-panel-stage.lock";
 
 impl Room {
   fn for_one_more() -> Result<Room, Never> {
-    let Ok(runtime) = LocalPlaces::run(console_core_places::runtime_or_user());
+    let Ok(runtime) = LocalPlaces::run(console_device_locations::runtime_or_user());
     let at = runtime.join(ONE_AT_A_TIME);
 
     let Ok(held) = opened_lock(&at);
@@ -121,7 +121,7 @@ impl Room {
 
 fn opened_lock(at: &std::path::Path) -> Result<Option<std::fs::File>, Never> {
   Ok(
-    match console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::open_lock_file(
+    match console_operating_system_atomic_writes::LocalFiles::run(console_operating_system_atomic_writes::open_lock_file(
       at,
     )) {
       Ok(file) => Some(file),
@@ -142,8 +142,8 @@ fn lock_room(held: &Option<std::fs::File>, at: &std::path::Path) -> Result<(), N
 }
 
 fn lock_file(file: &std::fs::File, at: &std::path::Path) -> Result<(), Never> {
-  match console_core_atomic_writes::run_shared(
-    console_core_atomic_writes::filesystem::lock(),
+  match console_operating_system_atomic_writes::run_shared(
+    console_operating_system_atomic_writes::filesystem::lock(),
     file,
   ) {
     Ok(()) => {}
@@ -161,8 +161,8 @@ fn lock_file(file: &std::fs::File, at: &std::path::Path) -> Result<(), Never> {
 impl Drop for Room {
   fn drop(&mut self) {
     match &self.0 {
-      Some(file) => match console_core_atomic_writes::run_shared(
-        console_core_atomic_writes::filesystem::unlock(),
+      Some(file) => match console_operating_system_atomic_writes::run_shared(
+        console_operating_system_atomic_writes::filesystem::unlock(),
         file,
       ) {
         Ok(()) => {}
@@ -190,8 +190,8 @@ fn built_since_the_panel_code(program: &Path) -> Result<(), Error> {
 }
 
 fn compare_build(program: &Path, library: &Path) -> Result<(), Error> {
-  let Ok(listing) = console_core_directory_listing::LocalDirectories::run(
-    console_core_directory_listing::recursive(library, |at| {
+  let Ok(listing) = console_operating_system_directory_listing::LocalDirectories::run(
+    console_operating_system_directory_listing::recursive(library, |at| {
       let Ok(descend) = descend_bin(at);
 
       descend
@@ -254,8 +254,8 @@ fn source_file(at: &Path) -> Result<Source, Never> {
 }
 
 fn stamp_of(at: &Path) -> Result<Option<std::time::SystemTime>, Never> {
-  let about = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::metadata(at),
+  let about = match console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::metadata(at),
   ) {
     Ok(about) => about,
     Err(_unreadable) => return Ok(None),
@@ -314,20 +314,6 @@ fn stale_or_ok(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit044_no_ambient_value",
-  allow(
-    explicit044_no_ambient_value,
-    reason = "each panel this process opens needs a directory no other one is using, and checks are separate functions run beside each other with nothing above them to do the counting"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit068_no_global_mutable_state",
-  expect(
-    explicit068_no_global_mutable_state,
-    reason = "parallel panel stage instances in one process use distinct scratch paths under that process user runtime"
-  )
-)]
 static ONE_AFTER_ANOTHER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 pub struct Panel {
@@ -348,7 +334,7 @@ impl Panel {
   pub fn opening(program: &str, arguments: &[&str]) -> Result<Panel, Never> {
     let mine = ONE_AFTER_ANOTHER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
 
-    let Ok(runtime) = LocalPlaces::run(console_core_places::runtime_or_user());
+    let Ok(runtime) = LocalPlaces::run(console_device_locations::runtime_or_user());
     let name = RuntimeName::panel(mine)?;
     let Ok(here) = TemporaryPath::directory(runtime.join(name), |_, fault| {
       console_core_logging::warn!("removing test panel directory: {fault}")
@@ -403,7 +389,7 @@ impl Panel {
 
   fn script(&self, told: &Path) -> Result<Option<String>, Never> {
     let Ok(desktop) = LocalInternalPrograms::run(
-      console_core_internal_programs::beside_this_program("console-desktop"),
+      console_device_internal_programs::beside_this_program("console-desktop"),
     );
 
     let every: Vec<String> = self
@@ -437,7 +423,7 @@ impl Panel {
     require_vm()?;
     let Ok(_room) = Room::for_one_more();
     let Ok(program) = LocalInternalPrograms::run(
-      console_core_internal_programs::beside_this_program(&self.program),
+      console_device_internal_programs::beside_this_program(&self.program),
     );
     self.require_built(&program)?;
     self.prepare_told()?;
@@ -447,8 +433,8 @@ impl Panel {
   }
 
   fn require_built(&self, program: &Path) -> Result<(), Error> {
-    let built = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::metadata(program),
+    let built = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::metadata(program),
     )
     .is_ok_and(|entry| entry.is_file());
 
@@ -463,14 +449,14 @@ impl Panel {
   }
 
   fn prepare_told(&self) -> Result<(), Error> {
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::create_folders(&self.here),
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::create_folders(&self.here),
     )
     .map_err(Error::Machine)?;
     let told = self.here.join("told.jsonl");
 
-    missing_is_removed(console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::remove_file(&told),
+    missing_is_removed(console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::remove_file(&told),
     ))
     .map_err(Error::Machine)?;
 
@@ -486,9 +472,9 @@ impl Panel {
       self.arguments.join(" ")
     );
     let Ok(desktop) = LocalInternalPrograms::run(
-      console_core_internal_programs::beside_this_program("console-desktop"),
+      console_device_internal_programs::beside_this_program("console-desktop"),
     );
-    let Ok(mut nesting) = console_core_external_programs::command_for(desktop);
+    let Ok(mut nesting) = console_device_external_programs::command_for(desktop);
     nesting.arg("describe");
     nesting.arg("--bare");
     nesting.args(["--open", &opening]);
@@ -525,8 +511,8 @@ impl Panel {
 
   fn read_told(&mut self, said: &std::process::Output) -> Result<Vec<Description>, Error> {
     let told = self.here.join("told.jsonl");
-    let read = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(&told),
+    let read = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read_text(&told),
     )
     .map_err(|fault| {
       let Ok(why) = why(&said.stderr);
@@ -551,7 +537,7 @@ impl Panel {
 }
 
 fn require_vm() -> Result<(), Error> {
-  console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::filesystem::metadata(
+  console_operating_system_atomic_writes::LocalFiles::run(console_operating_system_atomic_writes::filesystem::metadata(
     "/etc/console-test-vm",
   ))
   .map_err(|fault| {

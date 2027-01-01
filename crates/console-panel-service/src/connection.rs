@@ -7,7 +7,7 @@ mod reservation;
 use std::os::fd::OwnedFd;
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, TrySendError, sync_channel};
 
-use console_concurrency::{Effect, LatestValue, WorkerStopped, Workers};
+use console_operating_system_workers::{Effect, LatestValue, WorkerStopped, Workers};
 use console_core_state_machine::identity::{Operation, Tagged};
 use console_core_state_machine::{Never, SingleEffectMachine};
 use console_core_time::Duration;

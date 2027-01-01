@@ -9,7 +9,7 @@
 //!
 //! Cargo says what it is doing as it does it -- a line per crate it starts --
 //! so the apply reads those as they go past and moves the strip on each one.
-//! The line is read through `console_terminal_progress::plain`, because Cargo
+//! The line is read through `console_program_terminal_progress::plain`, because Cargo
 //! emits color when a person is watching and the word being read arrives wrapped
 //! in escapes on exactly the runs where someone is looking at the bar.
 //!
@@ -37,7 +37,7 @@ pub const A_TICK: f64 = 1.0 / 6.0;
 pub const PACE: f64 = 20.0;
 
 pub fn names_a_crate(line: &str) -> Result<Names, Never> {
-  let Ok(plain) = console_terminal_progress::plain(line);
+  let Ok(plain) = console_program_terminal_progress::plain(line);
 
   let rest = match plain.trim_start().strip_prefix("Compiling ") {
     Some(rest) => rest,
@@ -58,13 +58,6 @@ pub enum Names {
   SomethingElse,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "one step is one crate started, and a quiet tick contributes a fraction of that step"
-  )
-)]
 pub struct CrateSteps(pub f64);
 
 pub fn far(steps: CrateSteps) -> Result<crate::going::StageFraction, Never> {

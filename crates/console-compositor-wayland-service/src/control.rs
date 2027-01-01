@@ -1,29 +1,30 @@
 //! The scripting boundary is a versioned JSON request/reply API over a Unix
 //! datagram socket. A sender binds its own address to receive its reply.
 
-use crate::binding_spec::parsed_bindings;
 use crate::configuration::Configuration;
-use crate::desktop::output::{
-  OutputChange, OutputChangeError, OutputConfigurationSnapshot, OutputSnapshot,
-};
-use crate::desktop::{
-  ActionError, Desktop, DesktopAction, LayerSnapshot, Navigation, Rejected, Target,
-  WindowSnapshot, WorkspaceSnapshot,
-};
 use crate::host::BoundPath;
+use console_compositor_configuration::{DesktopAction, Navigation, ScriptId, Target, parsed_bindings};
 use console_compositor_core::WindowMode;
 use console_compositor_core::output::{DisplayScale, InvalidScale, OutputId, Power};
 use console_compositor_core::session::GuardedStop;
 use console_compositor_layout::workspaces::{Direction, Visit};
-use console_core_atomic_writes::{Reader, filesystem::FileSystem};
+use console_compositor_wayland_desktop::controller::Controller;
+use console_compositor_wayland_desktop::desktop::output::{
+  OutputChange, OutputChangeError, OutputConfigurationSnapshot, OutputSnapshot,
+};
+use console_compositor_wayland_desktop::desktop::{
+  ActionError, Desktop, LayerSnapshot, Rejected, WindowSnapshot, WorkspaceSnapshot,
+};
+use console_compositor_wayland_native::Command;
 use console_core_finite_numbers::FiniteF32;
 use console_core_geometry::{Point, Rectangle, Size};
 use console_core_iteration::reject::*;
 use console_core_never::Never;
-use console_core_number_conversion::{fixed_index, index};
+use console_core_number_conversion::index;
 use console_core_screen_orientation::{ParseError, Transform};
 use console_operating_system::unix_datagram::{self, Datagrams};
 use console_operating_system::{Effect, run_shared};
+use console_operating_system_atomic_writes::{Reader, filesystem::FileSystem};
 use serde::Serialize;
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd};
@@ -41,8 +42,7 @@ pub fn path(display: &Path) -> Result<PathBuf, Never> {
 }
 
 use console_compositor_commands::{
-  Envelope, OutputConfiguration, ProtectionSnapshot, REQUEST_BYTES, RequestedMode, Shortcut,
-  VERSION,
+  Envelope, OutputRequest, ProtectionSnapshot, REQUEST_BYTES, RequestedMode, Shortcut, VERSION,
 };
 
 #[derive(Serialize)]
@@ -64,7 +64,7 @@ enum Reply<'desktop> {
     message: &'static str,
   },
   Shell {
-    windows: Vec<crate::desktop::ShellWindow<'desktop>>,
+    windows: Vec<console_compositor_wayland_desktop::desktop::ShellWindow<'desktop>>,
     focused: Option<u64>,
     workspaces: Vec<WorkspaceSnapshot>,
     outputs: Vec<OutputConfigurationSnapshot>,
@@ -104,12 +104,6 @@ enum Reply<'desktop> {
   FloatingWindow,
   NotPinnable,
   InvalidWorkspaceOffset,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Command {
-  Continue,
-  Stop,
 }
 
 pub struct Control<Files: FileSystem> {
@@ -165,12 +159,7 @@ impl<Files: FileSystem + Reader> Control<Files> {
     power: fn(&mut Backend, &mut Desktop, Power) -> io::Result<()>,
   ) -> io::Result<Command> {
     let packet = &mut self.packet;
-    let received =
-      run_shared(unix_datagram::receive_from(packet), &self.socket).map(|(bytes, sender)| {
-        let Ok(length) = fixed_index(bytes);
-
-        (length, sender)
-      });
+    let received = run_shared(unix_datagram::receive_from(packet), &self.socket);
     let (length, sender) = match received {
       Ok(incoming) => incoming,
       Err(fault) => {
@@ -279,21 +268,28 @@ fn answer<'desktop, Backend>(
       connector,
       settings,
     } => {
-      let Ok(reply) = configure_output(desktop, OutputId(output), &connector, settings);
+      let request = OutputRequest {
+        output,
+        connector,
+        settings,
+      };
+      let Ok(reply) = configure_outputs(desktop, &[request]);
+      (reply, Command::Continue)
+    }
+    console_compositor_commands::Command::ConfigureOutputs { outputs } => {
+      let Ok(reply) = configure_outputs(desktop, &outputs);
       (reply, Command::Continue)
     }
     console_compositor_commands::Command::FocusOutput { output } => {
       let Ok(reply) = command(desktop, DesktopAction::FocusOutput(OutputId(output)));
       reply
     }
-    console_compositor_commands::Command::SetColorGains { gains } => match gains.iter().max() {
-      Some(0..=512) => {
-        desktop.gains = gains;
-        let Ok(()) = desktop.request_repaint();
-        (Reply::Applied, Command::Continue)
+    console_compositor_commands::Command::SetColorGains { gains } => {
+      match desktop.set_color_gains(gains) {
+        Ok(()) => (Reply::Applied, Command::Continue),
+        Err(()) => (Reply::InvalidRequest, Command::Continue),
       }
-      Some(513..) | None => (Reply::InvalidRequest, Command::Continue),
-    },
+    }
     console_compositor_commands::Command::PasteInto { id } => {
       let Ok(result) = answer_for_paste_into(desktop, id);
       (result, Command::Continue)
@@ -311,8 +307,7 @@ fn answer<'desktop, Backend>(
     console_compositor_commands::Command::RegisterShortcuts { shortcuts } => {
       match Controller::register(shortcuts, sender.clone()) {
         Ok(controller) => {
-          desktop.controller = controller;
-          let Ok(()) = desktop.refresh_bindings();
+          let Ok(()) = desktop.replace_controller(controller);
           (Reply::Applied, Command::Continue)
         }
         Err(()) => (Reply::InvalidBinding, Command::Continue),
@@ -324,6 +319,8 @@ fn answer<'desktop, Backend>(
       let Ok(workspaces) = desktop.workspace_snapshots();
       let Ok(outputs) = desktop.output_configurations();
       let Ok(layers) = desktop.layer_snapshots();
+      let Ok(shortcuts) = desktop.shortcuts();
+      let Ok(seat) = desktop.seat();
       (
         Reply::Shell {
           windows,
@@ -331,11 +328,8 @@ fn answer<'desktop, Backend>(
           workspaces,
           outputs,
           layers,
-          shortcuts: &desktop.controller.shortcuts,
-          keyboard: desktop
-            .seat
-            .as_ref()
-            .map(|seat| (seat.layouts.as_slice(), seat.active_layout)),
+          shortcuts,
+          keyboard: seat.map(|seat| (seat.layouts.as_slice(), seat.active_layout)),
         },
         Command::Continue,
       )
@@ -645,7 +639,7 @@ fn answer_for_move_window_to_workspace(id: Option<u64>) -> Result<Target, Never>
 
 fn answer_for_run_script<'desktop>(
   desktop: &'desktop mut Desktop,
-  script: Option<crate::configuration::ScriptId>,
+  script: Option<ScriptId>,
 ) -> Result<Reply<'desktop>, Never> {
   Ok(match script {
     Some(found) => {
@@ -685,19 +679,10 @@ fn change_keyboard_layout(
   replacement: Option<Vec<String>>,
   selected: u32,
 ) -> Result<Reply<'static>, Never> {
-  use crate::desktop::session_lock::LockStatus;
-
-  let Ok(serial) = desktop.next_serial();
-  let Ok(lock) = desktop.lock_status();
-  let seat = match (lock, desktop.seat.as_mut()) {
-    (LockStatus::Unlocked, Some(seat)) => seat,
-    (LockStatus::Locked, _) | (LockStatus::Unlocked, None) => return Ok(Reply::InvalidRequest),
-  };
-  let Ok(layouts) = change_layouts(replacement, seat);
-
   Ok(
-    match seat.change_layout(layouts, u64::from(selected), serial) {
-      Ok(()) => Reply::Applied,
+    match desktop.change_keyboard_layout(replacement, selected) {
+      Ok(Some(())) => Reply::Applied,
+      Ok(None) => Reply::InvalidRequest,
       Err(fault) => {
         console_core_logging::warn!("compositor: changing keyboard layout: {fault}");
         Reply::InvalidRequest
@@ -706,41 +691,22 @@ fn change_keyboard_layout(
   )
 }
 
-fn change_layouts(
-  replacement: Option<Vec<String>>,
-  seat: &mut crate::seat::Seat,
-) -> Result<Vec<String>, Never> {
-  Ok(match replacement {
-    Some(layouts) => layouts,
-    None => seat.layouts.clone(),
-  })
-}
-
-fn configure_output<'desktop>(
-  desktop: &mut Desktop,
-  output: OutputId,
-  connector: &str,
-  settings: OutputConfiguration,
-) -> Result<Reply<'desktop>, Never> {
-  let scale = match DisplayScale::from_percent(settings.scale_percent) {
-    Ok(scale) => scale,
-    Err(InvalidScale::Zero) => {
-      return Ok(Reply::OutputConfigurationRejected {
+fn output_change(request: &OutputRequest) -> Result<OutputChange<'_>, Reply<'static>> {
+  let settings = &request.settings;
+  let scale =
+    DisplayScale::from_percent(settings.scale_percent).map_err(|InvalidScale::Zero| {
+      Reply::OutputConfigurationRejected {
         message: "display scale must be positive",
-      });
-    }
-  };
-  let transform = match Transform::of(settings.transform) {
-    Ok(transform) => transform,
-    Err(ParseError::Flipped(_) | ParseError::Unknown(_)) => {
-      return Ok(Reply::OutputConfigurationRejected {
-        message: "unsupported display rotation",
-      });
-    }
-  };
-  let change = OutputChange {
-    output,
-    connector,
+      }
+    })?;
+  let transform = Transform::of(settings.transform).map_err(|fault| match fault {
+    ParseError::Flipped(_) | ParseError::Unknown(_) => Reply::OutputConfigurationRejected {
+      message: "unsupported display rotation",
+    },
+  })?;
+  Ok(OutputChange {
+    output: OutputId(request.output),
+    connector: &request.connector,
     mode: settings.mode,
     position: Point {
       x: settings.x,
@@ -748,17 +714,34 @@ fn configure_output<'desktop>(
     },
     scale,
     transform,
-  };
-
-  configure_output_with_change(desktop, change)
+  })
 }
 
-fn configure_output_with_change<'desktop>(
+fn configure_outputs(
   desktop: &mut Desktop,
-  change: OutputChange<'_>,
-) -> Result<Reply<'desktop>, Never> {
-  let message = match desktop.configure_output(change) {
+  requests: &[OutputRequest],
+) -> Result<Reply<'static>, Never> {
+  match requests {
+    [] => return Ok(Reply::InvalidRequest),
+    [_, ..] => {}
+  }
+
+  let parsed = requests
+    .iter()
+    .map(output_change)
+    .collect::<Result<Vec<_>, _>>();
+  let changes = match parsed {
+    Ok(changes) => changes,
+    Err(refusal) => return Ok(refusal),
+  };
+  let outcome = desktop.configure_outputs(&changes);
+  output_reply(outcome)
+}
+
+fn output_reply(outcome: Result<(), OutputChangeError>) -> Result<Reply<'static>, Never> {
+  let message = match outcome {
     Ok(()) => return Ok(Reply::Applied),
+    Err(OutputChangeError::DuplicateOutput) => "display listed more than once",
     Err(OutputChangeError::UnknownOutput) => return Ok(Reply::UnknownOutput),
     Err(OutputChangeError::Locked) => {
       "display settings are locked while the session is protected"
@@ -797,19 +780,15 @@ fn command(
   Ok((reply, Command::Continue))
 }
 
-mod controller;
-pub use controller::Controller;
-
 impl<Files: FileSystem> Control<Files> {
   pub fn deliver_shortcuts(&self, desktop: &mut Desktop) -> Result<(), Never> {
-    let controller = &mut desktop.controller;
-    let endpoint = match &controller.endpoint {
-      Some(endpoint) => endpoint,
-      None => return Ok(()),
+    let (endpoint, pending) = match desktop.shortcut_delivery() {
+      Ok(Some(delivery)) => delivery,
+      Ok(None) => return Ok(()),
     };
     let mut lost = None;
 
-    for index in controller.pending.drain(..) {
+    for index in pending {
       let bytes = index.to_le_bytes();
 
       match run_shared(
@@ -833,11 +812,87 @@ impl<Files: FileSystem> Control<Files> {
     lost: Option<Controller>,
   ) -> Result<(), Never> {
     match lost {
-      Some(replacement) => {
-        desktop.controller = replacement;
-        desktop.refresh_bindings()
-      }
+      Some(replacement) => desktop.replace_controller(replacement),
       None => Ok(()),
     }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use console_compositor_commands::OutputConfiguration;
+  use console_compositor_wayland_desktop::desktop::OUTPUT;
+  use console_core_display_modes::AvailableMode;
+
+  fn monitor(output: u32, x: i32) -> OutputRequest {
+    OutputRequest {
+      output,
+      connector: format!("CONSOLE-{output}"),
+      settings: OutputConfiguration {
+        mode: AvailableMode {
+          width: OUTPUT.size.width,
+          height: OUTPUT.size.height,
+          refresh_millihertz: OUTPUT.refresh_millihertz,
+        },
+        x,
+        y: 0,
+        scale_percent: 100,
+        transform: 0,
+      },
+    }
+  }
+
+  #[test]
+  fn a_layout_keeps_matching_positions_when_scaling_the_first_display() -> io::Result<()> {
+    let Ok(mut desktop) = Desktop::new(OUTPUT);
+    let Ok(specs) = desktop.virtual_specs(&[OUTPUT.size]);
+    desktop.set_outputs(&specs)?;
+    let layout = |scene: &Desktop| {
+      let Ok(displays) = scene.displays();
+      displays
+        .map(|display| (display.origin.x, display.geometry.logical.width))
+        .collect::<Vec<_>>()
+    };
+    assert_eq!(layout(&desktop), [(0, 800), (800, 800)]);
+    let mut first = monitor(1, 0);
+    first.settings.scale_percent = 200;
+    let Ok(edited) = configure_outputs(&mut desktop, std::slice::from_ref(&first));
+    assert!(matches!(edited, Reply::Applied));
+    assert_eq!(layout(&desktop), [(0, 400), (400, 800)]);
+    let Ok(reset) = configure_outputs(&mut desktop, &[monitor(1, 0)]);
+    assert!(matches!(reset, Reply::Applied));
+    assert_eq!(layout(&desktop), [(0, 800), (800, 800)]);
+
+    let Ok(reply) = configure_outputs(&mut desktop, &[first, monitor(2, 800)]);
+    assert!(matches!(reply, Reply::Applied));
+    assert_eq!(layout(&desktop), [(0, 400), (800, 800)]);
+    Ok(())
+  }
+
+  #[test]
+  fn native_layout_checks_the_final_positions_before_committing() -> io::Result<()> {
+    let Ok(mut desktop) = Desktop::new(OUTPUT);
+    let Ok(specs) = desktop.virtual_specs(&[OUTPUT.size]);
+    desktop.set_outputs(&specs)?;
+    let positions = |scene: &Desktop| {
+      let Ok(displays) = scene.displays();
+      displays.map(|display| display.origin.x).collect::<Vec<_>>()
+    };
+    let Ok(initial) = configure_outputs(&mut desktop, &[monitor(1, 100), monitor(2, 900)]);
+    assert!(matches!(initial, Reply::Applied));
+    let mut unavailable = monitor(2, 900);
+    unavailable.settings.mode.width = 1;
+
+    for invalid in [unavailable, monitor(2, 1800), monitor(1, 100)] {
+      let Ok(reply) = configure_outputs(&mut desktop, &[monitor(1, 1800), invalid]);
+      assert!(matches!(reply, Reply::OutputConfigurationRejected { .. }));
+      assert_eq!(positions(&desktop), [100, 900]);
+    }
+
+    let Ok(swapped) = configure_outputs(&mut desktop, &[monitor(1, 900), monitor(2, 100)]);
+    assert!(matches!(swapped, Reply::Applied));
+    assert_eq!(positions(&desktop), [900, 100]);
+    Ok(())
   }
 }

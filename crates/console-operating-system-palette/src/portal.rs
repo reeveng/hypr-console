@@ -1,7 +1,7 @@
 //! The user's appearance preferences from the XDG Settings portal.
 
-use console_bus::connection::{Bus, ConnectionError, Connector, Effect};
-use console_bus::messages::{Kind, Message, Value, Whom};
+use console_bus_freedesktop::connection::{Bus, ConnectionError, Connector, Effect};
+use console_bus_freedesktop::messages::{Kind, Message, Value, Whom};
 use console_core_color::Rgba;
 use console_core_color::palette::{Appearance, ColorScheme};
 use console_core_never::Never;

@@ -5,7 +5,7 @@ use super::{PackageServices, Profile, Source};
 use crate::flatpak::{self, Installation, Reference};
 use crate::user::Installable;
 use crate::{system, tools};
-use console_core_external_programs::Installed;
+use console_device_external_programs::Installed;
 use console_core_never::Never;
 use console_core_schema::{Effect, Equivalence, Identity, Schema, Text, first_by_key};
 use std::cmp::Ordering;

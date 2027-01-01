@@ -4,24 +4,22 @@
 //! for this pass to copy.
 
 use console_core_arithmetic::WithinLimitsSubtract;
-use console_core_atomic_writes::LocalFiles;
-use console_core_atomic_writes::filesystem::{self, FileSystem};
-use console_core_atomic_writes::{
+use console_operating_system_atomic_writes::LocalFiles;
+use console_operating_system_atomic_writes::filesystem::{self, FileSystem};
+use console_operating_system_atomic_writes::{
   Effect, Reader, Unwritten, Writer, read_bytes, run_shared, whole_without_overwriting,
 };
 use console_core_bytes::hex::{self, Case};
 use console_core_never::Never;
-use console_core_places::Base;
-use console_core_places::{LocalPlaces, Locations};
+use console_device_locations::Base;
+use console_device_locations::{LocalPlaces, Locations};
 use console_core_randomness::SharedRegistry;
 use console_operating_system_wall_clock::{UnixTime, wall_time};
 use console_operating_system_wall_clock_local::SystemWallClock;
 use core::fmt;
-use rustix::fs::{FlockOperation, flock};
 use serde_json::json;
 use std::fs::File;
 use std::io;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::string::{String, ToString};
 use std::sync::OnceLock;
@@ -83,13 +81,6 @@ impl OrbitServices for LocalOrbit {
     &mut self.0
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit026_env_read_once",
-    expect(
-      explicit026_env_read_once,
-      reason = "this is the configuration boundary for the Orbit reporting destination"
-    )
-  )]
   fn configured_destination(&mut self) -> io::Result<Option<String>> {
     match std::env::var(DSN) {
       Ok(value) => Ok(Some(value)),
@@ -103,14 +94,14 @@ impl OrbitServices for LocalOrbit {
   }
 
   fn try_lock_directory(&mut self, directory: &Path) -> io::Result<Option<File>> {
-    let lock = LocalFiles::run(console_core_atomic_writes::filesystem::open_read_only(
+    let lock = LocalFiles::run(console_operating_system_atomic_writes::filesystem::open_read_only(
       directory,
     ))?;
 
-    match flock(&lock, FlockOperation::NonBlockingLockExclusive) {
+    match filesystem::try_lock().run(&mut &lock) {
       Ok(()) => Ok(Some(lock)),
-      Err(rustix::io::Errno::WOULDBLOCK) => Ok(None),
-      Err(fault) => Err(io::Error::from(fault)),
+      Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+      Err(std::fs::TryLockError::Error(fault)) => Err(fault),
     }
   }
 
@@ -193,7 +184,7 @@ impl Destination {
   pub fn outbox<Dependency: Locations>(&self) -> impl Effect<Option<Outbox>, Never, Dependency> {
     move |places: &mut Dependency| {
       let Ok(state) = Base::State.ours().run(places);
-      let Ok(runtime) = console_core_places::application_runtime().run(places);
+      let Ok(runtime) = console_device_locations::application_runtime().run(places);
 
       Ok(state.map(|state_base| Outbox {
         ids: SharedRegistry::default(),
@@ -296,21 +287,17 @@ impl Outbox {
 
 fn private_directory(directory: &Path) -> io::Result<()> {
   LocalFiles::run(filesystem::create_private_folders(directory))?;
-  let metadata = LocalFiles::run(console_core_atomic_writes::filesystem::link_metadata(
+  let metadata = LocalFiles::run(console_operating_system_atomic_writes::filesystem::link_metadata(
     directory,
   ))?;
 
-  let private = match (metadata.is_dir(), metadata.mode() & 0o077) {
-    (true, 0) => metadata.uid() == rustix::process::geteuid().as_raw(),
-    _ => false,
-  };
-
-  private.then_some(()).ok_or_else(|| {
-    io::Error::new(
-      io::ErrorKind::PermissionDenied,
-      "the Orbit report directory must be private to its owner",
-    )
-  })
+  console_operating_system_files_local::transactions::require_private_directory(&metadata)
+    .map_err(|fault| {
+      io::Error::new(
+        fault.kind(),
+        "the Orbit report directory must be private to its owner",
+      )
+    })
 }
 
 fn slots(directory: &Path) -> Result<impl Iterator<Item = PathBuf> + '_, Never> {
@@ -357,20 +344,6 @@ fn save(directory: &Path, envelope: &[u8], services: &mut impl OrbitServices) ->
   ))
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit068_no_global_mutable_state",
-  expect(
-    explicit068_no_global_mutable_state,
-    reason = "the process-wide reporting configuration is read once and then immutable"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit044_no_ambient_value",
-  expect(
-    explicit044_no_ambient_value,
-    reason = "the host opts in through the configuration boundary and all library diagnostics share that fixed destination"
-  )
-)]
 static OUTBOX: OnceLock<Option<Outbox>> = OnceLock::new();
 
 pub fn keep(
@@ -423,13 +396,6 @@ fn envelope(
   id: [u8; 16],
 ) -> io::Result<String> {
   let Ok(event_id) = hex::encode(&id, Case::Lower);
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "Iterator::take uses a native count for the fixed report character limit"
-    )
-  )]
   let formatted: String = message
     .to_string()
     .chars()

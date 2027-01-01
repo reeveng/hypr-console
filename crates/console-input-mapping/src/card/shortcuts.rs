@@ -3,11 +3,11 @@
 
 use std::path::Path;
 
-use console_button_guide::guide::{Line, Section};
+use console_input_button_guide::guide::{Line, Section};
 use console_compositor::{ActiveWindow, LocalCompositor, ask};
-use console_core_atomic_writes::{LocalFiles, read_bounded_text};
+use console_operating_system_atomic_writes::{LocalFiles, read_bounded_text};
 use console_core_never::Never;
-use console_core_places::{LocalPlaces, application_runtime};
+use console_device_locations::{LocalPlaces, application_runtime};
 use console_input_configuration::application::{self, MAX_BYTES, MAX_ROWS};
 
 pub(super) fn focused() -> Result<Option<Section>, Never> {
@@ -90,7 +90,7 @@ mod tests {
 
   #[test]
   fn the_focused_guide_receives_the_effective_application_shortcut() -> Result<(), &'static str> {
-    use console_core_atomic_writes::Effect;
+    use console_operating_system_atomic_writes::Effect;
     use console_input_configuration::bindings::{Input, Job, Tasks};
     let tasks = Tasks::read("[jobs]\n\"app.reader.find\" = \"keyboard: ctrl + k\"")
       .map_err(|_| "invalid settings")?;

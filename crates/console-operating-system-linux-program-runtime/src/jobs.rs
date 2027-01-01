@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, btree_map::Entry};
 use std::io;
 use std::sync::mpsc::SyncSender;
 
-use console_concurrency::{HostWorkers, Worker, WorkerState, Workers};
+use console_operating_system_workers::{HostWorkers, Worker, WorkerState, Workers};
 use console_core_never::Never;
 use console_program_contract::{Answer, ExitStatus, Fork, Task};
 use console_program_lifetime::{Insistence, Interruption};
@@ -170,7 +170,7 @@ fn refused(called: &str, fork: &Fork, fault: &io::Error) -> Result<Answer, Never
 }
 
 fn joined(worker: Worker) -> Result<(), Never> {
-  match console_concurrency::Workers::join(&HostWorkers::default(), worker) {
+  match console_operating_system_workers::Workers::join(&HostWorkers::default(), worker) {
     Ok(()) => {}
     Err(_panicked) => console_core_logging::error!("the process worker stopped unexpectedly"),
   }
@@ -249,7 +249,7 @@ mod tests {
   use console_core_time::Duration;
   use std::sync::mpsc::sync_channel;
 
-  use console_core_external_programs::Program;
+  use console_device_external_programs::Program;
   use console_core_state_machine::{EffectCollector, MultiEffectMachine};
   use console_program_contract::{
     Command, Effect, Event, Exit, JobId, JobOwner, Subscription, Timer,
@@ -261,10 +261,10 @@ mod tests {
 
   #[test]
   fn an_inbox_probe_leaves_an_unfinished_sender_owned_until_shutdown() {
-    let Ok(id) = console_concurrency::WorkerId::from_bits(1);
+    let Ok(id) = console_operating_system_workers::WorkerId::from_bits(1);
     let (sent, received) = sync_channel(1);
     let Ok(worker) = Worker::new(id, move || {
-      sent.try_send(()).map_err(|_| console_concurrency::Failed)
+      sent.try_send(()).map_err(|_| console_operating_system_workers::Failed)
     });
     let mut jobs = Tasks {
       retirement: Retirement::AwaitingExit(worker),
@@ -315,13 +315,6 @@ mod tests {
     type Request = Event<Never>;
     type Effect = Effect<Never>;
 
-    #[cfg_attr(
-      dylint_lib = "explicit043_no_unmatched_listen",
-      expect(
-        explicit043_no_unmatched_listen,
-        reason = "the zero interval is rejected before subscription and exercises error cleanup"
-      )
-    )]
     fn initialize(
       end: &End,
       _previous: Option<()>,

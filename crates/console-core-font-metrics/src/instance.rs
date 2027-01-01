@@ -10,35 +10,14 @@ use console_core_never::Never;
 #[doc = " Type for a normalized variation coordinate."]
 pub type NormalizedCoord = console_core_font_reading::types::F2Dot14;
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "This newtype stores the fractional component of a measurement in PixelsPerEm"
-  )
-)]
 #[doc = "Font size in device pixels per em."]
 #[derive(Copy, Clone, Default, PartialEq, PartialOrd, Debug)]
 pub struct PixelsPerEm(pub f32);
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "This newtype stores the fractional component of a measurement in FontUnits"
-  )
-)]
 #[doc = "Distance in the design grid of the font."]
 #[derive(Copy, Clone, Default, PartialEq, PartialOrd, Debug)]
 pub struct FontUnits(pub f32);
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "This newtype stores the fractional component of a measurement in Pixels"
-  )
-)]
 #[doc = "Distance in bitmap pixels."]
 #[derive(Copy, Clone, Default, PartialEq, PartialOrd, Debug)]
 pub struct Pixels(pub f32);
@@ -57,13 +36,6 @@ pub struct Size(Option<f32>);
 impl Size {
   #[doc = " Creates a new font size from the given value in pixels per em units."]
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "Size constructs the ratio of device pixels to one em from a numeric scale"
-    )
-  )]
   pub fn new(ppem: f32) -> Result<Self, Never> {
     Ok(Self(Some(ppem)))
   }
@@ -228,11 +200,10 @@ impl Location {
   #[doc = ""]
   #[doc = " Coordinates default to zero. The OpenType axis count is a 16-bit field."]
   #[must_use]
-  pub fn new(
-    len: ::console_core_application_programming_interface_compatibility::NativeSize,
-  ) -> Result<Self, Never> {
+  pub fn new(len: u64) -> Result<Self, Never> {
+    let Ok(count) = console_core_number_conversion::index(len.min(65_535));
     Ok(Self {
-      coords: vec![NormalizedCoord::default(); len.min(65_535)],
+      coords: vec![NormalizedCoord::default(); count],
     })
   }
 

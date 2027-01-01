@@ -10,7 +10,7 @@
 //! settle by deleting it in the same commit that emptied it.
 //!
 //! `FORK_SOURCES` was the other half of this and is gone. It held back
-//! `crates/console-resume` for the few days that crate was a fork's source
+//! `crates/console-session-restore` for the few days that crate was a fork's source
 //! sitting in the workspace, and it was the right shape for exactly as long as
 //! the question was "whose release is this". It stopped being: the port is most
 //! of that crate now, and a workspace whose `members` and `Cargo.lock` name a
@@ -42,7 +42,7 @@ use console_core_never::Never;
 
 pub const FORKS: [&str; 0] = [];
 
-pub const VENDORED: [&str; 2] = ["crates/console-resume", "crates/console-core-text-layout"];
+pub const VENDORED: [&str; 2] = ["crates/console-session-restore", "crates/console-core-text-layout"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fork {
@@ -162,8 +162,8 @@ mod tests {
 
   #[test]
   fn a_fork_the_workspace_builds_from_source_is_carried_like_any_other_crate() {
-    let Ok(manifest) = is_fork("crates/console-resume/Cargo.toml");
-    let Ok(source) = is_fork("crates/console-resume/src/session.rs");
+    let Ok(manifest) = is_fork("crates/console-session-restore/Cargo.toml");
+    let Ok(source) = is_fork("crates/console-session-restore/src/session.rs");
     let Ok(license) = is_fork("docs/third-party/console-resume.txt");
 
     assert_eq!(manifest, Fork::No);
@@ -176,7 +176,7 @@ mod tests {
     let tracked = [
       "justfile",
       "files/usr/local/bin/kew",
-      "crates/console-resume/src/session.rs",
+      "crates/console-session-restore/src/session.rs",
       "crates/console-input-keyboard-service/src/palette.rs",
       "docs/architecture/map.dot",
     ];
@@ -186,7 +186,7 @@ mod tests {
       carried,
       [
         "justfile".to_string(),
-        "crates/console-resume/src/session.rs".to_string(),
+        "crates/console-session-restore/src/session.rs".to_string(),
         "crates/console-input-keyboard-service/src/palette.rs".to_string(),
         "docs/architecture/map.dot".to_string(),
       ]

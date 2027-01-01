@@ -1,12 +1,12 @@
 //! Only the lock screen launched on this private connection may recover a lock.
 
-use crate::desktop::Desktop;
+use console_compositor_wayland_desktop::desktop::Desktop;
 use console_core_computer_concepts::Equality;
-use console_core_external_programs::command_for;
-use console_core_internal_programs::LOCK_RECOVER;
 use console_core_never::Never;
 use console_core_state_machine::{SingleEffectMachine, SingleTransition};
 use console_core_time::Duration;
+use console_device_external_programs::command_for;
+use console_device_internal_programs::LOCK_RECOVER;
 use console_operating_system::Effect;
 use console_operating_system::program_lifetime::{BoundToParent, LocalSignals, alongside};
 use console_operating_system::wayland::server::DisplayHandle;
@@ -20,18 +20,10 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
+use console_compositor_wayland_desktop::desktop::session_lock::{Need, RecoveryClient};
+
 mod policy;
 use policy::{ChildStatus, Launch, Observation, Request, StopReason, Supervisor, Work, Worker};
-
-pub enum Need {
-  Unneeded,
-  Replacement,
-  OwnedBy(ClientId),
-}
-
-pub struct RecoveryClient;
-
-impl ClientData for RecoveryClient {}
 
 pub struct Recovery {
   program: PathBuf,

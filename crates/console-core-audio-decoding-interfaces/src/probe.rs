@@ -378,13 +378,6 @@ impl Probe {
 }
 
 #[macro_export]
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "every demuxer in the family declares what it can read with this one definition, which builds its descriptor from its own `try_new` and `score`"
-  )
-)]
 macro_rules! support_format {
   ($short_name:expr, $long_name:expr, $exts:expr, $mimes:expr, $markers:expr) => {
     Descriptor {
@@ -400,13 +393,6 @@ macro_rules! support_format {
 }
 
 #[macro_export]
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "every metadata reader in the family declares what it can read with this one definition, which builds its descriptor from its own `new` and `score`"
-  )
-)]
 macro_rules! support_metadata {
   ($short_name:expr, $long_name:expr, $exts:expr, $mimes:expr, $markers:expr) => {
     Descriptor {

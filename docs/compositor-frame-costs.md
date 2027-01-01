@@ -115,8 +115,8 @@ Run the two isolated benchmarks with the default features on Linux.
 
 ```sh
 for case in benchmark_handheld_scanout_rotation benchmark_stationary_focus; do
-  cargo test --release --locked -p console-compositor-wayland-service \
-    --bin console-compositor-service "$case" -- --ignored --nocapture
+  cargo test --release --locked -p console-compositor-wayland-desktop \
+    --lib "$case" -- --ignored --nocapture
 done
 ```
 

@@ -11,7 +11,10 @@
 //! The scalar transform is the only one. The SIMD one this began with was
 //! behind features nothing here turned on, and `rustfft` with it.
 
+#![cfg_attr(not(feature = "std"), no_std)]
 #![forbid(unsafe_code)]
+
+extern crate alloc;
 
 mod complex;
 mod fft;
@@ -20,6 +23,13 @@ pub mod mdct;
 use core::fmt;
 
 pub use mdct::Imdct;
+
+#[doc = "Functions needed only while building the transform tables. Angles are in radians."]
+pub struct TransformMath {
+  pub sine: fn(f64) -> f64,
+  pub cosine: fn(f64) -> f64,
+  pub square_root: fn(f64) -> f64,
+}
 
 enum TransformSize {
   Supported,

@@ -1,8 +1,8 @@
 use std::io::{Cursor, Read, Write};
 
-use console_concurrency::for_each;
 use console_core_extensible_markup::{Document, Dtd, ParsingOptions};
 use console_operating_system::processor_budget::{SystemProcessorBudget, cores};
+use console_operating_system_workers::for_each;
 
 type Failure = Box<dyn std::error::Error + Send + Sync>;
 
@@ -28,9 +28,11 @@ const PNG_SUITE: &[(&str, &[u8])] = &[
 #[test]
 fn pngsuite_pixels_match_the_reference_decoder() -> Result<(), Failure> {
   let Ok(cores) = SystemProcessorBudget::run(cores());
-  let compared = for_each(cores, PNG_SUITE, |(name, bytes)| {
-    let ours =
-      console_core_portable_network_graphics_files::decoded_rgba(bytes, console_core_portable_network_graphics_files::Reduction::HighByte)?;
+  let compared = cores.run(for_each(PNG_SUITE, |(name, bytes)| {
+    let ours = console_core_portable_network_graphics_files::decoded_rgba(
+      bytes,
+      console_core_portable_network_graphics_files::Reduction::HighByte,
+    )?;
     let mut decoder = png::Decoder::new(Cursor::new(bytes));
     decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
     let mut reader = decoder.read_info()?;
@@ -59,7 +61,7 @@ fn pngsuite_pixels_match_the_reference_decoder() -> Result<(), Failure> {
       Some(()) => Ok::<(), Failure>(()),
       None => Err(format!("PNG conformance mismatch for {name}").into()),
     }
-  })?;
+  }))?;
 
   for result in compared {
     result?;

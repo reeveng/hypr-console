@@ -229,7 +229,10 @@ impl TableId {
     let Ok(len) = console_core_number_conversion::fitted::<_, u32>(length);
 
     Ok(Some(Self {
-      checksum: console_core_font_reading::tables::compute_checksum(bytes),
+      checksum: {
+        let Ok(parsed) = console_core_font_reading::tables::compute_checksum(bytes);
+        parsed
+      },
       len,
     }))
   }

@@ -7,7 +7,9 @@
 //! Stop and exit take priority at each wait. The deadline excludes equality.
 
 use crate::native;
-use console_core_state_machine::{Never, SingleEffectMachine, SingleTransition, effect_services};
+use console_core_state_machine::{
+  EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
+};
 use console_core_time::{Duration, DurationArithmetic};
 use console_operating_system::latch::Ready;
 use std::cmp::Ordering;
@@ -58,11 +60,18 @@ pub(super) enum Work {
   Pause(Duration, io::Error),
 }
 
-effect_services! {
-  Work {
-    Self::Check => [Clock, Process, Session],
-    Self::Probe => [Clock, Compositor],
-    Self::Pause(..) => [Clock, Process, Session, Diagnostics],
+impl EffectDependencies for Work {
+  fn services(&self) -> Result<&'static [Service], Never> {
+    Ok(match self {
+      Self::Check => &[Service::Clock, Service::Process, Service::Session],
+      Self::Probe => &[Service::Clock, Service::Compositor],
+      Self::Pause(..) => &[
+        Service::Clock,
+        Service::Process,
+        Service::Session,
+        Service::Diagnostics,
+      ],
+    })
   }
 }
 

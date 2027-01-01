@@ -4,20 +4,19 @@
 //! Stop both tasks before reusing their private pages, even on a failed turn.
 
 use super::{
-  AddressSpace, Error, ExperimentError, Kernel, Task, Turn, driver,
+  AddressSpace, Error, ExperimentError, Task, driver,
   frame::{Call, Entry},
+  providers::{self, Behavior, Dispatch, Pool},
   session::Host,
 };
-use crate::virtio_block::recovery::Disk;
+use crate::virtio_block::recovery::{Disk, command::Location};
 use console_core_never::Never;
 
 use console_operating_system_consoleos::interprocess_communication::{
-  block::{Volume, driver::wire::MAX_BLOCK_REQUESTS},
+  block::{Completion, Operation, Volume, driver::wire::MAX_BLOCK_REQUESTS},
   document_store::{Commit, Document, OperationIdentifier},
 };
-use console_program_contract::services::storage::{
-  Block, BlockReading, BlockSynchronization, BlockWriting,
-};
+
 use core::fmt::Write;
 
 #[path = "../../../native-storage/filesystem_wire.rs"]
@@ -43,26 +42,52 @@ impl Host<'_, '_> {
     request: Option<Document>,
     retained: Option<Document>,
   ) -> Result<ResultOfCall, Error> {
-    self.with_pair(IMAGE, driver::IMAGE, |kernel, turn, pair| {
-      let mut device = driver::Process::start(pair.service, pair.driver, volume)?;
-      let mut endpoint = Slot {
-        task: pair.service,
-        space: &mut pair.spaces[0],
-        device: &mut device,
-        disk,
-      };
-      let response = endpoint.call(kernel, turn, request, retained);
-      let Ok(()) = device.retire();
-      response
-    })
+    let cpu = Dispatch::new(self.kernel, &mut self.turn);
+    let target = driver::Target {
+      disk,
+      location: Location::Primary,
+      behavior: Behavior::Run,
+    };
+    providers::run(
+      self
+        .storage
+        .attempt(&cpu, target, volume, request, retained),
+    )
   }
 }
 
-struct Slot<'a, 'task> {
+impl Pool<'_> {
+  pub(super) async fn attempt(
+    &mut self,
+    cpu: &Dispatch<'_, '_>,
+    target: driver::Target<'_>,
+    volume: Volume,
+    request: Option<Document>,
+    retained: Option<Document>,
+  ) -> Result<ResultOfCall, Error> {
+    self
+      .with_pair(cpu, IMAGE, driver::IMAGE, async |pair| {
+        let mut device = driver::Process::start(pair.service, pair.driver, volume)?;
+        let [space, _] = pair.spaces;
+        let mut endpoint = Slot {
+          task: pair.service,
+          space,
+          device: &mut device,
+          target,
+        };
+        let response = endpoint.call(cpu, request, retained).await;
+        let Ok(()) = device.retire();
+        response
+      })
+      .await
+  }
+}
+
+struct Slot<'a, 'task, 'disk> {
   task: &'a mut Task,
   space: &'a mut AddressSpace,
   device: &'a mut driver::Process<'task>,
-  disk: &'a mut Disk,
+  target: driver::Target<'disk>,
 }
 
 fn words(document: Option<Document>) -> Result<(u64, u64), Never> {
@@ -75,11 +100,10 @@ fn words(document: Option<Document>) -> Result<(u64, u64), Never> {
   }
 }
 
-impl Slot<'_, '_> {
-  fn call(
+impl Slot<'_, '_, '_> {
+  async fn call(
     &mut self,
-    kernel: &mut Kernel,
-    turn: &mut Turn<'_>,
+    cpu: &Dispatch<'_, '_>,
     request: Option<Document>,
     retained: Option<Document>,
   ) -> Result<ResultOfCall, Error> {
@@ -105,7 +129,7 @@ impl Slot<'_, '_> {
     );
 
     for index in 0..=MAX_BLOCK_REQUESTS {
-      let call = self.task.next_call(turn)?;
+      let call = self.task.next_call(cpu).await?;
       let action = call.action;
       let at = call.argument;
 
@@ -126,35 +150,38 @@ impl Slot<'_, '_> {
       (index < MAX_BLOCK_REQUESTS)
         .then_some(())
         .ok_or(Error::DispatchLimit)?;
-      self.io(kernel, turn, action, Block(at))?;
+      self.io(cpu, action, at).await?;
       let Ok(()) = self.task.context.respond(0);
     }
 
     Err(Error::DispatchLimit)
   }
 
-  fn io(
-    &mut self,
-    kernel: &mut Kernel,
-    turn: &mut Turn<'_>,
-    action: u64,
-    block: Block,
-  ) -> Result<(), Error> {
-    let current = Turn {
-      stack: turn.stack,
-      controls: turn.controls,
-    };
-    let Ok(mut device) = self
-      .device
-      .bind(kernel, self.task.process.id, self.disk, current);
+  async fn io(&mut self, cpu: &Dispatch<'_, '_>, action: u64, at: u64) -> Result<(), Error> {
     let bytes = self.space.scratch::<512>()?;
-    let result = match action {
-      wire::READ => device.read_blocks(block, bytes),
-      wire::WRITE => device.write_blocks(block, bytes),
-      wire::FLUSH => device.flush(),
+    let (operation, payload): (Operation, &[u8]) = match action {
+      wire::READ => (Operation::Read(at), &[]),
+      wire::WRITE => (Operation::Write(at), bytes),
+      wire::FLUSH => (Operation::Flush, &[]),
       _ => return Err(Error::Transport),
     };
-    result.map_err(super::session::storage_error)
+    let completion = self
+      .device
+      .transfer(
+        cpu,
+        self.task.process.id,
+        &mut self.target,
+        operation,
+        payload,
+      )
+      .await
+      .map_err(super::session::storage_error)?;
+    match completion {
+      Completion::Read(data) => *bytes = data,
+      Completion::Written | Completion::Flushed => {}
+      Completion::Failed(_) => return Err(Error::Transport),
+    }
+    Ok(())
   }
 
   fn verified(call: Call) -> Result<ResultOfCall, Error> {

@@ -68,15 +68,15 @@ fn still(stage: &mut Desktop) -> CheckResult {
   after_removal(
     checked,
     &at,
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::remove_folder_tree(&at),
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::remove_folder_tree(&at),
     ),
   )
 }
 
 fn spent_reading(spent: &std::path::Path) -> CheckResult {
-  match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_text(spent),
+  match console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_text(spent),
   ) {
     Ok(said) => tick_count(&said),
     Err(cause) => failed(format!("the screen never said what it spent: {cause}")),
@@ -108,8 +108,8 @@ fn by_hand(stage: &mut Desktop) -> CheckResult {
   after_removal(
     checked,
     &home,
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::remove_folder_tree(&home),
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::remove_folder_tree(&home),
     ),
   )
 }
@@ -147,7 +147,7 @@ fn dragged(
 }
 
 fn kept(home: &std::path::Path, places: &[(u32, u32)]) -> CheckResult {
-  match console_core_atomic_writes::LocalFiles::run(stored_pattern::stored(home)) {
+  match console_operating_system_atomic_writes::LocalFiles::run(stored_pattern::stored(home)) {
     Ok(StoredPattern::Hash(_)) => Ok(()),
     Ok(StoredPattern::Absent) => failed(format!(
       "a stroke across dots {STROKE:?} was drawn twice at {places:?} and no pattern was kept, \
@@ -178,8 +178,8 @@ fn stroke(canvas: Size<u32>) -> Result<Vec<(u32, u32)>, Never> {
 }
 
 fn ours() -> Result<PathBuf, Unchecked> {
-  console_core_temporary_directories::LocalTemporaryDirectories::run(
-    console_core_temporary_directories::fresh("login-pattern"),
+  console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+    console_operating_system_temporary_directories::fresh("login-pattern"),
   )
   .map_err(Unchecked::Temporary)
 }

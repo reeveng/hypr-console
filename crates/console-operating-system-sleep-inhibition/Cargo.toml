@@ -1,0 +1,22 @@
+[package]
+name = "console-operating-system-sleep-inhibition"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+name = "console_operating_system_sleep_inhibition"
+path = "src/lib.rs"
+
+[dependencies]
+console-operating-system.workspace = true
+console-device-external-programs.workspace = true
+console-core-never.workspace = true
+console-core-words.workspace = true
+
+[dev-dependencies]
+console-operating-system-atomic-writes.workspace = true
+
+[lints]
+workspace = true

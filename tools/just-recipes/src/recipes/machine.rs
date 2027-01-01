@@ -7,8 +7,8 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use console_core_atomic_writes::{LocalFiles, filesystem};
-use console_core_external_programs::Program;
+use console_operating_system_atomic_writes::{LocalFiles, filesystem};
+use console_device_external_programs::Program;
 use console_program_lifetime::{Effect, LocalChildren, let_go};
 
 use super::{
@@ -132,13 +132,6 @@ fn initialize(mut disk: &File, header: &[u8]) -> io::Result<()> {
   filesystem::set_file_length(1_048_576).run(&mut disk)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit040_no_torn_write",
-  expect(
-    explicit040_no_torn_write,
-    reason = "This exclusive new scratch disk must keep the same inode while QEMU and the fixture inject sector faults across reboots."
-  )
-)]
 fn fixture_boot(
   esp: &Path,
   fixture: &Path,

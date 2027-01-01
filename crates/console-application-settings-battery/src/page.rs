@@ -9,7 +9,7 @@ use console_application_settings_controls::{
 use console_core_never::Never;
 use console_panel_user_interface::page::{Level, Page, Row};
 
-fn guard<P: crate::PowerSettings>(step: console_battery::Step) -> Result<Level, Never> {
+fn guard<P: crate::PowerSettings>(step: console_core_battery::Step) -> Result<Level, Never> {
   adjustment(move |way| {
     let Ok(()) = P::guard(step, Step(way));
   })
@@ -59,7 +59,7 @@ pub fn page_with<P: crate::PowerSettings>(title: &str) -> Result<Page, Never> {
   let Ok(page) = previewed(title, battery_controls::<P>);
   page.with_subscription(
     console_program_contract::EventGroup::Battery,
-    console_events_client::again::always,
+    console_device_events_client::again::always,
   )
 }
 

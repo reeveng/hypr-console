@@ -1,14 +1,15 @@
 //! Approve Console updates with the lock screen’s credential controls.
 
 use console_core_color::palette::Wearing;
-use console_core_external_programs::Program;
-use console_core_internal_programs::{
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::Program;
+use console_device_internal_programs::{
   InternalProgram, SYSTEM_UPGRADE_ARGUMENT, SYSTEM_UPGRADE_HELPER, SYSTEM_UPGRADE_REQUEST,
 };
 use console_core_iteration::reject::*;
 use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
-use console_lock_screen::Method;
+use console_device_lock_configuration::{LocalPreferences, Method};
 use console_panel_user_interface::ui::theme::{LocalPalette, worn};
 use std::error::Error;
 use std::path::Path;
@@ -226,8 +227,7 @@ enum Action<'a> {
 fn approve(approval: Approval<'_>, selection: Selection) -> Result<(), DialogError> {
   let methods = methods_for(selection)?;
   let wearing = LocalPalette::run(worn())?;
-  let Ok(preferred) =
-    console_lock_screen::LocalPreferences::run(console_lock_screen::preferred());
+  let Ok(preferred) = LocalPreferences::run(console_device_lock_configuration::preferred());
   let first = dialog::Selection {
     methods: &methods,
     preferred,

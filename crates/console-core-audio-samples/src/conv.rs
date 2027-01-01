@@ -174,13 +174,6 @@ impl Justified for i32 {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "one definition writes the conversion from one integer format to each of the others through the shared 32-bit word, which is the same line for every pair"
-  )
-)]
 macro_rules! between_integers {
     ($from:ty => $($to:ty),*) => {
         $(
@@ -203,13 +196,6 @@ between_integers!(i24 => u8, i8, u16, i16, u24, u32, i32);
 between_integers!(u32 => u8, i8, u16, i16, u24, i24, i32);
 between_integers!(i32 => u8, i8, u16, i16, u24, i24, u32);
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "one definition states that a format converts to itself unchanged, which for a 24-bit sample means without clamping"
-  )
-)]
 macro_rules! to_itself {
     ($($kind:ty),*) => {
         $(
@@ -225,13 +211,6 @@ macro_rules! to_itself {
 
 to_itself!(u8, i8, u16, i16, u24, i24, u32, i32, f32, f64);
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "one definition writes the conversion of an integer format to f64, a value divided by the size of its range and, if unsigned, moved down by one"
-  )
-)]
 macro_rules! integer_to_f64 {
     ($($from:ty, $range:literal, $shift:literal);*) => {
         $(
@@ -275,13 +254,6 @@ impl FromSample<f32> for f64 {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "one definition writes the conversion of each other format to f32 as the f64 conversion narrowed, which is exact for every format of 24 bits or fewer and rounds once for the rest"
-  )
-)]
 macro_rules! to_f32 {
     ($($from:ty),*) => {
         $(
@@ -299,13 +271,6 @@ macro_rules! to_f32 {
 
 to_f32!(u8, i8, u16, i16, u24, i24, u32, i32, f64);
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "one definition writes a float's conversion to each integer format: clamped, scaled by the size of the format's range and truncated, saturating at its ends"
-  )
-)]
 macro_rules! real_to_integer {
   ($real:ty, $widen:expr) => {
     impl FromSample<$real> for u8 {

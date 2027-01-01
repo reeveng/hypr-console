@@ -4,7 +4,7 @@ use crate::{Effect, native};
 use console_core_state_machine::{Never, SingleEffectMachine};
 use console_core_time::Duration;
 use console_operating_system::latch::{self, LocalWakeups, Ready};
-use console_waiting::clock::{Clock, LiveClock};
+use console_operating_system_waiting::clock::{Clock, LiveClock};
 use std::io;
 use std::os::fd::BorrowedFd;
 use std::path::Path;

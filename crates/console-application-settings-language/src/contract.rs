@@ -3,7 +3,7 @@ use crate::{
   languages::{Language, Locale, Names},
 };
 use console_core_never::Never;
-use console_default_applications::keyboard::{Automatic, AutomaticAction};
+use console_device_default_applications::keyboard::{Automatic, AutomaticAction};
 use console_input_alphabets::Alphabet;
 use console_program_contract::Command;
 

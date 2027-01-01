@@ -5,12 +5,15 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[package.metadata.console]
+freestanding = "alloc"
+
 [dependencies]
 console-core-effect.workspace = true
 console-operating-system-consoleos-file-versions.workspace = true
 console-operating-system-files.workspace = true
 console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
-console-program-contract = { path = "../console-program-contract", default-features = false }
+console-program-contract.workspace = true
 console-core-checksums.workspace = true
 console-core-number-conversion.workspace = true
 console-core-computer-concepts.workspace = true

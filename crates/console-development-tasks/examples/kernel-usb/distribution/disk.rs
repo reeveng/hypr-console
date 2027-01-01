@@ -1,7 +1,7 @@
 //! The registry covers every byte except the private slots defined by this
 //! generation. Preserve legacy anonymous identifiers and never mix seats.
 use super::*;
-use console_core_atomic_writes::Effect;
+use console_operating_system_atomic_writes::Effect;
 use console_core_computer_concepts::Equality;
 use console_core_number_conversion::{fixed_index, index, indices};
 use console_operating_system_consoleos::filesystem::boot;
@@ -306,7 +306,7 @@ fn parent_directory(path: &Path) -> std::result::Result<&Path, Never> {
 fn open_disk(dir: &Path, path: &Path) -> Result<File> {
   let parent = LocalFiles::run(filesystem::open_read_only(dir))?;
   let name = path.file_name().ok_or("missing disk name")?;
-  let file = transactions::open_nonblocking_read_at(parent, Path::new(name))?;
+  let file = transactions::open_nonblocking_read_at(&parent, Path::new(name))?;
   let info = Effect::run(filesystem::file_metadata(), &mut &file)?;
   ((info.is_file(), info.len()) == (true, u64::from(LENGTH)))
     .then_some(())
@@ -602,13 +602,6 @@ pub(super) fn interrupt(dir: &Path, phase: &str) -> Result<()> {
   )
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit042_no_leaving_early",
-  expect(
-    explicit042_no_leaving_early,
-    reason = "the interruption test must stop its disposable child without running cleanup at the selected publication boundary"
-  )
-)]
 fn simulate_power_loss() -> ! {
   std::process::exit(73)
 }
@@ -669,7 +662,7 @@ fn create_keys(dir: &Path) -> Result<()> {
   let Ok(first) = hex(&a);
   let Ok(second) = hex(&b);
   let keys = format!("{first}\n{second}\n");
-  LocalFiles::run(console_core_atomic_writes::create_private(
+  LocalFiles::run(console_operating_system_atomic_writes::create_private(
     &dir.join(PENDING),
     keys.as_bytes(),
   ))?;
@@ -678,8 +671,8 @@ fn create_keys(dir: &Path) -> Result<()> {
 
 fn read_keys(dir: &Path) -> Result<[u8; 512]> {
   let parent = LocalFiles::run(filesystem::open_read_only(dir))?;
-  let file = transactions::open_nonblocking_read_at(parent, Path::new(PENDING))?;
-  let info = console_core_atomic_writes::Effect::run(filesystem::file_metadata(), &mut &file)?;
+  let file = transactions::open_nonblocking_read_at(&parent, Path::new(PENDING))?;
+  let info = console_operating_system_atomic_writes::Effect::run(filesystem::file_metadata(), &mut &file)?;
   let Ok(uid) = transactions::real_user_id();
   let facts = (
     info.is_file(),
@@ -919,3 +912,5 @@ impl Session<'_> {
     }
   }
 }
+
+pub(super) mod recovery;

@@ -33,15 +33,10 @@ pub enum MapVariant {
 }
 
 impl<'a> Cmap<'a> {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Cmap::map_codepoint` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn map_codepoint(&self, codepoint: impl Into<u32>) -> Option<GlyphId> {
+  pub fn map_codepoint(
+    &self,
+    codepoint: impl Into<u32>,
+  ) -> Result<Option<GlyphId>, console_core_never::Never> {
     let codepoint_2 = <_ as ::core::convert::Into<::core::primitive::u32>>::into(codepoint);
 
     let Ok(encoding_records) = self.encoding_records();
@@ -51,27 +46,21 @@ impl<'a> Cmap<'a> {
 
       match record.subtable(value_1) {
         Ok(subtable) => match subtable.map_codepoint(codepoint_2) {
-          Some(gid) => {
-            return Some(gid);
+          Ok(Some(gid)) => {
+            return Ok(Some(gid));
           }
-          None => {}
+          Ok(None) => {}
         },
         Err(_unreadable_cmap_subtable) => continue,
       }
     }
 
-    None
+    Ok(None)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Cmap::best_subtable` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn best_subtable(&self) -> Option<(u16, EncodingRecord, CmapSubtable<'a>)> {
+  pub fn best_subtable(
+    &self,
+  ) -> Result<Option<(u16, EncodingRecord, CmapSubtable<'a>)>, console_core_never::Never> {
     let Ok(offset_data) = self.offset_data();
     let Ok(records) = self.encoding_records();
     let find = |platform_id, encoding_id| {
@@ -113,43 +102,39 @@ impl<'a> Cmap<'a> {
       None
     };
 
-    find(PlatformId::Windows, WINDOWS_SYMBOL_ENCODING)
-      .or_else(|| find(PlatformId::Windows, WINDOWS_UNICODE_FULL_ENCODING))
-      .or_else(|| find(PlatformId::Unicode, UNICODE_FULL_ENCODING))
-      .or_else(|| find(PlatformId::Unicode, UNICODE_2_0_FULL_ENCODING))
-      .or_else(|| find(PlatformId::Windows, WINDOWS_UNICODE_BMP_ENCODING))
-      .or_else(|| find(PlatformId::Unicode, UNICODE_2_0_BMP_ENCODING))
-      .or_else(|| find(PlatformId::Unicode, UNICODE_ISO_ENCODING))
-      .or_else(|| find(PlatformId::Unicode, UNICODE_1_1_ENCODING))
-      .or_else(|| find(PlatformId::Unicode, UNICODE_1_0_ENCODING))
-      .or_else(|| find(PlatformId::Macintosh, 0))
+    Ok(
+      find(PlatformId::Windows, WINDOWS_SYMBOL_ENCODING)
+        .or_else(|| find(PlatformId::Windows, WINDOWS_UNICODE_FULL_ENCODING))
+        .or_else(|| find(PlatformId::Unicode, UNICODE_FULL_ENCODING))
+        .or_else(|| find(PlatformId::Unicode, UNICODE_2_0_FULL_ENCODING))
+        .or_else(|| find(PlatformId::Windows, WINDOWS_UNICODE_BMP_ENCODING))
+        .or_else(|| find(PlatformId::Unicode, UNICODE_2_0_BMP_ENCODING))
+        .or_else(|| find(PlatformId::Unicode, UNICODE_ISO_ENCODING))
+        .or_else(|| find(PlatformId::Unicode, UNICODE_1_1_ENCODING))
+        .or_else(|| find(PlatformId::Unicode, UNICODE_1_0_ENCODING))
+        .or_else(|| find(PlatformId::Macintosh, 0)),
+    )
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Cmap::uvs_subtable` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn uvs_subtable(&self) -> Option<(u16, Cmap14<'a>)> {
+  pub fn uvs_subtable(&self) -> Result<Option<(u16, Cmap14<'a>)>, console_core_never::Never> {
     let Ok(offset_data) = self.offset_data();
 
     let Ok(encoding_records) = self.encoding_records();
 
-    encoding_records
-      .iter()
-      .enumerate()
-      .find_map(|(index, record)| match record.subtable(offset_data) {
-        Ok(CmapSubtable::Format14(table)) => {
-          let Ok(index_2) = console_core_number_conversion::wrapped::<_, u16>(index);
+    Ok(
+      encoding_records
+        .iter()
+        .enumerate()
+        .find_map(|(index, record)| match record.subtable(offset_data) {
+          Ok(CmapSubtable::Format14(table)) => {
+            let Ok(index_2) = console_core_number_conversion::wrapped::<_, u16>(index);
 
-          Some((index_2, table))
-        }
-        Ok(_) => None,
-        Err(_unreadable_cmap_subtable) => None,
-      })
+            Some((index_2, table))
+          }
+          Ok(_) => None,
+          Err(_unreadable_cmap_subtable) => None,
+        }),
+    )
   }
 
   pub fn subtable(&self, index: u16) -> Result<CmapSubtable<'a>, ReadError> {
@@ -171,14 +156,11 @@ impl<'a> Cmap<'a> {
   }
 
   #[cfg(feature = "std")]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Cmap::closure_glyphs` method is called through its existing unit-returning signature"
-    )
-  )]
-  pub fn closure_glyphs(&self, code_points: &IntSet<u32>, glyph_set: &mut IntSet<GlyphId>) {
+  pub fn closure_glyphs(
+    &self,
+    code_points: &IntSet<u32>,
+    glyph_set: &mut IntSet<GlyphId>,
+  ) -> Result<(), console_core_never::Never> {
     let Ok(encoding_records) = self.encoding_records();
 
     for record in encoding_records {
@@ -187,8 +169,8 @@ impl<'a> Cmap<'a> {
       match record.subtable(value_3) {
         Ok(subtable) => match subtable {
           CmapSubtable::Format14(format14) => {
-            format14.closure_glyphs(code_points, glyph_set);
-            return;
+            let Ok(()) = format14.closure_glyphs(code_points, glyph_set);
+            return Ok(());
           }
           CmapSubtable::Format0(_)
           | CmapSubtable::Format2(_)
@@ -204,6 +186,8 @@ impl<'a> Cmap<'a> {
         Err(_unreadable_cmap_subtable) => continue,
       }
     }
+
+    Ok(())
   }
 }
 
@@ -234,16 +218,8 @@ impl EncodingRecord {
 }
 
 impl<'a> CmapSubtable<'a> {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `CmapSubtable::language` method returns `u32` directly in the existing parser interface"
-    )
-  )]
-  pub fn language(&self) -> u32 {
-    match self {
+  pub fn language(&self) -> Result<u32, console_core_never::Never> {
+    Ok(match self {
       Self::Format0(item) => {
         let Ok(language) = item.language();
         let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(language);
@@ -280,19 +256,14 @@ impl<'a> CmapSubtable<'a> {
         language
       }
       Self::Format8(_) | Self::Format14(_) => 0,
-    }
+    })
   }
 
   #[inline]
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `CmapSubtable::map_codepoint` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn map_codepoint(&self, codepoint: impl Into<u32>) -> Option<GlyphId> {
+  pub fn map_codepoint(
+    &self,
+    codepoint: impl Into<u32>,
+  ) -> Result<Option<GlyphId>, console_core_never::Never> {
     match self {
       Self::Format0(item) => item.map_codepoint(codepoint),
       Self::Format4(item) => item.map_codepoint(codepoint),
@@ -300,19 +271,11 @@ impl<'a> CmapSubtable<'a> {
       Self::Format10(item) => item.map_codepoint(codepoint),
       Self::Format12(item) => item.map_codepoint(codepoint),
       Self::Format13(item) => item.map_codepoint(codepoint),
-      Self::Format2(_) | Self::Format8(_) | Self::Format14(_) => None,
+      Self::Format2(_) | Self::Format8(_) | Self::Format14(_) => Ok(None),
     }
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `CmapSubtable::iter` method returns `CmapSubtableIter` directly in the existing parser interface"
-    )
-  )]
-  pub fn iter(&self) -> CmapSubtableIter<'a> {
+  pub fn iter(&self) -> Result<CmapSubtableIter<'a>, console_core_never::Never> {
     let limits = CmapIterLimits {
       max_char: u32::MAX,
       glyph_count: u32::MAX,
@@ -320,23 +283,22 @@ impl<'a> CmapSubtable<'a> {
     self.iter_with_limits(limits)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `CmapSubtable::iter_with_limits` method returns `CmapSubtableIter` directly in the existing parser interface"
-    )
-  )]
-  pub fn iter_with_limits(&self, limits: CmapIterLimits) -> CmapSubtableIter<'a> {
+  pub fn iter_with_limits(
+    &self,
+    limits: CmapIterLimits,
+  ) -> Result<CmapSubtableIter<'a>, console_core_never::Never> {
     match self {
-      Self::Format4(item) => CmapSubtableIter::Format4(item.iter()),
-      Self::Format6(item) => CmapSubtableIter::Format6(item.iter()),
-      Self::Format10(item) => CmapSubtableIter::Format10(item.iter()),
-      Self::Format12(item) => CmapSubtableIter::Format12(item.iter_with_limits(limits)),
-      Self::Format13(item) => CmapSubtableIter::Format13(item.iter_with_limits(limits)),
+      Self::Format4(item) => item.iter().map(CmapSubtableIter::Format4),
+      Self::Format6(item) => item.iter().map(CmapSubtableIter::Format6),
+      Self::Format10(item) => item.iter().map(CmapSubtableIter::Format10),
+      Self::Format12(item) => item
+        .iter_with_limits(limits)
+        .map(CmapSubtableIter::Format12),
+      Self::Format13(item) => item
+        .iter_with_limits(limits)
+        .map(CmapSubtableIter::Format13),
       Self::Format0(_) | Self::Format2(_) | Self::Format8(_) | Self::Format14(_) => {
-        CmapSubtableIter::None
+        Ok(CmapSubtableIter::None)
       }
     }
   }
@@ -370,15 +332,10 @@ impl Iterator for CmapSubtableIter<'_> {
 }
 
 impl Cmap0<'_> {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Cmap0::map_codepoint` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn map_codepoint(&self, codepoint: impl Into<u32>) -> Option<GlyphId> {
+  pub fn map_codepoint(
+    &self,
+    codepoint: impl Into<u32>,
+  ) -> Result<Option<GlyphId>, console_core_never::Never> {
     let codepoint_2 = <_ as ::core::convert::Into<::core::primitive::u32>>::into(codepoint);
 
     let Ok(value_31) = console_core_number_conversion::index({
@@ -388,14 +345,14 @@ impl Cmap0<'_> {
 
     let Ok(glyph_id_array) = self.glyph_id_array();
 
-    glyph_id_array.get(value_31).map(|g| {
+    Ok(glyph_id_array.get(value_31).map(|g| {
       let Ok(value_30) = GlyphId::new({
         let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(*g);
         migrated_value
       });
 
       value_30
-    })
+    }))
   }
 }
 
@@ -406,15 +363,10 @@ struct SegmentCodepoint {
 }
 
 impl<'a> Cmap4<'a> {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Cmap4::map_codepoint` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn map_codepoint(&self, codepoint: impl Into<u32>) -> Option<GlyphId> {
+  pub fn map_codepoint(
+    &self,
+    codepoint: impl Into<u32>,
+  ) -> Result<Option<GlyphId>, console_core_never::Never> {
     let codepoint_2 = <_ as ::core::convert::Into<::core::primitive::u32>>::into(codepoint);
 
     match ::core::cmp::Ord::cmp(
@@ -422,7 +374,7 @@ impl<'a> Cmap4<'a> {
       &::core::convert::identity(0xFFFF),
     ) {
       ::core::cmp::Ordering::Greater => {
-        return None;
+        return Ok(None);
       }
       ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {}
     }
@@ -453,7 +405,10 @@ impl<'a> Cmap4<'a> {
         ::core::primitive::u64::wrapping_div(::core::primitive::u64::wrapping_add(lo, hi), 2);
       let Ok(value_33) = console_core_number_conversion::index(i);
 
-      let checked_value = start_codes.get(value_33)?;
+      let checked_value = match start_codes.get(value_33) {
+        Some(present) => present,
+        None => return Ok(None),
+      };
       let Ok(value_48) = checked_value.get();
 
       let start_code = value_48;
@@ -469,7 +424,10 @@ impl<'a> Cmap4<'a> {
         ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
           let Ok(value_34) = console_core_number_conversion::index(i);
 
-          let end_code = end_codes.get(value_34)?;
+          let end_code = match end_codes.get(value_34) {
+            Some(present) => present,
+            None => return Ok(None),
+          };
           let Ok(value_5) = end_code.get();
 
           match ::core::cmp::Ord::cmp(
@@ -487,28 +445,20 @@ impl<'a> Cmap4<'a> {
                 index: i,
                 first_codepoint: value_6,
               });
-              return lookup_glyph_id;
+              return Ok(lookup_glyph_id);
             }
           }
         }
       }
     }
 
-    None
+    Ok(None)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Cmap4::iter` method returns `Cmap4Iter` directly in the existing parser interface"
-    )
-  )]
-  pub fn iter(&self) -> Cmap4Iter<'a> {
+  pub fn iter(&self) -> Result<Cmap4Iter<'a>, console_core_never::Never> {
     let Ok(cmap4iter) = Cmap4Iter::new(self.clone());
 
-    cmap4iter
+    Ok(cmap4iter)
   }
 
   #[must_use]
@@ -703,15 +653,10 @@ impl Iterator for Cmap4Iter<'_> {
 }
 
 impl<'a> Cmap6<'a> {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Cmap6::map_codepoint` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn map_codepoint(&self, codepoint: impl Into<u32>) -> Option<GlyphId> {
+  pub fn map_codepoint(
+    &self,
+    codepoint: impl Into<u32>,
+  ) -> Result<Option<GlyphId>, console_core_never::Never> {
     let codepoint_2 = <_ as ::core::convert::Into<::core::primitive::u32>>::into(codepoint);
 
     let first = {
@@ -719,7 +664,10 @@ impl<'a> Cmap6<'a> {
       let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(first_code);
       migrated_value
     };
-    let idx = codepoint_2.checked_sub(first)?;
+    let idx = match codepoint_2.checked_sub(first) {
+      Some(present) => present,
+      None => return Ok(None),
+    };
     let Ok(value_41) = console_core_number_conversion::index({
       let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(idx);
       migrated_value
@@ -727,7 +675,7 @@ impl<'a> Cmap6<'a> {
 
     let Ok(glyph_id_array) = self.glyph_id_array();
 
-    glyph_id_array.get(value_41).map(|g| {
+    Ok(glyph_id_array.get(value_41).map(|g| {
       let Ok(value_11) = g.get();
 
       let Ok(value_27) = GlyphId::new({
@@ -736,19 +684,11 @@ impl<'a> Cmap6<'a> {
       });
 
       value_27
-    })
+    }))
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Cmap6::iter` method returns `Cmap6Iter` directly in the existing parser interface"
-    )
-  )]
-  pub fn iter(&self) -> Cmap6Iter<'a> {
-    Cmap6Iter {
+  pub fn iter(&self) -> Result<Cmap6Iter<'a>, console_core_never::Never> {
+    Ok(Cmap6Iter {
       first: ({
         let Ok(first_code) = self.first_code();
         let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(first_code);
@@ -759,7 +699,7 @@ impl<'a> Cmap6<'a> {
         explicit_value
       }),
       pos: 0,
-    }
+    })
   }
 }
 
@@ -800,18 +740,16 @@ impl Iterator for Cmap6Iter<'_> {
 }
 
 impl<'a> Cmap10<'a> {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Cmap10::map_codepoint` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn map_codepoint(&self, codepoint: impl Into<u32>) -> Option<GlyphId> {
+  pub fn map_codepoint(
+    &self,
+    codepoint: impl Into<u32>,
+  ) -> Result<Option<GlyphId>, console_core_never::Never> {
     let codepoint_2 = <_ as ::core::convert::Into<::core::primitive::u32>>::into(codepoint);
     let Ok(start_char_code) = self.start_char_code();
-    let idx = codepoint_2.checked_sub(start_char_code)?;
+    let idx = match codepoint_2.checked_sub(start_char_code) {
+      Some(present) => present,
+      None => return Ok(None),
+    };
     let Ok(value_43) = console_core_number_conversion::index({
       let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(idx);
       migrated_value
@@ -819,7 +757,7 @@ impl<'a> Cmap10<'a> {
 
     let Ok(glyph_id_array) = self.glyph_id_array();
 
-    glyph_id_array.get(value_43).map(|g| {
+    Ok(glyph_id_array.get(value_43).map(|g| {
       let Ok(value_12) = g.get();
 
       let Ok(value_28) = GlyphId::new({
@@ -828,26 +766,18 @@ impl<'a> Cmap10<'a> {
       });
 
       value_28
-    })
+    }))
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Cmap10::iter` method returns `Cmap10Iter` directly in the existing parser interface"
-    )
-  )]
-  pub fn iter(&self) -> Cmap10Iter<'a> {
+  pub fn iter(&self) -> Result<Cmap10Iter<'a>, console_core_never::Never> {
     let Ok(first) = self.start_char_code();
     let Ok(glyph_ids) = self.glyph_id_array();
 
-    Cmap10Iter {
+    Ok(Cmap10Iter {
       first,
       glyph_ids,
       pos: 0,
-    }
+    })
   }
 }
 
@@ -1028,15 +958,7 @@ pub struct CmapIterLimits {
 }
 
 impl CmapIterLimits {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `CmapIterLimits::default_for_font` method supports direct construction or chaining with its existing Self return"
-    )
-  )]
-  pub fn default_for_font(font: &FontRef) -> Self {
+  pub fn default_for_font(font: &FontRef) -> Result<Self, console_core_never::Never> {
     let value_15 = match font.maxp().map(|maxp| {
       let Ok(value_58) = maxp.num_glyphs();
 
@@ -1050,10 +972,10 @@ impl CmapIterLimits {
       let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u32>(value_15);
       migrated_value
     };
-    Self {
+    Ok(Self {
       max_char: <u32 as ::core::convert::From<::core::primitive::char>>::from(char::MAX),
       glyph_count,
-    }
+    })
   }
 }
 
@@ -1241,49 +1163,31 @@ where
 }
 
 impl<'a> Cmap12<'a> {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Cmap12::map_codepoint` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn map_codepoint(&self, codepoint: impl Into<u32>) -> Option<GlyphId> {
+  pub fn map_codepoint(
+    &self,
+    codepoint: impl Into<u32>,
+  ) -> Result<Option<GlyphId>, console_core_never::Never> {
     let Ok(groups) = self.groups();
 
-    {
+    Ok({
       let Ok(explicit_value) = cmap1213_map_codepoint(groups, codepoint);
       explicit_value
-    }
+    })
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Cmap12::iter` method returns `Cmap12Iter` directly in the existing parser interface"
-    )
-  )]
-  pub fn iter(&self) -> Cmap12Iter<'a> {
+  pub fn iter(&self) -> Result<Cmap12Iter<'a>, console_core_never::Never> {
     let Ok(cmap12iter) = Cmap12Iter::new(self.clone(), None);
 
-    cmap12iter
+    Ok(cmap12iter)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Cmap12::iter_with_limits` method returns `Cmap12Iter` directly in the existing parser interface"
-    )
-  )]
-  pub fn iter_with_limits(&self, limits: CmapIterLimits) -> Cmap12Iter<'a> {
+  pub fn iter_with_limits(
+    &self,
+    limits: CmapIterLimits,
+  ) -> Result<Cmap12Iter<'a>, console_core_never::Never> {
     let Ok(cmap12iter) = Cmap12Iter::new(self.clone(), Some(limits));
 
-    cmap12iter
+    Ok(cmap12iter)
   }
 }
 
@@ -1313,49 +1217,31 @@ impl Iterator for Cmap12Iter<'_> {
 }
 
 impl<'a> Cmap13<'a> {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Cmap13::map_codepoint` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn map_codepoint(&self, codepoint: impl Into<u32>) -> Option<GlyphId> {
+  pub fn map_codepoint(
+    &self,
+    codepoint: impl Into<u32>,
+  ) -> Result<Option<GlyphId>, console_core_never::Never> {
     let Ok(groups) = self.groups();
 
-    {
+    Ok({
       let Ok(explicit_value) = cmap1213_map_codepoint(groups, codepoint);
       explicit_value
-    }
+    })
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Cmap13::iter` method returns `Cmap13Iter` directly in the existing parser interface"
-    )
-  )]
-  pub fn iter(&self) -> Cmap13Iter<'a> {
+  pub fn iter(&self) -> Result<Cmap13Iter<'a>, console_core_never::Never> {
     let Ok(cmap13iter) = Cmap13Iter::new(self.clone(), None);
 
-    cmap13iter
+    Ok(cmap13iter)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Cmap13::iter_with_limits` method returns `Cmap13Iter` directly in the existing parser interface"
-    )
-  )]
-  pub fn iter_with_limits(&self, limits: CmapIterLimits) -> Cmap13Iter<'a> {
+  pub fn iter_with_limits(
+    &self,
+    limits: CmapIterLimits,
+  ) -> Result<Cmap13Iter<'a>, console_core_never::Never> {
     let Ok(cmap13iter) = Cmap13Iter::new(self.clone(), Some(limits));
 
-    cmap13iter
+    Ok(cmap13iter)
   }
 }
 
@@ -1409,24 +1295,16 @@ fn default_range_contains(
 }
 
 impl<'a> Cmap14<'a> {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Cmap14::map_variant` method returns the optional value directly to callers that match its presence"
-    )
-  )]
   pub fn map_variant(
     &self,
     codepoint: impl Into<u32>,
     selector: impl Into<u32>,
-  ) -> Option<MapVariant> {
+  ) -> Result<Option<MapVariant>, console_core_never::Never> {
     let codepoint_2 = <_ as ::core::convert::Into<::core::primitive::u32>>::into(codepoint);
     let selector_2 = <_ as ::core::convert::Into<::core::primitive::u32>>::into(selector);
     let Ok(selector_records) = self.var_selector();
 
-    let selector_record = selector_records
+    let selector_record = match selector_records
       .binary_search_by(|rec| {
         let Ok(var_selector) = rec.var_selector();
         let rec_selector: u32 = <::core::primitive::u32 as ::core::convert::From<
@@ -1435,30 +1313,32 @@ impl<'a> Cmap14<'a> {
         rec_selector.cmp(&selector_2)
       })
       .map_or_else(|_insertion_position| None, Some)
-      .and_then(|idx| selector_records.get(idx))?;
+      .and_then(|idx| selector_records.get(idx))
+    {
+      Some(present) => present,
+      None => return Ok(None),
+    };
 
     let Ok(value_16) = self.offset_data();
 
     let Ok(default) = Self::map_variant_default_uvs(codepoint_2, selector_record, value_16);
 
     match default {
-      crate::Presence::Present => return Some(MapVariant::UseDefault),
+      crate::Presence::Present => return Ok(Some(MapVariant::UseDefault)),
       crate::Presence::Absent => {}
     }
 
     let non_default_uvs = match selector_record.non_default_uvs(value_16) {
       Ok(Some(non_default_table)) => non_default_table,
-      Ok(None) => return None,
-      Err(_unreadable_non_default_variants) => return None,
+      Ok(None) => return Ok(None),
+      Err(_unreadable_non_default_variants) => return Ok(None),
     };
     let Ok(mapping) = non_default_uvs.uvs_mapping();
-    let record = {
-      let Ok(selected_binary_search_by) = Self::map_variant_mapping(codepoint_2, mapping);
-      selected_binary_search_by
-    }?;
-    let Ok(glyph_id) = record.glyph_id();
-
-    Some(MapVariant::Variant(GlyphId::from(glyph_id)))
+    let Ok(record) = Self::map_variant_mapping(codepoint_2, mapping);
+    Ok(record.map(|entry| {
+      let Ok(glyph_id) = entry.glyph_id();
+      MapVariant::Variant(GlyphId::from(glyph_id))
+    }))
   }
 
   fn map_variant_mapping(
@@ -1491,18 +1371,10 @@ impl<'a> Cmap14<'a> {
     })
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Cmap14::iter` method returns `Cmap14Iter` directly in the existing parser interface"
-    )
-  )]
-  pub fn iter(&self) -> Cmap14Iter<'a> {
+  pub fn iter(&self) -> Result<Cmap14Iter<'a>, console_core_never::Never> {
     let Ok(cmap14iter) = Cmap14Iter::new(self.clone());
 
-    cmap14iter
+    Ok(cmap14iter)
   }
 
   #[must_use]
@@ -1537,14 +1409,11 @@ impl<'a> Cmap14<'a> {
   }
 
   #[cfg(feature = "std")]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Cmap14::closure_glyphs` method is called through its existing unit-returning signature"
-    )
-  )]
-  pub fn closure_glyphs(&self, code_points: &IntSet<u32>, glyph_set: &mut IntSet<GlyphId>) {
+  pub fn closure_glyphs(
+    &self,
+    code_points: &IntSet<u32>,
+    glyph_set: &mut IntSet<GlyphId>,
+  ) -> Result<(), console_core_never::Never> {
     let Ok(var_selector) = self.var_selector();
 
     for selector in var_selector {
@@ -1564,6 +1433,8 @@ impl<'a> Cmap14<'a> {
 
       let Ok(()) = Self::closure_glyphs_for_selector(code_points, glyph_set, selector, value_21);
     }
+
+    Ok(())
   }
 
   #[cfg(feature = "std")]
@@ -1848,7 +1719,7 @@ mod tests {
         let Ok(glyph) = GlyphId::new(number);
         glyph
       });
-      assert_eq!(cmap.map_codepoint(codepoint), expected_glyph);
+      assert_eq!(cmap.map_codepoint(codepoint), Ok(expected_glyph));
     }
 
     Ok(())
@@ -1867,22 +1738,28 @@ mod tests {
       "fixture value",
     )?;
     let selector = '\u{e0100}';
-    assert_eq!(cmap14.map_variant('a', selector), None);
-    assert_eq!(cmap14.map_variant('\u{4e00}', selector), Some(UseDefault));
-    assert_eq!(cmap14.map_variant('\u{4e06}', selector), Some(UseDefault));
+    assert_eq!(cmap14.map_variant('a', selector), Ok(None));
+    assert_eq!(
+      cmap14.map_variant('\u{4e00}', selector),
+      Ok(Some(UseDefault))
+    );
+    assert_eq!(
+      cmap14.map_variant('\u{4e06}', selector),
+      Ok(Some(UseDefault))
+    );
     assert_eq!(
       cmap14.map_variant('\u{4e08}', selector),
-      Some(Variant({
+      Ok(Some(Variant({
         let Ok(explicit_value) = GlyphId::new(25);
         explicit_value
-      }))
+      })))
     );
     assert_eq!(
       cmap14.map_variant('\u{4e09}', selector),
-      Some(Variant({
+      Ok(Some(Variant({
         let Ok(explicit_value) = GlyphId::new(26);
         explicit_value
-      }))
+      })))
     );
     ::core::result::Result::Ok(())
   }
@@ -1901,7 +1778,7 @@ mod tests {
       let Ok(value) = GlyphId::new(18);
       value
     });
-    cmap.closure_glyphs(&code_points, &mut glyph_set);
+    let Ok(()) = cmap.closure_glyphs(&code_points, &mut glyph_set);
 
     let Ok(value_54) = (glyph_set).len();
 
@@ -1938,8 +1815,10 @@ mod tests {
     )?;
     let mut count = 0;
 
-    for (codepoint, glyph_id) in cmap4.iter() {
-      assert_eq!(cmap4.map_codepoint(codepoint), Some(glyph_id));
+    let Ok(parsed_iter) = cmap4.iter();
+
+    for (codepoint, glyph_id) in parsed_iter {
+      assert_eq!(cmap4.map_codepoint(codepoint), Ok(Some(glyph_id)));
       count = ::core::primitive::i32::wrapping_add(count, 1);
     }
 
@@ -1966,8 +1845,10 @@ mod tests {
     )?;
     let mut count_2 = 0;
 
-    for (codepoint, glyph_id) in cmap4_2.iter() {
-      assert_eq!(cmap4_2.map_codepoint(codepoint), Some(glyph_id));
+    let Ok(parsed_iter_2) = cmap4_2.iter();
+
+    for (codepoint, glyph_id) in parsed_iter_2 {
+      assert_eq!(cmap4_2.map_codepoint(codepoint), Ok(Some(glyph_id)));
       count_2 = ::core::primitive::i32::wrapping_add(count_2, 1);
     }
 
@@ -1992,7 +1873,9 @@ mod tests {
     )?;
     let mut notdef_count = 0;
 
-    for (_, glyph_id) in cmap4.iter() {
+    let Ok(parsed_iter_3) = cmap4.iter();
+
+    for (_, glyph_id) in parsed_iter_3 {
       {
         let (explicit_arithmetic_amount, explicit_arithmetic_place) =
           (i32::from(glyph_id == GlyphId::NOTDEF), &mut notdef_count);
@@ -2004,7 +1887,7 @@ mod tests {
     }
 
     assert!(notdef_count > 0);
-    assert_eq!(cmap4.map_codepoint(0xFFFF_u32), Some(GlyphId::NOTDEF));
+    assert_eq!(cmap4.map_codepoint(0xFFFF_u32), Ok(Some(GlyphId::NOTDEF)));
     ::core::result::Result::Ok(())
   }
 
@@ -2041,8 +1924,8 @@ mod tests {
       let Ok(explicit_value) = FontData::new(&buf);
       explicit_value
     })?;
-    let mappings = cmap4
-      .iter()
+    let Ok(parsed_iter_4) = cmap4.iter();
+    let mappings = parsed_iter_4
       .map(|(ch, gid)| {
         (
           ch,
@@ -2090,8 +1973,13 @@ mod tests {
     for (ch, gid) in CMAP6_PAIRS {
       assert_eq!(
         ({
-          let fixture_value =
-            crate::test_support::fixture_value(cmap6.map_codepoint(*ch), "fixture value")?;
+          let fixture_value = crate::test_support::fixture_value(
+            {
+              let Ok(parsed) = cmap6.map_codepoint(*ch);
+              parsed
+            },
+            "fixture value",
+          )?;
           let Ok(value) = fixture_value.to_u32();
           value
         }),
@@ -2102,16 +1990,21 @@ mod tests {
     let &(first_codepoint, _first_glyph) =
       crate::test_support::fixture_value(CMAP6_PAIRS.first(), "first cmap 6 mapping")?;
     assert!(
-      cmap6
-        .map_codepoint(first_codepoint.wrapping_sub(1))
-        .is_none()
+      {
+        let Ok(parsed) = cmap6.map_codepoint(first_codepoint.wrapping_sub(1));
+        parsed
+      }
+      .is_none()
     );
     let fixture_value =
       crate::test_support::fixture_value(CMAP6_PAIRS.last().copied(), "fixture value")?;
     assert!(
-      cmap6
-        .map_codepoint(::core::primitive::u32::wrapping_add(fixture_value.0, 1))
-        .is_none()
+      {
+        let Ok(parsed) =
+          cmap6.map_codepoint(::core::primitive::u32::wrapping_add(fixture_value.0, 1));
+        parsed
+      }
+      .is_none()
     );
     ::core::result::Result::Ok(())
   }
@@ -2138,8 +2031,8 @@ mod tests {
       }
     };
 
-    let pairs = cmap6
-      .iter()
+    let Ok(parsed_iter_5) = cmap6.iter();
+    let pairs = parsed_iter_5
       .map(|(ch, gid)| {
         (
           ch,
@@ -2181,8 +2074,13 @@ mod tests {
     for (ch, gid) in CMAP10_PAIRS {
       assert_eq!(
         ({
-          let fixture_value =
-            crate::test_support::fixture_value(cmap10.map_codepoint(*ch), "fixture value")?;
+          let fixture_value = crate::test_support::fixture_value(
+            {
+              let Ok(parsed) = cmap10.map_codepoint(*ch);
+              parsed
+            },
+            "fixture value",
+          )?;
           let Ok(value) = fixture_value.to_u32();
           value
         }),
@@ -2193,16 +2091,21 @@ mod tests {
     let &(first_codepoint, _first_glyph) =
       crate::test_support::fixture_value(CMAP10_PAIRS.first(), "first cmap 10 mapping")?;
     assert!(
-      cmap10
-        .map_codepoint(first_codepoint.wrapping_sub(1))
-        .is_none()
+      {
+        let Ok(parsed) = cmap10.map_codepoint(first_codepoint.wrapping_sub(1));
+        parsed
+      }
+      .is_none()
     );
     let fixture_value =
       crate::test_support::fixture_value(CMAP10_PAIRS.last().copied(), "fixture value")?;
     assert!(
-      cmap10
-        .map_codepoint(::core::primitive::u32::wrapping_add(fixture_value.0, 1))
-        .is_none()
+      {
+        let Ok(parsed) =
+          cmap10.map_codepoint(::core::primitive::u32::wrapping_add(fixture_value.0, 1));
+        parsed
+      }
+      .is_none()
     );
     ::core::result::Result::Ok(())
   }
@@ -2229,8 +2132,8 @@ mod tests {
       }
     };
 
-    let pairs = cmap10
-      .iter()
+    let Ok(parsed_iter_6) = cmap10.iter();
+    let pairs = parsed_iter_6
       .map(|(ch, gid)| {
         (
           ch,
@@ -2262,8 +2165,10 @@ mod tests {
     )?;
     let mut count = 0;
 
-    for (codepoint, glyph_id) in cmap12.iter() {
-      assert_eq!(cmap12.map_codepoint(codepoint), Some(glyph_id));
+    let Ok(parsed_iter_7) = cmap12.iter();
+
+    for (codepoint, glyph_id) in parsed_iter_7 {
+      assert_eq!(cmap12.map_codepoint(codepoint), Ok(Some(glyph_id)));
       count = ::core::primitive::i32::wrapping_add(count, 1);
     }
 
@@ -2286,7 +2191,8 @@ mod tests {
     let cmap12 = Cmap12::read(<crate::font_data::FontData<'_> as ::core::convert::From<
       &[::core::primitive::u8],
     >>::from(&*data))?;
-    let _ = cmap12.iter().count();
+    let Ok(parsed_iter_8) = cmap12.iter();
+    let _ = parsed_iter_8.count();
     ::core::result::Result::Ok(())
   }
 
@@ -2305,7 +2211,11 @@ mod tests {
       &[::core::primitive::u8],
     >>::from(&*cmap12_data))?;
     assert!(
-      cmap12.iter_with_limits(CmapIterLimits::default()).count()
+      {
+        let Ok(parsed) = cmap12.iter_with_limits(CmapIterLimits::default());
+        parsed
+      }
+      .count()
         <= ({
           let Ok(explicit_index) =
             console_core_number_conversion::index(::core::primitive::u64::wrapping_add(
@@ -2341,7 +2251,11 @@ mod tests {
       ..Default::default()
     };
     assert_eq!(
-      cmap12.iter_with_limits(limits).count(),
+      {
+        let Ok(parsed) = cmap12.iter_with_limits(limits);
+        parsed
+      }
+      .count(),
       ({
         let Ok(explicit_index) = console_core_number_conversion::index({
           let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(MAX_GLYPHS);
@@ -2367,12 +2281,16 @@ mod tests {
       },
       "fixture value",
     )?;
-    let mut limits = CmapIterLimits::default_for_font(&font);
+    let Ok(mut limits) = CmapIterLimits::default_for_font(&font);
 
     for glyph_count in 0..=11 {
       limits.glyph_count = glyph_count;
       assert_eq!(
-        cmap12.iter_with_limits(limits).count(),
+        {
+          let Ok(parsed) = cmap12.iter_with_limits(limits);
+          parsed
+        }
+        .count(),
         ({
           let Ok(explicit_index) = console_core_number_conversion::index(
             ({
@@ -2423,7 +2341,11 @@ mod tests {
       ..Default::default()
     };
     assert!(
-      cmap12.iter_with_limits(limits).count()
+      {
+        let Ok(parsed) = cmap12.iter_with_limits(limits);
+        parsed
+      }
+      .count()
         <= ({
           let Ok(explicit_index) =
             console_core_number_conversion::index(::core::primitive::u64::wrapping_add(
@@ -2451,7 +2373,9 @@ mod tests {
       &[::core::primitive::u8],
     >>::from(&*data))?;
 
-    for (i, (codepoint, glyph_id)) in cmap12.iter().enumerate() {
+    let Ok(parsed_iter_9) = cmap12.iter();
+
+    for (i, (codepoint, glyph_id)) in parsed_iter_9.enumerate() {
       assert_eq!(
         ({
           let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(codepoint);
@@ -2477,8 +2401,9 @@ mod tests {
       );
     }
 
+    let Ok(mut parsed_iter_10) = cmap12.iter();
     let fixture_value =
-      crate::test_support::fixture_value(cmap12.iter().next(), "fixture value")?;
+      crate::test_support::fixture_value(parsed_iter_10.next(), "fixture value")?;
     assert_eq!(fixture_value.1, GlyphId::NOTDEF);
     ::core::result::Result::Ok(())
   }
@@ -2513,29 +2438,29 @@ mod tests {
     for ch in 0u32..=8 {
       assert_eq!(
         cmap13.map_codepoint(ch),
-        Some({
+        Ok(Some({
           let Ok(value) = GlyphId::new(20);
           value
-        })
+        }))
       );
     }
 
     for ch in 9u32..42 {
-      assert_eq!(cmap13.map_codepoint(ch), None);
+      assert_eq!(cmap13.map_codepoint(ch), Ok(None));
     }
 
     for ch in 42u32..=46 {
       assert_eq!(
         cmap13.map_codepoint(ch),
-        Some({
+        Ok(Some({
           let Ok(value) = GlyphId::new(30);
           value
-        })
+        }))
       );
     }
 
     for ch in 47u32..1024 {
-      assert_eq!(cmap13.map_codepoint(ch), None);
+      assert_eq!(cmap13.map_codepoint(ch), Ok(None));
     }
 
     Ok(())
@@ -2552,8 +2477,10 @@ mod tests {
       "fixture value",
     )?;
 
-    for (ch, gid) in cmap13.iter() {
-      assert_eq!(cmap13.map_codepoint(ch), Some(gid));
+    let Ok(parsed_iter_11) = cmap13.iter();
+
+    for (ch, gid) in parsed_iter_11 {
+      assert_eq!(cmap13.map_codepoint(ch), Ok(Some(gid)));
     }
 
     Ok(())
@@ -2576,8 +2503,10 @@ mod tests {
     )?;
     let mut count = 0;
 
-    for (codepoint, selector, mapping) in cmap14.iter() {
-      assert_eq!(cmap14.map_variant(codepoint, selector), Some(mapping));
+    let Ok(parsed_iter_12) = cmap14.iter();
+
+    for (codepoint, selector, mapping) in parsed_iter_12 {
+      assert_eq!(cmap14.map_variant(codepoint, selector), Ok(Some(mapping)));
       count = ::core::primitive::i32::wrapping_add(count, 1);
     }
 
@@ -2694,7 +2623,12 @@ mod tests {
 
     assert_eq!(
       (6..=64).collect::<Vec<_>>(),
-      cmap4.iter().map(|(cp, _)| cp).collect::<Vec<_>>()
+      {
+        let Ok(parsed) = cmap4.iter();
+        parsed
+      }
+      .map(|(cp, _)| cp)
+      .collect::<Vec<_>>()
     );
 
     Ok(())
@@ -2753,8 +2687,9 @@ mod tests {
   fn best_subtable_full() -> ::core::result::Result<(), crate::test_support::Failure> {
     let font = FontRef::new(console_core_font_fixtures::VORG)?;
     let cmap = font.cmap()?;
+    let Ok(parsed_best_subtable) = cmap.best_subtable();
     let (index, record, _) =
-      crate::test_support::fixture_value(cmap.best_subtable(), "fixture value")?;
+      crate::test_support::fixture_value(parsed_best_subtable, "fixture value")?;
     assert_eq!(
       (index, record.platform_id(), record.encoding_id()),
       (
@@ -2770,8 +2705,9 @@ mod tests {
   fn best_subtable_bmp() -> ::core::result::Result<(), crate::test_support::Failure> {
     let font = FontRef::new(console_core_font_fixtures::CMAP12_FONT1)?;
     let cmap = font.cmap()?;
+    let Ok(parsed_best_subtable_2) = cmap.best_subtable();
     let (index, record, _) =
-      crate::test_support::fixture_value(cmap.best_subtable(), "fixture value")?;
+      crate::test_support::fixture_value(parsed_best_subtable_2, "fixture value")?;
     assert_eq!(
       (index, record.platform_id(), record.encoding_id()),
       (0, Ok(PlatformId::Windows), Ok(WINDOWS_UNICODE_BMP_ENCODING))
@@ -2783,8 +2719,9 @@ mod tests {
   fn best_subtable_symbol() -> ::core::result::Result<(), crate::test_support::Failure> {
     let font = FontRef::new(console_core_font_fixtures::CMAP4_SYMBOL_PUA)?;
     let cmap = font.cmap()?;
+    let Ok(parsed_best_subtable_3) = cmap.best_subtable();
     let (index, record, _) =
-      crate::test_support::fixture_value(cmap.best_subtable(), "fixture value")?;
+      crate::test_support::fixture_value(parsed_best_subtable_3, "fixture value")?;
     assert_eq!(record.legacy_encoding(), Ok(LegacyEncoding::WindowsSymbol));
     assert_eq!(
       (index, record.platform_id(), record.encoding_id()),
@@ -2797,7 +2734,8 @@ mod tests {
   fn uvs_subtable() -> ::core::result::Result<(), crate::test_support::Failure> {
     let font = FontRef::new(console_core_font_fixtures::CMAP14_FONT1)?;
     let cmap = font.cmap()?;
-    let (index, _) = crate::test_support::fixture_value(cmap.uvs_subtable(), "fixture value")?;
+    let Ok(parsed_uvs_subtable) = cmap.uvs_subtable();
+    let (index, _) = crate::test_support::fixture_value(parsed_uvs_subtable, "fixture value")?;
     assert_eq!(index, 0);
     ::core::result::Result::Ok(())
   }

@@ -25,6 +25,7 @@
 //! [`FrameLayout`] describes packed RGBA8 memory accompanying a frame event.
 
 #![no_std]
+#![forbid(unsafe_code)]
 
 extern crate alloc;
 
@@ -115,13 +116,6 @@ pub enum Event {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(
-  dylint_lib = "explicit116_no_unscoped_completion",
-  expect(
-    explicit116_no_unscoped_completion,
-    reason = "the renderer reports the current page loading indicator on its ordered session, with no pending request to consume"
-  )
-)]
 pub enum LoadEvent {
   Started,
   Finished,

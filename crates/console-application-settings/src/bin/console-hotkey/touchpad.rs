@@ -2,7 +2,7 @@ use console_core_iteration::reject::*;
 use std::{collections::BTreeSet, fmt, io, marker::PhantomData};
 
 use console_compositor::{DispatchResult, Query, Request, quote};
-use console_core_external_programs::Program;
+use console_device_external_programs::Program;
 use console_core_never::Never;
 use serde::Deserialize;
 use serde::de::{self, Error, IgnoredAny, MapAccess, Visitor};
@@ -199,12 +199,12 @@ end"#,
 }
 
 pub fn toggle() -> io::Result<()> {
-  let database = console_core_external_programs::LocalPrograms::run(called(
+  let database = console_device_external_programs::LocalPrograms::run(called(
     Program::Udevadm,
     &["info", "--export-db", "--subsystem-match=input"],
   ))?;
   let Ok(touchpads) = touchpad_names(&database);
-  let reading = console_core_external_programs::LocalPrograms::run(
+  let reading = console_device_external_programs::LocalPrograms::run(
     console_compositor::query_live_text(Query::Devices),
   )
   .map_err(io::Error::other)?;

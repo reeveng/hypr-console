@@ -3,7 +3,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use console_core_atomic_writes::{
+use console_operating_system_atomic_writes::{
   LocalFiles,
   filesystem::{self, FileSystem},
 };
@@ -12,7 +12,7 @@ use console_core_never::Never;
 use crate::Effect;
 use crate::power::{Supply, supply_at};
 
-use console_battery::charge_limit::{self, percent};
+use console_core_battery::charge_limit::{self, percent};
 use console_operating_system_battery::charge_limit::Limit;
 
 const END: &str = "charge_control_end_threshold";
@@ -152,14 +152,14 @@ mod tests {
 
   #[test]
   fn reads_and_sets_only_a_supported_system_battery() -> Result<(), Box<dyn std::error::Error>> {
-    let root = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("console-charge-limit"),
+    let root = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("console-charge-limit"),
     )?;
     let battery = root.join("BAT1");
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::create_directory(&battery),
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::create_directory(&battery),
     )?;
-    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+    console_operating_system_atomic_writes::LocalFiles::run(console_operating_system_atomic_writes::whole(
       &battery.join("type"),
       b"Battery\n",
     ))?;
@@ -167,7 +167,7 @@ mod tests {
     assert!(limits.is_empty());
 
     let attribute = battery.join(END);
-    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+    console_operating_system_atomic_writes::LocalFiles::run(console_operating_system_atomic_writes::whole(
       &attribute, b"100\n",
     ))?;
     check_attribute(root, &battery, &attribute)
@@ -179,12 +179,12 @@ mod tests {
     battery: &PathBuf,
     attribute: &PathBuf,
   ) -> Result<(), Box<dyn std::error::Error>> {
-    let before = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::metadata(attribute),
+    let before = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::metadata(attribute),
     )?;
     LocalFiles::run(set_at(&root, "BAT1", 83))?;
-    let after = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::metadata(attribute),
+    let after = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::metadata(attribute),
     )?;
     assert_eq!(before.ino(), after.ino());
     assert_eq!(
@@ -200,12 +200,12 @@ mod tests {
     assert!(
       matches!(LocalFiles::run(set_at(&root, "BAT1", 0)), Err(fault) if fault.kind() == io::ErrorKind::InvalidInput)
     );
-    let to_string = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(battery.join(END)),
+    let to_string = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read_text(battery.join(END)),
     )?;
     assert_eq!(to_string, "83\n");
 
-    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+    console_operating_system_atomic_writes::LocalFiles::run(console_operating_system_atomic_writes::whole(
       &battery.join("scope"),
       b"Device\n",
     ))?;

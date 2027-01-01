@@ -60,7 +60,7 @@ pub use tree::*;
 pub use console_core_extensible_markup;
 
 #[cfg(feature = "text")]
-pub use console_core_font_database;
+pub use console_operating_system_font_database;
 
 #[cfg(feature = "writer")]
 pub use console_core_extensible_markup_writer::{AttributeQuote, Indent};

@@ -90,10 +90,11 @@ impl CffFontBlob {
       let Ok(font_data) =
         console_core_font_metrics::console_core_font_reading::FontData::new(bytes);
       let cff = Cff::read(font_data).map_err(|_invalid_data| FontDataFault::CffTable)?;
-      let charset = font.charset();
+      let Ok(charset) = font.charset();
+      let Ok(count) = font.num_subfonts();
       let mut subfonts = Vec::new();
 
-      for index in 0..font.num_subfonts() {
+      for index in 0..count {
         let subfont = font
           .subfont(index, &[])
           .map_err(|_invalid_subfont| FontDataFault::Subfont)?;
@@ -133,8 +134,8 @@ impl CffFontBlob {
     let Ok(font) = self.font();
     let Ok(index) =
       console_core_number_conversion::wrapped_index(match font.subfont_index(glyph) {
-        Some(explicit_value) => explicit_value,
-        None => return Ok(None),
+        Ok(Some(explicit_value)) => explicit_value,
+        Ok(None) => return Ok(None),
       });
 
     Ok(self.0.get().subfonts.get(index))
@@ -183,11 +184,12 @@ impl CffFontBlob {
     &self,
     charset: &Charset<'_>,
   ) -> core::result::Result<Vec<(GlyphId, String)>, console_core_never::Never> {
+    let Ok(entries) = charset.iter();
     Ok(
-      charset
-        .iter()
-        .flat_map(|(gid, sid)| {
-          let bytes = self.0.get().cff.string(sid)?;
+      entries
+        .filter_map(|(gid, sid)| {
+          let Ok(string) = self.0.get().cff.string(sid);
+          let bytes = string?;
           let checked_value = match std::str::from_utf8(bytes) {
             ::core::result::Result::Ok(value_) => ::core::option::Option::Some(value_),
             ::core::result::Result::Err(_invalid_utf8) => ::core::option::Option::None,
@@ -204,18 +206,16 @@ impl CffFontBlob {
     name: &str,
   ) -> core::result::Result<Option<GlyphId>, console_core_never::Never> {
     let Ok(charset) = self.charset();
-
-    Ok(
-      (match charset {
-        Some(explicit_value) => explicit_value,
-        None => return Ok(None),
-      })
-      .iter()
-      .find_map(|(gid, sid)| {
-        let bytes = self.0.get().cff.string(sid)?;
-        (bytes == name.as_bytes()).then_some(gid)
-      }),
-    )
+    let entries = match charset {
+      Some(table) => table.iter(),
+      None => return Ok(None),
+    };
+    let Ok(mut names) = entries;
+    Ok(names.find_map(|(gid, sid)| {
+      let Ok(string) = self.0.get().cff.string(sid);
+      let bytes = string?;
+      (bytes == name.as_bytes()).then_some(gid)
+    }))
   }
 
   pub(crate) fn glyph_index_by_cid(
@@ -223,13 +223,14 @@ impl CffFontBlob {
     cid: u16,
   ) -> core::result::Result<Option<GlyphId>, console_core_never::Never> {
     let Ok(charset) = self.charset();
+    let Ok(sid) = Sid::new(cid);
 
     Ok(
       match (match charset {
         Some(explicit_value) => explicit_value,
         None => return Ok(None),
       })
-      .glyph_id(Sid::new(cid))
+      .glyph_id(sid)
       {
         Ok(parsed_value) => Some(parsed_value),
         Err(_unmapped_character_id) => None,
@@ -243,7 +244,10 @@ impl CffFontBlob {
   ) -> core::result::Result<Option<GlyphId>, console_core_never::Never> {
     let Ok(font) = self.font();
 
-    Ok(font.encoding().and_then(|encoding| encoding.map(code)))
+    match font.encoding() {
+      Ok(Some(encoding)) => encoding.map(code),
+      Ok(None) => Ok(None),
+    }
   }
 
   pub(crate) fn is_cid(
@@ -252,8 +256,8 @@ impl CffFontBlob {
     let Ok(font) = self.font();
 
     Ok(match font.glyph_indexing() {
-      GlyphIndexing::CidKeyed => crate::CidKeying::CidKeyed,
-      GlyphIndexing::NameKeyed | GlyphIndexing::GlyphId => crate::CidKeying::NameKeyed,
+      Ok(GlyphIndexing::CidKeyed) => crate::CidKeying::CidKeyed,
+      Ok(GlyphIndexing::NameKeyed) | Ok(GlyphIndexing::GlyphId) => crate::CidKeying::NameKeyed,
     })
   }
 }
@@ -285,7 +289,8 @@ impl OpenTypeFontBlob {
     };
     let cff_blob = match yoke.get().font_ref.cff() {
       Ok(table) => {
-        let Ok(cff_data) = owned_font_data(table.offset_data().as_ref().to_vec());
+        let Ok(data) = table.offset_data();
+        let Ok(cff_data) = owned_font_data(data.as_ref().to_vec());
         let Ok(parsed_2) = CffFontBlob::new(cff_data);
         parsed_2
       }
@@ -432,7 +437,13 @@ fn record_custom_names(
   };
   let Ok(strings_3) = string_data.iter();
   let custom: Vec<_> = strings_3
-    .map(|entry| entry.map_or_else(|_unreadable_glyph_name| None, |name| Some(name.as_str())))
+    .map(|entry| match entry {
+      Ok(name) => {
+        let Ok(text) = name.as_str();
+        Some(text)
+      }
+      Err(_unreadable_glyph_name) => None,
+    })
     .collect();
 
   for (glyph, name_index) in (0_u32..).zip(name_indices.iter()) {

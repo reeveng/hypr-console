@@ -38,49 +38,25 @@ pub enum SubstitutionSubtables<'a> {
 }
 
 impl<'a> SubstitutionLookup<'a> {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `SubstitutionLookup::lookup_flag` method returns `LookupFlag` directly in the existing parser interface"
-    )
-  )]
-  pub fn lookup_flag(&self) -> LookupFlag {
+  pub fn lookup_flag(&self) -> Result<LookupFlag, console_core_never::Never> {
     let Ok(of_unit_type) = self.of_unit_type();
     let Ok(lookup_flag) = of_unit_type.lookup_flag();
 
-    lookup_flag
+    Ok(lookup_flag)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `SubstitutionLookup::lookup_type` method returns `u16` directly in the existing parser interface"
-    )
-  )]
-  pub fn lookup_type(&self) -> u16 {
+  pub fn lookup_type(&self) -> Result<u16, console_core_never::Never> {
     let Ok(of_unit_type) = self.of_unit_type();
     let Ok(lookup_type) = of_unit_type.lookup_type();
 
-    lookup_type
+    Ok(lookup_type)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `SubstitutionLookup::mark_filtering_set` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn mark_filtering_set(&self) -> Option<u16> {
+  pub fn mark_filtering_set(&self) -> Result<Option<u16>, console_core_never::Never> {
     let Ok(of_unit_type) = self.of_unit_type();
     let Ok(mark_filtering_set) = of_unit_type.mark_filtering_set();
 
-    mark_filtering_set
+    Ok(mark_filtering_set)
   }
 
   pub fn subtables(&self) -> Result<SubstitutionSubtables<'a>, ReadError> {

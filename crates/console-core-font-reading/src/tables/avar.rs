@@ -6,19 +6,12 @@ use console_core_schema::{Identity, Schema};
 include!("../../../../generated/console-core-font-reading/generated_avar.rs");
 
 impl SegmentMaps<'_> {
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the public axis remapper returns a Fixed coordinate directly to existing variable-font callers"
-    )
-  )]
   #[must_use]
-  pub fn apply(&self, coord: Fixed) -> Fixed {
+  pub fn apply(&self, coord: Fixed) -> Result<Fixed, console_core_never::Never> {
     let Ok(maps) = self.axis_value_maps();
     let Ok(adjusted) = apply_segment_map(maps, coord);
 
-    adjusted
+    Ok(adjusted)
   }
 }
 
@@ -411,12 +404,14 @@ mod tests {
       &coords
         .iter()
         .map(|coord| {
-          let Ok(value) = segment_map
-            .apply({
+          let Ok(value) = {
+            let Ok(parsed) = segment_map.apply({
               let Ok(explicit_value) = Fixed::from_f64(*coord);
               explicit_value
-            })
-            .to_f64();
+            });
+            parsed
+          }
+          .to_f64();
           value
         })
         .collect::<Vec<_>>()
@@ -496,12 +491,6 @@ mod tests {
         }),
       axis_value_maps: &maps,
     };
-    assert_eq!(
-      segment_map.apply(Fixed::ZERO),
-      ({
-        let Ok(explicit_value) = Fixed::from_f64(0.25);
-        explicit_value
-      })
-    );
+    assert_eq!(segment_map.apply(Fixed::ZERO), Fixed::from_f64(0.25));
   }
 }

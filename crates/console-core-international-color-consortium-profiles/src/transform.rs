@@ -36,13 +36,6 @@ pub enum TransformError {
   InvalidSamples,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "moxcms returns executors behind Arc and the transform owns those handles"
-  )
-)]
 pub struct ToSrgb {
   profile: ColorProfile,
   channels: Channels,

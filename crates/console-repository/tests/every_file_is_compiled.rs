@@ -3,7 +3,7 @@
 //! A file no `mod` names is not code as far as cargo is concerned: it is never
 //! built, so no rule in `tools/explicit-rust` ever reads it and no test ever
 //! runs it, and it sits in the tree looking exactly like the files beside it.
-//! Two of them rode into `console-bus` on a vocabulary sweep with an `unwrap`
+//! Two of them rode into `console-bus-freedesktop` on a vocabulary sweep with an `unwrap`
 //! on nearly every line, and nothing could have said so, because every gate
 //! this workspace has goes through the compiler and the compiler was never
 //! shown them.
@@ -17,20 +17,14 @@ use std::collections::BTreeSet;
 use std::error::Error;
 use std::path::{Path, PathBuf};
 
-use console_core_atomic_writes::LocalFiles;
-use console_core_atomic_writes::whole;
+use console_operating_system_atomic_writes::LocalFiles;
+use console_operating_system_atomic_writes::whole;
 use console_core_computer_concepts::Membership;
 use console_core_iteration::Step;
 use console_core_never::Never;
-use console_repository::{RelativePath, root};
+use console_operating_system_relative_paths::RelativePath;
+use console_repository::root;
 
-#[cfg_attr(
-  dylint_lib = "explicit086_no_climbing_join",
-  expect(
-    explicit086_no_climbing_join,
-    reason = "Cargo target paths and Rust path attributes may refer to parents, including the kernel's sibling proofs directory. This test resolves those declarations to read the sources the compiler reads"
-  )
-)]
 fn declared_path(base: &Path, name: &str) -> Result<PathBuf, Never> {
   Ok(base.join(name))
 }
@@ -39,8 +33,8 @@ fn declared_path(base: &Path, name: &str) -> Result<PathBuf, Never> {
 fn roots(at: &Path) -> Result<Vec<PathBuf>, Never> {
   let mut found = vec![at.join("src/lib.rs"), at.join("src/main.rs")];
 
-  let bins = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_directory(at.join("src/bin")),
+  let bins = match console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_directory(at.join("src/bin")),
   ) {
     Ok(bins) => bins.flatten().map(|entry| entry.path()).collect(),
     Err(_no_programs) => Vec::new(),
@@ -65,8 +59,8 @@ fn roots(at: &Path) -> Result<Vec<PathBuf>, Never> {
     found
       .into_iter()
       .reject(|path| {
-        !console_core_atomic_writes::LocalFiles::run(
-          console_core_atomic_writes::filesystem::metadata(path),
+        !console_operating_system_atomic_writes::LocalFiles::run(
+          console_operating_system_atomic_writes::filesystem::metadata(path),
         )
         .is_ok_and(|metadata| metadata.is_file())
       })
@@ -94,7 +88,7 @@ fn declared_roots(at: &Path, manifest: &str, found: &mut Vec<PathBuf>) -> Result
 
 fn roots_bin(found: &mut Vec<PathBuf>, bins: Vec<PathBuf>) -> Result<(), Never> {
   for bin in bins {
-    let inspected = LocalFiles::run(console_core_atomic_writes::filesystem::metadata(&bin));
+    let inspected = LocalFiles::run(console_operating_system_atomic_writes::filesystem::metadata(&bin));
 
     match inspected {
       Ok(metadata) => match DirectoryEntry::from(metadata.is_dir()) {
@@ -110,8 +104,8 @@ fn roots_bin(found: &mut Vec<PathBuf>, bins: Vec<PathBuf>) -> Result<(), Never> 
 
 fn roots_manifest(at: &Path) -> Result<String, Never> {
   Ok(
-    match console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(at.join("Cargo.toml")),
+    match console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read_text(at.join("Cargo.toml")),
     ) {
       Ok(manifest) => manifest,
       Err(_no_manifest) => String::new(),
@@ -182,8 +176,8 @@ fn containing_directory(file: &Path) -> Result<PathBuf, Never> {
 
 #[doc = "Explicit path attributes add roots so child modules resolve beside the selected file."]
 fn children(file: &Path, roots: &mut Vec<PathBuf>) -> Result<Vec<PathBuf>, Never> {
-  let said = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_text(file),
+  let said = match console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_text(file),
   ) {
     Ok(said) => said,
     Err(_unread) => return Ok(Vec::new()),
@@ -207,8 +201,8 @@ fn children(file: &Path, roots: &mut Vec<PathBuf>) -> Result<Vec<PathBuf>, Never
       .found
       .into_iter()
       .reject(|candidate| {
-        !console_core_atomic_writes::LocalFiles::run(
-          console_core_atomic_writes::filesystem::metadata(candidate),
+        !console_operating_system_atomic_writes::LocalFiles::run(
+          console_operating_system_atomic_writes::filesystem::metadata(candidate),
         )
         .is_ok_and(|metadata| metadata.is_file())
       })
@@ -340,8 +334,8 @@ fn missing_sources(at: &Path) -> Result<Vec<PathBuf>, Never> {
 #[test]
 fn every_source_file_is_one_a_module_names() -> Result<(), Box<dyn Error>> {
   let root = LocalFiles::run(root())?;
-  let crates = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_directory(root.join("crates")),
+  let crates = console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_directory(root.join("crates")),
   )?;
   let mut unnamed: Vec<String> = Vec::new();
 
@@ -366,8 +360,8 @@ fn every_source_file_is_one_a_module_names() -> Result<(), Box<dyn Error>> {
 
 #[test]
 fn the_walk_finds_a_file_nothing_names() -> Result<(), Box<dyn Error>> {
-  let here = console_core_temporary_directories::LocalTemporaryDirectories::run(
-    console_core_temporary_directories::fresh("every-file"),
+  let here = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+    console_operating_system_temporary_directories::fresh("every-file"),
   )?;
   prepare_modules(&here)?;
   prepare_nested_modules(&here)?;
@@ -375,8 +369,8 @@ fn the_walk_finds_a_file_nothing_names() -> Result<(), Box<dyn Error>> {
 
   assert_eq!(missing, vec![here.join("src/forgotten.rs")]);
 
-  console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::remove_folder_tree(&here),
+  console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::remove_folder_tree(&here),
   )?;
 
   Ok(())
@@ -384,16 +378,16 @@ fn the_walk_finds_a_file_nothing_names() -> Result<(), Box<dyn Error>> {
 
 #[cfg(test)]
 fn prepare_modules(here: &Path) -> Result<(), Box<dyn Error>> {
-  console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::create_folders(here.join("src")),
+  console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::create_folders(here.join("src")),
   )?;
   LocalFiles::run(whole(
     &here.join("src/lib.rs"),
     b"pub mod named;\n#[path = \"moved/away.rs\"]\nmod away;\n",
   ))?;
   LocalFiles::run(whole(&here.join("src/named.rs"), b"mod nested;\n"))?;
-  console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::create_folders(here.join("src/named")),
+  console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::create_folders(here.join("src/named")),
   )?;
 
   Ok(())
@@ -402,8 +396,8 @@ fn prepare_modules(here: &Path) -> Result<(), Box<dyn Error>> {
 #[cfg(test)]
 fn prepare_nested_modules(here: &Path) -> Result<(), Box<dyn Error>> {
   LocalFiles::run(whole(&here.join("src/named/nested.rs"), b""))?;
-  console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::create_folders(here.join("src/moved")),
+  console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::create_folders(here.join("src/moved")),
   )?;
   LocalFiles::run(whole(&here.join("src/moved/away.rs"), b"mod sibling;\n"))?;
   LocalFiles::run(whole(&here.join("src/moved/sibling.rs"), b""))?;

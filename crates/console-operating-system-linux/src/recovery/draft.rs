@@ -5,13 +5,13 @@
 //! from the host account and the live lock, never from a saved item identifier.
 
 use super::EntryName;
-use console_core_atomic_writes::{
+use console_operating_system_atomic_writes::{
   LocalFiles, filesystem, gone, read_bounded_bytes, run_shared, sync_parent_directory,
 };
 use console_core_checksums::sha256;
 use console_core_never::Never;
 use console_core_number_conversion::fixed_index;
-use console_core_places::{Base, LocalPlaces, Locations};
+use console_device_locations::{Base, LocalPlaces, Locations};
 use console_core_randomness::{Randomness, SystemRandomness};
 use std::cmp::Ordering;
 use std::fs::{File, Metadata, TryLockError};
@@ -497,8 +497,8 @@ impl Slot {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use console_core_atomic_writes::{filesystem::TemporaryPath, whole};
-  use console_core_temporary_directories::{LocalTemporaryDirectories, private};
+  use console_operating_system_atomic_writes::{filesystem::TemporaryPath, whole};
+  use console_operating_system_temporary_directories::{LocalTemporaryDirectories, private};
 
   type Failure = Box<dyn std::error::Error>;
 

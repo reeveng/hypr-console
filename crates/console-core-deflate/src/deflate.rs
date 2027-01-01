@@ -35,7 +35,7 @@ use console_core_iteration::reject::*;
 
 use console_core_iteration::{Endless, Step, iterate};
 use console_core_never::Never;
-use console_core_number_conversion::{fitted, index};
+use console_core_number_conversion::{const_u16_index, fitted, index};
 use console_core_prefix_codes::{BitWriter, Codebook, Field};
 
 use crate::DeflateError;
@@ -44,7 +44,8 @@ use crate::inflate::{
   LENGTH_BASE, LENGTH_EXTRA, LENGTHS_IN_ORDER, fixed_lengths,
 };
 
-const WINDOW: u32 = 32_768;
+const WINDOW_BITS: u32 = 15;
+const WINDOW: u32 = 1 << WINDOW_BITS;
 
 const HASH_BITS: u32 = 15;
 
@@ -54,7 +55,7 @@ const FIBONACCI: u32 = 0x9E37_79B1;
 
 const SHORTEST: u32 = 3;
 
-const LONGEST: u32 = 258;
+const LONGEST: u16 = 258;
 
 const TRIED: u32 = 128;
 
@@ -69,8 +70,6 @@ const SYMBOLS_A_BLOCK: u32 = 16_384;
 const STORED_AT_MOST: u32 = 65_535;
 
 const STORED_AROUND: u64 = 3 + 7 + 32;
-
-const LITERALS_AND_LENGTHS: u32 = 286;
 
 const LONGEST_CODE: u8 = 15;
 
@@ -388,7 +387,7 @@ fn reach(pair: (&[u8], &[u8]), beat: u32) -> Result<Option<u32>, Never> {
 
   let (ahead_words, _) = ahead.as_chunks::<8>();
   let (behind_words, _) = behind.as_chunks::<8>();
-  let Ok(words) = index(LONGEST.div_ceil(8));
+  let Ok(words) = index(u32::from(LONGEST).div_ceil(8));
   let Ok(same_words) = fitted::<_, u32>(
     ahead_words
       .iter()
@@ -404,7 +403,7 @@ fn reach(pair: (&[u8], &[u8]), beat: u32) -> Result<Option<u32>, Never> {
 #[inline(always)]
 fn reach_with_compared(ahead: &[u8], behind: &[u8], compared: u32) -> Result<Option<u32>, Never> {
   let Ok(from) = index(compared);
-  let Ok(left) = index(LONGEST.within_limits_subtract(compared));
+  let Ok(left) = index(u32::from(LONGEST).within_limits_subtract(compared));
 
   let same = match (ahead.get(from..), behind.get(from..)) {
     (Some(ahead_2), Some(behind_2)) => {
@@ -422,29 +421,15 @@ fn reach_with_compared(ahead: &[u8], behind: &[u8], compared: u32) -> Result<Opt
     (Some(_), None) | (None, _) => 0,
   };
 
-  Ok(Some(compared.within_limits_add(same).min(LONGEST)))
+  Ok(Some(
+    compared.within_limits_add(same).min(u32::from(LONGEST)),
+  ))
 }
 
 impl Window {
   fn new() -> Result<Window, Never> {
-    let Ok(heads) = index(1u32.wrapping_shl(HASH_BITS));
-    let Ok(places) = index(WINDOW);
-    #[cfg_attr(
-      dylint_lib = "explicit088_no_arriving_length",
-      expect(
-        explicit088_no_arriving_length,
-        reason = "HASH_BITS fixes the number of hash buckets before any input is read"
-      )
-    )]
-    let head = vec![None; heads];
-    #[cfg_attr(
-      dylint_lib = "explicit088_no_arriving_length",
-      expect(
-        explicit088_no_arriving_length,
-        reason = "WINDOW fixes the number of entries in the history ring before any input is read"
-      )
-    )]
-    let chain = vec![None; places];
+    let head = vec![None; const { 1 << HASH_BITS }];
+    let chain = vec![None; const { 1 << WINDOW_BITS }];
 
     Ok(Window { head, chain })
   }
@@ -583,8 +568,8 @@ fn better_beat(best: Option<BackReference>) -> Result<u32, Never> {
 }
 
 fn alphabet() -> Result<Alphabet, DeflateError> {
-  let Ok(length_codes) = codes((&LENGTH_BASE, &LENGTH_EXTRA), LONGEST);
-  let Ok(distance_codes) = codes((&DISTANCE_BASE, &DISTANCE_EXTRA), WINDOW);
+  let Ok(length_codes) = codes::<LONGEST>((&LENGTH_BASE, &LENGTH_EXTRA));
+  let Ok(distance_codes) = codes::<{ 1 << WINDOW_BITS }>((&DISTANCE_BASE, &DISTANCE_EXTRA));
   let Ok(lengths) = fixed_lengths();
   let lengths_2 = book(Codebook::from_lengths(&lengths))?;
   let distances = book(Codebook::from_lengths(&FIXED_DISTANCES))?;
@@ -606,17 +591,16 @@ fn book<Fault>(made: Result<Codebook, Fault>) -> Result<Codebook, DeflateError> 
   }
 }
 
-fn codes(table: (&[u16], &[u8]), most: u32) -> Result<Vec<u8>, Never> {
+fn codes<const MOST: u16>(table: (&[u16], &[u8])) -> Result<Vec<u8>, Never> {
   let (bases, extras) = table;
-  let Ok(room) = index(most.within_limits_add(1));
-  #[cfg_attr(
-    dylint_lib = "explicit088_no_arriving_length",
-    expect(
-      explicit088_no_arriving_length,
-      reason = "alphabet passes the format's fixed LONGEST length or WINDOW distance as the last entry of this table"
-    )
-  )]
-  let mut codes = vec![0u8; room];
+  let mut codes = vec![
+    0u8;
+    const {
+      match const_u16_index(MOST) {
+        Ok(last) => last + 1,
+      }
+    }
+  ];
 
   for (code, (base, extra)) in (0u8..).zip(bases.iter().zip(extras)) {
     let Ok(from) = index(*base);
@@ -683,21 +667,25 @@ fn tallied(counts: &mut [u32], symbol: u16) -> Result<(), DeflateError> {
   }
 }
 
+impl Counts {
+  fn empty() -> Result<Self, Never> {
+    Ok(Self {
+      lengths: vec![
+        0;
+        const {
+          match const_u16_index(FIRST_LENGTH) {
+            Ok(first) => first + LENGTH_BASE.len(),
+          }
+        }
+      ],
+      distances: vec![0; DISTANCE_BASE.len()],
+      extra: 0,
+    })
+  }
+}
+
 fn counted(tokens: &[Token], alphabet: &Alphabet) -> Result<Counts, DeflateError> {
-  let Ok(slots) = index(LITERALS_AND_LENGTHS);
-  #[cfg_attr(
-    dylint_lib = "explicit088_no_arriving_length",
-    expect(
-      explicit088_no_arriving_length,
-      reason = "LITERALS_AND_LENGTHS is the fixed size of the DEFLATE literal and length alphabet"
-    )
-  )]
-  let lengths = vec![0; slots];
-  let mut counts = Counts {
-    lengths,
-    distances: vec![0; DISTANCE_BASE.len()],
-    extra: 0,
-  };
+  let Ok(mut counts) = Counts::empty();
 
   for token in tokens {
     match token {

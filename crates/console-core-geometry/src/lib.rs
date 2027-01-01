@@ -7,6 +7,7 @@
 //! carry one offset for each rectangle edge.
 
 #![no_std]
+#![forbid(unsafe_code)]
 
 pub use console_core_geometry_circle::Circle;
 pub use console_core_geometry_line::{Crossing, LineSegment, Projection};

@@ -45,13 +45,6 @@ pub(super) enum MapReply {
     reason = "the map is the kernel's for as long as the machine is up, and the pool its buffer came from is gone once boot services are, so there is no owner left whose end could be said"
   )
 )]
-#[cfg_attr(
-  dylint_lib = "explicit069_lock_discipline",
-  expect(
-    explicit069_lock_discipline,
-    reason = "the Release clears the firmware table for the Acquire loads in the global allocator"
-  )
-)]
 fn leave<T>(
   services: &AtomicPtr<T>,
   buffer: &mut Vec<u8>,
@@ -99,13 +92,6 @@ fn attempt<T>(
   leave(services, buffer, reading, exit)
 }
 
-#[cfg_attr(
-  all(target_os = "uefi", dylint_lib = "explicit066_no_heap_after_init"),
-  expect(
-    explicit066_no_heap_after_init,
-    reason = "this allocates the memory-map buffer before ExitBootServices, while the firmware allocator is active"
-  )
-)]
 pub(super) fn finish<T>(
   services: &AtomicPtr<T>,
   mut read: impl FnMut(&mut [u8]) -> Result<MapReply, FirmwareError>,
@@ -127,13 +113,6 @@ pub(super) fn finish<T>(
   Err(FirmwareError::UnstableMap)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit088_no_arriving_length",
-  expect(
-    explicit088_no_arriving_length,
-    reason = "a firmware memory-map requirement is checked for overflow and successfully reserved before the buffer is resized"
-  )
-)]
 fn grow_map_buffer(buffer: &mut Vec<u8>, needed: u64) -> Result<(), FirmwareError> {
   let wanted = needed
     .checked_add(PAGE)

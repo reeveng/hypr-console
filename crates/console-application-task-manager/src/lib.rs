@@ -3,18 +3,18 @@
 //! identity, and dispatches only while that window is still selected.
 
 use console_core_iteration::reject::*;
-use console_core_places::LocalPlaces;
+use console_device_locations::LocalPlaces;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use console_actor::{Actor, Closed, SendError};
-use console_applications::entry::{self, DesktopEntry, Worth};
-use console_applications::{DesktopFiles, LocalDesktopFiles};
+use console_core_concurrency_actors::{Actor, ReadError, SendError};
+use console_device_applications::entry::{self, DesktopEntry, Worth};
+use console_device_applications::{DesktopFiles, LocalDesktopFiles};
 use console_compositor::events::{self, CompositorEvent};
 use console_compositor::socket::Connection;
 use console_compositor::{Clients, DispatchResult, LocalCompositor, Window, WindowAction, ask};
 use console_core_arguments::{Command, Operands};
-use console_core_atomic_writes::{Effect, filesystem};
+use console_operating_system_atomic_writes::{Effect, filesystem};
 use console_core_never::Never;
 use console_core_state_machine::{Queued, SingleEffectMachine, SingleTransition};
 use console_notifications_client::{Application, LocalNotifications, notify};
@@ -361,7 +361,12 @@ fn task_row(task: Task, selected: &Selection) -> Result<Row, Never> {
   let Ok(handler) = Handler::and_stay(move |showing| {
     match selection.send(SelectionRequest::Choose(Box::new(task.clone()))) {
       Ok(_chosen) => showing.replace(2),
-      Err(SendError::Closed | SendError::MachineDefect(_)) => {
+      Err(
+        SendError::Closed
+        | SendError::Stopped(_)
+        | SendError::TimedOut
+        | SendError::MachineDefect(_),
+      ) => {
         let Ok(()) = console_notifications_client::LocalNotifications::run(
           console_notifications_client::notify(
             console_notifications_client::Application("Task Manager"),
@@ -382,7 +387,12 @@ fn back(selected: &Selection, showing: &dyn Showing) -> Result<ActionOutcome, Ne
       [outcome] => *outcome,
       [] | [_, _, ..] => ActionOutcome::Close,
     },
-    Err(SendError::Closed | SendError::MachineDefect(_)) => ActionOutcome::Close,
+    Err(
+      SendError::Closed
+      | SendError::Stopped(_)
+      | SendError::TimedOut
+      | SendError::MachineDefect(_),
+    ) => ActionOutcome::Close,
   };
 
   back_showing(showing, outcome)
@@ -418,7 +428,7 @@ fn return_to_windows_after(
 fn confirmed_target(target: &Task, selected: &Selection) -> Result<WindowPresence, Never> {
   match selected.get() {
     Ok(Some(current)) => presence(&target.window, std::slice::from_ref(&current.window)),
-    Ok(None) | Err(Closed) => Ok(WindowPresence::Closed),
+    Ok(None) | Err(ReadError::Closed | ReadError::TimedOut) => Ok(WindowPresence::Closed),
   }
 }
 
@@ -493,7 +503,12 @@ fn action_rows(task: &Task, selected: &Selection) -> Result<Vec<Row>, Never> {
 
         match selection.send(request) {
           Ok(_accepted) => showing.replace(1),
-          Err(SendError::Closed | SendError::MachineDefect(_)) => {
+          Err(
+            SendError::Closed
+            | SendError::Stopped(_)
+            | SendError::TimedOut
+            | SendError::MachineDefect(_),
+          ) => {
             let Ok(()) = LocalNotifications::run(notify(
               Application(TITLE),
               "Couldn’t open the privacy snapshot",
@@ -546,7 +561,7 @@ fn privacy_snapshot(window: &Window) -> Result<Option<Snapshot>, Never> {
       let exposure = ProcessId::from(window.pid).exposure();
 
       Ok(
-        console_core_atomic_writes::LocalFiles::run(exposure)
+        console_operating_system_atomic_writes::LocalFiles::run(exposure)
           .map_or_else(|_cannot_inspect_process| None, Some),
       )
     }
@@ -602,14 +617,14 @@ fn describe_snapshot_for_observed(item: Exposure) -> Result<Row, Never> {
   }
 }
 
-fn window_changed(line: &str) -> Result<console_events_client::again::Worth, Never> {
+fn window_changed(line: &str) -> Result<console_device_events_client::again::Worth, Never> {
   let Ok(event) = events::read(line);
 
   Ok(match event {
     CompositorEvent::WindowOpened(_)
     | CompositorEvent::WindowClosed(_)
     | CompositorEvent::WindowRenamed(_)
-    | CompositorEvent::WindowMoved => console_events_client::again::Worth::Querying,
+    | CompositorEvent::WindowMoved => console_device_events_client::again::Worth::Querying,
     CompositorEvent::WindowFloated
     | CompositorEvent::WindowPinned
     | CompositorEvent::WindowFilled
@@ -619,7 +634,7 @@ fn window_changed(line: &str) -> Result<console_events_client::again::Worth, Nev
     | CompositorEvent::WorkspaceChanged
     | CompositorEvent::ScreenFocused
     | CompositorEvent::ConfigurationReloaded
-    | CompositorEvent::Ignored => console_events_client::again::Worth::Ignoring,
+    | CompositorEvent::Ignored => console_device_events_client::again::Worth::Ignoring,
   })
 }
 
@@ -633,7 +648,9 @@ fn current_rows(
       View::Privacy => privacy_rows(&task, selected),
     },
     Ok(None) => task_rows(names, selected),
-    Err(Closed) => placeholder("Couldn’t read the current selection"),
+    Err(ReadError::Closed | ReadError::TimedOut) => {
+      placeholder("Couldn’t read the current selection")
+    }
   }
 }
 
@@ -648,7 +665,7 @@ pub fn card(_asked: &[String]) -> Result<Card, Never> {
     let backing = selected.clone();
     let Ok(rows) = Rows::computed(move || {
       let desktop_names = catalogue.get_or_init(|| {
-        let Ok(roots) = LocalPlaces::run(console_core_places::applications());
+        let Ok(roots) = LocalPlaces::run(console_device_locations::applications());
         let Ok(found) = LocalDesktopFiles::run(names(&roots));
         found
       });
@@ -678,8 +695,8 @@ mod tests {
   use super::*;
   use std::ffi::OsString;
 
-  use console_core_atomic_writes::Stored;
-  use console_core_places::Locations;
+  use console_operating_system_atomic_writes::Stored;
+  use console_device_locations::Locations;
 
   #[derive(Default)]
   struct ReplacedWindow {
@@ -793,8 +810,8 @@ mod tests {
     let open = two_windows()?;
     let first = open.first().ok_or("missing fixture")?;
     let Ok(chosen) = task(first.clone(), &BTreeMap::new());
-    let console_actor::Booted { actor, scope, .. } =
-      console_actor::HostWorkers::run(console_actor::boot::<Queued<WindowSelection>, _>(()))?;
+    let console_core_concurrency_actors::Booted { actor, scope, .. } =
+      console_operating_system_workers::HostWorkers::run(console_core_concurrency_actors::boot::<Queued<WindowSelection>, _>(()))?;
     let inspect = |pid| SelectionRequest::Inspect {
       address: first.address.clone(),
       pid,
@@ -814,7 +831,7 @@ mod tests {
       check_selection(&actor, request, effect, view)?;
     }
 
-    let Ok(()) = console_actor::HostWorkers::run(scope.close());
+    let Ok(()) = console_operating_system_workers::HostWorkers::run(scope.close());
     Ok(())
   }
 
@@ -847,8 +864,8 @@ mod tests {
   ) -> Result<(), Box<dyn std::error::Error>> {
     let Ok(target) = task(first.clone(), &BTreeMap::new());
     let Ok(another) = task(second.clone(), &BTreeMap::new());
-    let console_actor::Booted { actor, scope, .. } =
-      console_actor::HostWorkers::run(console_actor::boot::<Queued<WindowSelection>, _>(()))?;
+    let console_core_concurrency_actors::Booted { actor, scope, .. } =
+      console_operating_system_workers::HostWorkers::run(console_core_concurrency_actors::boot::<Queued<WindowSelection>, _>(()))?;
 
     let _chosen = actor.send(SelectionRequest::Choose(Box::new(target.clone())))?;
     assert_eq!(confirmed_target(&target, &actor), Ok(WindowPresence::Open));
@@ -868,7 +885,7 @@ mod tests {
     );
 
     let _chosen_again = actor.send(SelectionRequest::Choose(Box::new(target.clone())))?;
-    let Ok(()) = console_actor::HostWorkers::run(scope.close());
+    let Ok(()) = console_operating_system_workers::HostWorkers::run(scope.close());
     assert_eq!(
       confirmed_target(&target, &actor),
       Ok(WindowPresence::Closed)

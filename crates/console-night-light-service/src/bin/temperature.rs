@@ -1,24 +1,12 @@
 //! The fallback display temperature curve and the location-aware schedule.
 
-use console_core_arithmetic::{
-  WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
-};
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
 use console_core_never::Never;
 use console_core_number_conversion::whole_u32;
 
 pub mod schedule;
 
-pub const DAYLIGHT: u32 = 6500;
-
-pub const WARM: u32 = 3000;
-
-pub const STEP: u32 = 3;
-
-pub const DUSK: (u32, u32) = (19 * 60 + 30, 21 * 60 + 30);
-
-pub const DAY: u32 = 7 * 60;
-
-pub const DAWN: u32 = 30;
+use console_night_light_client::{SCHEDULE, Schedule, clock};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Temperature {
@@ -32,67 +20,84 @@ pub struct Step {
   pub temperature: Temperature,
 }
 
-pub fn curve() -> Result<Vec<Step>, Never> {
-  let mut steps = Vec::new();
-
-  let falling = DUSK
-    .1
-    .within_limits_subtract(DUSK.0)
-    .within_limits_divide(STEP);
-
-  for part in 0..=falling {
-    let Ok(warmth) = interpolate(
-      Kelvin {
-        from: DAYLIGHT,
-        to: WARM,
-      },
-      Along {
-        part,
-        whole: falling,
-      },
-    );
-
-    steps.push(Step {
-      at: DUSK.0.within_limits_add(part.within_limits_multiply(STEP)),
-      temperature: Temperature::Kelvin(warmth),
-    });
-  }
-
-  let climbing = DAWN.within_limits_divide(STEP);
-
-  for part in 1..climbing {
-    let Ok(warmth) = interpolate(
-      Kelvin {
-        from: WARM,
-        to: DAYLIGHT,
-      },
-      Along {
-        part,
-        whole: climbing,
-      },
-    );
-
-    steps.push(Step {
-      at: DAY
-        .within_limits_subtract(DAWN)
-        .within_limits_add(part.within_limits_multiply(STEP)),
-      temperature: Temperature::Kelvin(warmth),
-    });
-  }
-
-  steps.push(Step {
-    at: DAY,
-    temperature: Temperature::Neutral,
-  });
-
-  Ok(steps)
+pub struct Curve {
+  pub settings: Schedule,
+  pub steps: Vec<Step>,
 }
 
-pub fn configuration() -> Result<String, Never> {
-  let mut said = String::from(HEAD);
-  let Ok(curve) = curve();
+pub fn daylight(settings: Schedule) -> Result<Temperature, Never> {
+  use std::cmp::Ordering;
+  Ok(match settings.day.cmp(&SCHEDULE.fallback.day) {
+    Ordering::Equal => Temperature::Neutral,
+    Ordering::Less | Ordering::Greater => Temperature::Kelvin(settings.day),
+  })
+}
 
-  for step in curve {
+pub fn curve(settings: Schedule) -> Result<Curve, Never> {
+  let mut steps = Vec::new();
+  let Schedule {
+    day,
+    night,
+    dusk,
+    dawn,
+    step,
+    sunset,
+    sunrise,
+  } = settings;
+  let falling = dusk.div_ceil(step);
+  let climbing = dawn.div_ceil(step);
+
+  for part in 0..=falling {
+    let elapsed = part.within_limits_multiply(step).min(dusk);
+    let Ok(warmth) = interpolate(
+      Kelvin {
+        from: day,
+        to: night,
+      },
+      Along {
+        part: elapsed,
+        whole: dusk,
+      },
+    );
+    steps.push(Step {
+      at: sunset.within_limits_add(elapsed),
+      temperature: Temperature::Kelvin(warmth),
+    });
+  }
+
+  for part in 1..climbing {
+    let elapsed = part.within_limits_multiply(step);
+    let Ok(warmth) = interpolate(
+      Kelvin {
+        from: night,
+        to: day,
+      },
+      Along {
+        part: elapsed,
+        whole: dawn,
+      },
+    );
+    steps.push(Step {
+      at: sunrise
+        .within_limits_subtract(dawn)
+        .within_limits_add(elapsed),
+      temperature: Temperature::Kelvin(warmth),
+    });
+  }
+
+  let Ok(temperature) = daylight(settings);
+  steps.push(Step {
+    at: sunrise,
+    temperature,
+  });
+  Ok(Curve { settings, steps })
+}
+
+pub fn configuration(settings: Schedule) -> Result<String, Never> {
+  let mut said = String::from(HEAD);
+  let Ok(curve) = curve(settings);
+
+  for step in curve.steps {
     let Ok(clock) = clock(step.at);
     let setting = match step.temperature {
       Temperature::Kelvin(kelvin) => format!("temperature = {kelvin}"),
@@ -112,14 +117,6 @@ const HEAD: &str = "\
 # sunrise when a location is available.
 ";
 
-fn clock(minutes: u32) -> Result<String, Never> {
-  Ok(format!(
-    "{:02}:{:02}",
-    minutes.within_limits_divide(60),
-    minutes.wrapping_rem(60)
-  ))
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Along {
   part: u32,
@@ -133,13 +130,25 @@ struct Kelvin {
 }
 
 fn interpolate(kelvin: Kelvin, along: Along) -> Result<u32, Never> {
-  let fraction = f64::from(along.part) / f64::from(along.whole);
+  use console_core_arithmetic::{OutsideRange, checked_in};
+
+  let part = match checked_in(along.part, ..along.whole) {
+    Ok(0) => return Ok(kelvin.from),
+    Ok(part) => part,
+    Err(OutsideRange(_)) => return Ok(kelvin.to),
+  };
+
+  let fraction = f64::from(part) / f64::from(along.whole);
   let Ok(from) = mired(kelvin.from);
   let Ok(to) = mired(kelvin.to);
   let mireds = from + (to - from) * fraction;
   let Ok(tens) = whole_u32((1_000_000.0 / mireds) / 10.0);
 
-  Ok(tens.within_limits_multiply(10))
+  Ok(
+    tens
+      .within_limits_multiply(10)
+      .clamp(kelvin.from.min(kelvin.to), kelvin.from.max(kelvin.to)),
+  )
 }
 
 fn mired(kelvin: u32) -> Result<f64, Never> {
@@ -150,6 +159,21 @@ fn mired(kelvin: u32) -> Result<f64, Never> {
 mod tests {
   use super::*;
   use console_core_iteration::reject::*;
+
+  pub const DAYLIGHT: u32 = 6500;
+
+  pub const WARM: u32 = 3000;
+
+  pub const DUSK: (u32, u32) = (19 * 60 + 30, 21 * 60 + 30);
+
+  pub const DAY: u32 = 7 * 60;
+
+  pub const DAWN: u32 = 30;
+
+  fn default_steps() -> Result<Vec<Step>, Never> {
+    let Ok(curve) = curve(SCHEDULE.fallback);
+    Ok(curve.steps)
+  }
 
   const A_CURVE: &str = "a curve";
 
@@ -172,7 +196,7 @@ mod tests {
 
   #[test]
   fn the_curve_leaves_daylight_at_dusk_and_comes_back_at_seven() -> Result<(), &'static str> {
-    let Ok(steps) = curve();
+    let Ok(steps) = default_steps();
     let first = steps.first().ok_or(A_CURVE)?;
     let bottom = steps
       .iter()
@@ -198,7 +222,7 @@ mod tests {
 
   #[test]
   fn dusk_falls_and_dawn_climbs() {
-    let Ok(steps) = curve();
+    let Ok(steps) = default_steps();
     let Ok(pairs) = pairs(&steps);
     let midnights: Vec<&(&Step, &Step)> = pairs
       .iter()
@@ -242,7 +266,7 @@ mod tests {
 
   #[test]
   fn no_step_is_big_enough_to_notification() {
-    let Ok(steps) = curve();
+    let Ok(steps) = default_steps();
     let Ok(pairs) = pairs(&steps);
     let biggest = pairs
       .iter()
@@ -268,8 +292,8 @@ mod tests {
 
   #[test]
   fn the_fallback_curve_can_be_printed_as_profiles() {
-    let Ok(said) = configuration();
-    let Ok(steps) = curve();
+    let Ok(said) = configuration(SCHEDULE.fallback);
+    let Ok(steps) = default_steps();
 
     assert!(said.starts_with('#'), "the file says what wrote it");
     assert!(said.contains("profile {\n    time = 19:30\n    temperature = 6500\n}\n"));

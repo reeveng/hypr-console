@@ -7,7 +7,7 @@ use fontique::{
     GenericFamily, SourceKind,
 };
 use unicode_script::UnicodeScript;
-use usvg::console_core_font_database::{
+use usvg::console_operating_system_font_database::{
     Database, FaceInfo, Family, Source, Stretch, Style, Weight,
 };
 
@@ -342,10 +342,10 @@ impl PlatformCatalogue {
             super::resolver::FontSelection,
             bool,
         ) -> Result<
-            Option<usvg::console_core_font_database::ID>,
+            Option<usvg::console_operating_system_font_database::ID>,
             NativeFontError,
         >,
-    ) -> Result<Option<usvg::console_core_font_database::ID>, NativeFontError> {
+    ) -> Result<Option<usvg::console_operating_system_font_database::ID>, NativeFontError> {
         control.terminal_checkpoint_at(OperationPhase::Layout)?;
         let weight = Weight(font.weight());
         let stretch = font.stretch().into();
@@ -593,7 +593,7 @@ mod tests {
             .iter()
             .flat_map(|span| &span.positioned_glyphs)
             .map(|glyph| {
-                tree.console_core_font_database()
+                tree.console_operating_system_font_database()
                     .face(glyph.font)
                     .unwrap()
                     .post_script_name

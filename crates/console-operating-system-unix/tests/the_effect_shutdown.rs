@@ -7,10 +7,10 @@ use std::io;
 use std::os::unix::process::ExitStatusExt;
 use std::sync::mpsc::{Receiver, sync_channel};
 
-use console_core_internal_programs::{LocalInternalPrograms, current_command};
+use console_device_internal_programs::{LocalInternalPrograms, current_command};
 use console_core_never::Never;
-use console_core_processes::Effect;
-use console_core_processes::commands::command_status;
+use console_operating_system_processes::Effect;
+use console_operating_system_processes::commands::command_status;
 use console_core_time::Duration;
 use console_program_lifetime::threads::{Exit, LocalThreads, Scope};
 use rustix::process::Signal;
@@ -23,13 +23,6 @@ struct StuckCleanup(Receiver<()>);
 
 impl Drop for StuckCleanup {
   fn drop(&mut self) {
-    #[cfg_attr(
-      dylint_lib = "explicit112_blocking_scope",
-      expect(
-        explicit112_blocking_scope,
-        reason = "this subprocess deliberately stalls in cleanup to exercise the shutdown watchdog"
-      )
-    )]
     let _timed_out = self.0.recv_timeout(Duration::from_secs(30));
   }
 }

@@ -801,13 +801,6 @@ mod tests {
     Ok(())
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit080_macro_budget",
-    expect(
-      explicit080_macro_budget,
-      reason = "The 17 language cases share the script parsing and equality checks"
-    )
-  )]
   macro_rules! test_script_from_language {
     ($name:ident, $tag:expr, $lang:expr, $script:expr) => {
       #[test]
@@ -905,13 +898,6 @@ mod tests {
     let Ok(()) = check(["tel3", "tel2", "telu"], script::TELUGU);
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit080_macro_budget",
-    expect(
-      explicit080_macro_budget,
-      reason = "Over 120 language cases share the same tag conversion and assertion"
-    )
-  )]
   macro_rules! test_tag_from_language {
     ($name:ident, $tag:expr, $lang:expr) => {
       #[test]
@@ -1128,13 +1114,6 @@ mod tests {
 
   test_tag_from_language!(tag_from_language_invalid, "TRK", "tr@foo=bar");
 
-  #[cfg_attr(
-    dylint_lib = "explicit080_macro_budget",
-    expect(
-      explicit080_macro_budget,
-      reason = "Eleven script and language cases share the same output arrays and tag assertions"
-    )
-  )]
   macro_rules! test_tags {
     ($name:ident, $script:expr, $lang:expr, $scripts:expr, $langs:expr) => {
       #[test]

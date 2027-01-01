@@ -87,7 +87,7 @@ struct FontResolutionRecorder {
 
 pub(crate) struct ExportFontPlanSeed {
     source_mode: ExportFontMode,
-    system_fonts: Arc<usvg::console_core_font_database::Database>,
+    system_fonts: Arc<usvg::console_operating_system_font_database::Database>,
     recorder: Arc<FontResolutionRecorder>,
     #[cfg(feature = "native-fonts")]
     native_export: Option<crate::fonts::NativeExportFontObserver>,
@@ -168,7 +168,7 @@ struct FinalTreeFontEvidence {
 impl FinalTreeFontEvidence {
     fn collect(
         tree: &usvg::Tree,
-        system_fonts: &usvg::console_core_font_database::Database,
+        system_fonts: &usvg::console_operating_system_font_database::Database,
         control: &OperationControl,
     ) -> Result<Self> {
         let mut system_faces = BTreeSet::new();
@@ -206,8 +206,8 @@ impl FinalTreeFontEvidence {
 
     fn collect_admitted(
         tree: &usvg::Tree,
-        system_faces: BTreeSet<usvg::console_core_font_database::ID>,
-        caller_faces: BTreeSet<usvg::console_core_font_database::ID>,
+        system_faces: BTreeSet<usvg::console_operating_system_font_database::ID>,
+        caller_faces: BTreeSet<usvg::console_operating_system_font_database::ID>,
         control: &OperationControl,
     ) -> Result<Self> {
         let mut evidence = Self::default();
@@ -228,9 +228,9 @@ impl FinalTreeFontEvidence {
     fn visit_group(
         &mut self,
         group: &usvg::Group,
-        system_faces: &BTreeSet<usvg::console_core_font_database::ID>,
-        caller_faces: &BTreeSet<usvg::console_core_font_database::ID>,
-        unclassified_faces: &mut HashSet<usvg::console_core_font_database::ID>,
+        system_faces: &BTreeSet<usvg::console_operating_system_font_database::ID>,
+        caller_faces: &BTreeSet<usvg::console_operating_system_font_database::ID>,
+        unclassified_faces: &mut HashSet<usvg::console_operating_system_font_database::ID>,
         visited_groups: &mut HashSet<*const usvg::Group>,
         control: &OperationControl,
     ) -> Result<()> {
@@ -281,9 +281,9 @@ impl FinalTreeFontEvidence {
     fn visit_text(
         &mut self,
         text: &usvg::Text,
-        system_faces: &BTreeSet<usvg::console_core_font_database::ID>,
-        caller_faces: &BTreeSet<usvg::console_core_font_database::ID>,
-        unclassified_faces: &mut HashSet<usvg::console_core_font_database::ID>,
+        system_faces: &BTreeSet<usvg::console_operating_system_font_database::ID>,
+        caller_faces: &BTreeSet<usvg::console_operating_system_font_database::ID>,
+        unclassified_faces: &mut HashSet<usvg::console_operating_system_font_database::ID>,
         control: &OperationControl,
     ) -> Result<()> {
         for span in text.layouted() {
@@ -308,7 +308,7 @@ impl FinalTreeFontEvidence {
 }
 
 pub(crate) struct ExportFontEnvironment {
-    pub(crate) fontdb: Arc<usvg::console_core_font_database::Database>,
+    pub(crate) fontdb: Arc<usvg::console_operating_system_font_database::Database>,
     pub(crate) default_family: String,
     pub(crate) resolver: usvg::FontResolver<'static>,
     pub(crate) plan: ExportFontPlanSeed,
@@ -334,7 +334,7 @@ impl ExportFontEnvironment {
         catalogue: &FontCatalogue,
         policy: &merman_render::diagram_theme::FontSourcePolicy,
         system_fonts: impl FnOnce() -> (
-            Arc<usvg::console_core_font_database::Database>,
+            Arc<usvg::console_operating_system_font_database::Database>,
             Arc<FontSelectionPolicy>,
         ),
     ) -> Result<Self> {
@@ -372,7 +372,7 @@ impl ExportFontEnvironment {
 
 #[cfg(any(all(feature = "system-fonts", not(target_family = "wasm")), test))]
 fn system_font_resolver(
-    fontdb: Arc<usvg::console_core_font_database::Database>,
+    fontdb: Arc<usvg::console_operating_system_font_database::Database>,
     selection: Arc<FontSelectionPolicy>,
     recorder: Arc<FontResolutionRecorder>,
 ) -> usvg::FontResolver<'static> {
@@ -414,16 +414,16 @@ fn system_font_resolver(
 
 #[cfg(all(feature = "system-fonts", not(target_family = "wasm")))]
 fn shared_system_fonts() -> &'static (
-    Arc<usvg::console_core_font_database::Database>,
+    Arc<usvg::console_operating_system_font_database::Database>,
     Arc<FontSelectionPolicy>,
 ) {
     static FONTS: OnceLock<(
-        Arc<usvg::console_core_font_database::Database>,
+        Arc<usvg::console_operating_system_font_database::Database>,
         Arc<FontSelectionPolicy>,
     )> = OnceLock::new();
     FONTS.get_or_init(|| {
-        let mut database = usvg::console_core_font_database::Database::new();
-        let Ok(()) = usvg::console_core_font_database::LocalFontSources::run(database.load_system_fonts());
+        let mut database = usvg::console_operating_system_font_database::Database::new();
+        let Ok(()) = usvg::console_operating_system_font_database::LocalFontSources::run(database.load_system_fonts());
         let selection = FontSelectionPolicy::from_database(&database);
         selection.configure_generics(&mut database);
         (Arc::new(database), Arc::new(selection))
@@ -431,7 +431,7 @@ fn shared_system_fonts() -> &'static (
 }
 
 #[cfg(all(test, feature = "system-fonts", not(target_family = "wasm")))]
-pub(crate) fn shared_system_fontdb() -> Arc<usvg::console_core_font_database::Database> {
+pub(crate) fn shared_system_fontdb() -> Arc<usvg::console_operating_system_font_database::Database> {
     Arc::clone(&shared_system_fonts().0)
 }
 
@@ -489,7 +489,7 @@ mod tests {
             include_bytes!("../tests/fonts/MermanSymbolicTest.ttf").as_slice(),
             include_bytes!("../tests/fonts/MermanPictorialTest.ttf").as_slice(),
         ] {
-            let mut database = usvg::console_core_font_database::Database::new();
+            let mut database = usvg::console_operating_system_font_database::Database::new();
             database.load_font_data(fixture.to_vec());
             let symbol = face_family_name(database.faces().next().unwrap()).unwrap();
             let symbol_id = database.faces().next().unwrap().id;
@@ -510,7 +510,7 @@ mod tests {
             selection.configure_generics(&mut database);
             let database = Arc::new(database);
             let options = usvg::Options {
-                console_core_font_database: Arc::clone(&database),
+                console_operating_system_font_database: Arc::clone(&database),
                 font_resolver: system_font_resolver(
                     database,
                     Arc::new(selection),
@@ -551,7 +551,7 @@ mod tests {
             include_bytes!("../tests/fonts/MermanPictorialTest.ttf").as_slice(),
         ] {
             for include_text_fallback in [false, true] {
-                let mut database = usvg::console_core_font_database::Database::new();
+                let mut database = usvg::console_operating_system_font_database::Database::new();
                 database.load_font_data(
                     include_bytes!("../tests/fonts/NotoSans-Latin-subset.ttf").to_vec(),
                 );
@@ -565,7 +565,7 @@ mod tests {
                 let database = Arc::new(database);
                 let recorder = Arc::new(FontResolutionRecorder::default());
                 let options = usvg::Options {
-                    console_core_font_database: Arc::clone(&database),
+                    console_operating_system_font_database: Arc::clone(&database),
                     font_resolver: system_font_resolver(database, selection, Arc::clone(&recorder)),
                     ..Default::default()
                 };
@@ -588,7 +588,7 @@ mod tests {
                     .collect();
                 assert!(!glyphs.is_empty());
                 assert!(glyphs.iter().all(|glyph| {
-                    tree.console_core_font_database()
+                    tree.console_operating_system_font_database()
                         .face(glyph.font)
                         .unwrap()
                         .post_script_name
@@ -618,7 +618,7 @@ mod tests {
             )
             .unwrap();
             let options = usvg::Options {
-                console_core_font_database: environment.fontdb,
+                console_operating_system_font_database: environment.fontdb,
                 font_resolver: environment.resolver,
                 ..Default::default()
             };
@@ -635,7 +635,7 @@ mod tests {
                     .iter()
                     .flat_map(|span| &span.positioned_glyphs)
                     .map(|glyph| {
-                        tree.console_core_font_database()
+                        tree.console_operating_system_font_database()
                             .face(glyph.font)
                             .unwrap()
                             .post_script_name
@@ -683,7 +683,7 @@ mod tests {
             &FontCatalogue::system_fonts(),
             &FontSourcePolicy::system_only(),
             || {
-                let mut database = usvg::console_core_font_database::Database::new();
+                let mut database = usvg::console_operating_system_font_database::Database::new();
                 database.load_font_data(
                     include_bytes!(
                         "../../console-core-mermaid-renderer/tests/fixtures/fonts/DejaVuSerif-NativeFilter.ttf"
@@ -708,12 +708,12 @@ mod tests {
         let mut database = fixture_font_environment().fontdb.as_ref().clone();
         let mut target = database
             .faces()
-            .find(|face| face.weight == usvg::console_core_font_database::Weight::BOLD)
+            .find(|face| face.weight == usvg::console_operating_system_font_database::Weight::BOLD)
             .unwrap()
             .clone();
         target.families = vec![(
             "Maße Test Sans".to_owned(),
-            usvg::console_core_font_database::Language::English_UnitedStates,
+            usvg::console_operating_system_font_database::Language::English_UnitedStates,
         )];
         let target_id = database.push_face_info(target);
         database.set_serif_family("DejaVu Serif");
@@ -740,7 +740,7 @@ mod tests {
             )
             .unwrap();
             let options = usvg::Options {
-                console_core_font_database: Arc::clone(&database),
+                console_operating_system_font_database: Arc::clone(&database),
                 font_resolver: environment.resolver,
                 ..usvg::Options::default()
             };
@@ -790,7 +790,7 @@ mod tests {
     fn native_tree_classifies_system_and_unadmitted_faces_and_missing_glyphs() {
         let environment = fixture_font_environment();
         let options = usvg::Options {
-            console_core_font_database: Arc::clone(&environment.fontdb),
+            console_operating_system_font_database: Arc::clone(&environment.fontdb),
             font_resolver: environment.resolver,
             ..usvg::Options::default()
         };
@@ -812,7 +812,7 @@ mod tests {
 
         let unadmitted = FinalTreeFontEvidence::collect(
             &tree,
-            &usvg::console_core_font_database::Database::new(),
+            &usvg::console_operating_system_font_database::Database::new(),
             &OperationControl::new(),
         )
         .unwrap();
@@ -833,7 +833,7 @@ mod tests {
     fn final_glyph_evidence_observes_cancellation_inside_a_text_run() {
         let environment = fixture_font_environment();
         let options = usvg::Options {
-            console_core_font_database: Arc::clone(&environment.fontdb),
+            console_operating_system_font_database: Arc::clone(&environment.fontdb),
             font_resolver: environment.resolver,
             ..usvg::Options::default()
         };
@@ -905,7 +905,7 @@ mod tests {
     fn author_ids_do_not_change_native_font_classification() {
         let environment = fixture_font_environment();
         let options = usvg::Options {
-            console_core_font_database: Arc::clone(&environment.fontdb),
+            console_operating_system_font_database: Arc::clone(&environment.fontdb),
             font_resolver: environment.resolver,
             ..usvg::Options::default()
         };

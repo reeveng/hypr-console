@@ -19,13 +19,6 @@ pub struct GradientStop {
 }
 
 impl GradientStop {
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "the public stop position is a dimensionless interpolation fraction, clamped into NormalizedF32 by this constructor"
-    )
-  )]
   pub fn new(position: f32, color: Color) -> Result<Self, Never> {
     Ok(Self {
       position: NormalizedF32::new_clamped(position),
@@ -221,13 +214,6 @@ impl Gradient {
     Ok(PushStagesAnswer::Yes)
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "the opacity is the original dimensionless multiplier passed through to each stop's color"
-    )
-  )]
   pub fn apply_opacity(&mut self, opacity: f32) -> Result<(), Never> {
     for stop in &mut self.stops {
       let Ok(()) = stop.color.apply_opacity(opacity);

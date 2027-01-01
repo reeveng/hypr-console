@@ -1,6 +1,7 @@
 use rustc_hir::{Item, ItemKind, def_id::DefId};
 use rustc_lint::LateContext;
 use rustc_middle::ty::AdtDef;
+mod machine_contract;
 
 pub fn implementation(cx: &LateContext<'_>, item: &Item<'_>) -> Option<DefId> {
   let ItemKind::Impl(implementation) = item.kind else {
@@ -9,7 +10,7 @@ pub fn implementation(cx: &LateContext<'_>, item: &Item<'_>) -> Option<DefId> {
   implementation.of_trait?;
   let id = item.owner_id.to_def_id();
   let interface = cx.tcx.impl_trait_ref(id).skip_binder().def_id;
-  (cx.tcx.crate_name(interface.krate).as_str() == "console_core_state_machine"
+  (machine_contract::is_owner(cx.tcx.crate_name(interface.krate).as_str())
     && matches!(
       cx.tcx.item_name(interface).as_str(),
       "SingleEffectMachine" | "MultiEffectMachine"

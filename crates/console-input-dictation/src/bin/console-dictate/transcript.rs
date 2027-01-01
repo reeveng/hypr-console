@@ -1,5 +1,7 @@
 //! One stopped recording per run. Its driver owns the file until cleanup.
-use console_core_state_machine::{Never, SingleEffectMachine, SingleTransition, effect_services};
+use console_core_state_machine::{
+  EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Transcript {
@@ -36,13 +38,33 @@ impl Task {
   }
 }
 
-effect_services! {
-  Task {
-    Self::Prepare => [FileSystem, Process, Network, Notifications, Console],
-    Self::Transcribe => [FileSystem, Process, Notifications, Clock, Console],
-    Self::Silence => [Notifications, Clock, Console],
-    Self::Type(_) => [Input, Process, Notifications, Clock, Console],
-    Self::Clean => [FileSystem, Clock, Console],
+impl EffectDependencies for Task {
+  fn services(&self) -> Result<&'static [Service], Never> {
+    Ok(match self {
+      Self::Prepare => &[
+        Service::FileSystem,
+        Service::Process,
+        Service::Network,
+        Service::Notifications,
+        Service::Console,
+      ],
+      Self::Transcribe => &[
+        Service::FileSystem,
+        Service::Process,
+        Service::Notifications,
+        Service::Clock,
+        Service::Console,
+      ],
+      Self::Silence => &[Service::Notifications, Service::Clock, Service::Console],
+      Self::Type(_) => &[
+        Service::Input,
+        Service::Process,
+        Service::Notifications,
+        Service::Clock,
+        Service::Console,
+      ],
+      Self::Clean => &[Service::FileSystem, Service::Clock, Service::Console],
+    })
   }
 }
 

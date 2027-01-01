@@ -1890,7 +1890,7 @@ fn coded_samples_durations(tables: &Tables) -> Result<Runs<'_>, Error> {
 
 fn coded_samples_for_chunk(
   tables: &Tables,
-  sizes: &mut std::slice::Iter<'_, u32>,
+  sizes: &mut core::slice::Iter<'_, u32>,
 ) -> core::result::Result<u32, Never> {
   Ok(match (tables.const_size, sizes.next()) {
     (0, Some(size)) => *size,

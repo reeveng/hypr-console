@@ -39,9 +39,9 @@
 
 use console_bluetooth_client::device::{Connection, Device, Pairing};
 use console_bluetooth_client::objects::{self, Objects};
-use console_bus::connection::Bus;
-use console_bus::connection::{Effect, LocalBus};
-use console_bus::messages;
+use console_bus_freedesktop::connection::Bus;
+use console_bus_freedesktop::connection::{Effect, LocalBus};
+use console_bus_freedesktop::messages;
 use console_core_arithmetic::{Percent, Portion, SignedValue, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
 use console_core_iteration::reject::*;
@@ -257,8 +257,8 @@ mod tests {
 
   use console_bluetooth_client::adapter::{self, Discovery, Power};
   use console_bluetooth_client::objects::written::{managed, object, said, set};
-  use console_bus::messages::Truth;
-  use console_bus::properties::{InterfaceName, PropertyName};
+  use console_bus_freedesktop::messages::Truth;
+  use console_bus_freedesktop::properties::{InterfaceName, PropertyName};
 
   use super::room::{FRIEND, JOINED, STRANGER, device, quiet};
 
@@ -389,7 +389,7 @@ mod tests {
 
     let Ok(asking) = objects::managed();
     let Ok(refusal) = asking.failing(
-      console_bus::messages::ErrorName("org.freedesktop.DBus.Error.ServiceUnknown"),
+      console_bus_freedesktop::messages::ErrorName("org.freedesktop.DBus.Error.ServiceUnknown"),
       "The name org.bluez was not provided by any .service files",
     );
     assert!(

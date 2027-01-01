@@ -35,28 +35,12 @@ impl<'a> Charset<'a> {
     Ok(Self { kind, num_glyphs })
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Charset::kind` method returns a borrow tied to the source lifetime directly"
-    )
-  )]
-  pub fn kind(&self) -> &CharsetKind<'a> {
-    &self.kind
+  pub fn kind(&self) -> Result<&CharsetKind<'a>, console_core_never::Never> {
+    Ok(&self.kind)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Charset::num_glyphs` method returns `u32` directly in the existing parser interface"
-    )
-  )]
-  pub fn num_glyphs(&self) -> u32 {
-    self.num_glyphs
+  pub fn num_glyphs(&self) -> Result<u32, console_core_never::Never> {
+    Ok(self.num_glyphs)
   }
 
   pub fn string_id(&self, glyph_id: GlyphId) -> Result<Sid, ReadError> {
@@ -83,16 +67,8 @@ impl<'a> Charset<'a> {
     charset_glyph_id(&self.kind, sid, string_id)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Charset::iter` method returns `Iter` directly in the existing parser interface"
-    )
-  )]
-  pub fn iter(&self) -> Iter<'a> {
-    match &self.kind {
+  pub fn iter(&self) -> Result<Iter<'a>, console_core_never::Never> {
+    Ok(match &self.kind {
       CharsetKind::IsoAdobe
       | CharsetKind::Expert
       | CharsetKind::ExpertSubset
@@ -111,7 +87,7 @@ impl<'a> Charset<'a> {
 
         Iter(IterKind::Custom2(range_iter))
       }
-    }
+    })
   }
 }
 
@@ -133,7 +109,10 @@ impl Format0<'_> {
     };
 
     match gid {
-      0 => Ok(Sid::new(0)),
+      0 => Ok({
+        let Ok(parsed) = Sid::new(0);
+        parsed
+      }),
       _ => {
         let Ok(value_25) =
           console_core_number_conversion::index(::core::primitive::u64::wrapping_sub(gid, 1));
@@ -145,7 +124,8 @@ impl Format0<'_> {
           .map(|id| {
             let Ok(value_4) = id.get();
 
-            Sid::new(value_4)
+            let Ok(parsed_new) = Sid::new(value_4);
+            parsed_new
           })
           .ok_or(ReadError::OutOfBounds)
       }
@@ -220,7 +200,10 @@ fn string_id_from_ranges<T: CharsetRange>(
 
   match gid {
     0 => {
-      return Ok(Sid::new(0));
+      return Ok({
+        let Ok(parsed) = Sid::new(0);
+        parsed
+      });
     }
     _ => {}
   }
@@ -261,7 +244,10 @@ fn sid_from_range_offset<T: CharsetRange>(offset: u32, range: &T) -> Result<Sid,
       ::core::result::Result::Err(_outside_integer_range) => ::core::option::Option::None,
     })
     .ok_or(ReadError::OutOfBounds)
-    .map(Sid::new)
+    .map(|arg0| {
+      let Ok(parsed) = Sid::new(arg0);
+      parsed
+    })
 }
 
 fn glyph_id_from_ranges<T: CharsetRange>(
@@ -457,7 +443,10 @@ where
 
         let Ok(value_11) = GlyphId::new(0);
 
-        return Ok(Some((value_11, Sid::new(0))));
+        return Ok(Some((value_11, {
+          let Ok(parsed) = Sid::new(0);
+          parsed
+        })));
       }
       _ => {}
     }
@@ -509,7 +498,10 @@ where
     };
     let Ok(value_12) = GlyphId::new(::core::primitive::u32::wrapping_add(gid, 1));
 
-    Ok(Some((value_12, Sid::new(sid))))
+    Ok(Some((value_12, {
+      let Ok(parsed) = Sid::new(sid);
+      parsed
+    })))
   }
 }
 
@@ -542,10 +534,13 @@ fn iso_adobe_string_id(gid: u32) -> Result<Sid, ReadError> {
     &::core::convert::identity(gid),
     &::core::convert::identity(228),
   ) {
-    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => Ok(Sid::new({
-      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u16>(gid);
-      migrated_value
-    })),
+    ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => Ok({
+      let Ok(parsed) = Sid::new({
+        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u16>(gid);
+        migrated_value
+      });
+      parsed
+    }),
     ::core::cmp::Ordering::Greater => Err(ReadError::OutOfBounds),
   }
 }
@@ -560,7 +555,10 @@ fn predefined_string_id(table: &[u16], gid: u32) -> Result<Sid, ReadError> {
     .get(value_14)
     .copied()
     .ok_or(ReadError::OutOfBounds)
-    .map(Sid::new)
+    .map(|arg0| {
+      let Ok(parsed) = Sid::new(arg0);
+      parsed
+    })
 }
 
 fn custom_string_id(custom: &CustomCharset<'_>, glyph_id: GlyphId) -> Result<Sid, ReadError> {
@@ -755,7 +753,10 @@ mod tests {
     let Ok(actual) = sid.to_u16();
     assert_eq!(u32::from(actual), raw_sid);
     let expected_sid = u16::try_from(raw_sid)?;
-    let round_trip = charset.glyph_id(Sid::new(expected_sid))?;
+    let round_trip = charset.glyph_id({
+      let Ok(parsed) = Sid::new(expected_sid);
+      parsed
+    })?;
     Ok(round_trip)
   }
 
@@ -776,13 +777,16 @@ mod tests {
       assert_eq!(u32::from(id), number.wrapping_mul(2));
     }
 
-    for (glyph, sid) in charset.iter() {
+    let Ok(parsed_iter) = charset.iter();
+
+    for (glyph, sid) in parsed_iter {
       let Ok(number) = glyph.to_u32();
       let Ok(id) = sid.to_u16();
       assert_eq!(u32::from(id), number.wrapping_mul(2));
     }
 
-    let Ok(iterated) = console_core_number_conversion::fitted::<_, u32>(charset.iter().count());
+    let Ok(parsed_iter_2) = charset.iter();
+    let Ok(iterated) = console_core_number_conversion::fitted::<_, u32>(parsed_iter_2.count());
     assert_eq!(iterated, glyph_count);
 
     for number in glyph_count..u32::from(u16::MAX) {
@@ -867,9 +871,22 @@ mod tests {
     let charset = Charset::new(table_data, 4, num_glyphs)?;
     let expected_pairs = test_expected_pairs(expected_sids, &charset)?;
 
-    assert!(charset.iter().eq(expected_pairs.iter().copied()));
+    assert!(
+      {
+        let Ok(parsed) = charset.iter();
+        parsed
+      }
+      .eq(expected_pairs.iter().copied())
+    );
     let expected_count = ::console_core_number_conversion::checked_index(num_glyphs)?;
-    assert_eq!(charset.iter().count(), expected_count);
+    assert_eq!(
+      {
+        let Ok(parsed) = charset.iter();
+        parsed
+      }
+      .count(),
+      expected_count
+    );
 
     for id in num_glyphs..u32::from(u16::MAX) {
       let Ok(glyph) = GlyphId::new(id);
@@ -896,7 +913,10 @@ mod tests {
       let Ok(raw_sid) = actual.to_u16();
       assert_eq!(u32::from(raw_sid), expected_sid);
       let encoded_sid = u16::try_from(expected_sid)?;
-      expected_pairs.push((glyph, Sid::new(encoded_sid)));
+      expected_pairs.push((glyph, {
+        let Ok(parsed) = Sid::new(encoded_sid);
+        parsed
+      }));
     }
 
     Ok(expected_pairs)

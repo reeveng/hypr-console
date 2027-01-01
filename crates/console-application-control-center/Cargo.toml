@@ -1,0 +1,44 @@
+[package]
+name = "console-application-control-center"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[package.metadata.console]
+host-services = ["Configuration"]
+
+[lib]
+name = "console_application_control_center"
+path = "src/lib.rs"
+
+[[bin]]
+name = "console-control-center"
+path = "src/bin/console-control-center.rs"
+
+[dependencies]
+console-core-arithmetic.workspace = true
+console-core-pointer.workspace = true
+console-core-state-machine.workspace = true
+console-core-time.workspace = true
+console-notifications-client.workspace = true
+console-operating-system.workspace = true
+console-compositor.workspace = true
+console-core-color.workspace = true
+console-operating-system-palette.workspace = true
+console-device-palette.workspace = true
+console-panel-user-interface.workspace = true
+console-device-external-programs.workspace = true
+console-core-fonts.workspace = true
+console-core-geometry.workspace = true
+console-core-never.workspace = true
+console-core-words.workspace = true
+console-core-iteration.workspace = true
+console-core-number-conversion.workspace = true
+console-device-internal-programs.workspace = true
+console-core-logging = { workspace = true, features = ["std"] }
+console-program-lifetime.workspace = true
+console-device-visibility.workspace = true
+
+[lints]
+workspace = true

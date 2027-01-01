@@ -888,13 +888,6 @@ fn cell_size(across: u64) -> Result<(u64, u64), ScreenError> {
   Ok((scale, cell))
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit063_fault_has_recovery",
-  expect(
-    explicit063_fault_has_recovery,
-    reason = "an index too wide for this machine cannot address the lent slice and is clipped"
-  )
-)]
 fn paint_buffer(pixels: &mut [u32], index: u64, colour: u32) -> Result<(), Never> {
   match checked_index(index) {
     Ok(at) => match pixels.get_mut(at) {
@@ -912,13 +905,6 @@ fn paint_buffer(pixels: &mut [u32], index: u64, colour: u32) -> Result<(), Never
   expect(
     explicit058_contain_unsafe,
     reason = "this is the only volatile store into the checked UEFI framebuffer region"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit063_fault_has_recovery",
-  expect(
-    explicit063_fault_has_recovery,
-    reason = "the checked framebuffer range already fits pointer width; an out-of-range address is never dereferenced"
   )
 )]
 fn paint_framebuffer(address: u64, colour: u32) -> Result<(), Never> {

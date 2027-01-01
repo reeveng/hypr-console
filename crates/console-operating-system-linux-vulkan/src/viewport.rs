@@ -41,7 +41,7 @@ impl ResidentScene<'_> {
   }
 }
 
-fn crop(original: [u32; 5], window: Bounds<u32>) -> io::Result<[u32; 5]> {
+pub(super) fn crop(original: [u32; 5], window: Bounds<u32>) -> io::Result<[u32; 5]> {
   let [width, height, left, top, layers] = original;
   let scene = Bounds {
     x0: left,

@@ -30,18 +30,24 @@ impl Default for FontStretch {
 }
 
 #[cfg(feature = "text")]
-impl From<console_core_font_database::Stretch> for FontStretch {
-  fn from(stretch: console_core_font_database::Stretch) -> Self {
+impl From<console_operating_system_font_database::Stretch> for FontStretch {
+  fn from(stretch: console_operating_system_font_database::Stretch) -> Self {
     match stretch {
-      console_core_font_database::Stretch::UltraCondensed => FontStretch::UltraCondensed,
-      console_core_font_database::Stretch::ExtraCondensed => FontStretch::ExtraCondensed,
-      console_core_font_database::Stretch::Condensed => FontStretch::Condensed,
-      console_core_font_database::Stretch::SemiCondensed => FontStretch::SemiCondensed,
-      console_core_font_database::Stretch::Normal
-      | console_core_font_database::Stretch::SemiExpanded
-      | console_core_font_database::Stretch::Expanded
-      | console_core_font_database::Stretch::ExtraExpanded
-      | console_core_font_database::Stretch::UltraExpanded => {
+      console_operating_system_font_database::Stretch::UltraCondensed => {
+        FontStretch::UltraCondensed
+      }
+      console_operating_system_font_database::Stretch::ExtraCondensed => {
+        FontStretch::ExtraCondensed
+      }
+      console_operating_system_font_database::Stretch::Condensed => FontStretch::Condensed,
+      console_operating_system_font_database::Stretch::SemiCondensed => {
+        FontStretch::SemiCondensed
+      }
+      console_operating_system_font_database::Stretch::Normal
+      | console_operating_system_font_database::Stretch::SemiExpanded
+      | console_operating_system_font_database::Stretch::Expanded
+      | console_operating_system_font_database::Stretch::ExtraExpanded
+      | console_operating_system_font_database::Stretch::UltraExpanded => {
         let Ok(answer) = font_stretch_from_normal(stretch);
 
         answer
@@ -52,18 +58,22 @@ impl From<console_core_font_database::Stretch> for FontStretch {
 
 #[cfg(feature = "text")]
 fn font_stretch_from_normal(
-  stretch: console_core_font_database::Stretch,
+  stretch: console_operating_system_font_database::Stretch,
 ) -> Result<FontStretch, console_core_never::Never> {
   match stretch {
-    console_core_font_database::Stretch::Normal => Ok(FontStretch::Normal),
-    console_core_font_database::Stretch::SemiExpanded => Ok(FontStretch::SemiExpanded),
-    console_core_font_database::Stretch::Expanded => Ok(FontStretch::Expanded),
-    console_core_font_database::Stretch::ExtraExpanded => Ok(FontStretch::ExtraExpanded),
-    console_core_font_database::Stretch::UltraExpanded
-    | console_core_font_database::Stretch::UltraCondensed
-    | console_core_font_database::Stretch::ExtraCondensed
-    | console_core_font_database::Stretch::Condensed
-    | console_core_font_database::Stretch::SemiCondensed => {
+    console_operating_system_font_database::Stretch::Normal => Ok(FontStretch::Normal),
+    console_operating_system_font_database::Stretch::SemiExpanded => {
+      Ok(FontStretch::SemiExpanded)
+    }
+    console_operating_system_font_database::Stretch::Expanded => Ok(FontStretch::Expanded),
+    console_operating_system_font_database::Stretch::ExtraExpanded => {
+      Ok(FontStretch::ExtraExpanded)
+    }
+    console_operating_system_font_database::Stretch::UltraExpanded
+    | console_operating_system_font_database::Stretch::UltraCondensed
+    | console_operating_system_font_database::Stretch::ExtraCondensed
+    | console_operating_system_font_database::Stretch::Condensed
+    | console_operating_system_font_database::Stretch::SemiCondensed => {
       font_stretch_from_ultra_expanded(stretch)
     }
   }
@@ -71,13 +81,13 @@ fn font_stretch_from_normal(
 
 #[cfg(feature = "text")]
 fn font_stretch_from_ultra_expanded(
-  stretch: console_core_font_database::Stretch,
+  stretch: console_operating_system_font_database::Stretch,
 ) -> Result<FontStretch, console_core_never::Never> {
   use crate::Presence;
 
   match Presence::from(matches!(
     stretch,
-    console_core_font_database::Stretch::UltraExpanded
+    console_operating_system_font_database::Stretch::UltraExpanded
   )) {
     Presence::Present => Ok(FontStretch::UltraExpanded),
     Presence::Absent => font_stretch_from_ultra_condensed(stretch),
@@ -86,13 +96,13 @@ fn font_stretch_from_ultra_expanded(
 
 #[cfg(feature = "text")]
 fn font_stretch_from_ultra_condensed(
-  stretch: console_core_font_database::Stretch,
+  stretch: console_operating_system_font_database::Stretch,
 ) -> Result<FontStretch, console_core_never::Never> {
   use crate::Presence;
 
   match Presence::from(matches!(
     stretch,
-    console_core_font_database::Stretch::UltraCondensed
+    console_operating_system_font_database::Stretch::UltraCondensed
   )) {
     Presence::Present => Ok(FontStretch::UltraCondensed),
     Presence::Absent => font_stretch_from_extra_condensed(stretch),
@@ -101,13 +111,13 @@ fn font_stretch_from_ultra_condensed(
 
 #[cfg(feature = "text")]
 fn font_stretch_from_extra_condensed(
-  stretch: console_core_font_database::Stretch,
+  stretch: console_operating_system_font_database::Stretch,
 ) -> Result<FontStretch, console_core_never::Never> {
   use crate::Presence;
 
   match Presence::from(matches!(
     stretch,
-    console_core_font_database::Stretch::ExtraCondensed
+    console_operating_system_font_database::Stretch::ExtraCondensed
   )) {
     Presence::Present => Ok(FontStretch::ExtraCondensed),
     Presence::Absent => font_stretch_from_condensed(stretch),
@@ -116,14 +126,14 @@ fn font_stretch_from_extra_condensed(
 
 #[cfg(feature = "text")]
 fn font_stretch_from_condensed(
-  stretch: console_core_font_database::Stretch,
+  stretch: console_operating_system_font_database::Stretch,
 ) -> Result<FontStretch, console_core_never::Never> {
   use crate::Presence;
 
   Ok(
     match Presence::from(matches!(
       stretch,
-      console_core_font_database::Stretch::Condensed
+      console_operating_system_font_database::Stretch::Condensed
     )) {
       Presence::Present => FontStretch::Condensed,
       Presence::Absent => FontStretch::SemiCondensed,
@@ -132,13 +142,19 @@ fn font_stretch_from_condensed(
 }
 
 #[cfg(feature = "text")]
-impl From<FontStretch> for console_core_font_database::Stretch {
+impl From<FontStretch> for console_operating_system_font_database::Stretch {
   fn from(stretch: FontStretch) -> Self {
     match stretch {
-      FontStretch::UltraCondensed => console_core_font_database::Stretch::UltraCondensed,
-      FontStretch::ExtraCondensed => console_core_font_database::Stretch::ExtraCondensed,
-      FontStretch::Condensed => console_core_font_database::Stretch::Condensed,
-      FontStretch::SemiCondensed => console_core_font_database::Stretch::SemiCondensed,
+      FontStretch::UltraCondensed => {
+        console_operating_system_font_database::Stretch::UltraCondensed
+      }
+      FontStretch::ExtraCondensed => {
+        console_operating_system_font_database::Stretch::ExtraCondensed
+      }
+      FontStretch::Condensed => console_operating_system_font_database::Stretch::Condensed,
+      FontStretch::SemiCondensed => {
+        console_operating_system_font_database::Stretch::SemiCondensed
+      }
       FontStretch::Normal
       | FontStretch::SemiExpanded
       | FontStretch::Expanded
@@ -155,12 +171,16 @@ impl From<FontStretch> for console_core_font_database::Stretch {
 #[cfg(feature = "text")]
 fn database_stretch_from_normal(
   stretch: FontStretch,
-) -> Result<console_core_font_database::Stretch, console_core_never::Never> {
+) -> Result<console_operating_system_font_database::Stretch, console_core_never::Never> {
   match stretch {
-    FontStretch::Normal => Ok(console_core_font_database::Stretch::Normal),
-    FontStretch::SemiExpanded => Ok(console_core_font_database::Stretch::SemiExpanded),
-    FontStretch::Expanded => Ok(console_core_font_database::Stretch::Expanded),
-    FontStretch::ExtraExpanded => Ok(console_core_font_database::Stretch::ExtraExpanded),
+    FontStretch::Normal => Ok(console_operating_system_font_database::Stretch::Normal),
+    FontStretch::SemiExpanded => {
+      Ok(console_operating_system_font_database::Stretch::SemiExpanded)
+    }
+    FontStretch::Expanded => Ok(console_operating_system_font_database::Stretch::Expanded),
+    FontStretch::ExtraExpanded => {
+      Ok(console_operating_system_font_database::Stretch::ExtraExpanded)
+    }
     FontStretch::UltraExpanded
     | FontStretch::UltraCondensed
     | FontStretch::ExtraCondensed
@@ -172,11 +192,11 @@ fn database_stretch_from_normal(
 #[cfg(feature = "text")]
 fn database_stretch_from_ultra_expanded(
   stretch: FontStretch,
-) -> Result<console_core_font_database::Stretch, console_core_never::Never> {
+) -> Result<console_operating_system_font_database::Stretch, console_core_never::Never> {
   use crate::Presence;
 
   match Presence::from(matches!(stretch, FontStretch::UltraExpanded)) {
-    Presence::Present => Ok(console_core_font_database::Stretch::UltraExpanded),
+    Presence::Present => Ok(console_operating_system_font_database::Stretch::UltraExpanded),
     Presence::Absent => database_stretch_from_ultra_condensed(stretch),
   }
 }
@@ -184,11 +204,11 @@ fn database_stretch_from_ultra_expanded(
 #[cfg(feature = "text")]
 fn database_stretch_from_ultra_condensed(
   stretch: FontStretch,
-) -> Result<console_core_font_database::Stretch, console_core_never::Never> {
+) -> Result<console_operating_system_font_database::Stretch, console_core_never::Never> {
   use crate::Presence;
 
   match Presence::from(matches!(stretch, FontStretch::UltraCondensed)) {
-    Presence::Present => Ok(console_core_font_database::Stretch::UltraCondensed),
+    Presence::Present => Ok(console_operating_system_font_database::Stretch::UltraCondensed),
     Presence::Absent => database_stretch_from_extra_condensed(stretch),
   }
 }
@@ -196,11 +216,11 @@ fn database_stretch_from_ultra_condensed(
 #[cfg(feature = "text")]
 fn database_stretch_from_extra_condensed(
   stretch: FontStretch,
-) -> Result<console_core_font_database::Stretch, console_core_never::Never> {
+) -> Result<console_operating_system_font_database::Stretch, console_core_never::Never> {
   use crate::Presence;
 
   match Presence::from(matches!(stretch, FontStretch::ExtraCondensed)) {
-    Presence::Present => Ok(console_core_font_database::Stretch::ExtraCondensed),
+    Presence::Present => Ok(console_operating_system_font_database::Stretch::ExtraCondensed),
     Presence::Absent => database_stretch_from_condensed(stretch),
   }
 }
@@ -208,35 +228,21 @@ fn database_stretch_from_extra_condensed(
 #[cfg(feature = "text")]
 fn database_stretch_from_condensed(
   stretch: FontStretch,
-) -> Result<console_core_font_database::Stretch, console_core_never::Never> {
+) -> Result<console_operating_system_font_database::Stretch, console_core_never::Never> {
   use crate::Presence;
 
   Ok(
     match Presence::from(matches!(stretch, FontStretch::Condensed)) {
-      Presence::Present => console_core_font_database::Stretch::Condensed,
-      Presence::Absent => console_core_font_database::Stretch::SemiCondensed,
+      Presence::Present => console_operating_system_font_database::Stretch::Condensed,
+      Presence::Absent => console_operating_system_font_database::Stretch::SemiCondensed,
     },
   )
 }
 
 #[derive(Clone, Copy, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "This type stores resolved SVG user-space lengths"
-  )
-)]
 pub(crate) struct UserLength(pub(crate) f32);
 
 #[derive(Clone, Copy, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "OpenType variation coordinates use the units of the public axis tag"
-  )
-)]
 pub struct FontVariation {
   pub tag: [u8; 4],
 
@@ -244,13 +250,6 @@ pub struct FontVariation {
 }
 
 impl FontVariation {
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "The public constructor accepts a coordinate in the tagged OpenType axis"
-    )
-  )]
   pub fn new(tag: [u8; 4], value: f32) -> core::result::Result<Self, console_core_never::Never> {
     Ok(Self { tag, value })
   }
@@ -288,23 +287,23 @@ impl Default for FontStyle {
 }
 
 #[cfg(feature = "text")]
-impl From<console_core_font_database::Style> for FontStyle {
-  fn from(style: console_core_font_database::Style) -> Self {
+impl From<console_operating_system_font_database::Style> for FontStyle {
+  fn from(style: console_operating_system_font_database::Style) -> Self {
     match style {
-      console_core_font_database::Style::Normal => FontStyle::Normal,
-      console_core_font_database::Style::Italic => FontStyle::Italic,
-      console_core_font_database::Style::Oblique => FontStyle::Oblique,
+      console_operating_system_font_database::Style::Normal => FontStyle::Normal,
+      console_operating_system_font_database::Style::Italic => FontStyle::Italic,
+      console_operating_system_font_database::Style::Oblique => FontStyle::Oblique,
     }
   }
 }
 
 #[cfg(feature = "text")]
-impl From<FontStyle> for console_core_font_database::Style {
+impl From<FontStyle> for console_operating_system_font_database::Style {
   fn from(style: FontStyle) -> Self {
     match style {
-      FontStyle::Normal => console_core_font_database::Style::Normal,
-      FontStyle::Italic => console_core_font_database::Style::Italic,
-      FontStyle::Oblique => console_core_font_database::Style::Oblique,
+      FontStyle::Normal => console_operating_system_font_database::Style::Normal,
+      FontStyle::Italic => console_operating_system_font_database::Style::Italic,
+      FontStyle::Oblique => console_operating_system_font_database::Style::Oblique,
     }
   }
 }
@@ -470,22 +469,12 @@ pub struct TextSpan {
 }
 
 impl TextSpan {
-  pub fn start(
-    &self,
-  ) -> core::result::Result<
-    ::console_core_application_programming_interface_compatibility::NativeSize,
-    console_core_never::Never,
-  > {
-    console_core_number_conversion::wrapped_index(self.byte_range.start)
+  pub fn start(&self) -> core::result::Result<u64, console_core_never::Never> {
+    Ok(self.byte_range.start)
   }
 
-  pub fn end(
-    &self,
-  ) -> core::result::Result<
-    ::console_core_application_programming_interface_compatibility::NativeSize,
-    console_core_never::Never,
-  > {
-    console_core_number_conversion::wrapped_index(self.byte_range.end)
+  pub fn end(&self) -> core::result::Result<u64, console_core_never::Never> {
+    Ok(self.byte_range.end)
   }
 
   pub fn fill(&self) -> core::result::Result<Option<&Fill>, console_core_never::Never> {
@@ -583,13 +572,6 @@ pub enum TextAnchor {
 }
 
 #[derive(Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "The parsed text path shares an immutable outline with its serialized definition"
-  )
-)]
 pub struct TextPath {
   pub(crate) id: NonEmptyString,
   pub(crate) start_offset: UserLength,
@@ -615,13 +597,6 @@ impl TextPath {
 }
 
 #[derive(Clone, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "The public path variant preserves the same immutable text path across chunks"
-  )
-)]
 pub enum TextFlow {
   Linear,
 
@@ -750,13 +725,6 @@ impl Text {
 
   #[cfg(feature = "text")]
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "Existing text consumers iterate this borrowed slice through the public accessor"
-    )
-  )]
   pub fn layouted(&self) -> &[Span] {
     &self.layouted
   }

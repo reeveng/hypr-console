@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-console-core-external-programs.workspace = true
+console-device-external-programs.workspace = true
 console-core-never.workspace = true
 console-core-words.workspace = true
 

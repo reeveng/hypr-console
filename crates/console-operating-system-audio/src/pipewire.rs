@@ -7,7 +7,8 @@ use std::io;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use console_core_external_programs::Program;
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::Program;
 use console_core_state_machine::Never;
 use console_program_lifetime::{Detached, let_go};
 
@@ -99,13 +100,18 @@ fn playback_command(output: &Output<'_>) -> Result<Command, Never> {
   Ok(command)
 }
 
+pub enum CueChild {
+  Preview(Detached),
+  Background(Option<std::process::ChildStdin>),
+}
+
 pub struct LocalAudio;
 
 impl LocalAudio {
   pub fn run<Value, Failure>(
     effect: impl Effect<Value, Failure, Self>,
   ) -> Result<Value, Failure> {
-    effect.provide_service(Self).run(&mut ())
+    effect.provide(Self).run(&mut ())
   }
 
   pub fn start_cue(
@@ -113,10 +119,27 @@ impl LocalAudio {
     format: Pcm,
     target: Option<&str>,
     lock: Option<File>,
-  ) -> io::Result<Detached> {
+  ) -> io::Result<CueChild> {
     let Ok(mut command) = cue_command(format, target, lock);
-    let_go().run(&mut command)
+    match target {
+      Some(_) => let_go().run(&mut command).map(CueChild::Preview),
+      None => start_background(&mut command).map(CueChild::Background),
+    }
   }
+}
+
+#[cfg(target_os = "linux")]
+fn start_background(command: &mut Command) -> io::Result<Option<std::process::ChildStdin>> {
+  use console_operating_system::program_runtime::commands::spawn_in_background;
+  let child = spawn_in_background().run(command)?;
+  Ok(child.stdin)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn start_background(command: &mut Command) -> io::Result<Option<std::process::ChildStdin>> {
+  let child = let_go().run(command)?;
+  let Ok(stdin) = crate::reaper::reap_cue_background(child);
+  Ok(stdin)
 }
 
 impl AudioRecorder for LocalAudio {

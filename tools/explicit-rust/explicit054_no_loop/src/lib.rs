@@ -21,7 +21,7 @@ dylint_linting::declare_late_lint! {
     /// iterator word -- `successors`, `from_fn`, `take_while`, `find_map`,
     /// `try_for_each` -- over the steps, and a `for` over a receiver or a
     /// reader's lines for a program that runs for as long as something is
-    /// handing it events, which ends when that source does. `console-waiting`
+    /// handing it events, which ends when that source does. `console-operating-system-waiting`
     /// is where waiting for a thing is written, and it is written the same way.
     pub EXPLICIT054_NO_LOOP,
     Deny,

@@ -7,13 +7,6 @@ use crate::reader::Reader;
 use crate::reader::{Readable, ReaderContext, ReaderExt, Skippable};
 use core::fmt::{Debug, Formatter};
 
-#[cfg_attr(
-  dylint_lib = "explicit065_checked_constructors",
-  expect(
-    explicit065_checked_constructors,
-    reason = "TryFrom rejects a direct object; the public fields hold the decoded PDF object and generation numbers"
-  )
-)]
 #[derive(PartialEq, Eq, Debug, Clone, Copy, Hash)]
 pub struct ObjRef {
   pub obj_number: i32,
@@ -22,13 +15,6 @@ pub struct ObjRef {
 }
 
 impl ObjRef {
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "The public constructor uses the PDF object number and generation number order"
-    )
-  )]
   pub fn new(
     obj_number: i32,
     gen_number: i32,
@@ -109,13 +95,6 @@ impl<'a, T> MaybeRef<T>
 where
   T: ObjectLike<'a>,
 {
-  #[cfg_attr(
-    dylint_lib = "explicit049_no_recursion",
-    expect(
-      explicit049_no_recursion,
-      reason = "Indirect object resolution records each reference and refuses chains past the fixed depth"
-    )
-  )]
   pub(crate) fn resolve(
     self,
     ctx: &ReaderContext<'a>,

@@ -5,6 +5,9 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[package.metadata.console]
+freestanding = "core"
+
 [features]
 host = ["console-core-effect-platform-error/host", "dep:console-core-filesystem-contract", "dep:console-core-bounded-reads"]
 

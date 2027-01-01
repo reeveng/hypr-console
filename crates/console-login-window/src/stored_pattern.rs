@@ -15,20 +15,21 @@
 
 use console_core_arithmetic::WithinLimitsAdd;
 use console_core_time::Duration;
-use console_waiting::clock::Instant;
+use console_operating_system_waiting::clock::Instant;
 use std::ffi::{CStr, CString, c_char, c_int, c_ulong, c_void};
 use std::fs::Permissions;
 use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-use console_core_atomic_writes::{
+use console_operating_system_atomic_writes::{
   Effect, Reader, Ungone, Unwritten, Writer, gone, read_prefix,
   whole_with_folders_and_permissions,
 };
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
-use console_core_places::Base;
+use console_device_locations::Base;
+use console_device_lock_configuration::{PatternState, Preferences};
 
 use crate::foreign;
 use crate::protocol::ToGreeter;
@@ -178,6 +179,35 @@ pub fn at(home: &Path) -> Result<PathBuf, Never> {
   let Ok(ours) = Base::Configuration.application_under(home);
 
   Ok(ours.join(FILE_NAME))
+}
+
+#[must_use = "this effect does nothing until it is run"]
+pub fn session_pattern<Dependency: Preferences>()
+-> impl Effect<Result<StoredPattern, PatternStoreError>, Never, Dependency> {
+  |services: &mut Dependency| {
+    let Ok(home) = console_device_locations::home().run(services.places());
+
+    Ok(match home {
+      Some(directory) => stored(&directory).run(services.files()),
+      None => Ok(StoredPattern::Absent),
+    })
+  }
+}
+
+#[must_use = "read the session pattern when the effect runs"]
+pub fn session_state<Dependency: Preferences>() -> impl Effect<PatternState, Never, Dependency> {
+  |services: &mut Dependency| {
+    let Ok(pattern) = session_pattern().run(services);
+    state(&pattern)
+  }
+}
+
+pub fn state(pattern: &Result<StoredPattern, PatternStoreError>) -> Result<PatternState, Never> {
+  Ok(match pattern {
+    Ok(StoredPattern::Hash(_)) => PatternState::Present,
+    Ok(StoredPattern::Absent) => PatternState::Absent,
+    Err(_) => PatternState::Invalid,
+  })
 }
 
 #[must_use = "this effect does nothing until it is run"]
@@ -394,7 +424,7 @@ fn crypted(letters: &str, setting: &CStr) -> Result<String, PatternStoreError> {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use console_core_atomic_writes::LocalFiles;
+  use console_operating_system_atomic_writes::LocalFiles;
   use std::error::Error;
 
   #[test]
@@ -437,29 +467,27 @@ mod tests {
 
   #[test]
   fn a_home_with_no_pattern_in_it_asks_for_none() -> Result<(), Box<dyn Error>> {
-    let home = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("login-stored-nobody"),
+    let home = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("login-stored-nobody"),
     )?;
 
-    assert!(matches!(
-      LocalFiles::run(stored(&home)),
-      Ok(StoredPattern::Absent)
-    ));
+    let result = LocalFiles::run(stored(&home));
+    assert_eq!(state(&result), Ok(PatternState::Absent));
+    assert!(matches!(result, Ok(StoredPattern::Absent)));
 
     Ok(())
   }
 
   #[test]
   fn an_empty_pattern_file_is_a_storage_error() -> Result<(), Box<dyn Error>> {
-    let home = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("login-stored-empty"),
+    let home = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("login-stored-empty"),
     )?;
     LocalFiles::run(store(&home, &Hash(String::new())))?;
 
-    assert!(matches!(
-      LocalFiles::run(stored(&home)),
-      Err(PatternStoreError::InvalidHash(_))
-    ));
+    let result = LocalFiles::run(stored(&home));
+    assert_eq!(state(&result), Ok(PatternState::Invalid));
+    assert!(matches!(result, Err(PatternStoreError::InvalidHash(_))));
     Ok(())
   }
 
@@ -468,7 +496,7 @@ mod tests {
   {
     let hash = hashed("abcd")?;
     let Ok(now) =
-      console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
+      console_operating_system_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
     let mut attempts = PatternAttempts::default();
 
     for _ in 0..ATTEMPTS_BEFORE_DELAY {
@@ -494,17 +522,16 @@ mod tests {
 
   #[test]
   fn a_kept_pattern_is_read_back_and_forgotten() -> Result<(), Box<dyn Error>> {
-    let home = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("login-stored-round"),
+    let home = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("login-stored-round"),
     )?;
     let kept_one = hashed("gbn")?;
 
     LocalFiles::run(store(&home, &kept_one))?;
 
-    assert!(matches!(
-      LocalFiles::run(stored(&home)),
-      Ok(StoredPattern::Hash(read)) if read == kept_one
-    ));
+    let result = LocalFiles::run(stored(&home));
+    assert_eq!(state(&result), Ok(PatternState::Present));
+    assert!(matches!(result, Ok(StoredPattern::Hash(read)) if read == kept_one));
 
     LocalFiles::run(remove(&home))?;
 
@@ -518,10 +545,10 @@ mod tests {
 
   #[test]
   fn a_link_where_the_pattern_goes_is_not_followed() -> Result<(), Box<dyn Error>> {
-    use console_core_atomic_writes::filesystem::{create_private_folders, symbolic_link};
+    use console_operating_system_atomic_writes::filesystem::{create_private_folders, symbolic_link};
 
-    let home = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("login-stored-linked"),
+    let home = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("login-stored-linked"),
     )?;
     let Ok(path) = at(&home);
     let folder = path.parent().ok_or("the pattern's path has no folder")?;

@@ -1,7 +1,7 @@
 //! Process and filesystem operations behind the Justfile's development recipes.
 
 use console_core_iteration::reject::*;
-use console_core_atomic_writes::{LocalFiles, filesystem};
+use console_operating_system_atomic_writes::{LocalFiles, filesystem};
 use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::fs;
@@ -10,10 +10,12 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, ExitCode, ExitStatus, Stdio};
 
-use console_core_external_programs::{Program, command_for};
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::{Program, command_for};
 use console_core_never::Never;
 use console_program_lifetime::{Effect, capture_output, wait_for_exit};
 
+mod analysis;
 mod explicit;
 mod machine;
 
@@ -30,7 +32,10 @@ pub(super) fn run(arguments: &[String]) -> io::Result<()> {
 fn dispatch(name: &str, flags: &[String]) -> io::Result<()> {
   match name {
     "explicit" | "literals" => explicit::summary(name),
-    "explicit-rust" | "explicit-batch" | "explicit-repair" | "explicit-apis" => {
+    "owner" | "ready-key" | "ready-rules" | "explicit-test" | "explicit-gate" | "explicit-batch" => {
+      analysis::run(name, flags)
+    }
+    "explicit-rust" | "explicit-repair" | "explicit-apis" => {
       explicit::migration(name, flags)
     }
     "explicit-fix"
@@ -181,13 +186,6 @@ fn output(command: &mut Command) -> io::Result<Vec<u8>> {
   Ok(result.stdout)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit026_env_read_once",
-  expect(
-    explicit026_env_read_once,
-    reason = "The Just executable resolves the caller's tool locations, device and compiler settings once per recipe."
-  )
-)]
 fn environment(key: &str) -> Result<Option<OsString>, Never> {
   Ok(std::env::var_os(key))
 }
@@ -206,7 +204,7 @@ fn target_dir() -> Result<PathBuf, Never> {
 }
 
 pub(super) fn temporary_dir() -> io::Result<PathBuf> {
-  use console_core_temporary_directories::{LocalTemporaryDirectories, configured_root};
+  use console_operating_system_temporary_directories::{LocalTemporaryDirectories, configured_root};
   let Ok(configured) = LocalTemporaryDirectories::run(configured_root());
 
   match configured.reject(|dir| dir.as_os_str().is_empty()) {
@@ -215,13 +213,6 @@ pub(super) fn temporary_dir() -> io::Result<PathBuf> {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit085_no_shared_temporary",
-  expect(
-    explicit085_no_shared_temporary,
-    reason = "When TMPDIR is unset, the development recipes prefer the existing per-user SSD folder. Fixture files are created exclusively and release directories are private."
-  )
-)]
 fn default_temporary_dir() -> io::Result<PathBuf> {
   let root = Path::new("/var/tmp");
   let Ok(user) = environment("USER");
@@ -262,7 +253,7 @@ fn install(source: &Path, target: &Path) -> io::Result<()> {
 
   let bytes = LocalFiles::run(filesystem::read(source))?;
   let mode = fs::Permissions::from_mode(0o644);
-  LocalFiles::run(console_core_atomic_writes::whole_with_permissions(
+  LocalFiles::run(console_operating_system_atomic_writes::whole_with_permissions(
     target, &bytes, mode,
   ))
   .map_err(io::Error::other)
@@ -389,13 +380,13 @@ fn bench_ui(arguments: &[String]) -> io::Result<()> {
     "bench",
     "--locked",
     "-p",
-    "console-status-bar",
+    "console-application-status-bar",
     "-p",
     "console-application-browser",
     "-p",
     "console-draw-painting",
     "-p",
-    "console-applications",
+    "console-device-applications",
     "-p",
     "console-application-files",
     "-p",
@@ -486,7 +477,7 @@ fn lengths() -> io::Result<()> {
 }
 
 fn save_fixture(path: &str, bytes: &[u8]) -> io::Result<()> {
-  LocalFiles::run(console_core_atomic_writes::whole(Path::new(path), bytes))
+  LocalFiles::run(console_operating_system_atomic_writes::whole(Path::new(path), bytes))
     .map_err(io::Error::other)?;
   let Ok(mut tool) = command(Program::Git);
   checked(tool.args(["diff", "--stat", "--", path]))

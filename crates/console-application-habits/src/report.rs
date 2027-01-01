@@ -6,9 +6,9 @@ use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::ops::Range;
 
-use console_core_atomic_writes::LocalFiles;
-use console_core_atomic_writes::filesystem::FileSystem;
-use console_core_atomic_writes::whole;
+use console_operating_system_atomic_writes::LocalFiles;
+use console_operating_system_atomic_writes::filesystem::FileSystem;
+use console_operating_system_atomic_writes::whole;
 use console_operating_system::wall_clock::SystemWallClock;
 use console_operating_system::{Effect, run_shared};
 use serde::{Deserialize, Serialize};

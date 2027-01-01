@@ -3,8 +3,9 @@
 use std::borrow::Cow;
 use std::path::Path;
 
-use console_content_types::{MimeType, Table};
-use console_core_atomic_writes::{Effect, Reader, filesystem};
+use console_device_content_types::{MimeType, Table};
+pub use console_device_file_actions::Still;
+use console_operating_system_atomic_writes::{Effect, Reader, filesystem};
 use console_core_never::Never;
 use console_core_number_conversion::{Float, whole_u64};
 
@@ -40,7 +41,7 @@ impl Default for Entry {
 #[must_use = "this effect does nothing until it is run"]
 pub(crate) fn file_types<Files: Reader>() -> impl Effect<Table, Never, Files> {
   |files: &mut Files| {
-    Ok(match Table::here().run(files) {
+    Ok(match console_device_content_types::here().run(files) {
       Ok(kinds) => kinds,
       Err(fault) => {
         console_core_logging::warn!("nothing says what a file is: {fault}");
@@ -211,9 +212,15 @@ impl Entry {
   pub fn a_picture(&self) -> Result<Still, Never> {
     let Ok(found) = self.mime();
 
-    Ok(Still::from(
-      found.is_some_and(|mime| mime.family() == Ok("image")),
-    ))
+    let mime = match found {
+      Some(mime) => mime,
+      None => return Ok(Still::NotOne),
+    };
+
+    Ok(match mime.family() {
+      Ok("image") => Still::APicture,
+      Ok(_other) => Still::NotOne,
+    })
   }
 }
 
@@ -221,12 +228,6 @@ impl Entry {
 pub enum Worth {
   APicture,
   ItsNameAlone,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Still {
-  APicture,
-  NotOne,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -247,15 +248,6 @@ impl Worth {
       Ok("image" | "video") => Self::APicture,
       Ok(_family) => Self::ItsNameAlone,
     })
-  }
-}
-
-impl From<bool> for Still {
-  fn from(image: bool) -> Self {
-    match image {
-      true => Self::APicture,
-      false => Self::NotOne,
-    }
   }
 }
 

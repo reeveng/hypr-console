@@ -18,20 +18,21 @@
 //! the private tree and leaves no `target` there at all, which is why that
 //! went unseen for as long as it did.
 
-use console_core_atomic_writes::LocalFiles;
+use console_operating_system_atomic_writes::LocalFiles;
 use console_core_iteration::reject::*;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use console_core_arguments::{Command, Flag, Operands, Presence, Takes, ValidationError};
-use console_core_directory_listing::{Descend, Unlisted};
-use console_core_external_programs::Program;
+use console_operating_system_directory_listing::{Descend, Unlisted};
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::Program;
 use console_core_never::Never;
 use console_manifest_publish::names::{self, Watched};
 use console_manifest_publish::papers;
 use console_manifest_publish::tree;
 use console_repository::tracked::{Untracked, tracked};
-use console_repository::{InvalidRelativePath, RelativePath};
+use console_operating_system_relative_paths::{InvalidRelativePath, RelativePath};
 
 mod privacy;
 
@@ -52,7 +53,7 @@ console_core_failures::failure! {
       ("{} could not be cleared: {fault}", at.display()),
     Holding(at: PathBuf, fault: std::io::Error) =>
       ("{} could not be made: {fault}", at.display()),
-    Unwritten(why: console_core_atomic_writes::Unwritten) => "{why}",
+    Unwritten(why: console_operating_system_atomic_writes::Unwritten) => "{why}",
     NotAName(at: PathBuf) => ("{} is not a name git can be given", at.display()),
     InvalidPath(why: InvalidRelativePath) => "{why}",
     Untracked(why: Untracked) => "{why}",
@@ -155,9 +156,9 @@ impl From<bool> for EntryDisposition {
 
 fn listed(
   where_: &Path,
-) -> Result<Option<console_core_atomic_writes::filesystem::ReadDir>, Unpublished> {
-  match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_directory(where_),
+) -> Result<Option<console_operating_system_atomic_writes::filesystem::ReadDir>, Unpublished> {
+  match console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_directory(where_),
   ) {
     Ok(held) => Ok(Some(held)),
     Err(_nothing_there) => Ok(None),
@@ -165,7 +166,7 @@ fn listed(
 }
 
 fn delete_path(
-  entry: console_core_atomic_writes::filesystem::DirectoryEntry,
+  entry: console_operating_system_atomic_writes::filesystem::DirectoryEntry,
 ) -> Result<(), Unpublished> {
   let path = entry.path();
   let what = entry
@@ -174,10 +175,10 @@ fn delete_path(
 
   match DirectoryKind::from(what.is_dir()) {
     DirectoryKind::Directory => LocalFiles::run(
-      console_core_atomic_writes::filesystem::remove_folder_tree(&path),
+      console_operating_system_atomic_writes::filesystem::remove_folder_tree(&path),
     ),
-    DirectoryKind::Other => console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::remove_file(&path),
+    DirectoryKind::Other => console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::remove_file(&path),
     ),
   }
   .map_err(|fault| Unpublished::Uncleared(path, fault))
@@ -185,7 +186,7 @@ fn delete_path(
 
 fn remove_entry(
   where_: &Path,
-  entry: std::io::Result<console_core_atomic_writes::filesystem::DirectoryEntry>,
+  entry: std::io::Result<console_operating_system_atomic_writes::filesystem::DirectoryEntry>,
 ) -> Result<(), Unpublished> {
   let entry_2 = entry.map_err(|fault| Unpublished::Read(where_.to_path_buf(), fault))?;
   let name = entry_2.file_name();
@@ -236,7 +237,7 @@ fn write_papers(where_: &Path, written: &str) -> Result<(), Unpublished> {
 fn publish(repository: &Path, where_: &Path) -> Result<(), Unpublished> {
   clear_directory(where_)?;
 
-  LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+  LocalFiles::run(console_operating_system_atomic_writes::filesystem::create_folders(
     where_,
   ))
   .map_err(|fault| Unpublished::Holding(where_.to_path_buf(), fault))?;
@@ -255,24 +256,24 @@ fn publish(repository: &Path, where_: &Path) -> Result<(), Unpublished> {
 
 fn carry(source: &Path, target: &Path) -> Result<(), Unpublished> {
   match target.parent() {
-    Some(holding) => LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+    Some(holding) => LocalFiles::run(console_operating_system_atomic_writes::filesystem::create_folders(
       holding,
     ))
     .map_err(|fault| Unpublished::Holding(holding.to_path_buf(), fault))?,
     None => {}
   }
 
-  let held = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read(source),
+  let held = console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read(source),
   )
   .map_err(|fault| Unpublished::Read(source.to_path_buf(), fault))?;
 
-  let about = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::metadata(source),
+  let about = console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::metadata(source),
   )
   .map_err(|fault| Unpublished::Read(source.to_path_buf(), fault))?;
 
-  LocalFiles::run(console_core_atomic_writes::whole_with_permissions(
+  LocalFiles::run(console_operating_system_atomic_writes::whole_with_permissions(
     target,
     &held,
     about.permissions(),
@@ -471,7 +472,7 @@ fn note_path(
 }
 
 fn readable(path: &Path) -> Result<Option<Vec<u8>>, Unpublished> {
-  match console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::filesystem::read(
+  match console_operating_system_atomic_writes::LocalFiles::run(console_operating_system_atomic_writes::filesystem::read(
     path,
   )) {
     Ok(bytes) => Ok(Some(bytes)),
@@ -508,8 +509,8 @@ fn files_naming(
   where_: &Path,
   names: &[Watched],
 ) -> Result<Vec<(PathBuf, &'static str)>, Unpublished> {
-  let Ok(listing) = console_core_directory_listing::LocalDirectories::run(
-    console_core_directory_listing::recursive(where_, |holding| {
+  let Ok(listing) = console_operating_system_directory_listing::LocalDirectories::run(
+    console_operating_system_directory_listing::recursive(where_, |holding| {
       let Ok(answer) = descend(where_, holding);
 
       answer
@@ -544,14 +545,14 @@ fn tracked_files(repository: &Path) -> Result<Vec<String>, Unpublished> {
 }
 
 fn read(path: &Path) -> Result<String, Unpublished> {
-  console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::filesystem::read_text(
+  console_operating_system_atomic_writes::LocalFiles::run(console_operating_system_atomic_writes::filesystem::read_text(
     path,
   ))
   .map_err(|fault| Unpublished::Read(path.to_path_buf(), fault))
 }
 
 fn write(path: &Path, body: &str) -> Result<(), Unpublished> {
-  LocalFiles::run(console_core_atomic_writes::whole_with_folders(
+  LocalFiles::run(console_operating_system_atomic_writes::whole_with_folders(
     path,
     body.as_bytes(),
   ))
@@ -578,29 +579,29 @@ mod tests {
   use std::error::Error;
 
   fn somewhere(named: &str) -> Result<PathBuf, Box<dyn Error>> {
-    let fresh = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh(&format!("publish-{named}")),
+    let fresh = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh(&format!("publish-{named}")),
     )?;
     let at = fresh.join("ada").join("copy");
 
-    LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(&at))?;
+    LocalFiles::run(console_operating_system_atomic_writes::filesystem::create_folders(&at))?;
 
     Ok(at)
   }
 
   fn planted(copy: &Path) -> Result<(), Box<dyn Error>> {
-    LocalFiles::run(console_core_atomic_writes::whole(
+    LocalFiles::run(console_operating_system_atomic_writes::whole(
       &copy.join("clean.txt"),
       b"nothing of anyone",
     ))?;
-    LocalFiles::run(console_core_atomic_writes::whole(
+    LocalFiles::run(console_operating_system_atomic_writes::whole(
       &copy.join("picture.png"),
       &[0x89, b'P', 0xff, b'/', b'A', b'D', b'A', b'/', 0x00],
     ))?;
-    LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+    LocalFiles::run(console_operating_system_atomic_writes::filesystem::create_folders(
       copy.join("Ada-things"),
     ))?;
-    LocalFiles::run(console_core_atomic_writes::whole(
+    LocalFiles::run(console_operating_system_atomic_writes::whole(
       &copy.join("Ada-things/empty"),
       b"",
     ))?;
@@ -639,7 +640,7 @@ mod tests {
       .parent()
       .and_then(Path::parent)
       .ok_or("above the copy")?;
-    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+    LocalFiles::run(console_operating_system_atomic_writes::filesystem::remove_folder_tree(
       above,
     ))?;
 

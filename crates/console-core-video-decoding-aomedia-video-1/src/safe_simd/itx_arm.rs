@@ -2692,7 +2692,7 @@ pub fn itxfm_add_dispatch<BD: BitDepth>(
 
 #[cfg(all(test, target_arch = "aarch64"))]
 mod bench_autoversion_vs_neon {
-  use console_waiting::clock::SystemMonotonicClock;
+  use console_operating_system_waiting::clock::SystemMonotonicClock;
 
   #[must_use]
   fn bench_fn(name: &str, iters: u32, mut f: impl FnMut()) -> u64 {
@@ -2730,13 +2730,6 @@ mod bench_autoversion_vs_neon {
     median
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit080_macro_budget",
-    expect(
-      explicit080_macro_budget,
-      reason = "the test harness needs one named ignored benchmark per transform shape, all driven by the same fixture"
-    )
-  )]
   macro_rules! bench_transform {
     ($test_name:ident, $w:expr, $h:expr,
          autoversioned: $av_fn:path,

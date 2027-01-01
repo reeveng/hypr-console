@@ -1,0 +1,19 @@
+[package]
+name = "console-core-state-machine-refresh"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[package.metadata.console]
+freestanding = "core"
+
+[dependencies]
+console-core-state-machine-contract = { path = "../console-core-state-machine-contract" }
+
+[dev-dependencies]
+console-core-state-machine-contract = { path = "../console-core-state-machine-contract", features = ["alloc"] }
+console-core-state-machine-replay = { path = "../console-core-state-machine-replay" }
+
+[lints]
+workspace = true

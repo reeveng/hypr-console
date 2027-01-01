@@ -2,8 +2,8 @@
 //! A stopped player can still own a queue. When the player is absent, its queue
 //! service is absent too.
 
-use console_bus::connection::{self, LocalBus};
-use console_core_internal_programs::InternalProgram;
+use console_bus_freedesktop::connection::{self, LocalBus};
+use console_device_internal_programs::InternalProgram;
 use console_core_number_conversion::{fixed_index, index};
 use console_core_randomness::{Randomness, SystemRandomness};
 use console_music_client::{
@@ -93,7 +93,7 @@ fn fallback(
 fn offer_music(held: &Panel) -> Result<Row, Never> {
   let folder = music_folder()?;
   let mut paths = looking::under(&folder, &mut LocalFiles, |at, files| {
-    console_core_atomic_writes::Effect::run(library::things(at), files)
+    console_operating_system_atomic_writes::Effect::run(library::things(at), files)
   })?;
   let selected = selection()?;
   paths.retain(|path| selected.visibility(path) == Ok(Visibility::Included));
@@ -280,7 +280,7 @@ fn edit_refresh(edit: &Edit, showing: &dyn Showing) -> Result<(), Never> {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use console_actor::HostWorkers;
+  use console_operating_system_workers::HostWorkers;
 
   struct Draw(u8);
 
@@ -320,8 +320,8 @@ mod tests {
   }
 
   #[test]
-  fn an_idle_player_offers_playback_or_audio_downloads() -> Result<(), console_actor::BootError> {
-    let booted = HostWorkers::run(console_actor::boot::<Music, _>(()))?;
+  fn an_idle_player_offers_playback_or_audio_downloads() -> Result<(), console_core_concurrency_actors::BootError> {
+    let booted = HostWorkers::run(console_core_concurrency_actors::boot::<Music, _>(()))?;
     let paths = [PathBuf::from("one.flac"), PathBuf::from("two.ogg")];
     let Ok(song) = random_song(&paths, &mut Draw(3));
     assert_eq!(song, Some(Path::new("two.ogg")));

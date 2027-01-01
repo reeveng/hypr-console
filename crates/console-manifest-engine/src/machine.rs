@@ -5,16 +5,16 @@
 //! here decides anything.
 
 use console_core_arithmetic::WithinLimitsAdd;
-use console_core_atomic_writes::filesystem::Ownership;
-use console_core_atomic_writes::{LocalFiles, filesystem};
+use console_operating_system_atomic_writes::filesystem::Ownership;
+use console_operating_system_atomic_writes::{LocalFiles, filesystem};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 
-use console_core_external_programs::{Effect, Program};
+use console_device_external_programs::{Effect, Program};
 use console_core_never::Never;
-use console_core_places::Base;
-use console_repository::RelativePath;
+use console_device_locations::Base;
+use console_operating_system_relative_paths::RelativePath;
 
 use crate::install::{self, USER, User};
 use crate::laying::{self, Back, Install};
@@ -35,7 +35,7 @@ pub struct LocalCommands;
 
 impl LocalCommands {
   pub fn run<Value, Error>(effect: impl Effect<Value, Error, Self>) -> Result<Value, Error> {
-    effect.provide_service(Self).run(&mut ())
+    effect.provide(Self).run(&mut ())
   }
 }
 
@@ -65,7 +65,7 @@ fn read_output(arguments: &[&str], commands: &mut impl Commands) -> Result<Outpu
   Ok(
     match commands.capture(
       {
-        let Ok(prepared_command) = console_core_external_programs::command_for(program);
+        let Ok(prepared_command) = console_device_external_programs::command_for(program);
         prepared_command
       }
       .args(rest),
@@ -128,7 +128,7 @@ fn capture_arguments(
 
   capture(
     {
-      let Ok(prepared_command) = console_core_external_programs::command_for(program);
+      let Ok(prepared_command) = console_device_external_programs::command_for(program);
       prepared_command
     }
     .args(rest),
@@ -193,7 +193,7 @@ pub fn run_seen<'arguments, Dependency: Commands>(
 
     see(
       {
-        let Ok(prepared_command) = console_core_external_programs::command_for(program);
+        let Ok(prepared_command) = console_device_external_programs::command_for(program);
         prepared_command
       }
       .args(rest),
@@ -219,20 +219,6 @@ fn see_command(command: &mut Command, commands: &mut impl Commands) -> Result<Ra
 }
 
 pub fn whoever() -> Result<&'static str, Never> {
-  #[cfg_attr(
-    dylint_lib = "explicit068_no_global_mutable_state",
-    expect(
-      explicit068_no_global_mutable_state,
-      reason = "an apply fixes the desktop owner on the first lookup; the process can only borrow that immutable result afterward"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit044_no_ambient_value",
-    allow(
-      explicit044_no_ambient_value,
-      reason = "who the desktop belongs to is what `@user@` is filled in with, settled by the machine before anything is laid down and the same for every path an apply writes; the `crates.md` note in Orbit is why this question stays here rather than going to `console_core_places`"
-    )
-  )]
   static KNOWN: OnceLock<String> = OnceLock::new();
 
   Ok(KNOWN.get_or_init(|| {
@@ -265,8 +251,8 @@ pub fn directory(at: &Path) -> Result<Option<std::fs::Metadata>, Never> {
 }
 
 fn homes() -> Result<Vec<String>, Never> {
-  let reading = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_directory("/home"),
+  let reading = match console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_directory("/home"),
   ) {
     Ok(reading) => reading,
     Err(_unreadable) => return Ok(Vec::new()),
@@ -497,7 +483,7 @@ pub fn stage_file(from: &Path, live: &str) -> Result<(), Unapplied> {
 
   let Ok(mode) = modes::of(live, &held);
   let Ok(permissions) = permissions(mode);
-  LocalFiles::run(console_core_atomic_writes::whole_with_permissions(
+  LocalFiles::run(console_operating_system_atomic_writes::whole_with_permissions(
     &staged,
     &content,
     permissions,
@@ -522,7 +508,7 @@ pub fn stage_file(from: &Path, live: &str) -> Result<(), Unapplied> {
 const MAX_STAGING_BYTES: u32 = 67_108_864;
 
 fn staging_bytes(from: &Path) -> std::io::Result<Vec<u8>> {
-  let held = LocalFiles::run(console_core_atomic_writes::read_prefix(
+  let held = LocalFiles::run(console_operating_system_atomic_writes::read_prefix(
     from,
     MAX_STAGING_BYTES.within_limits_add(1),
   ))?;
@@ -555,8 +541,8 @@ pub fn swap_file(live: &str) -> Result<Back, Unapplied> {
       ) {
         (true, _) => Back::Closed,
         (false, true) => {
-          LocalFiles::run(console_core_atomic_writes::gone(&kept)).map_err(
-            |console_core_atomic_writes::Ungone(_, removal)| {
+          LocalFiles::run(console_operating_system_atomic_writes::gone(&kept)).map_err(
+            |console_operating_system_atomic_writes::Ungone(_, removal)| {
               complain("removing an old backup", removal)
             },
           )?;
@@ -582,14 +568,14 @@ pub fn swap_file(live: &str) -> Result<Back, Unapplied> {
     }
   };
 
-  LocalFiles::run(console_core_atomic_writes::filesystem::rename(staged, to))
+  LocalFiles::run(console_operating_system_atomic_writes::filesystem::rename(staged, to))
     .map_err(|fault| complain("moving it into place", fault))?;
 
   swap_file_with_back(to, back)
 }
 
 fn swap_file_with_back(to: &Path, back: Back) -> Result<Back, Unapplied> {
-  match LocalFiles::run(console_core_atomic_writes::sync_parent_directory(to)) {
+  match LocalFiles::run(console_operating_system_atomic_writes::sync_parent_directory(to)) {
     Ok(()) => {}
     Err(fault) => eprintln!("console apply: {fault}"),
   }
@@ -615,11 +601,11 @@ pub fn put_back(laid: &Install) -> Result<(), Unapplied> {
         }
       };
 
-      LocalFiles::run(console_core_atomic_writes::filesystem::rename(kept, to))
+      LocalFiles::run(console_operating_system_atomic_writes::filesystem::rename(kept, to))
         .map_err(|fault| complain("putting back what was there", fault))
     }
-    Back::Closed => console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::remove_file(to),
+    Back::Closed => console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::remove_file(to),
     )
     .map_err(|fault| complain("taking away what this put there", fault)),
   }
@@ -634,7 +620,7 @@ fn drop_beside(
   let Ok(found) = beside(Path::new(&on));
 
   match found {
-    Some(beside_2) => match LocalFiles::run(console_core_atomic_writes::gone(&beside_2)) {
+    Some(beside_2) => match LocalFiles::run(console_operating_system_atomic_writes::gone(&beside_2)) {
       Ok(()) => {}
       Err(fault) => eprintln!("console apply: {fault}"),
     },
@@ -696,8 +682,8 @@ fn who(user: &str) -> Result<Option<(u32, u32)>, Never> {
 pub fn commit(root: &Path, what: &str, wrote: &[std::path::PathBuf]) -> Result<(), Never> {
   match (
     wrote.is_empty(),
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::metadata(root.join(".git")),
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::metadata(root.join(".git")),
     ),
   ) {
     (false, Ok(_repository)) => {}
@@ -735,8 +721,8 @@ pub fn commit(root: &Path, what: &str, wrote: &[std::path::PathBuf]) -> Result<(
 }
 
 pub fn uncommitted(root: &Path) -> Result<Vec<String>, Never> {
-  match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::metadata(root.join(".git")),
+  match console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::metadata(root.join(".git")),
   ) {
     Ok(_repository) => {}
     Err(_no_repository_marker) => return Ok(Vec::new()),
@@ -785,8 +771,8 @@ impl laying::Lays for Here {
     let Ok(whoever) = whoever();
     let Ok(on) = install::on_machine(live, User(whoever));
 
-    match console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::link_metadata(&on),
+    match console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::link_metadata(&on),
     ) {
       Ok(_held) => Back::Retained,
       Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
@@ -826,7 +812,7 @@ fn line_of(laid: &Install) -> Result<String, Never> {
 
 fn wrote_plan(at: &Path, laid: &[Install]) -> Result<(), Unapplied> {
   match at.parent() {
-    Some(holding) => LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+    Some(holding) => LocalFiles::run(console_operating_system_atomic_writes::filesystem::create_folders(
       holding,
     ))
     .map_err(|fault| Unapplied::Directory(at.to_path_buf(), fault))?,
@@ -841,12 +827,12 @@ fn wrote_plan(at: &Path, laid: &[Install]) -> Result<(), Unapplied> {
       line
     })
     .collect();
-  LocalFiles::run(console_core_atomic_writes::whole(at, written.as_bytes()))
+  LocalFiles::run(console_operating_system_atomic_writes::whole(at, written.as_bytes()))
     .map_err(Unapplied::Wrote)
 }
 
 fn forget_plan(at: &Path) -> Result<(), Never> {
-  match LocalFiles::run(console_core_atomic_writes::gone(at)) {
+  match LocalFiles::run(console_operating_system_atomic_writes::gone(at)) {
     Ok(()) => {}
     Err(fault) => eprintln!("console apply: {fault}"),
   }
@@ -862,29 +848,22 @@ mod tests {
   type Failure = Box<dyn std::error::Error>;
 
   #[test]
-  #[cfg_attr(
-    dylint_lib = "explicit040_no_torn_write",
-    expect(
-      explicit040_no_torn_write,
-      reason = "the test creates and resizes a sparse fixture in its own scratch directory"
-    )
-  )]
   fn staging_reads_large_programs_without_truncating_them() -> Result<(), Failure> {
-    let directory = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("manifest-stage"),
+    let directory = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("manifest-stage"),
     )?;
     let at = directory.join("program");
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     let file = LocalFiles::run(filesystem::open(&at, &options))?;
-    let length = console_core_atomic_writes::MAX_TEXT_BYTES.within_limits_add(1);
+    let length = console_operating_system_atomic_writes::MAX_TEXT_BYTES.within_limits_add(1);
     filesystem::set_file_length(u64::from(length)).run(&mut &file)?;
     let staged = staging_bytes(&at);
 
     filesystem::set_file_length(u64::from(MAX_STAGING_BYTES).within_limits_add(1))
       .run(&mut &file)?;
     let oversized = staging_bytes(&at);
-    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+    LocalFiles::run(console_operating_system_atomic_writes::filesystem::remove_folder_tree(
       directory,
     ))?;
 
@@ -906,8 +885,8 @@ mod tests {
       .parent()
       .and_then(Path::parent)
       .ok_or("the repository root")?;
-    let held = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(root.join("desktop.conf")),
+    let held = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read_text(root.join("desktop.conf")),
     )?;
     let Ok(ours) = Base::Configuration.application_under(&Path::new("/home").join(USER));
     let under = format!("{}/", ours.display());

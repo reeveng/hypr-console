@@ -28,11 +28,11 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 #[cfg(feature = "read")]
-pub use console_core_atomic_writes::LocalFiles;
+pub use console_operating_system_atomic_writes::LocalFiles;
 #[cfg(feature = "read")]
-use console_core_atomic_writes::filesystem::FileSystem;
+use console_operating_system_atomic_writes::filesystem::FileSystem;
 #[cfg(feature = "read")]
-use console_core_atomic_writes::{Effect, filesystem};
+use console_operating_system_atomic_writes::{Effect, filesystem};
 #[cfg(feature = "read")]
 use console_core_bounded_reads::{ReadError, text};
 use console_core_never::Never;

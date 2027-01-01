@@ -56,8 +56,8 @@ pub(super) fn watch_directory(directory: &Path, mask: WatchFlags) -> io::Result<
 mod tests {
   use super::*;
   use crate::run_shared;
-  use console_core_atomic_writes::{LocalFiles, filesystem};
-  use console_core_temporary_directories::{LocalTemporaryDirectories, private, private_under};
+  use console_operating_system_atomic_writes::{LocalFiles, filesystem};
+  use console_operating_system_temporary_directories::{LocalTemporaryDirectories, private, private_under};
 
   #[test]
   fn an_unread_change_becomes_current_after_it_is_observed()

@@ -1,15 +1,13 @@
 use console_core_state_machine::identity::Tagged;
 use console_core_state_machine::single_flight::{Effect, Request, SingleFlight, State};
-use console_core_state_machine::{
-  EffectDependencies, Service, SingleEffectMachine, effect_services,
-};
+use console_core_state_machine::{EffectDependencies, Service, SingleEffectMachine};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Scan;
 
-effect_services! {
-  Scan {
-    Self => [FileSystem],
+impl EffectDependencies for Scan {
+  fn services(&self) -> Result<&'static [Service], console_core_state_machine::Never> {
+    Ok(&[Service::FileSystem])
   }
 }
 
@@ -28,12 +26,16 @@ fn each_request_in_idle_running_and_stopped() {
   let idle = (Idle, None);
   let busy = (Running(1), None);
   let stopped = (Stopped, None);
-  let start = (Running(2), Some(Effect::Start(job)));
-  let ready = (Idle, Some(Effect::Ready(reply(1))));
   let unchanged = [idle, busy, stopped];
   let rows = [
-    (Request::Submit(job), [start, busy, stopped]),
-    (Request::Completed(reply(1)), [idle, ready, stopped]),
+    (
+      Request::Submit(job),
+      [(Running(2), Some(Effect::Start(job))), busy, stopped],
+    ),
+    (
+      Request::Completed(reply(1)),
+      [idle, (Idle, Some(Effect::Ready(reply(1)))), stopped],
+    ),
     (Request::Rejected(1), [idle, idle, stopped]),
     (Request::Completed(reply(2)), unchanged),
     (Request::Rejected(2), unchanged),
@@ -67,7 +69,8 @@ fn a_restarted_worker_accepts_only_its_own_reply_once() {
 
   let finish =
     |state: &mut State<u32>, id| Worker::apply_to(state, Request::Completed(answer(id)));
-  assert_eq!(finish(&mut turn.state, 1), Ok(None));
+  let Ok(stale) = finish(&mut turn.state, 1);
+  assert_eq!(stale, None);
   assert_eq!(turn.state, State::Running(2));
   let Ok(delivered) = finish(&mut turn.state, 2);
   assert_eq!(delivered, Some(Effect::Ready(answer(2))));
@@ -76,20 +79,29 @@ fn a_restarted_worker_accepts_only_its_own_reply_once() {
     Some(Ok([].as_slice()))
   );
   assert_eq!(turn.state, State::Idle);
-  assert_eq!(finish(&mut turn.state, 2), Ok(None));
+  let Ok(duplicate) = finish(&mut turn.state, 2);
+  assert_eq!(duplicate, None);
   assert_eq!(turn.state, State::Idle);
 }
 
 #[test]
 fn the_parent_can_reserve_work_and_release_it_only_once() {
   let mut slot = State::default();
-  assert_eq!(slot.admit(1), Ok(Some(1)));
-  assert_eq!(slot.admit(2), Ok(None));
-  assert_eq!(slot.complete(2), Ok(None));
-  assert_eq!(slot.complete(1), Ok(Some(1)));
-  assert_eq!(slot.complete(1), Ok(None));
-  assert_eq!(slot.admit(2), Ok(Some(2)));
-  assert_eq!(slot.stop(), Ok(()));
-  assert_eq!(slot.complete(2), Ok(None));
-  assert_eq!(slot.admit(3), Ok(None));
+  let Ok(first) = slot.admit(1);
+  assert_eq!(first, Some(1));
+  let Ok(busy) = slot.admit(2);
+  assert_eq!(busy, None);
+  let Ok(stale) = slot.complete(2);
+  assert_eq!(stale, None);
+  let Ok(released) = slot.complete(1);
+  assert_eq!(released, Some(1));
+  let Ok(duplicate) = slot.complete(1);
+  assert_eq!(duplicate, None);
+  let Ok(second) = slot.admit(2);
+  assert_eq!(second, Some(2));
+  let Ok(()) = slot.stop();
+  let Ok(late) = slot.complete(2);
+  assert_eq!(late, None);
+  let Ok(refused) = slot.admit(3);
+  assert_eq!(refused, None);
 }

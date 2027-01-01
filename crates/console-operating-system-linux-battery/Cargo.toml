@@ -11,8 +11,8 @@ host-services = ["FileSystem"]
 
 [target.'cfg(target_os = "linux")'.dependencies]
 console-core-logging = { workspace = true, features = ["std"] }
-console-battery.workspace = true
-console-core-atomic-writes.workspace = true
+console-core-battery.workspace = true
+console-operating-system-atomic-writes.workspace = true
 console-core-never.workspace = true
 console-operating-system-battery.workspace = true
 
@@ -20,4 +20,4 @@ console-operating-system-battery.workspace = true
 workspace = true
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
-console-core-temporary-directories.workspace = true
+console-operating-system-temporary-directories.workspace = true

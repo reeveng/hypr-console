@@ -6,13 +6,6 @@ use console_core_joint_photographic_experts_group_files::{ColorSpace, decoded_co
 use console_core_never::Never;
 use console_core_number_conversion::index;
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Only a PDF decode-parameter reference can reenter the stream reader, which enforces an indirect-object depth limit"
-  )
-)]
 pub(crate) fn decode(
   data: &[u8],
   params: &Dict<'_>,

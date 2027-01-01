@@ -13,4 +13,4 @@ assert_eq!(driver.interrupt(), Ok(()));
 assert!(matches!(driver.exit(), Some(Exit::Failure(Cause::Interrupt))));
 ```
 
-See crates/console-core-effect/tests/the_async_runtime.rs.
+See crates/console-core-effect-hosted/tests/the_async_runtime.rs.

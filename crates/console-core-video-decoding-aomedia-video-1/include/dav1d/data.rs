@@ -5,8 +5,6 @@ use crate::src::c_arc::CArc;
 #[cfg(feature = "c-ffi")]
 use crate::src::c_arc::RawCArc;
 #[cfg(feature = "c-ffi")]
-use console_core_application_programming_interface_compatibility::NativeSize;
-#[cfg(feature = "c-ffi")]
 use std::ptr::NonNull;
 
 #[cfg(feature = "c-ffi")]
@@ -14,7 +12,7 @@ use std::ptr::NonNull;
 #[repr(C)]
 pub struct Dav1dData {
   pub data: Option<NonNull<u8>>,
-  pub sz: NativeSize,
+  pub sz: usize,
   pub r#ref: Option<RawCArc<[u8]>>,
   pub m: Dav1dDataProps,
 }

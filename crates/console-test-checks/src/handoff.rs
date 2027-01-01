@@ -260,7 +260,7 @@ fn reaped(seen: &mut Device) -> Result<Ready, Never> {
 }
 
 fn left_nothing(stage: &mut Device) -> CheckResult {
-  let Ok(bar) = stage.layer(console_onscreen::BAR);
+  let Ok(bar) = stage.layer(console_device_visibility::BAR);
   let clock = match bar {
     Some((across, down, wide, tall)) => (
       across.within_limits_add(wide.within_limits_divide(2)),

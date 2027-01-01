@@ -16,13 +16,12 @@ path = "src/lib.rs"
 
 [features]
 default = ["threads"]
-threads = ["dep:console-concurrency"]
+threads = ["dep:console-operating-system-workers"]
 
 [dependencies]
-console-core-parallel-execution.workspace = true
+console-core-concurrency.workspace = true
 console-core-iteration.workspace = true
 console-core-arithmetic.workspace = true
-console-core-application-programming-interface-compatibility.workspace = true
 console-core-computer-concepts.workspace = true
 console-core-geometry.workspace = true
 console-core-never.workspace = true
@@ -34,7 +33,7 @@ console-core-adaptive-arithmetic-decoding = { path = "../console-core-adaptive-a
 console-core-video-decoding-bitstream = { path = "../console-core-video-decoding-bitstream" }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-console-concurrency = { workspace = true, optional = true }
+console-operating-system-workers = { workspace = true, optional = true }
 
 [lints]
 workspace = true

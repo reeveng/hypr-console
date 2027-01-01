@@ -132,13 +132,6 @@ pub fn bound(header: &FrameHeader) -> Infallible<u32> {
   })
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the normalized subband sample is a dimensionless signal amplitude"
-  )
-)]
 pub fn put(row: &mut [f32], at: u32, value: f32) -> Infallible<()> {
   let Ok(at_2) = index(at);
 

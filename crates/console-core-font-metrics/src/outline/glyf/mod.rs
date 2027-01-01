@@ -32,13 +32,6 @@ pub const PHANTOM_POINT_COUNT: u64 = 4;
 
 #[doc = " Scaler state for TrueType outlines."]
 #[derive(Clone)]
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  expect(
-    explicit048_no_unreal_state,
-    reason = "Variation and device metric tables are optional independently of interpreter preference and fractional sizing"
-  )
-)]
 pub struct Outlines<'a> {
   pub(crate) font: FontRef<'a>,
   pub(crate) glyph_metrics: GlyphHMetrics<'a>,
@@ -230,13 +223,6 @@ impl<'a> Outlines<'a> {
 }
 
 impl Outlines<'_> {
-  #[cfg_attr(
-    dylint_lib = "explicit049_no_recursion",
-    expect(
-      explicit049_no_recursion,
-      reason = "Every composite child increments recurse_depth and the GLYF limit is checked before decoding"
-    )
-  )]
   fn outline_rec(
     &self,
     glyph: &Glyph,
@@ -255,7 +241,7 @@ impl Outlines<'_> {
 
     match glyph {
       Glyph::Simple(simple) => {
-        let num_points = simple.num_points();
+        let Ok(num_points) = simple.num_points();
         let num_points_with_phantom = u64::wrapping_add(num_points, PHANTOM_POINT_COUNT);
         outline.max_simple_points = outline.max_simple_points.max(num_points_with_phantom);
 
@@ -282,12 +268,15 @@ impl Outlines<'_> {
 
         outline.max_other_points = outline.max_other_points.max(num_points_with_phantom);
         outline.has_overlaps |= matches!(
-          simple.overlap_flag(),
+          {
+            let Ok(parsed) = simple.overlap_flag();
+            parsed
+          },
           console_core_font_reading::Presence::Present
         );
       }
       Glyph::Composite(composite) => {
-        let (mut count, instructions) = composite.count_and_instructions();
+        let Ok((mut count, instructions)) = composite.count_and_instructions();
 
         {
           let amount = PHANTOM_POINT_COUNT;
@@ -296,7 +285,9 @@ impl Outlines<'_> {
 
         let point_base = outline.points;
 
-        for (component, flags) in composite.component_glyphs_and_flags() {
+        let Ok(parsed_component_glyphs_and_flags) = composite.component_glyphs_and_flags();
+
+        for (component, flags) in parsed_component_glyphs_and_flags {
           let Ok(overlap) = flags.contains(CompositeGlyphFlags::OVERLAP_COMPOUND);
           outline.has_overlaps |= overlap == console_core_font_reading::Presence::Present;
           let component_glyph = self.loca.get_glyf(
@@ -380,8 +371,8 @@ impl Outlines<'_> {
         Some(core::cmp::Ordering::Equal)
       )) {
         Equality::Equal => ((match hdmx.record_for_size(ppem_u8) {
-          Some(explicit_value) => explicit_value,
-          None => return Ok(None),
+          Ok(Some(explicit_value)) => explicit_value,
+          Ok(None) => return Ok(None),
         })
         .widths
         .get({
@@ -481,13 +472,6 @@ trait Scaler {
 }
 
 #[doc = " f32 all the things. Hold your rounding. No hinting."]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "The scale factor is the ratio of the target size to units per em"
-  )
-)]
 pub(crate) struct HarfBuzzScaler<'a> {
   outlines: &'a Outlines<'a>,
   memory: HarfBuzzOutlineMemory<'a>,
@@ -952,7 +936,7 @@ impl Scaler for FreeTypeScaler<'_> {
     use DrawError::InsufficientMemory;
 
     let points_start = self.point_count;
-    let point_count = glyph.num_points();
+    let Ok(point_count) = glyph.num_points();
     let phantom_start = point_count;
     let points_end = points_start
       .wrapping_add(point_count)
@@ -1200,8 +1184,9 @@ impl Scaler for FreeTypeScaler<'_> {
 
     match (self.outlines.gvar.as_ref(), self.coords) {
       (Some(gvar), [_, ..]) => {
+        let Ok(parsed_components) = glyph.components();
         let Ok(fixed_index) =
-          console_core_number_conversion::fixed_index(glyph.components().count());
+          console_core_number_conversion::fixed_index(parsed_components.count());
         let count = fixed_index.wrapping_add(PHANTOM_POINT_COUNT);
         let Ok(indices) =
           console_core_number_conversion::indices(delta_base..delta_base.wrapping_add(count));
@@ -1256,7 +1241,9 @@ impl Scaler for FreeTypeScaler<'_> {
       }
     }
 
-    for (i, component) in glyph.components().enumerate() {
+    let Ok(parsed_components_2) = glyph.components();
+
+    for (i, component) in parsed_components_2.enumerate() {
       let phantom = self.phantom;
 
       let start_point = self.point_count;
@@ -1354,7 +1341,10 @@ impl Scaler for FreeTypeScaler<'_> {
       crate::explicit_answers::Presence::Absent => {}
     }
 
-    match (self.hinter, glyph.instructions()) {
+    match (self.hinter, {
+      let Ok(parsed) = glyph.instructions();
+      parsed
+    }) {
       (Some((hinter, validation)), Some(ins @ [_, ..])) => self.hint_composite(
         glyph_id,
         (point_base, contour_base),
@@ -1446,7 +1436,7 @@ impl Scaler for HarfBuzzScaler<'_> {
     use DrawError::InsufficientMemory;
 
     let points_start = self.point_count;
-    let point_count = glyph.num_points();
+    let Ok(point_count) = glyph.num_points();
 
     let points_end = points_start
       .wrapping_add(point_count)
@@ -1544,8 +1534,9 @@ impl Scaler for HarfBuzzScaler<'_> {
 
     match (self.outlines.gvar.as_ref(), self.coords) {
       (Some(gvar), [_, ..]) => {
+        let Ok(parsed_components_3) = glyph.components();
         let Ok(fixed_index) =
-          console_core_number_conversion::fixed_index(glyph.components().count());
+          console_core_number_conversion::fixed_index(parsed_components_3.count());
         let count = fixed_index.wrapping_add(PHANTOM_POINT_COUNT);
         let Ok(indices) =
           console_core_number_conversion::indices(delta_base..delta_base.wrapping_add(count));
@@ -1583,7 +1574,9 @@ impl Scaler for HarfBuzzScaler<'_> {
       Equality::Equal => {}
     }
 
-    for (i, component) in glyph.components().enumerate() {
+    let Ok(parsed_components_4) = glyph.components();
+
+    for (i, component) in parsed_components_4.enumerate() {
       let phantom = self.phantom;
 
       let start_point = self.point_count;
@@ -1775,11 +1768,19 @@ fn read_simple_points<C: PointCoord>(
   flags: &mut [PointFlags],
   phantom: [Point<C>; 4],
 ) -> Result<(), ReadError> {
-  let Ok(prefix) = indices_to(..glyph.num_points());
+  let Ok(prefix) = indices_to(
+    ..{
+      let Ok(parsed) = glyph.num_points();
+      parsed
+    },
+  );
   let raw_flags = flags.get_mut(prefix).ok_or(ReadError::OutOfBounds)?;
   let raw_points = points.get_mut(prefix).ok_or(ReadError::OutOfBounds)?;
   glyph.read_points_fast(raw_points, raw_flags)?;
-  write_phantom_points(points, flags, phantom, glyph.num_points())
+  write_phantom_points(points, flags, phantom, {
+    let Ok(parsed) = glyph.num_points();
+    parsed
+  })
 }
 
 fn write_phantom_points<C: Copy>(
@@ -2254,7 +2255,7 @@ fn prepare_composite_hint(
   }
 
   for flag in flags.iter_mut() {
-    flag.clear_marker(PointMarker::TOUCHED);
+    let Ok(()) = flag.clear_marker(PointMarker::TOUCHED);
   }
 
   let Ok(()) = rebase_contours(contours, point_base, ContourSpace::Component);
@@ -2441,13 +2442,6 @@ mod tests {
   }
 
   #[test]
-  #[cfg_attr(
-    dylint_lib = "explicit088_no_arriving_length",
-    expect(
-      explicit088_no_arriving_length,
-      reason = "The regression fixture needs its exact measured scratch size to exercise the composite point limit"
-    )
-  )]
   fn composite_with_too_many_points() -> Result<(), crate::outline::error::DrawError> {
     let font = FontRef::new(console_core_font_fixtures::GLYF_COMPONENTS)?;
     let Ok(outlines_value) = Outlines::new(&font);

@@ -26,14 +26,14 @@ use console_core_computer_concepts::Equality;
 use console_core_iteration::reject::*;
 use std::error::Error;
 
-use console_button_guide::guide::{
+use console_input_button_guide::guide::{
   DOABLE, Line, MENUS, Section, button_label, opens_on, sections,
 };
 use console_core_never::Never;
 use console_input_bindings::bound::{Input, Played};
-use console_input_controller::actions::{Action, Availability, Context, MappedTask, Table, job};
-use console_input_controller::effect::{CompositorAction, Payload, WorkspaceTarget};
-use console_input_controller::mode::Mode;
+use console_input_actions::actions::{Action, Availability, Context, MappedTask, Table, job};
+use console_input_actions::effect::{CompositorAction, Payload, WorkspaceTarget};
+use console_input_actions::mode::Mode;
 use console_input_event_devices::{EventType, KeyCode};
 use console_test_flows::screens;
 use console_test_stages::device::Ready;

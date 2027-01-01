@@ -64,13 +64,6 @@ impl From<bool> for Validation {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit008_no_bool_param",
-  expect(
-    explicit008_no_bool_param,
-    reason = "callers supply a validity predicate for the bitstream syntax they check"
-  )
-)]
 pub(crate) fn ensure<M: Into<String>>(
   condition: bool,
   message: impl FnOnce() -> M,

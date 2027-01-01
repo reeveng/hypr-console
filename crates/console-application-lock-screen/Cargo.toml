@@ -1,0 +1,56 @@
+[package]
+name = "console-application-lock-screen"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[package.metadata.console]
+host-services = ["Configuration"]
+
+[lib]
+name = "console_application_lock_screen"
+path = "src/lib.rs"
+
+[[bin]]
+name = "lock-screen"
+path = "src/bin/lock-screen.rs"
+
+[dependencies]
+console-operating-system-battery.workspace = true
+console-core-computer-concepts.workspace = true
+console-bus-freedesktop.workspace = true
+console-operating-system-linux-logind-client.workspace = true
+console-compositor.workspace = true
+console-operating-system-workers.workspace = true
+console-core-color.workspace = true
+console-operating-system-palette.workspace = true
+console-device-palette.workspace = true
+console-device-external-programs.workspace = true
+console-core-geometry.workspace = true
+console-device-internal-programs.workspace = true
+console-core-logging = { workspace = true, features = ["std"] }
+console-core-never.workspace = true
+console-core-concurrency.workspace = true
+console-core-iteration.workspace = true
+console-device-locations.workspace = true
+console-device-lock-configuration.workspace = true
+console-device-events-client.workspace = true
+console-login-greeter.workspace = true
+console-login-window.workspace = true
+console-operating-system = { workspace = true, features = ["wayland-lock-notify"] }
+console-panel-user-interface.workspace = true
+console-program-contract.workspace = true
+console-core-state-machine.workspace = true
+console-core-time.workspace = true
+console-application-status-bar.workspace = true
+console-operating-system-waiting.workspace = true
+console-operating-system-descriptors.workspace = true
+
+[dev-dependencies]
+console-core-number-conversion.workspace = true
+console-input-event-devices.workspace = true
+console-operating-system-atomic-writes.workspace = true
+
+[lints]
+workspace = true

@@ -40,13 +40,6 @@ const RADICES: [NonZeroU32; 4] = [
 ];
 
 #[derive(Clone, Copy, Default, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the fields are the real and imaginary coordinates in the transform’s input unit"
-  )
-)]
 pub(crate) struct Cpx {
   re: f32,
   im: f32,

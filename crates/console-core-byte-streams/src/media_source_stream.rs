@@ -15,7 +15,6 @@ use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimit
 use std::cmp::Ordering;
 use std::io::{self, IoSliceMut, Read, Seek};
 
-use console_core_application_programming_interface_compatibility::NativeSize;
 use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index};
@@ -148,13 +147,6 @@ impl MediaSourceStream {
     }
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit057_no_unbounded_wait",
-    expect(
-      explicit057_no_unbounded_wait,
-      reason = "the MediaSource supplied by the caller owns any I/O deadline, and refill reads at most one bounded block"
-    )
-  )]
   fn refill(&mut self) -> io::Result<()> {
     let Ok(at) = index(self.write_pos);
     let Ok(block) = index(self.read_block_len);
@@ -373,7 +365,7 @@ impl MediaSourceStream {
 }
 
 impl io::Read for MediaSourceStream {
-  fn read(&mut self, buf: &mut [u8]) -> io::Result<NativeSize> {
+  fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
     let filled = self.read_into(buf)?;
     let Ok(count) = index(filled);
 

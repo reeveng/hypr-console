@@ -8,13 +8,6 @@ use console_core_pixel_buffers::Rgba8;
 use console_core_scalable_vector_graphics::filter::{ColorChannel, DisplacementMap};
 
 #[derive(Clone, Copy)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "The two canvas scale factors express output pixels per SVG coordinate"
-  )
-)]
 pub(super) struct CanvasScale {
   pub x: f32,
   pub y: f32,
@@ -67,13 +60,6 @@ fn apply_sample(output: &mut [u8; 4], sample: Option<[u8; 4]>) -> Result<(), Nev
   Ok(())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "The requested displacement distance is in SVG coordinates"
-  )
-)]
 struct Displacement {
   horizontal: ColorChannel,
   vertical: ColorChannel,

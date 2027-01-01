@@ -130,6 +130,10 @@ pub struct BigEndian<T: Scalar>(T::Raw);
     reason = "the transparent wrapper's only field implements AnyBitPattern through the sealed byte-array bound"
   )
 )]
+#[expect(
+  unsafe_code,
+  reason = "the transparent field is a sealed byte array with no invalid bit patterns"
+)]
 unsafe impl<T> bytemuck::AnyBitPattern for BigEndian<T> where T: Scalar + Copy + 'static {}
 
 impl<T: Scalar> BigEndian<T> {
@@ -216,13 +220,6 @@ impl<T: Scalar> FixedSize for BigEndian<T> {
   const RAW_BYTE_LEN: u64 = T::RAW_BYTE_LEN;
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "a dozen one-field types are each a scalar by being the scalar they wrap, and this is the one place that says so"
-  )
-)]
 macro_rules! newtype_scalar {
   ($ty:ident, $raw:ty) => {
     impl $crate::raw::Scalar for $ty {
@@ -244,13 +241,6 @@ macro_rules! newtype_scalar {
 
 pub(crate) use newtype_scalar;
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "the seven integer widths a font writes are each a scalar by their own big-endian bytes, and one line apiece says which"
-  )
-)]
 macro_rules! int_scalar {
   ($ty:ty, $raw:ty) => {
     impl crate::raw::Scalar for $ty {

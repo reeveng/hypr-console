@@ -3,8 +3,7 @@
 use console_core_arithmetic::WithinLimitsAdd;
 use console_core_font_types::Fixed;
 
-pub const MAX_BLUE_VALUES:
-  ::console_core_application_programming_interface_compatibility::NativeSize = 7;
+pub const MAX_BLUE_VALUES: usize = 7;
 
 #[derive(Copy, Clone, PartialEq, Eq, Default, Debug)]
 pub struct Blues {
@@ -13,15 +12,7 @@ pub struct Blues {
 }
 
 impl Blues {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Blues::new` method supports direct construction or chaining with its existing Self return"
-    )
-  )]
-  pub fn new(mut values: impl Iterator<Item = Fixed>) -> Self {
+  pub fn new(mut values: impl Iterator<Item = Fixed>) -> Result<Self, console_core_never::Never> {
     let mut blues = Self::default();
 
     for slot in &mut blues.values {
@@ -37,29 +28,20 @@ impl Blues {
       blues.len = blues.len.within_limits_add(1);
     }
 
-    blues
+    Ok(blues)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Blues::values` method returns a borrow tied to the source lifetime directly"
-    )
-  )]
-  pub fn values(&self) -> &[(Fixed, Fixed)] {
+  pub fn values(&self) -> Result<&[(Fixed, Fixed)], console_core_never::Never> {
     let Ok(indices) = console_core_number_conversion::indices_to(..u64::from(self.len));
 
-    match self.values.get(indices) {
+    Ok(match self.values.get(indices) {
       ::core::option::Option::Some(present) => present,
       ::core::option::Option::None => &[],
-    }
+    })
   }
 }
 
-pub const MAX_STEM_SNAPS:
-  ::console_core_application_programming_interface_compatibility::NativeSize = 12;
+pub const MAX_STEM_SNAPS: usize = 12;
 
 #[derive(Copy, Clone, PartialEq, Eq, Default, Debug)]
 pub struct StemSnaps {
@@ -68,15 +50,7 @@ pub struct StemSnaps {
 }
 
 impl StemSnaps {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `StemSnaps::new` method supports direct construction or chaining with its existing Self return"
-    )
-  )]
-  pub fn new(values: impl Iterator<Item = Fixed>) -> Self {
+  pub fn new(values: impl Iterator<Item = Fixed>) -> Result<Self, console_core_never::Never> {
     let mut snaps = Self::default();
 
     for (value, target_value) in values.take(MAX_STEM_SNAPS).zip(&mut snaps.values) {
@@ -90,24 +64,16 @@ impl StemSnaps {
       };
     }
 
-    snaps
+    Ok(snaps)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `StemSnaps::values` method returns a borrow tied to the source lifetime directly"
-    )
-  )]
-  pub fn values(&self) -> &[Fixed] {
+  pub fn values(&self) -> Result<&[Fixed], console_core_never::Never> {
     let Ok(indices) = console_core_number_conversion::indices_to(..u64::from(self.len));
 
-    match self.values.get(indices) {
+    Ok(match self.values.get(indices) {
       ::core::option::Option::Some(present) => present,
       ::core::option::Option::None => &[],
-    }
+    })
   }
 }
 

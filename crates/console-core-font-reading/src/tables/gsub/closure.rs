@@ -605,7 +605,9 @@ impl<'a, T: FontRead<'a> + GlyphClosure + 'a, Ext: ExtensionLookup<'a, T> + 'a> 
     lookup_list: &SubstitutionLookupList,
     lookup_index: u16,
   ) -> Result<(), ReadError> {
-    for t in self.iter().flat_map(|table| match table {
+    let Ok(parsed_iter) = self.iter();
+
+    for t in parsed_iter.flat_map(|table| match table {
       Err(ReadError::NullOffset) => None,
       Ok(value) => Some(Ok(value)),
       Err(unreadable_layout_record) => Some(Err(unreadable_layout_record)),
@@ -649,8 +651,10 @@ impl GlyphClosure for SingleSubstFormat1<'_> {
     let coverage = self.coverage()?;
     let mask = u16::MAX;
 
+    let Ok(parsed_population) = coverage.population();
+
     match ::core::cmp::Ord::cmp(
-      &::core::convert::identity(coverage.population()),
+      &::core::convert::identity(parsed_population),
       &::core::convert::identity(u64::from(mask)),
     ) {
       ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => return Ok(()),
@@ -658,7 +662,7 @@ impl GlyphClosure for SingleSubstFormat1<'_> {
     }
 
     let Ok(parent_glyphs) = ctx.parent_active_glyphs();
-    let intersection = coverage.intersect_set(parent_glyphs);
+    let Ok(intersection) = coverage.intersect_set(parent_glyphs);
     let Ok(first) = intersection.first();
     let Ok(last) = intersection.last();
     let (first_glyph, last_glyph) = match first.zip(last) {
@@ -736,8 +740,8 @@ impl GlyphClosure for SingleSubstFormat2<'_> {
     let new_glyphs: Vec<GlyphId> = match ::core::cmp::Ord::cmp(
       &u64::from(glyph_count),
       &::core::convert::identity(::core::primitive::u64::wrapping_mul(value_21, {
-        let Ok(migrated_value) =
-          console_core_number_conversion::wrapped::<_, u64>(coverage.cost());
+        let Ok(parsed_cost) = coverage.cost();
+        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(parsed_cost);
         migrated_value
       })),
     ) {
@@ -745,7 +749,10 @@ impl GlyphClosure for SingleSubstFormat2<'_> {
         let Ok(value_22) = glyph_set.iter();
 
         value_22
-          .flat_map(|g| coverage.get(g))
+          .flat_map(|g| {
+            let Ok(parsed) = coverage.get(g);
+            parsed
+          })
           .flat_map(|idx| {
             let Ok(value_56) = console_core_number_conversion::index({
               let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(idx);
@@ -760,19 +767,21 @@ impl GlyphClosure for SingleSubstFormat2<'_> {
           })
           .collect()
       }
-      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => coverage
-        .iter()
-        .zip(subs_glyphs)
-        .flat_map(
-          |(glyph, replacement)| match glyph_set.contains(GlyphId::from(glyph)) {
-            Ok(crate::Presence::Present) => {
-              let Ok(value) = replacement.get();
-              Some(GlyphId::from(value))
-            }
-            Ok(crate::Presence::Absent) => None,
-          },
-        )
-        .collect(),
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {
+        let Ok(parsed) = coverage.iter();
+        parsed
+      }
+      .zip(subs_glyphs)
+      .flat_map(
+        |(glyph, replacement)| match glyph_set.contains(GlyphId::from(glyph)) {
+          Ok(crate::Presence::Present) => {
+            let Ok(value) = replacement.get();
+            Some(GlyphId::from(value))
+          }
+          Ok(crate::Presence::Absent) => None,
+        },
+      )
+      .collect(),
     };
     let Ok(()) = ctx.add_glyphs(new_glyphs);
     Ok(())
@@ -810,8 +819,8 @@ impl GlyphClosure for MultipleSubstFormat1<'_> {
     let new_glyphs: Vec<GlyphId> = match ::core::cmp::Ord::cmp(
       &u64::from(sequence_count),
       &::core::convert::identity(::core::primitive::u64::wrapping_mul(value_25, {
-        let Ok(migrated_value) =
-          console_core_number_conversion::wrapped::<_, u64>(coverage.cost());
+        let Ok(parsed_cost_2) = coverage.cost();
+        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(parsed_cost_2);
         migrated_value
       })),
     ) {
@@ -819,7 +828,10 @@ impl GlyphClosure for MultipleSubstFormat1<'_> {
         let Ok(value_26) = glyph_set.iter();
 
         value_26
-          .flat_map(|g| coverage.get(g))
+          .flat_map(|g| {
+            let Ok(parsed) = coverage.get(g);
+            parsed
+          })
           .flat_map(|idx| {
             sequences
               .get({
@@ -842,8 +854,8 @@ impl GlyphClosure for MultipleSubstFormat1<'_> {
       ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {
         let Ok(value_82) = sequences.iter_as_nullable();
 
-        coverage
-          .iter()
+        let Ok(parsed_iter_2) = coverage.iter();
+        parsed_iter_2
           .zip(value_82)
           .flat_map(|(g, seq)| {
             let Ok(value_83) = glyph_set.contains(GlyphId::from(g));
@@ -909,8 +921,8 @@ impl GlyphClosure for AlternateSubstFormat1<'_> {
     let new_glyphs: Vec<GlyphId> = match ::core::cmp::Ord::cmp(
       &u64::from(alternate_set_count),
       &::core::convert::identity(::core::primitive::u64::wrapping_mul(value_28, {
-        let Ok(migrated_value) =
-          console_core_number_conversion::wrapped::<_, u64>(coverage.cost());
+        let Ok(parsed_cost_3) = coverage.cost();
+        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(parsed_cost_3);
         migrated_value
       })),
     ) {
@@ -918,7 +930,10 @@ impl GlyphClosure for AlternateSubstFormat1<'_> {
         let Ok(value_29) = glyph_set.iter();
 
         value_29
-          .flat_map(|g| coverage.get(g))
+          .flat_map(|g| {
+            let Ok(parsed) = coverage.get(g);
+            parsed
+          })
           .flat_map(|idx| {
             alts
               .get({
@@ -941,8 +956,8 @@ impl GlyphClosure for AlternateSubstFormat1<'_> {
       ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {
         let Ok(value_86) = alts.iter_as_nullable();
 
-        coverage
-          .iter()
+        let Ok(parsed_iter_3) = coverage.iter();
+        parsed_iter_3
           .zip(value_86)
           .flat_map(|(g, alt_set)| {
             let Ok(value_87) = glyph_set.contains(GlyphId::from(g));
@@ -1012,26 +1027,31 @@ impl GlyphClosure for LigatureSubstFormat1<'_> {
         let Ok(value_32) = parent_glyphs.iter();
 
         value_32
-          .flat_map(|g| coverage.get(g))
+          .flat_map(|g| {
+            let Ok(parsed) = coverage.get(g);
+            parsed
+          })
           .map(|idx| {
             let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(idx);
             migrated_value
           })
           .collect()
       }
-      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => coverage
-        .iter()
-        .enumerate()
-        .flat_map(
-          |(idx, glyph)| match parent_glyphs.contains(GlyphId::from(glyph)) {
-            Ok(crate::Presence::Present) => {
-              let Ok(index) = console_core_number_conversion::fitted::<_, u64>(idx);
-              Some(index)
-            }
-            Ok(crate::Presence::Absent) => None,
-          },
-        )
-        .collect(),
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {
+        let Ok(parsed) = coverage.iter();
+        parsed
+      }
+      .enumerate()
+      .flat_map(
+        |(idx, glyph)| match parent_glyphs.contains(GlyphId::from(glyph)) {
+          Ok(crate::Presence::Present) => {
+            let Ok(index) = console_core_number_conversion::fitted::<_, u64>(idx);
+            Some(index)
+          }
+          Ok(crate::Presence::Absent) => None,
+        },
+      )
+      .collect(),
     };
 
     for idx in lig_set_idxes {
@@ -1102,26 +1122,31 @@ impl GlyphClosure for ReverseChainSingleSubstFormat1<'_> {
         let Ok(value_35) = glyph_set.iter();
 
         value_35
-          .flat_map(|g| coverage.get(g))
+          .flat_map(|g| {
+            let Ok(parsed) = coverage.get(g);
+            parsed
+          })
           .map(|idx| {
             let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(idx);
             migrated_value
           })
           .collect()
       }
-      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => coverage
-        .iter()
-        .enumerate()
-        .flat_map(
-          |(idx, glyph)| match glyph_set.contains(GlyphId::from(glyph)) {
-            Ok(crate::Presence::Present) => {
-              let Ok(index) = console_core_number_conversion::fitted::<_, u64>(idx);
-              Some(index)
-            }
-            Ok(crate::Presence::Absent) => None,
-          },
-        )
-        .collect(),
+      ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal => {
+        let Ok(parsed) = coverage.iter();
+        parsed
+      }
+      .enumerate()
+      .flat_map(
+        |(idx, glyph)| match glyph_set.contains(GlyphId::from(glyph)) {
+          Ok(crate::Presence::Present) => {
+            let Ok(index) = console_core_number_conversion::fitted::<_, u64>(idx);
+            Some(index)
+          }
+          Ok(crate::Presence::Absent) => None,
+        },
+      )
+      .collect(),
     };
 
     let Ok(sub_glyphs) = self.substitute_glyph_ids();
@@ -1199,7 +1224,7 @@ impl GlyphClosure for ContextFormat1<'_> {
       None => return Ok(()),
     };
     let Ok(parent_glyphs) = ctx.parent_active_glyphs();
-    let active = coverage.intersect_set(parent_glyphs);
+    let Ok(active) = coverage.intersect_set(parent_glyphs);
 
     match active.is_empty() {
       Ok(console_core_integer_sets::Emptiness::Empty) => return Ok(()),
@@ -1209,14 +1234,14 @@ impl GlyphClosure for ContextFormat1<'_> {
     let Ok(lookups) = lookup_list.lookups();
     let Ok(rule_sets) = self.rule_sets();
 
-    for (gid, rule_set) in
-      coverage.iter().zip(rule_sets).flat_map(|(glyph, rules)| {
-        match active.contains(GlyphId::from(glyph)) {
-          Ok(crate::Presence::Present) => rules.transpose().map(|set| (glyph, set)),
-          Ok(crate::Presence::Absent) => None,
-        }
-      })
-    {
+    let Ok(parsed_iter_4) = coverage.iter();
+
+    for (gid, rule_set) in parsed_iter_4.zip(rule_sets).flat_map(|(glyph, rules)| {
+      match active.contains(GlyphId::from(glyph)) {
+        Ok(crate::Presence::Present) => rules.transpose().map(|set| (glyph, set)),
+        Ok(crate::Presence::Absent) => None,
+      }
+    }) {
       match ctx.lookup_budget() {
         Ok(TraversalBudget::Exhausted) => return Ok(()),
         Ok(TraversalBudget::Available) => {}
@@ -1334,7 +1359,7 @@ fn selected_context_classes<'a>(
     None => return Ok(None),
   };
   let Ok(parent) = ctx.parent_active_glyphs();
-  let active = coverage.intersect_set(parent);
+  let Ok(active) = coverage.intersect_set(parent);
 
   match active.is_empty() {
     Ok(Emptiness::Empty) => return Ok(None),
@@ -1346,7 +1371,7 @@ fn selected_context_classes<'a>(
     Some(class_def) => class_def,
     None => return Ok(None),
   };
-  let coverage_classes = input_class_def.intersect_classes(&active);
+  let Ok(coverage_classes) = input_class_def.intersect_classes(&active);
 
   match coverage_classes.is_empty() {
     Ok(Emptiness::Empty) => return Ok(None),
@@ -1354,7 +1379,7 @@ fn selected_context_classes<'a>(
   }
 
   let Ok(glyphs) = ctx.glyphs();
-  let input = input_class_def.intersect_classes(glyphs);
+  let Ok(input) = input_class_def.intersect_classes(glyphs);
   let Ok(empty_backtrack) = IntSet::empty();
   let Ok(empty_lookahead) = IntSet::empty();
   let (backtrack, lookahead) = match contextual {
@@ -1365,7 +1390,8 @@ fn selected_context_classes<'a>(
         Ok(Nullness::Null) => empty_backtrack,
         Ok(Nullness::NonNull) => {
           let classes = table.backtrack_class_def()?;
-          classes.intersect_classes(glyphs)
+          let Ok(parsed_intersect_classes) = classes.intersect_classes(glyphs);
+          parsed_intersect_classes
         }
       };
       let Ok(lookahead_offset) = table.lookahead_class_def_offset();
@@ -1373,7 +1399,8 @@ fn selected_context_classes<'a>(
         Ok(Nullness::Null) => empty_lookahead,
         Ok(Nullness::NonNull) => {
           let classes = table.lookahead_class_def()?;
-          classes.intersect_classes(glyphs)
+          let Ok(parsed_intersect_classes_2) = classes.intersect_classes(glyphs);
+          parsed_intersect_classes_2
         }
       };
       (backtrack, lookahead)
@@ -1486,14 +1513,18 @@ impl GlyphClosure for ContextFormat2<'_> {
             }
             (crate::Presence::Absent, 0) => {
               let Ok(parent) = ctx.parent_active_glyphs();
-              input_class_def.intersected_class_glyphs(parent, i)
+              let Ok(parsed_intersected_class_glyphs) =
+                input_class_def.intersected_class_glyphs(parent, i);
+              parsed_intersected_class_glyphs
             }
             (crate::Presence::Absent, position) => {
               let Ok(index) = console_core_number_conversion::index(position.wrapping_sub(1));
               let entry = input_seq.get(index).ok_or(ReadError::OutOfBounds)?;
               let Ok(class) = entry.get();
               let Ok(current) = ctx.glyphs();
-              input_class_def.intersected_class_glyphs(current, class)
+              let Ok(parsed_intersected_class_glyphs_2) =
+                input_class_def.intersected_class_glyphs(current, class);
+              parsed_intersected_class_glyphs_2
             }
           };
 
@@ -1567,12 +1598,14 @@ impl GlyphClosure for ContextFormat3<'_> {
         (crate::Presence::Absent, 0) => {
           let coverage = input_coverages.get(0)?;
           let Ok(parent_glyphs) = ctx.parent_active_glyphs();
-          coverage.intersect_set(parent_glyphs)
+          let Ok(parsed_intersect_set) = coverage.intersect_set(parent_glyphs);
+          parsed_intersect_set
         }
         (crate::Presence::Absent, _) => {
           let coverage = input_coverages.get(input_index)?;
           let Ok(current) = ctx.glyphs();
-          coverage.intersect_set(current)
+          let Ok(parsed_intersect_set_2) = coverage.intersect_set(current);
+          parsed_intersect_set_2
         }
       };
 
@@ -1860,7 +1893,9 @@ impl Intersect for LigatureSubstFormat1<'_> {
     let Ok(lig_sets) = self.ligature_sets();
     let Ok(value_107) = lig_sets.iter_as_nullable();
 
-    for lig_set in coverage.iter().zip(value_107).flat_map(|(g, lig_set)| {
+    let Ok(parsed_iter_5) = coverage.iter();
+
+    for lig_set in parsed_iter_5.zip(value_107).flat_map(|(g, lig_set)| {
       let Ok(value_54) = glyph_set.contains(GlyphId::from(g));
 
       (value_54 == console_core_integer_sets::Presence::Present).then_some(lig_set)

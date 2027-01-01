@@ -9,7 +9,7 @@ use console_core_font_reading::{
 };
 use serde::{Deserialize, Serialize};
 
-use console_core_atomic_writes::{LocalFiles, whole};
+use console_operating_system_atomic_writes::{LocalFiles, whole};
 use console_core_font_reading::types::Scalar;
 use std::{env, fmt::Write, string::String};
 
@@ -24,11 +24,6 @@ use crate::{
 
 #[derive(Serialize, Deserialize, Default, PartialEq)]
 #[serde(deny_unknown_fields)]
-#[allow(
-  unknown_lints,
-  explicit064_no_unvalidated_input,
-  reason = "paint operations are read only from the compile-time include_str fixture for this test"
-)]
 struct PaintDump {
   glyph_id: u32,
   ops: Vec<PaintOps>,
@@ -285,11 +280,6 @@ where
   Ok(format!("colrv1_{}{}", set_name.to_lowercase(), suffix))
 }
 
-#[allow(
-  unknown_lints,
-  explicit026_env_read_once,
-  reason = "REBASELINE_COLRV1_TESTS is the opt-in switch owned by these color glyph fixture tests"
-)]
 fn should_rebaseline() -> Result<crate::explicit_answers::Rebaseline, Never> {
   use crate::explicit_answers::Rebaseline;
   Ok(match env::var("REBASELINE_COLRV1_TESTS") {
@@ -370,13 +360,6 @@ fn colrv1_traversal_test(
           None,
         ) => return Err(std::io::Error::other("invalid color fixture name")),
       };
-      #[cfg_attr(
-        dylint_lib = "explicit086_no_climbing_join",
-        expect(
-          explicit086_no_climbing_join,
-          reason = "the component check above accepts exactly one normal file name"
-        )
-      )]
       let path = root
         .join("console-core-font-fixtures/test_data/colrv1_json")
         .join(file);
@@ -389,11 +372,6 @@ fn colrv1_traversal_test(
   }
 }
 
-#[allow(
-  unknown_lints,
-  explicit080_macro_budget,
-  reason = "one row supplies the name, glyph set and variation coordinates for each of the 48 separately runnable COLRv1 tests"
-)]
 macro_rules! colrv1_traversal_tests {
         ($($test_name:ident: $glyph_set:ident, $settings:expr,)*) => {
         $(

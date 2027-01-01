@@ -19,7 +19,7 @@
 //!
 //! The word rather than the whole name, because a crate's name is its job in
 //! as few words as say it and a binary is one thing that crate does: `bar-clock`
-//! out of `console-status-bar` and `home-square` out of `console-home-screen`
+//! out of `console-application-status-bar` and `home-square` out of `console-application-home-screen`
 //! are each a part of what the crate is for, and demanding the whole subject
 //! would name them `status-bar-clock` and `home-screen-square`. The family word
 //! comes off first, because `console-input-keyboard` is in the `input` family
@@ -40,9 +40,6 @@ use console_core_never::Never;
 use reading::{Failure, Section, cargo_manifests, names, read, section};
 
 const THE_ENGINE: &str = "console";
-
-#[doc = "Installed notification panel command retained after it moved to the panel service."]
-const NOTIFICATION_PANEL: (&str, &str) = ("notifications-panel", "console-panel-service");
 
 const FAMILIES: [&str; 6] = [
   "application",
@@ -87,19 +84,14 @@ fn subject(crate_: &str) -> Result<BTreeSet<&str>, Never> {
 }
 
 fn misnamed((binary, package): (&str, &str)) -> Result<Option<String>, Never> {
-  match (binary, package) {
-    (THE_ENGINE, _) | NOTIFICATION_PANEL => return Ok(None),
-    _ => {}
-  }
-
-  match binary.strip_prefix("console-") {
-    Some(_) => return Ok(None),
-    None => {}
-  }
-
   let opening = binary
     .split_once('-')
     .map_or(binary, |(opening, _)| opening);
+  match opening {
+    THE_ENGINE => return Ok(None),
+    _ => {}
+  }
+
   let Ok(words) = subject(package);
 
   Ok(match words.get(opening) {
@@ -151,7 +143,7 @@ name = "unrelated"
         )));
       }
       Err(fault) => assert!(
-        fault.is::<console_manifest_engine::unapplied::Unapplied>(),
+        fault.is::<console_manifest_records::unapplied::Unapplied>(),
         "expected the manifest to reject {invalid}, got {fault}"
       ),
     }

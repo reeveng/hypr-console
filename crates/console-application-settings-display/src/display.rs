@@ -4,11 +4,12 @@ use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_iteration::reject::*;
 use std::cmp::Ordering;
 
-use console_compositor::setup::{Mode, ModeMatch, Output, OutputScale};
+use console_compositor::setup::{ConnectorKind, Mode, ModeMatch, Output, OutputScale};
 use console_core_never::Never;
 use console_core_number_conversion::{Float, whole_i64};
-use console_monitor::Monitor;
+use console_core_display_modes::Monitor;
 
+pub mod hardware;
 pub(crate) mod rows;
 
 #[must_use]
@@ -22,14 +23,16 @@ pub fn selected<'a>(
       .find(|output| output.connector == connector_2),
     None => outputs
       .iter()
-      .find(|output| output.connector.starts_with("eDP-"))
+      .find(|output| {
+        ConnectorKind::of(&output.connector) == Ok(ConnectorKind::EmbeddedDisplayPort)
+      })
       .or_else(|| outputs.first()),
   })
 }
 
 #[must_use]
-pub fn screen(output: &Output) -> Result<Option<console_screen::Screen>, Never> {
-  let Ok(screen) = console_screen::from_monitor(&Monitor {
+pub fn screen(output: &Output) -> Result<Option<console_device_screen::Screen>, Never> {
+  let Ok(screen) = console_device_screen::from_monitor(&Monitor {
     named: output.connector.clone(),
     size: Some(output.mode),
     refresh: Some(output.refresh.0),

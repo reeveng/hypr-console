@@ -371,13 +371,6 @@ fn times([one, other]: [u8; 2]) -> Result<u8, Never> {
 
 fn divisor(degree: u32) -> Result<Vec<u8>, Never> {
   let Ok(many) = index(degree);
-  #[cfg_attr(
-    dylint_lib = "explicit088_no_arriving_length",
-    expect(
-      explicit088_no_arriving_length,
-      reason = "the degree comes from the fixed SIZES error-correction table, whose largest entry is 26"
-    )
-  )]
   let mut made = vec![0_u8; many];
   let mut root: u8 = 1;
 
@@ -501,13 +494,6 @@ impl Grid {
   fn with_fixed_patterns(version: u32, aligned: &[u32]) -> Result<Grid, Never> {
     let Ok(side) = side_of(version);
     let Ok(many) = index(side);
-    #[cfg_attr(
-      dylint_lib = "explicit088_no_arriving_length",
-      expect(
-        explicit088_no_arriving_length,
-        reason = "encoded selects only versions 1 through 10 from SIZES, so the matrix side is at most 57 modules"
-      )
-    )]
     let mut grid = Grid {
       side,
       dark: vec![vec![Module::Light; many]; many],

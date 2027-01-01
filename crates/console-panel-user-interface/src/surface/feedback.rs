@@ -178,13 +178,6 @@ impl Background {
       Same::Yes => {}
     }
 
-    #[cfg_attr(
-      dylint_lib = "explicit056_no_hidden_panic_api",
-      expect(
-        explicit056_no_hidden_panic_api,
-        reason = "both frame lengths were checked"
-      )
-    )]
     output.copy_from_slice(pixels);
     Ok(Same::Yes)
   }

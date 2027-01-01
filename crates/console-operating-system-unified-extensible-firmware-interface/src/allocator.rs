@@ -26,20 +26,6 @@ enum Phase {
   Kernel(Heap<'static>),
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit044_no_ambient_value",
-  allow(
-    explicit044_no_ambient_value,
-    reason = "GlobalAlloc is one per program and is called without a state argument; the lock serializes that required global state and the one-way firmware handover"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit068_no_global_mutable_state",
-  expect(
-    explicit068_no_global_mutable_state,
-    reason = "the Rust global allocator receives only layout and pointer; its ownership and phase are serialized by the kernel lock"
-  )
-)]
 static CURRENT: SpinLock<Phase> = match SpinLock::new(Phase::Firmware) {
   Ok(lock) => lock,
 };

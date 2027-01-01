@@ -7,20 +7,6 @@ use crate::src::error::Rav1dResult;
 use console_core_synchronization::nonpoison::Mutex;
 use std::sync::Arc;
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "frame references, decoder workers and C callbacks can outlive the context that hands them each reference"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit088_no_arriving_length",
-  expect(
-    explicit088_no_arriving_length,
-    reason = "the reservation comes from the type layout and the fixed reference count header"
-  )
-)]
 pub(crate) fn try_arc<T>(value: T) -> Rav1dResult<Arc<T>> {
   let layout = Layout::new::<([*const (); 2], T)>();
   let mut probe = Vec::<u8>::new();
@@ -44,13 +30,6 @@ impl<T> MemPool<T> {
     })
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit088_no_arriving_length",
-    expect(
-      explicit088_no_arriving_length,
-      reason = "the requested length must fit the target's native index and the allocation layout before reserving storage"
-    )
-  )]
   pub fn pop_init(&self, size: u64, init_value: T) -> Rav1dResult<Vec<T>>
   where
     T: Copy,

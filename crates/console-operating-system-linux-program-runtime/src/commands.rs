@@ -16,17 +16,18 @@
 //! [`ProcessIdentity`]: console_operating_system_process_supervision_local::ProcessIdentity
 
 use console_operating_system_linux_systemd::LocalSystemd;
-use console_response_times::LocalTiming;
+use console_program_response_times::LocalTiming;
 use std::ffi::OsStr;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
-use console_core_internal_programs::{InternalPrograms, LocalInternalPrograms};
+use console_device_internal_programs::InternalCommand as _;
+use console_device_internal_programs::{InternalPrograms, LocalInternalPrograms};
 use console_core_never::Never;
-use console_core_processes::PrivateLine;
-use console_core_processes::commands;
-pub use console_core_processes::commands::{
+use console_operating_system_processes::PrivateLine;
+use console_operating_system_processes::commands;
+pub use console_operating_system_processes::commands::{
   COMMAND_BUDGET, CaptureBudget, capture_command, capture_stdout, command_status,
 };
 use console_core_time::monotonic_time;
@@ -35,10 +36,11 @@ use console_operating_system_process_supervision_local::{
   BoundToParent, Forked, LocalSupervision, start_command_in_own_session,
 };
 use console_program_contract::{Executable, ExitStatus};
-use console_program_lifetime::{Detached, let_go, supervision};
+use console_program_lifetime::supervision;
+pub use super::reaper::{BackgroundChild, spawn_in_background};
 use console_program_runtime::Effect;
 use console_program_runtime::commands::{Completion, Launch, Platform, Report, Stream, Streams};
-use console_waiting::clock::SystemMonotonicClock;
+use console_operating_system_waiting::clock::SystemMonotonicClock;
 
 use super::executables;
 
@@ -58,11 +60,11 @@ pub fn pressed_here(command: &mut Command) -> Result<(), Never> {
     None => "",
   };
 
-  LocalTiming::run(console_response_times::pressed(command, name))
+  LocalTiming::run(console_program_response_times::pressed(command, name))
 }
 
 pub fn check_output(response: Output) -> io::Result<()> {
-  console_core_external_programs::checked_bytes(response).map(|_| ())
+  console_device_external_programs::checked_bytes(response).map(|_| ())
 }
 
 #[must_use = "this effect does nothing until it is run"]
@@ -160,7 +162,7 @@ impl Linux {
   }
 
   fn prepare(&self, invocation: &Invocation, streams: Streams) -> Result<Command, Never> {
-    let Ok(mut command) = console_core_external_programs::command_for(&invocation.program);
+    let Ok(mut command) = console_device_external_programs::command_for(&invocation.program);
     command.args(&invocation.arguments);
     let Ok(()) = self.configure(&mut command, streams);
 
@@ -173,7 +175,7 @@ impl Linux {
 
     match self.timing {
       Timing::Pressed => pressed_here(command),
-      Timing::Background => console_response_times::not_a_press(command),
+      Timing::Background => console_program_response_times::not_a_press(command),
       Timing::Inherited => Ok(()),
     }
   }
@@ -257,12 +259,11 @@ impl Platform for Linux {
       }
     };
 
-    let launched = console_program_lifetime::Effect::run(let_go(), &mut command);
-    let started = self.executables.launched(&invocation.program, launched)?;
-
-    let Ok(()) = reap_in_background(started);
-
-    Ok(())
+    let launched = spawn_in_background().run(&mut command);
+    self
+      .executables
+      .launched(&invocation.program, launched)
+      .map(drop)
   }
 }
 
@@ -376,13 +377,6 @@ fn completion(capture: Output) -> io::Result<Completion> {
       code @ (Some(_) | None) => ExitStatus::Failure(code),
     },
   })
-}
-
-pub fn reap_in_background(started: Detached) -> Result<(), Never> {
-  console_core_effect::portable::Effect::run(
-    super::reaper::reap(started),
-    &mut super::reaper::LocalReaper,
-  )
 }
 
 fn stdio(stream: Stream) -> Result<Stdio, Never> {

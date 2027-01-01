@@ -5,6 +5,9 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[package.metadata.console]
+freestanding = "alloc"
+
 [features]
 default = ["hypertext-transfer"]
 hypertext-transfer = ["dep:console-operating-system-consoleos-hypertext-transfer"]
@@ -12,8 +15,8 @@ hypertext-transfer = ["dep:console-operating-system-consoleos-hypertext-transfer
 [dependencies]
 console-core-effect.workspace = true
 console-core-number-conversion.workspace = true
-console-kernel-handles.workspace = true
-console-program-contract = { path = "../console-program-contract", default-features = false }
+console-kernel = { path = "../console-kernel" }
+console-program-contract.workspace = true
 console-core-never.workspace = true
 console-core-checksums.workspace = true
 console-core-computer-concepts.workspace = true
@@ -55,8 +58,7 @@ console-operating-system-consoleos-wall-clock = { path = "../console-operating-s
 workspace = true
 
 [dev-dependencies]
-console-kernel = { path = "../console-kernel" }
 console-core-geometry.workspace = true
 console-core-time.workspace = true
-console-hypertext-transfer-client = { path = "../console-hypertext-transfer-client" }
+console-network-hypertext-transfer-client = { path = "../console-network-hypertext-transfer-client" }
 console-operating-system-file-watching.workspace = true

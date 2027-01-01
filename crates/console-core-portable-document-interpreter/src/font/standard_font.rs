@@ -571,10 +571,12 @@ impl StandardFontBlob {
         let Ok(font_ref) = blob.font_ref();
 
         match font_ref.cmap() {
-          Ok(parsed_value) => Some(parsed_value),
+          Ok(cmap) => {
+            let Ok(glyph) = cmap.map_codepoint(code);
+            glyph
+          }
           Err(_missing_cmap_table) => None,
         }
-        .and_then(|c| c.map_codepoint(code))
       }
     })
   }

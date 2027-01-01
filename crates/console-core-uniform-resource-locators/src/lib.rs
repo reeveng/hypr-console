@@ -3,6 +3,7 @@
 //! avoiding an encoded copy of bytes that would immediately be decoded again.
 
 #![no_std]
+#![forbid(unsafe_code)]
 
 use console_core_arithmetic::WithinLimitsAdd;
 #[cfg(feature = "std")]

@@ -153,13 +153,6 @@ pub enum Hinting {
 #[doc = " the horizontal direction, affecting the left side bearing and advance width"]
 #[doc = " of the glyph. This captures those metrics."]
 #[derive(Copy, Clone, Default, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  expect(
-    explicit048_no_unreal_state,
-    reason = "Overlaps describe the outline while either horizontal metric may be supplied independently"
-  )
-)]
 pub struct AdjustedMetrics {
   #[doc = " True if the underlying glyph contains flags indicating the"]
   #[doc = " presence of overlapping contours or components."]
@@ -400,20 +393,15 @@ impl<'a> OutlineGlyph<'a> {
   pub fn draw_memory_size(
     &self,
     hinting: Hinting,
-  ) -> core::result::Result<
-    ::console_core_application_programming_interface_compatibility::NativeSize,
-    console_core_never::Never,
-  > {
+  ) -> core::result::Result<u64, console_core_never::Never> {
     Ok(match &self.kind {
       OutlineKind::Glyf(_, outline) => {
         let Ok(length) = outline.required_buffer_size(hinting);
-        let Ok(size) = console_core_number_conversion::index(length);
-        size
+        length
       }
       OutlineKind::Varc(_, outline) => {
         let Ok(length) = outline.required_buffer_size();
-        let Ok(size) = console_core_number_conversion::index(length);
-        size
+        length
       }
       OutlineKind::Cff(..) => 0,
     })
@@ -1143,10 +1131,7 @@ pub(super) fn with_temporary_memory<T, R>(
   match memory {
     Some(buf) => Ok(draw(buf, target)),
     None => {
-      let Ok(length) =
-        console_core_number_conversion::fixed_index(match outline.draw_memory_size(hinting) {
-          Ok(size) => size,
-        });
+      let Ok(length) = outline.draw_memory_size(hinting);
 
       memory::with_temporary_memory(length, |buf| draw(buf, target))
     }
@@ -1498,9 +1483,10 @@ mod tests {
   ) -> core::result::Result<(), crate::outline::error::DrawError> {
     let font_2 = FontRef::new(font)?;
     let cmap = font_2.cmap()?;
-    let gid = cmap.map_codepoint(codepoint).ok_or(
-      console_core_font_reading::ReadError::MalformedData("fixture codepoint has no glyph"),
-    )?;
+    let Ok(parsed_map_codepoint) = cmap.map_codepoint(codepoint);
+    let gid = parsed_map_codepoint.ok_or(console_core_font_reading::ReadError::MalformedData(
+      "fixture codepoint has no glyph",
+    ))?;
     let outlines = font_2.outline_glyphs();
     let Ok(glyph) = outlines.get(gid);
     let outline = glyph.ok_or(console_core_font_reading::ReadError::MalformedData(
@@ -2525,7 +2511,7 @@ mod tests {
     let outline = glyph.ok_or(console_core_font_reading::ReadError::MalformedData(
       "fixture has no outline for the glyph",
     ))?;
-    let mut pen = SvgPen::new();
+    let Ok(mut pen) = SvgPen::new();
     let _metrics = outline.draw(instance, &mut pen)?;
 
     Ok(pen.to_string())

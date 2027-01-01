@@ -45,10 +45,10 @@
 //! often as one person's, and a switch on one that moved the other would be a
 //! machine deciding they are the same hand.
 
-use console_core_atomic_writes::Effect;
+use console_operating_system_atomic_writes::Effect;
 use console_core_never::Never;
 use console_core_schema::{Catalog, Codec, Identity, Schema, Sentinel};
-use console_defaults::{Preference, Store};
+use console_device_preferences::{Preference, Store};
 use std::collections::BTreeSet;
 
 pub mod keyboard_socket;
@@ -134,7 +134,7 @@ pub const US: &str = "us";
 
 #[doc = "An empty default follows the session. A remembered physical layout has priority."]
 pub const LAYOUT: Preference<Sentinel<LayoutName>> = Preference {
-  key: console_defaults::input::LAYOUT,
+  key: console_device_preferences::input::LAYOUT,
   schema: Sentinel {
     schema: LayoutName,
     none: "",

@@ -7,15 +7,7 @@ include!("../../../../generated/console-core-font-reading/generated_name.rs");
 pub use console_core_font_types::NameId;
 
 impl<'a> Name<'a> {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Name::string_data` method returns `FontData` directly in the existing parser interface"
-    )
-  )]
-  pub fn string_data(&self) -> FontData<'a> {
+  pub fn string_data(&self) -> Result<FontData<'a>, console_core_never::Never> {
     let Ok(base) = self.offset_data();
     let Ok(off) = self.storage_offset();
     let Ok(value_9) = base.split_off({
@@ -23,10 +15,10 @@ impl<'a> Name<'a> {
       migrated_value
     });
 
-    match value_9 {
+    Ok(match value_9 {
       Some(strings) => strings,
       None => FontData::default(),
-    }
+    })
   }
 }
 
@@ -53,7 +45,7 @@ impl NameRecord {
 
     let Ok(platform_id) = self.platform_id();
     let Ok(encoding_id) = self.encoding_id();
-    let encoding = Encoding::new(platform_id, encoding_id);
+    let Ok(encoding) = Encoding::new(platform_id, encoding_id);
     Ok(NameString {
       data: data_2,
       encoding,
@@ -61,20 +53,6 @@ impl NameRecord {
   }
 
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `NameRecord::is_unicode` method returns `bool` directly in the existing parser interface"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit007_no_bool_return",
-    expect(
-      explicit007_no_bool_return,
-      reason = "the published `NameRecord::is_unicode` method retains the Boolean result used by existing predicate callers and implementations"
-    )
-  )]
   pub fn is_unicode(&self) -> bool {
     let Ok(platform_id) = self.platform_id();
     let Ok(encoding_id) = self.encoding_id();
@@ -123,20 +101,12 @@ impl<'a> NameString<'a> {
     Ok(self.data)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `NameString::chars` method returns `CharIter` directly in the existing parser interface"
-    )
-  )]
-  pub fn chars(&self) -> CharIter<'a> {
-    CharIter {
+  pub fn chars(&self) -> Result<CharIter<'a>, console_core_never::Never> {
+    Ok(CharIter {
       data: self.data,
       encoding: self.encoding,
       pos: 0,
-    }
+    })
   }
 }
 
@@ -188,13 +158,16 @@ impl<'a> IntoIterator for NameString<'a> {
   type IntoIter = CharIter<'a>;
 
   fn into_iter(self) -> Self::IntoIter {
-    self.chars()
+    let Ok(parsed_chars) = self.chars();
+    parsed_chars
   }
 }
 
 impl core::fmt::Display for NameString<'_> {
   fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
-    for c in self.chars() {
+    let Ok(parsed_chars_2) = self.chars();
+
+    for c in parsed_chars_2 {
       c.fmt(f)?;
     }
 
@@ -271,7 +244,10 @@ impl Iterator for CharIter<'_> {
       }
       Encoding::MacRoman => {
         let Ok(byte) = self.bump_u8();
-        byte.map(|value| MacRomanMapping.decode(value))
+        byte.map(|value| {
+          let Ok(parsed) = MacRomanMapping.decode(value);
+          parsed
+        })
       }
       Encoding::Unknown => None,
     }
@@ -331,30 +307,15 @@ pub enum Encoding {
 }
 
 impl Encoding {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Encoding::new` method returns `Encoding` directly in the existing parser interface"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "the published `Encoding::new` method retains the positional argument order for `platform_id`, `encoding_id`"
-    )
-  )]
-  pub fn new(platform_id: u16, encoding_id: u16) -> Encoding {
-    match (platform_id, encoding_id) {
+  pub fn new(platform_id: u16, encoding_id: u16) -> Result<Encoding, console_core_never::Never> {
+    Ok(match (platform_id, encoding_id) {
       (0, _) => Encoding::Utf16Be,
       (1, 0) => Encoding::MacRoman,
       (3, 0) => Encoding::Utf16Be,
       (3, 1) => Encoding::Utf16Be,
       (3, 10) => Encoding::Utf16Be,
       _ => Encoding::Unknown,
-    }
+    })
   }
 }
 
@@ -363,18 +324,11 @@ pub struct MacRomanMapping;
 impl MacRomanMapping {
   const START_REMAP: u8 = 128;
 
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the public Mac Roman codec maps each byte directly to a Unicode scalar"
-    )
-  )]
   #[must_use]
-  pub fn decode(self, raw: u8) -> char {
+  pub fn decode(self, raw: u8) -> Result<char, console_core_never::Never> {
     let upper_half = raw.checked_sub(Self::START_REMAP);
 
-    match upper_half {
+    Ok(match upper_half {
       Some(index) => match MAC_ROMAN_DECODE.get(
         match ::console_core_number_conversion::index::<::core::primitive::u8>(index) {
           ::core::result::Result::Ok(converted_position) => converted_position,
@@ -384,41 +338,23 @@ impl MacRomanMapping {
         None => char::REPLACEMENT_CHARACTER,
       },
       None => char::from(raw),
-    }
+    })
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `MacRomanMapping::encode` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn encode(self, c: char) -> Option<u8> {
-    let raw_c = <u32 as ::core::convert::From<::core::primitive::char>>::from(c);
-    let raw_c_2: u16 = raw_c
-      .try_into()
-      .map_or_else(|_outside_integer_range| None, Some)?;
+  pub fn encode(self, c: char) -> Result<Option<u8>, console_core_never::Never> {
+    let code = u32::from(c);
 
-    match ::core::cmp::PartialOrd::partial_cmp(
-      &(raw_c_2),
-      &({
-        let Ok(migrated_value) =
-          console_core_number_conversion::wrapped::<_, u16>(Self::START_REMAP);
-        migrated_value
-      }),
-    ) {
-      Some(::core::cmp::Ordering::Less) => Some({
-        let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u8>(raw_c_2);
-        migrated_value
-      }),
-      Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
-        match MAC_ROMAN_ENCODE.binary_search_by_key(&raw_c_2, |(unic, _)| *unic) {
-          Ok(idx) => <[_]>::get(&MAC_ROMAN_ENCODE, idx).map(|searched_entry| searched_entry.1),
-          Err(_insertion_position) => None,
-        }
+    match code.checked_sub(u32::from(Self::START_REMAP)) {
+      None => {
+        let Ok(byte) = console_core_number_conversion::wrapped::<_, u8>(code);
+        Ok(Some(byte))
       }
+      Some(_remapped) => Ok(
+        match MAC_ROMAN_ENCODE.binary_search_by_key(&code, |(unicode, _)| u32::from(*unicode)) {
+          Ok(index) => MAC_ROMAN_ENCODE.get(index).map(|entry| entry.1),
+          Err(_unmapped_character) => None,
+        },
+      ),
     }
   }
 }
@@ -488,8 +424,9 @@ mod tests {
     static INPUT: &str = "Joachim Müller-Lancé";
 
     for c in INPUT.chars() {
-      let enc = crate::test_support::fixture_value(MacRomanMapping.encode(c), "fixture value")?;
-      assert_eq!(MacRomanMapping.decode(enc), c);
+      let Ok(parsed_encode) = MacRomanMapping.encode(c);
+      let enc = crate::test_support::fixture_value(parsed_encode, "fixture value")?;
+      assert_eq!(MacRomanMapping.decode(enc), Ok(c));
     }
 
     Ok(())

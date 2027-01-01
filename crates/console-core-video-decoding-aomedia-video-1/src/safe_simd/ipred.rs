@@ -44,14 +44,7 @@ trait PredictorSliceIndex<Pixel> {
 }
 
 impl<Pixel> PredictorSliceIndex<Pixel> for u64 {
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "The standard SliceIndex interface requires native slice coordinates"
-    )
-  )]
-  type Native = console_core_application_programming_interface_compatibility::NativeSize;
+  type Native = usize;
 
   fn native(self) -> Result<Self::Native, Never> {
     index(self)
@@ -59,14 +52,7 @@ impl<Pixel> PredictorSliceIndex<Pixel> for u64 {
 }
 
 impl<Pixel> PredictorSliceIndex<Pixel> for Range<u64> {
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "The standard SliceIndex interface requires native slice coordinates"
-    )
-  )]
-  type Native = Range<console_core_application_programming_interface_compatibility::NativeSize>;
+  type Native = Range<usize>;
 
   fn native(self) -> Result<Self::Native, Never> {
     console_core_number_conversion::indices(self)
@@ -74,15 +60,7 @@ impl<Pixel> PredictorSliceIndex<Pixel> for Range<u64> {
 }
 
 impl<Pixel> PredictorSliceIndex<Pixel> for RangeFrom<u64> {
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "The standard SliceIndex interface requires native slice coordinates"
-    )
-  )]
-  type Native =
-    RangeFrom<console_core_application_programming_interface_compatibility::NativeSize>;
+  type Native = RangeFrom<usize>;
 
   fn native(self) -> Result<Self::Native, Never> {
     let Ok(start) = index(self.start);
@@ -91,14 +69,7 @@ impl<Pixel> PredictorSliceIndex<Pixel> for RangeFrom<u64> {
 }
 
 impl<Pixel> PredictorSliceIndex<Pixel> for RangeTo<u64> {
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "The standard SliceIndex interface requires native slice coordinates"
-    )
-  )]
-  type Native = RangeTo<console_core_application_programming_interface_compatibility::NativeSize>;
+  type Native = RangeTo<usize>;
 
   fn native(self) -> Result<Self::Native, Never> {
     let Ok(end) = index(self.end);
@@ -107,13 +78,6 @@ impl<Pixel> PredictorSliceIndex<Pixel> for RangeTo<u64> {
 }
 
 #[must_use]
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "This fixed-width adapter preserves the standard slice lookup's Option"
-  )
-)]
 fn predictor_get<Pixel, Coordinate>(
   slice: &[Pixel],
   position: Coordinate,
@@ -125,13 +89,6 @@ where
   slice.get(native)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "This fixed-width adapter preserves the standard slice lookup's Option"
-  )
-)]
 fn predictor_get_mut<Pixel, Coordinate>(
   slice: &mut [Pixel],
   position: Coordinate,

@@ -5,12 +5,12 @@ use console_application_settings_controls::Linux;
 use console_application_settings_controls::Reading;
 use console_compositor::quick_workspace;
 use console_compositor::quick_workspace::{Assignment, Workspaces};
-use console_core_atomic_writes::Effect;
-use console_core_external_programs::{LocalPrograms, Program};
-use console_core_internal_programs::InternalProgram;
 use console_core_never::Never;
-use console_default_applications::{clock, editors, engines};
-use console_default_applications::{clock::Clock, editors::Application};
+use console_device_default_applications::{clock, editors, engines};
+use console_device_default_applications::{clock::Clock, editors::Application};
+use console_device_external_programs::{Installed, LocalPrograms, Program, installed};
+use console_device_internal_programs::InternalProgram;
+use console_operating_system_atomic_writes::Effect;
 use console_panel_user_interface::before::{LocalObservations, last, run_and_note};
 use console_panel_user_interface::page::{Handler, Row};
 use console_program_contract::Command;
@@ -71,7 +71,7 @@ impl General for Linux {
   }
 
   fn applications() -> Result<Vec<Application>, Never> {
-    console_default_applications::LocalDesktopPreferences::run(editors::installed())
+    console_device_default_applications::LocalDesktopPreferences::run(editors::installed())
   }
 
   fn opening(kind: &defaults::Kind, applications: &[Application]) -> Result<String, Never> {
@@ -122,10 +122,58 @@ impl General for Linux {
 
   fn about() -> Result<Vec<Row>, Never> {
     let Ok(mut rows) = crate::about::rows();
+    let Ok(setup) = setup_review();
+    rows.push(setup);
     let Ok(compositor) = crate::about::compositor_row();
     rows.push(compositor);
     Ok(rows)
   }
+}
+
+fn setup_review() -> Result<Row, Never> {
+  let Ok(terminal) = Program::Alacritty.name();
+  let Ok(setup) = InternalProgram::Setup.path();
+  let Ok(application) = LocalPrograms::run(installed(setup));
+  let Ok(emulator) = LocalPrograms::run(installed(terminal));
+  setup_row(application, emulator)
+}
+
+fn setup_row(application: Installed, emulator: Installed) -> Result<Row, Never> {
+  use console_panel_user_interface::page::Aside;
+
+  const LABEL: &str = "Device setup";
+  match (application, emulator) {
+    (Installed::Yes, Installed::Yes) => {
+      let Ok(terminal) = Program::Alacritty.name();
+      let Ok(setup) = InternalProgram::Setup.path();
+      let Ok(review) = Handler::run(&[terminal, "--title=Console-Setup", "-e", setup, "--menu"]);
+      Row::new(LABEL, Aside("Review options"), review)
+    }
+    (Installed::No, _) => Row::text(LABEL, Aside("Setup unavailable")),
+    (_, Installed::No) => Row::text(LABEL, Aside("Alacritty unavailable")),
+  }
+}
+
+#[test]
+fn device_setup_only_opens_the_interactive_review() -> Result<(), &'static str> {
+  let Ok(row) = setup_row(Installed::Yes, Installed::Yes);
+  let Some(Handler::Run(args)) = row.does else {
+    return Err("missing setup action");
+  };
+  let Ok(terminal) = Program::Alacritty.name();
+  let Ok(setup) = InternalProgram::Setup.path();
+  assert_eq!(
+    args,
+    [terminal, "--title=Console-Setup", "-e", setup, "--menu"]
+  );
+  for available in [
+    (Installed::No, Installed::Yes),
+    (Installed::Yes, Installed::No),
+  ] {
+    let Ok(unavailable) = setup_row(available.0, available.1);
+    assert!(unavailable.does.is_none());
+  }
+  Ok(())
 }
 
 fn opening(kind: &defaults::Kind, applications: &[Application]) -> Result<String, Never> {
@@ -136,8 +184,8 @@ fn opening(kind: &defaults::Kind, applications: &[Application]) -> Result<String
       opening_for_editor(app)
     }
     None => Ok(
-      match console_default_applications::opening::LocalPrograms::run(
-        console_default_applications::opening::default_for(&kind.mime),
+      match console_device_default_applications::opening::LocalPrograms::run(
+        console_device_default_applications::opening::default_for(&kind.mime),
       ) {
         Ok(application) => application,
         Err(_default_unavailable) => String::new(),

@@ -1,7 +1,7 @@
 //! The real host must not acknowledge a frame when no compositor can draw it.
 //! Each parallel host needs private socket paths, even within one test process.
 
-use console_core_atomic_writes::filesystem::TemporaryPath;
+use console_operating_system_atomic_writes::filesystem::TemporaryPath;
 use console_core_time::Duration;
 use std::error::Error;
 use std::io::{self, BufReader, Write};
@@ -10,24 +10,24 @@ use std::path::Path;
 
 use console_operating_system::program_lifetime::alongside;
 use console_panel_user_interface::handoff::{self, Request};
-use console_waiting::clock::LiveClock;
-use console_waiting::{Schedule, until_some_handed_result};
+use console_operating_system_waiting::clock::LiveClock;
+use console_operating_system_waiting::{Schedule, until_some_handed_result};
 
 fn check_host_replies(who: &str, expected: &[&str]) -> Result<(), Box<dyn Error>> {
-  let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
-    console_core_temporary_directories::private("panel"),
+  let folder = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+    console_operating_system_temporary_directories::private("panel"),
   )?;
   let Ok(here) = TemporaryPath::directory(folder, |_, fault| {
     console_core_logging::warn!("removing failed drawing fixture: {fault}")
   });
   let runtime = here.join("r");
 
-  console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::create_folders(runtime.join("console")),
+  console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::create_folders(runtime.join("console")),
   )?;
 
   let Ok(mut starting) =
-    console_core_external_programs::command_for(env!("CARGO_BIN_EXE_console-panels"));
+    console_device_external_programs::command_for(env!("CARGO_BIN_EXE_console-panels"));
   starting
     .env("XDG_RUNTIME_DIR", &runtime)
     .env("HOME", &here)
@@ -48,7 +48,7 @@ fn connect_to_host(directory: &Path) -> Result<UnixStream, Box<dyn Error>> {
   let mut ready = directory.join(handoff::RESIDENT_SOCKET);
   let Ok(patience) = Schedule::of(Duration::from_secs(30));
   let Ok(mut clock) = LiveClock::started();
-  let connected = console_waiting::Effect::run(
+  let connected = console_operating_system_waiting::Effect::run(
     until_some_handed_result(patience, &mut ready, |at| connect_if_ready(at, &socket)),
     &mut clock,
   )?;
@@ -60,8 +60,8 @@ fn connect_to_host(directory: &Path) -> Result<UnixStream, Box<dyn Error>> {
 }
 
 fn connect_if_ready(ready: &Path, socket: &Path) -> io::Result<Option<UnixStream>> {
-  match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::metadata(ready),
+  match console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::metadata(ready),
   ) {
     Ok(_) => try_connect(socket),
     Err(fault) => match (fault.kind() == io::ErrorKind::NotFound, fault) {

@@ -4,16 +4,8 @@
 pub struct Sid(u16);
 
 impl Sid {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Sid::new` method supports direct construction or chaining with its existing Self return"
-    )
-  )]
-  pub const fn new(raw: u16) -> Self {
-    Self(raw)
+  pub const fn new(raw: u16) -> Result<Self, console_core_never::Never> {
+    Ok(Self(raw))
   }
 
   pub const fn to_u16(self) -> core::result::Result<u16, console_core_never::Never> {
@@ -41,10 +33,11 @@ impl Sid {
 
 impl From<i32> for Sid {
   fn from(value: i32) -> Self {
-    Self::new({
+    let Ok(parsed_new) = Self::new({
       let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u16>(value);
       migrated_value
-    })
+    });
+    parsed_new
   }
 }
 
@@ -449,7 +442,7 @@ mod tests {
   #[test]
   fn standard_strings() -> ::core::result::Result<(), crate::test_support::Failure> {
     for (i, &std_string) in STANDARD_STRINGS.iter().enumerate() {
-      let sid = Sid::new({
+      let Ok(sid) = Sid::new({
         let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u16>(i);
         migrated_value
       });
@@ -462,7 +455,7 @@ mod tests {
 
   #[test]
   fn not_a_standard_string() -> ::core::result::Result<(), crate::test_support::Failure> {
-    let sid = Sid::new({
+    let Ok(sid) = Sid::new({
       let Ok(migrated_value) =
         console_core_number_conversion::wrapped::<_, u16>(STANDARD_STRINGS.len());
       migrated_value

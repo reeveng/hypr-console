@@ -5,7 +5,7 @@
 //! `Sounding`, which is already the one place on this device that turns a file
 //! into something heard, and it already knows how far through the file the
 //! speaker has got. So the sound is the clock: each picture comes out of
-//! `console_film_decoding` knowing which moment of the film it is, and is
+//! `console_media_film_decoding` knowing which moment of the film it is, and is
 //! handed to the card when the sound reaches that moment. A picture whose
 //! moment has passed by the time it is decoded is not coloured or drawn, so a
 //! slow machine shows fewer pictures of a film that stays in step with its
@@ -38,11 +38,11 @@ mod progress;
 
 use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_iteration::reject::*;
-use console_core_places::LocalPlaces;
+use console_device_locations::LocalPlaces;
 use console_core_state_machine::SingleEffectMachine;
 use console_core_time::Duration;
 use console_core_time::ElapsedTime;
-use console_waiting::clock::Instant;
+use console_operating_system_waiting::clock::Instant;
 use progress::{Playback, Progress};
 use std::cell::Cell;
 use std::cmp::Ordering;
@@ -53,8 +53,8 @@ use std::sync::mpsc::{
   Receiver, RecvTimeoutError, SyncSender, TryRecvError, TrySendError, sync_channel,
 };
 
-use console_concurrency::{Cores, Effect, HostWorkers, Worker, Workers};
-use console_core_atomic_writes::LocalFiles;
+use console_operating_system_workers::{Cores, Effect, HostWorkers, Worker, Workers};
+use console_operating_system_atomic_writes::LocalFiles;
 use console_core_geometry::Size;
 use console_core_iteration::Step;
 use console_core_never::Never;
@@ -62,28 +62,21 @@ use console_core_number_conversion::{fitted, index, toward_zero_u64};
 use console_core_subtitle_files::{Cue, Seconds, Written};
 use console_core_time::MonotonicClock;
 #[cfg(test)]
-use console_film_decoding::LocalFilmFiles;
-use console_film_decoding::{FilmFiles, FramesPerSecond, Picture};
+use console_media_film_decoding::LocalFilmFiles;
+use console_media_film_decoding::{FilmFiles, FramesPerSecond, Picture};
 use console_music_playback::sounding::{LocalPlayback, PositionReader, Sounding, Tempo, Wanted};
 use console_operating_system::program_runtime::compute::Vulkan;
 use console_panel_user_interface::ui::shapes::Pixels;
-use console_waiting::clock::SystemMonotonicClock;
+use console_operating_system_waiting::clock::SystemMonotonicClock;
 
-pub use console_film_decoding::Sound;
+pub use console_media_film_decoding::Sound;
 
 use crate::paths::{self, Name, Status};
 use crate::playing::{self, Captions};
 
 #[derive(Clone)]
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "The card retains one immutable movie index across seeks while the sound and picture workers read independent samples from it"
-  )
-)]
 pub struct Facts {
-  opened: Arc<console_film_decoding::Film>,
+  opened: Arc<console_media_film_decoding::Film>,
   pub rate: FramesPerSecond,
   pub seconds: Seconds,
   pub sound: Sound,
@@ -102,7 +95,7 @@ pub fn facts<Dependency: FilmFiles>(
 }
 
 fn facts_with(film: &Path, files: &mut impl FilmFiles) -> Result<Option<Facts>, Never> {
-  let opened = console_film_decoding::open(film).run(files);
+  let opened = console_media_film_decoding::open(film).run(files);
 
   let movie = match opened {
     Ok(Some(movie)) => movie,
@@ -211,7 +204,7 @@ pub fn sidecars(film: &Path) -> Result<Vec<PathBuf>, Never> {
 
 fn cues(
   at: &Path,
-  film: &console_film_decoding::Film,
+  film: &console_media_film_decoding::Film,
   captions: Captions,
 ) -> Result<Vec<Cue>, Never> {
   let Ok(track) = captions.track();
@@ -235,11 +228,11 @@ fn cues(
 }
 
 fn embedded_cues(
-  film: &console_film_decoding::Film,
-  subtitles: &console_film_decoding::Subtitles,
+  film: &console_media_film_decoding::Film,
+  subtitles: &console_media_film_decoding::Subtitles,
 ) -> Result<Vec<Cue>, Never> {
-  let read = console_film_decoding::Film::cues(subtitles);
-  Ok(match console_film_decoding::run_shared(read, film) {
+  let read = console_media_film_decoding::Film::cues(subtitles);
+  Ok(match console_media_film_decoding::run_shared(read, film) {
     Ok(cues) => cues,
     Err(fault) => {
       console_core_logging::warn!("{fault}");
@@ -272,8 +265,8 @@ fn read_sidecar(file: &Path) -> Result<Vec<Cue>, Never> {
     Some(format) => format,
     None => return Ok(Vec::new()),
   };
-  let bytes = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read(file),
+  let bytes = match console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read(file),
   ) {
     Ok(bytes) => bytes,
     Err(fault) => {
@@ -366,7 +359,7 @@ impl LocalVideoPlayback {
     cores: Cores,
     effect: impl Effect<Value, Error, Self>,
   ) -> Result<Value, Error> {
-    effect.provide_service(Self(cores)).run(&mut ())
+    effect.provide(Self(cores)).run(&mut ())
   }
 }
 
@@ -377,7 +370,7 @@ impl Workers for LocalVideoPlayback {
     self.0.parallelism()
   }
 
-  fn scoped_threads(&self) -> Result<console_concurrency::ScopedThreads, Never> {
+  fn scoped_threads(&self) -> Result<console_operating_system_workers::ScopedThreads, Never> {
     self.0.scoped_threads()
   }
 
@@ -585,7 +578,7 @@ fn wait(control: &Control, seconds: Seconds) -> Result<Going, Never> {
 
 fn drawn(picture: &Picture, room: Size<u32>, cores: Cores) -> Result<Pixels, Never> {
   let Ok(shown) = picture.size();
-  let Ok(made) = console_pictures::fit_within(shown, room);
+  let Ok(made) = console_media_pictures::fit_within(shown, room);
   let Ok(drawn) = picture.color_pixels_at(made, cores);
 
   drawn.into_strided()
@@ -598,7 +591,7 @@ struct VideoCompute {
 
 impl VideoCompute {
   fn configured() -> Result<Option<Self>, Never> {
-    let Ok(configured) = LocalPlaces::run(console_core_places::video_compute());
+    let Ok(configured) = LocalPlaces::run(console_device_locations::video_compute());
     Ok(configured.map(|paths| {
       let Ok(device) = Vulkan::new(paths.worker);
       Self {
@@ -611,7 +604,7 @@ impl VideoCompute {
 
 fn play(
   showing: &Showing,
-  film: &console_film_decoding::Film,
+  film: &console_media_film_decoding::Film,
   clock: &Clock,
   control: &Control,
   services: &(impl Workers + MonotonicClock<Instant = Instant>),
@@ -655,7 +648,7 @@ fn play(
         Step::Again(()) => Step::Again((player, source)),
       })
     });
-  let Ok(()) = console_film_decoding::run_shared(frames.close(), services);
+  let Ok(()) = console_media_film_decoding::run_shared(frames.close(), services);
 
   presenter.finish(played)
 }
@@ -673,7 +666,7 @@ struct Presenter<'a, T> {
 impl<T: MonotonicClock<Instant = Instant>> Presenter<'_, T> {
   fn advance(
     &mut self,
-    source: &mut console_film_decoding::Pictures<'_>,
+    source: &mut console_media_film_decoding::Pictures<'_>,
   ) -> Result<Step<(), Stop>, Never> {
     let Ok(going) = state(self.control);
 
@@ -683,7 +676,7 @@ impl<T: MonotonicClock<Instant = Instant>> Presenter<'_, T> {
     }
 
     let next =
-      console_film_decoding::Effect::run(console_film_decoding::Pictures::next_picture(), source);
+      console_media_film_decoding::Effect::run(console_media_film_decoding::Pictures::next_picture(), source);
 
     match next {
       Ok(Some(picture)) => self.present(&picture),
@@ -884,7 +877,7 @@ fn export_frame(
   accelerator: &VideoCompute,
 ) -> Result<Option<DeviceOutput>, Never> {
   let Ok(source) = picture.size();
-  let Ok(size) = console_pictures::fit_within(source, room);
+  let Ok(size) = console_media_pictures::fit_within(source, room);
   let frame = match picture.export_pixels_at(
     size,
     showing.cores,
@@ -927,7 +920,7 @@ fn device_output(
 enum Stop {
   FilmOver,
   TurnedOff,
-  DecodeFailed(console_film_decoding::FilmError),
+  DecodeFailed(console_media_film_decoding::FilmError),
 }
 
 #[derive(Clone, Copy)]
@@ -1117,20 +1110,20 @@ mod tests {
   #[test]
   fn inspection_audio_and_picture_reads_survive_removal_of_the_original_name()
   -> Result<(), Box<dyn Error>> {
-    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("viewer-session"),
+    let folder = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("viewer-session"),
     )?;
     let at = folder.join("movie.webm");
     let Ok(fixture) = paths::fixture("red-then-blue.vp9.webm");
-    LocalFiles::run(console_core_atomic_writes::filesystem::copy(&fixture, &at))?;
+    LocalFiles::run(console_operating_system_atomic_writes::filesystem::copy(&fixture, &at))?;
     let Ok(details) = LocalFilmFiles::run(facts(&at));
     let movie = details.ok_or("no film")?.opened;
-    LocalFiles::run(console_core_atomic_writes::filesystem::remove_file(&at))?;
+    LocalFiles::run(console_operating_system_atomic_writes::filesystem::remove_file(&at))?;
 
     let Ok(cores) = Cores::one();
     let mut audio = console_music_playback::decoding::soundtrack(movie.clone(), 0.0.into())?;
-    let first = console_film_decoding::run_shared(
-      console_film_decoding::Film::first_picture(&cores),
+    let first = console_media_film_decoding::run_shared(
+      console_media_film_decoding::Film::first_picture(&cores),
       movie.as_ref(),
     )?;
     assert!(first.is_some());
@@ -1157,7 +1150,7 @@ mod tests {
       .parent()
       .ok_or("missing crate parent")?
       .join("console-core-audio-decoding-base-media-container/tests/fixtures/av.mp4");
-    let opened = LocalFilmFiles::run(console_film_decoding::open(&at))?;
+    let opened = LocalFilmFiles::run(console_media_film_decoding::open(&at))?;
     let movie = Arc::new(opened.ok_or("missing movie")?);
     let mut indexed = console_music_playback::decoding::soundtrack(movie, 0.0.into())?;
     let mut stream = LocalFiles::run(console_music_playback::decoding::opened(&at, 0.0.into()))?;
@@ -1173,21 +1166,21 @@ mod tests {
   #[test]
   fn subtitles_come_from_the_film_first_and_then_from_a_file_beside_it()
   -> Result<(), Box<dyn Error>> {
-    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("viewer-words"),
+    let folder = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("viewer-words"),
     )?;
     let at = folder.join("holiday.mkv");
     let Ok(inside) = paths::fixture("with-subtitles.av1.mkv");
 
-    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::filesystem::copy(
+    console_operating_system_atomic_writes::LocalFiles::run(console_operating_system_atomic_writes::filesystem::copy(
       &inside, &at,
     ))?;
-    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+    console_operating_system_atomic_writes::LocalFiles::run(console_operating_system_atomic_writes::whole(
       &folder.join("holiday.srt"),
       b"1\n00:00:00,100 --> 00:00:00,900\nBeside it\n",
     ))?;
 
-    let opened = console_film_decoding::LocalFilmFiles::run(console_film_decoding::open(&at))?;
+    let opened = console_media_film_decoding::LocalFilmFiles::run(console_media_film_decoding::open(&at))?;
     let film = opened.ok_or("the copy is a film")?;
     let Ok(off) = cues(&at, &film, Captions::Off);
     let Ok(inside_2) = cues(&at, &film, Captions::Track(0));
@@ -1254,10 +1247,10 @@ mod tests {
     };
     let Ok(cores) = Cores::one();
     let Ok(film) = LocalVideoPlayback::run(cores, Film::start(asked, &facts_2, room, sound));
-    let Ok(patience) = console_waiting::Schedule::of(Duration::from_secs(20));
+    let Ok(patience) = console_operating_system_waiting::Schedule::of(Duration::from_secs(20));
     let mut observations: (Vec<Vec<u8>>, Vec<Vec<String>>) = (Vec::new(), Vec::new());
 
-    let Ok(over) = console_waiting::clock::LiveClock::run(console_waiting::until_handed(
+    let Ok(over) = console_operating_system_waiting::clock::LiveClock::run(console_operating_system_waiting::until_handed(
       patience,
       &mut observations,
       |(seen, heard)| {
@@ -1269,8 +1262,8 @@ mod tests {
         let Ok(ended) = film.ended();
 
         Ok(match ended {
-          Ended::Yes => console_waiting::Ready::Yes,
-          Ended::No => console_waiting::Ready::NotYet,
+          Ended::Yes => console_operating_system_waiting::Ready::Yes,
+          Ended::No => console_operating_system_waiting::Ready::NotYet,
         })
       },
     ));
@@ -1282,7 +1275,7 @@ mod tests {
 
     assert_eq!(
       over,
-      console_waiting::Outcome::Happened,
+      console_operating_system_waiting::Outcome::Happened,
       "a two second film never ended"
     );
     assert!(

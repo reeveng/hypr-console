@@ -8,7 +8,8 @@
 
 use std::process::ExitCode;
 
-use console_core_internal_programs::{InternalProgram, LocalInternalPrograms};
+use console_device_internal_programs::InternalCommand as _;
+use console_device_internal_programs::{InternalProgram, LocalInternalPrograms};
 use console_core_never::Never;
 
 struct Exposed {
@@ -299,6 +300,11 @@ const EXPOSED: &[Exposed] = &[
     about: "console-response-times",
   },
   Exposed {
+    word: "backup",
+    program: InternalProgram::Backup,
+    about: "console-backup",
+  },
+  Exposed {
     word: "resource-usage",
     program: InternalProgram::ResourceUsage,
     about: "console-resource-usage",
@@ -444,8 +450,8 @@ pub fn program(word: &str) -> Result<Option<InternalProgram>, Never> {
 pub fn run(program: InternalProgram, arguments: &[String]) -> Result<ExitCode, Never> {
   let Ok(mut command) = LocalInternalPrograms::run(program.command());
   command.args(arguments);
-  let Err(fault) = console_core_external_programs::Effect::run(
-    console_core_external_programs::replace_process(),
+  let Err(fault) = console_device_external_programs::Effect::run(
+    console_device_external_programs::replace_process(),
     &mut command,
   );
   let Ok(named) = program.name();

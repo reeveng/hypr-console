@@ -13,20 +13,20 @@
 //! backslashes, and newlines through the wire escaping below.
 
 use console_core_time::Duration;
-use console_response_times::LocalTiming;
-use console_waiting::clock::Instant;
+use console_operating_system_waiting::clock::Instant;
+use console_program_response_times::LocalTiming;
 use std::io::{self, BufReader, Write};
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 
 use console_core_bounded_reads::{Line, LineEnding, LinePart};
-use console_core_internal_programs::InternalProgram;
 use console_core_iteration::Step;
 use console_core_never::Never;
 use console_core_number_conversion::fixed_index;
-pub use console_core_places::LocalPlaces;
-use console_core_places::Locations;
+use console_device_internal_programs::InternalProgram;
+pub use console_device_locations::LocalPlaces;
+use console_device_locations::Locations;
 use console_operating_system::Effect;
 use console_operating_system::unix_stream::{
   Connector, LocalSocket, MonotonicClock, SystemMonotonicClock, Transfer, Within, connect,
@@ -237,11 +237,7 @@ impl HandoffServices for LocalHandoff {
   }
 
   fn send(&mut self, socket: &UnixStream, packet: &[u8]) -> io::Result<u64> {
-    let measured =
-      console_operating_system::sockets::send_packet(socket, packet).map(fixed_index)?;
-    let Ok(count) = measured;
-
-    Ok(count)
+    console_operating_system::sockets::send_packet(socket, packet)
   }
 
   fn duplicate(&mut self, socket: &UnixStream) -> io::Result<UnixStream> {
@@ -321,7 +317,7 @@ fn open_on_host(
   let pressed = match received {
     Some(at) => Some(at.as_nanos().to_string()),
     None => {
-      let Ok(stamp) = LocalTiming::run(console_response_times::press_stamp());
+      let Ok(stamp) = LocalTiming::run(console_program_response_times::press_stamp());
       stamp.map(|(_, stamp)| stamp)
     }
   };
@@ -398,7 +394,7 @@ pub enum DrawnBy {
 #[must_use = "this effect does nothing until it is run"]
 pub fn where_<Dependency: Locations>() -> impl Effect<Option<PathBuf>, Never, Dependency> {
   |places: &mut Dependency| {
-    console_core_places::application_runtime()
+    console_device_locations::application_runtime()
       .run(places)
       .map(|location| location.map(|directory| directory.join(SOCKET)))
   }
@@ -408,7 +404,7 @@ pub fn where_<Dependency: Locations>() -> impl Effect<Option<PathBuf>, Never, De
 pub fn resident_where<Dependency: Locations>() -> impl Effect<Option<PathBuf>, Never, Dependency>
 {
   |places: &mut Dependency| {
-    console_core_places::application_runtime()
+    console_device_locations::application_runtime()
       .run(places)
       .map(|location| location.map(|directory| directory.join(RESIDENT_SOCKET)))
   }
@@ -869,9 +865,11 @@ impl<Clock: MonotonicClock<Instant = Instant>, Report: FnMut(Progress) -> Result
 }
 
 fn asking_for(who: &str, arguments: &[String]) -> Result<Request, Never> {
-  let Ok(pressed) = LocalTiming::run(console_response_times::press_said());
-  let Ok(from) = LocalTiming::run(console_response_times::from_said());
-  let Ok(exec) = console_response_times::LocalTiming::run(console_response_times::since_exec());
+  let Ok(pressed) = LocalTiming::run(console_program_response_times::press_said());
+  let Ok(from) = LocalTiming::run(console_program_response_times::from_said());
+  let Ok(exec) = console_program_response_times::LocalTiming::run(
+    console_program_response_times::since_exec(),
+  );
   let Ok(tells) = crate::description::where_to();
 
   Ok(Request {
@@ -888,8 +886,8 @@ fn asking_for(who: &str, arguments: &[String]) -> Result<Request, Never> {
 }
 
 fn no_longer_answering() -> Result<(), Never> {
-  for which in console_signals::STOPPING {
-    match console_signals::restore_default(which) {
+  for which in console_operating_system_signals::STOPPING {
+    match console_operating_system_signals::restore_default(which) {
       Ok(()) => {}
       Err(fault) => console_core_logging::warn!("console-panel: {fault}"),
     }
@@ -911,7 +909,7 @@ mod tests {
     let Ok(drawn) = read_reply(
       "calculator",
       asking,
-      Some(stopping),
+      Some(OwnedFd::from(stopping)),
       |_| Ok(()),
       &SystemMonotonicClock,
     );

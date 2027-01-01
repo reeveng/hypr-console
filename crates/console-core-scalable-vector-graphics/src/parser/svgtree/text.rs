@@ -59,13 +59,6 @@ struct TextFrame<'a, 'input: 'a> {
   depth: u16,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit053_no_while",
-  expect(
-    explicit053_no_while,
-    reason = "Exhausted child iterators are removed from the bounded stack of nested text elements"
-  )
-)]
 fn parse_svg_text_element_impl<'input>(
   parent: console_core_extensible_markup::Node<'_, 'input>,
   root_id: NodeId,
@@ -518,13 +511,6 @@ fn leaf_xmlspace(doc: &Document, id: NodeId, root_space: XmlSpace) -> Result<Xml
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit053_no_while",
-  expect(
-    explicit053_no_while,
-    reason = "The stack drains at the end of each child iterator in the parsed text tree"
-  )
-)]
 fn collect_text_nodes(
   parent: SvgNode,
   depth: u16,

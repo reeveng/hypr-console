@@ -5,6 +5,7 @@
 
 extern crate alloc;
 
+pub mod display;
 pub mod window;
 pub mod workspace;
 
@@ -14,7 +15,7 @@ use console_compositor_core::session::Protection;
 use console_compositor_layout::workspaces::{Direction, Visit};
 use console_core_never::Never;
 use console_core_number_conversion::index;
-use console_monitor::AvailableMode;
+use console_core_display_modes::AvailableMode;
 use core::cmp::Ordering;
 use core::fmt;
 use serde::{Deserialize, Deserializer, Serialize, de};
@@ -73,6 +74,9 @@ pub enum Command {
     output: u32,
     connector: String,
     settings: OutputConfiguration,
+  },
+  ConfigureOutputs {
+    outputs: Vec<OutputRequest>,
   },
   FocusOutput {
     output: u32,
@@ -185,7 +189,16 @@ pub enum Command {
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
+pub struct OutputRequest {
+  pub output: u32,
+  pub connector: String,
+  pub settings: OutputConfiguration,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct OutputConfiguration {
+  #[serde(with = "display::Mode")]
   pub mode: AvailableMode,
   pub x: i32,
   pub y: i32,

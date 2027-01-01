@@ -28,13 +28,6 @@ use super::{Key, Kind, Layout, LayoutRole, key, modifiers};
 use crate::keymap::Layer;
 use console_core_never::Never;
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  allow(
-    explicit080_macro_budget,
-    reason = "The 56 keyboard layouts need the same order in the enum, its public list and the lookup of each key table."
-  )
-)]
 macro_rules! layouts {
   ($($kind:ident => $table:ident),+ $(,)?) => {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]

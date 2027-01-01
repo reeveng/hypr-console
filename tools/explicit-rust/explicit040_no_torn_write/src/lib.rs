@@ -1,7 +1,7 @@
 //! EXPLICIT040: a file is written whole or not at all, and there is one place
 //! that knows how.
 //!
-//! `console-core-atomic-writes` was written because nothing in this workspace
+//! `console-operating-system-atomic-writes` was written because nothing in this workspace
 //! called `fsync`, and its head is the whole argument: a rename is atomic
 //! against a reader and says nothing about power, so a machine that stops
 //! between the write and the commit comes back to a name that resolves to a
@@ -67,7 +67,7 @@ use rustc_lint::{LateContext, LateLintPass};
 dylint_linting::declare_late_lint! {
     /// EXPLICIT040: writing a file straight over the live one leaves it half
     /// of itself if the machine stops, and writing beside it without an
-    /// `fsync` leaves a name pointing at nothing. `console_core_atomic_writes`
+    /// `fsync` leaves a name pointing at nothing. `console_operating_system_atomic_writes`
     /// is where that is done properly, once.
     pub EXPLICIT040_NO_TORN_WRITE,
     Deny,
@@ -137,7 +137,7 @@ impl<'tcx> LateLintPass<'tcx> for Explicit040NoTornWrite {
             expr.span,
             format!("`{named}` changes a file in place: {harm}"),
             None,
-            "`console_core_atomic_writes::whole` writes the bytes beside the file, commits them, renames \
+            "`console_operating_system_atomic_writes::whole` writes the bytes beside the file, commits them, renames \
              over the name and commits the directory, so a machine that stops has either the old file or \
              the new one; `settled` is the same for a file that is read back immediately. Where this crate \
              is the one that knows how, or where the file is a log being appended to and its loss costs \

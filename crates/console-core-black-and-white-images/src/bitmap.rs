@@ -82,13 +82,6 @@ impl Bitmap {
     };
     let Ok(count) = index(area);
 
-    #[cfg_attr(
-      dylint_lib = "explicit088_no_arriving_length",
-      expect(
-        explicit088_no_arriving_length,
-        reason = "both dimensions and the pixel count have been refused above MAX_DIMENSION and MAX_PIXELS before converting to an allocation index"
-      )
-    )]
     let pixels = vec![value; count];
 
     Ok(Bitmap {

@@ -99,7 +99,7 @@ impl DebuggingTransport for Probe {
     LocalDebuggingTransport.write(pipe, bytes, wait)
   }
 
-  fn wait_for_input(&mut self, pipe: &File, wait: Duration) -> io::Result<()> {
+  fn wait_for_input(&mut self, pipe: &io::PipeReader, wait: Duration) -> io::Result<()> {
     let count = match self.scripts {
       Scripts::Finished(_) => return ready_for_input(pipe, wait),
       Scripts::Loading(count) => count,

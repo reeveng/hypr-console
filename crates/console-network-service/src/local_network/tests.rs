@@ -80,29 +80,34 @@ fn prepare_reply(packet: &mut [u8], address: [u8; 4]) -> Result<(), Invalid> {
 #[test]
 fn the_fixture_requires_a_fresh_authoritative_address_for_its_exact_question()
 -> Result<(), Invalid> {
-  let Ok(query) = resolver::query(49152);
+  let mut storage = [0; 30];
+  let question = resolver::query(49152, &mut storage).map_err(|_| Invalid)?;
+  let Ok((peer, query)) = question.datagram();
   let name = b"\x07console\x04test\0\0\x01\0\x01";
   assert_eq!(query.get(12..), Some(name.as_slice()));
   let mut answer = Vec::from([0xc0, 0, 0x84, 0, 0, 1, 0, 1, 0, 0, 0, 0]);
   answer.extend_from_slice(name);
   answer.extend_from_slice(&[0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 0, 0, 4, 10, 0, 2, 53]);
-  assert_eq!(resolver::resolve(49152, &answer), Ok(Some([10, 0, 2, 53])));
-  assert_eq!(resolver::resolve(49153, &answer), Ok(None));
+  assert_eq!(
+    resolver::resolve(49152, peer, &answer),
+    Ok(Some([10, 0, 2, 53]))
+  );
+  assert_eq!(resolver::resolve(49153, peer, &answer), Ok(None));
 
   for (offset, _) in answer.iter().enumerate() {
     let prefix = answer.get(..offset).ok_or(Invalid)?;
-    assert_eq!(resolver::resolve(49152, prefix), Ok(None));
+    assert_eq!(resolver::resolve(49152, peer, prefix), Ok(None));
 
     for bit in [1, 2, 4, 8, 16, 32, 64, 128] {
       let mut changed = answer.clone();
       let byte = changed.get_mut(offset).ok_or(Invalid)?;
       *byte ^= bit;
-      assert_eq!(resolver::resolve(49152, &changed), Ok(None));
+      assert_eq!(resolver::resolve(49152, peer, &changed), Ok(None));
     }
   }
 
   answer.push(0);
-  assert_eq!(resolver::resolve(49152, &answer), Ok(None));
+  assert_eq!(resolver::resolve(49152, peer, &answer), Ok(None));
   Ok(())
 }
 
@@ -112,7 +117,7 @@ mod downloads {
   use console_core_state_machine::{
     EffectDependencies, Service, SingleEffectMachine, portable::Effect,
   };
-  use protocol::{Attempt, Command, Datagram, Phase, Reply, Resource, Response};
+  use protocol::{Attempt, Command, Datagram, Goal, Phase, Reply, Resource, Response};
 
   const PORT: u16 = 49152;
   const SERVER: [u8; 4] = [10, 0, 2, 53];
@@ -192,7 +197,7 @@ mod downloads {
     let xid = u32::from(PORT).to_be_bytes();
     let mut lease = reply(xid, 5)?;
     prepare_reply(&mut lease, [10, 0, 2, 16])?;
-    let leasing = Phase::Leasing(PORT, Resource::Token);
+    let leasing = Phase::Leasing(PORT, Goal::Download(Resource::Token));
     let packet = Datagram {
       address: GATEWAY,
       port: 67,
@@ -201,7 +206,7 @@ mod downloads {
     let Ok(result) = packet.apply(leasing);
     assert_eq!(result.state, Ok(leasing));
     assert_eq!(result.effect, None);
-    let resolving = Phase::Resolving(49153, Resource::Token);
+    let resolving = Phase::Resolving(49153, Goal::Download(Resource::Token));
     let stale = Datagram {
       address: SERVER,
       port: 53,
@@ -220,8 +225,8 @@ mod downloads {
     let lease = reply(xid, 5)?;
     let attempt = Attempt::Fetch(PORT, Resource::Token);
     let waiting = Phase::Waiting(attempt);
-    let leasing = Phase::Leasing(PORT, Resource::Token);
-    let resolving = Phase::Resolving(PORT, Resource::Token);
+    let leasing = Phase::Leasing(PORT, Goal::Download(Resource::Token));
+    let resolving = Phase::Resolving(PORT, Goal::Download(Resource::Token));
     let fetching = Phase::Fetching(Resource::Token);
     let finished = Phase::Answer(Response::Value([1, 2, 3, 4]));
     let Ok(start) = Reply::initialize(&attempt, None);
@@ -261,6 +266,8 @@ mod downloads {
         Some(Command::Fetch(Resource::Token)),
       ),
       (fetching, GATEWAY, 2222, &TOKEN, fetching, None),
+      (fetching, SERVER, 53, DNS, fetching, None),
+      (fetching, SERVER, 53, &TOKEN, fetching, None),
       (
         fetching,
         SERVER,
@@ -366,3 +373,5 @@ mod downloads {
     Ok(())
   }
 }
+
+mod reconnect;

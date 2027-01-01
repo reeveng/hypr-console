@@ -21,13 +21,6 @@ enum Offset {
   },
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "wheel input distances are in logical pixels"
-  )
-)]
 #[derive(Clone, Copy)]
 pub struct LogicalPixels(pub f64);
 

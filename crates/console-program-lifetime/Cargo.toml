@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [package.metadata.console]
+freestanding = "alloc"
 host-services = ["Process", "Scheduler"]
 
 [lib]
@@ -17,23 +18,23 @@ default = ["host"]
 host = [
   "console-program-lifetime-layer/host",
   "console-program-lifetime-resource/host",
-  "dep:console-concurrency",
+  "dep:console-operating-system-workers",
   "dep:console-core-logging",
-  "dep:console-core-processes",
-  "dep:console-waiting",
+  "dep:console-operating-system-processes",
+  "dep:console-operating-system-waiting",
 ]
 
 [dependencies]
-console-concurrency = { workspace = true, optional = true }
+console-operating-system-workers = { workspace = true, optional = true }
 console-core-arithmetic.workspace = true
 console-core-logging = { workspace = true, optional = true }
 console-core-never.workspace = true
-console-core-processes = { workspace = true, optional = true }
+console-operating-system-processes = { workspace = true, optional = true }
 console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
 console-core-time.workspace = true
 console-program-lifetime-layer = { path = "../console-program-lifetime-layer", default-features = false }
 console-program-lifetime-resource = { path = "../console-program-lifetime-resource", default-features = false }
-console-waiting = { workspace = true, optional = true }
+console-operating-system-waiting = { workspace = true, optional = true }
 
 [lints]
 workspace = true

@@ -16,19 +16,11 @@ pub enum PredefinedEncoding {
 }
 
 impl PredefinedEncoding {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `PredefinedEncoding::name` method returns a borrow tied to the source lifetime directly"
-    )
-  )]
-  pub fn name(&self, code: u8) -> &'static str {
+  pub fn name(&self, code: u8) -> Result<&'static str, console_core_never::Never> {
     let ::core::result::Result::Ok(slot) =
       ::console_core_number_conversion::index::<::core::primitive::u8>(code);
 
-    match self {
+    Ok(match self {
       Self::IsoLatin1 => {
         let Ok(answer) = iso_latin1_name(code);
 
@@ -45,18 +37,10 @@ impl PredefinedEncoding {
 
         answer
       }
-    }
+    })
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `PredefinedEncoding::sid` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn sid(&self, code: u8) -> Option<Sid> {
+  pub fn sid(&self, code: u8) -> Result<Option<Sid>, console_core_never::Never> {
     let ::core::result::Result::Ok(slot) =
       ::console_core_number_conversion::index::<::core::primitive::u8>(code);
     let sid = match self {
@@ -64,7 +48,10 @@ impl PredefinedEncoding {
       Self::Expert => EXPERT_ENCODING.get(slot).copied(),
       Self::IsoLatin1 => None,
     };
-    sid.map(Sid::new)
+    Ok(sid.map(|arg0| {
+      let Ok(parsed) = Sid::new(arg0);
+      parsed
+    }))
   }
 }
 
@@ -300,7 +287,7 @@ mod tests {
   ) -> core::result::Result<(), console_core_never::Never> {
     {
       for (code, expected_name) in pairs.iter().copied() {
-        let name = encoding.name(code);
+        let Ok(name) = encoding.name(code);
         assert_eq!(
           name, expected_name,
           "expected {expected_name}, got {name} for {code}"

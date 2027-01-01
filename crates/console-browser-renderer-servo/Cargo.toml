@@ -16,7 +16,7 @@ console-core-logging = { path = "../console-core-logging", features = ["std"] }
 console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
 console-core-time = { path = "../console-core-time" }
 console-core-web-engine = { path = "../console-core-web-engine" }
-console-waiting = { path = "../console-waiting" }
+console-operating-system-waiting = { path = "../console-operating-system-waiting" }
 console-operating-system-descriptors = { path = "../console-operating-system-descriptors" }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs"] }
 servo = { version = "=0.8.0", default-features = false, features = ["baked-in-resources", "js_jit", "subtlecrypto"] }

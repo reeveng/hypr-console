@@ -46,7 +46,7 @@ impl LocalConfiguration {
   pub(super) fn run<Value, Failure>(
     effect: impl Effect<Value, Failure, Self>,
   ) -> Result<Value, Failure> {
-    effect.provide_service(Self).run(&mut ())
+    effect.provide(Self).run(&mut ())
   }
 }
 
@@ -120,13 +120,6 @@ fn discover(
 }
 
 impl Discovery {
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "the PCI bus number becomes a Rust array index"
-    )
-  )]
   fn mark(&mut self, bus: u8) -> Result<(), Never> {
     match self.buses.get_mut(usize::from(bus)) {
       Some(entry) => *entry = true,
@@ -136,13 +129,6 @@ impl Discovery {
     Ok(())
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "the PCI bus number becomes a Rust array index"
-    )
-  )]
   fn visit(
     &mut self,
     bus: u8,

@@ -7,13 +7,6 @@ use console_core_font_types::{F2Dot14, F4Dot12, F6Dot10, F26Dot6, F48Dot16, Fixe
 use console_core_never::Never;
 use console_core_number_conversion::{Float, fitted};
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "these bounds describe the representable numeric range of a fixed-point format without assigning a physical unit"
-  )
-)]
 struct Range {
   least: f64,
   most: f64,
@@ -32,13 +25,6 @@ impl Range {
     })
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "the test compares a numeric conversion input with the representable bounds of its format"
-    )
-  )]
   fn holds(&self, value: f64) -> Result<Option<f64>, Never> {
     Ok(
       match (

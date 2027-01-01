@@ -16,7 +16,7 @@
 
 use std::fmt;
 
-use console_bus::messages::Message;
+use console_bus_freedesktop::messages::Message;
 use console_core_never::Never;
 use console_core_words::Words;
 
@@ -141,7 +141,7 @@ impl std::error::Error for Error {}
 mod tests {
   use super::*;
 
-  use console_bus::messages::{ErrorName, Kind, Value};
+  use console_bus_freedesktop::messages::{ErrorName, Kind, Value};
 
   fn answered(name: ErrorName<'_>, said: &str) -> Result<Message, Never> {
     let Ok(word) = Value::word(said);

@@ -417,7 +417,7 @@ mod tests {
         Self::None => Ok(AfterWrite::Continue),
         Self::DiskFullBefore(cut) => match cut.cmp(&now) {
           Ordering::Equal => {
-            let fault = console_core_atomic_writes::Unwritten::Filling(
+            let fault = console_operating_system_atomic_writes::Unwritten::Filling(
               at.to_path_buf(),
               std::io::Error::from(std::io::ErrorKind::StorageFull),
             );
@@ -475,7 +475,7 @@ mod tests {
           Selection::Snapshot(_) => return Err(Unapplied::BootRecordingStopped),
         };
         writes.one(one_shot, || {
-          console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+          console_operating_system_atomic_writes::LocalFiles::run(console_operating_system_atomic_writes::whole(
             one_shot, bytes,
           ))
           .map_err(Unapplied::from)
@@ -486,7 +486,7 @@ mod tests {
 
   #[test]
   fn boot_recording_killed_writer() -> Result<(), Box<dyn std::error::Error>> {
-    use console_core_places::{LocalPlaces, Locations};
+    use console_device_locations::{LocalPlaces, Locations};
 
     let mut places = LocalPlaces;
     let Ok(path) = places.variable("CONSOLE_BOOT_RECORDING_PATH");
@@ -521,7 +521,7 @@ mod tests {
   #[test]
   fn rollback_and_confirmation_recover_after_each_durable_write()
   -> Result<(), Box<dyn std::error::Error>> {
-    use console_core_internal_programs::{InternalPrograms, LocalInternalPrograms};
+    use console_device_internal_programs::{InternalPrograms, LocalInternalPrograms};
     let executable = LocalInternalPrograms.current_executable()?;
 
     for (event, spelling, tries, initial) in [
@@ -534,14 +534,14 @@ mod tests {
         (Failure::KillAfter(1), 1),
         (Failure::KillAfter(2), 2),
       ] {
-        let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
-          console_core_temporary_directories::private("boot-record-replay"),
+        let folder = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+          console_operating_system_temporary_directories::private("boot-record-replay"),
         )?;
         let ledger = folder.join("generations");
         let one_shot = folder.join("loader-oneshot");
         let Ok(generation) = applied(1, Some(12), Tries(tries), Boot::Pending);
         generations::remember(&ledger, &generation)?;
-        console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(
+        console_operating_system_atomic_writes::LocalFiles::run(console_operating_system_atomic_writes::whole(
           &one_shot, initial,
         ))?;
 
@@ -549,7 +549,7 @@ mod tests {
           Failure::DiskFullBefore(_) => {
             assert!(matches!(
               recorded_with(&folder, event, failure),
-              Err(Unapplied::Wrote(console_core_atomic_writes::Unwritten::Filling(_, fault)))
+              Err(Unapplied::Wrote(console_operating_system_atomic_writes::Unwritten::Filling(_, fault)))
                 if fault.kind() == std::io::ErrorKind::StorageFull
             ));
           }
@@ -558,7 +558,7 @@ mod tests {
               console_program_lifetime::wait_for_exit(),
               {
                 let Ok(prepared_command) =
-                  console_core_external_programs::command_for(&executable);
+                  console_device_external_programs::command_for(&executable);
                 prepared_command
               }
               .args([
@@ -578,8 +578,8 @@ mod tests {
         }
 
         let interrupted = generations::read(&ledger)?;
-        let pending_boot = console_core_atomic_writes::LocalFiles::run(
-          console_core_atomic_writes::read_bytes(&one_shot),
+        let pending_boot = console_operating_system_atomic_writes::LocalFiles::run(
+          console_operating_system_atomic_writes::read_bytes(&one_shot),
         )?;
 
         let entry = match interrupted.as_slice() {
@@ -616,8 +616,8 @@ mod tests {
 
         recorded_with(&folder, event, Failure::None)?;
         let final_ledger = generations::read(&ledger)?;
-        let selected = console_core_atomic_writes::LocalFiles::run(
-          console_core_atomic_writes::read_bytes(&one_shot),
+        let selected = console_operating_system_atomic_writes::LocalFiles::run(
+          console_operating_system_atomic_writes::read_bytes(&one_shot),
         )?;
         let finished = match final_ledger.as_slice() {
           [completed_generation] => completed_generation,
@@ -637,8 +637,8 @@ mod tests {
           Event::Failed => return Err(Box::from("unexpected event in boot replay")),
         }
 
-        console_core_atomic_writes::LocalFiles::run(
-          console_core_atomic_writes::filesystem::remove_folder_tree(folder),
+        console_operating_system_atomic_writes::LocalFiles::run(
+          console_operating_system_atomic_writes::filesystem::remove_folder_tree(folder),
         )?;
       }
     }

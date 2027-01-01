@@ -9,7 +9,7 @@
 //! finger as the touches every panel already hears, and the picture is the
 //! greeter's own, so the dots are where they will be at login.
 
-use console_core_places::LocalPlaces;
+use console_device_locations::LocalPlaces;
 use console_panel_user_interface::ui::theme::{LocalPalette, worn};
 use std::path::Path;
 use std::process::ExitCode;
@@ -19,7 +19,8 @@ use console_application_settings::login::{
 };
 use console_core_arguments::{Operands, Subcommand, read_with};
 use console_core_color::palette::{Wearing, WearingError};
-use console_core_external_programs::Program;
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::Program;
 use console_core_geometry::Size;
 use console_core_iteration::Step;
 use console_core_never::Never;
@@ -104,13 +105,13 @@ fn request(words: &[String]) -> Result<Option<Pattern>, console_core_arguments::
 }
 
 fn carry(asked: Option<Pattern>) -> Result<(), LoginPatternError> {
-  let Ok(location) = LocalPlaces::run(console_core_places::home());
+  let Ok(location) = LocalPlaces::run(console_device_locations::home());
   let home = location.ok_or(LoginPatternError::Homeless)?;
 
   match asked {
     None => run(&home),
     Some(Pattern::Off) => {
-      console_core_atomic_writes::LocalFiles::run(stored_pattern::remove(&home))
+      console_operating_system_atomic_writes::LocalFiles::run(stored_pattern::remove(&home))
         .map_err(LoginPatternError::Store)
         .map(|()| {
           let Ok(explicit_value) = reload_idle();
@@ -259,7 +260,7 @@ fn apply_event(
 fn save_pattern(letters: &str, home: &Path) -> Result<(), LoginPatternError> {
   let hashed = stored_pattern::hashed(letters);
   let hash = hashed.map_err(LoginPatternError::Store)?;
-  let stored = console_core_atomic_writes::LocalFiles::run(stored_pattern::store(home, &hash));
+  let stored = console_operating_system_atomic_writes::LocalFiles::run(stored_pattern::store(home, &hash));
 
   stored.map_err(LoginPatternError::Store)?;
   let Ok(()) = reload_idle();
@@ -270,7 +271,7 @@ fn save_pattern(letters: &str, home: &Path) -> Result<(), LoginPatternError> {
 fn reload_idle() -> core::result::Result<(), console_core_never::Never> {
   {
     let Ok(mut systemctl) = Program::Systemctl.command();
-    let unit = console_lock_screen::idle::SERVICE;
+    let unit = console_device_lock_configuration::idle::SERVICE;
 
     match console_program_lifetime::Effect::run(
       console_program_lifetime::wait_for_exit(),

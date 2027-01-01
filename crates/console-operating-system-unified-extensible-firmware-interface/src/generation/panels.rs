@@ -175,13 +175,27 @@ impl<S: SessionFiles> Session<'_, S> {
   }
 
   fn ethernet(&mut self) -> Result<(), Never> {
-    match self.link.fetch() {
+    use crate::virtio_network::accounting::{Client, Total};
+    let Ok(()) = match self.link.fetch(Client::Panel) {
       Ok(value) => line(format_args!(
         "Ethernet token {:08x}",
         u32::from_be_bytes(value)
       )),
       Err(_offline) => line(format_args!("Network offline")),
+    };
+    let Ok(totals) = self.link.accounting.totals();
+
+    for (client, total) in totals {
+      let Ok(()) = match total {
+        Total::Empty => continue,
+        Total::Gap => line(format_args!("{client:?} byte totals incomplete")),
+        Total::Measured(usage) => line(format_args!(
+          "{client:?} bytes in {} out {}/{} completed, data {}",
+          usage.delivered, usage.completed, usage.submitted, usage.payload,
+        )),
+      };
     }
+    Ok(())
   }
 
   fn speaker(&mut self) -> Result<(), Never> {

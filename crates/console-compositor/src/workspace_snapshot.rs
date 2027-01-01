@@ -1,5 +1,6 @@
 //! The compositor observations shared by the bar and overview.
 
+mod monitors;
 mod provider;
 pub use provider::Provider;
 
@@ -7,12 +8,12 @@ use console_core_arithmetic::WithinLimitsAdd;
 use console_core_time::Duration;
 use console_core_time::DurationArithmetic;
 use console_core_time::ElapsedTime;
-use console_waiting::clock::Instant;
+use console_operating_system_waiting::clock::Instant;
 use std::path::Path;
 
 use console_core_number_conversion::fixed_index;
 use console_core_time::{MonotonicClock, monotonic_time};
-use console_waiting::clock::SystemMonotonicClock;
+use console_operating_system_waiting::clock::SystemMonotonicClock;
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -33,14 +34,6 @@ const QUESTIONS: [Query; 6] = [
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-#[allow(
-  unknown_lints,
-  reason = "the input rule checks serde before cfg_attr expands"
-)]
-#[expect(
-  explicit064_no_unvalidated_input,
-  reason = "the versioned event client limits the complete snapshot frame before deserializing these lists"
-)]
 pub struct Snapshot {
   /// Stable address in the window list, absent when no window owns focus.
   #[serde(default)]
@@ -50,6 +43,7 @@ pub struct Snapshot {
   pub front: Option<Workspace>,
   pub workspaces: Vec<Workspace>,
   pub clients: Vec<Window>,
+  #[serde(with = "monitors")]
   pub monitors: Vec<Monitor>,
 }
 

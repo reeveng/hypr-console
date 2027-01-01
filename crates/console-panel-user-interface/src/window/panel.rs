@@ -2,7 +2,6 @@
 //! The same typed recovery item owns deadlines, writes and receipts here
 //! and in document windows. This thread only delivers updates and wakeups.
 
-use console_concurrency::{LatestReceiver, LatestSender};
 use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
 use console_core_state_machine::RecoveryRecord;
@@ -10,6 +9,7 @@ use console_operating_system::descriptor_wait::{Conditions, LocalPolling, Pollin
 use console_operating_system::latch::{self, LocalWakeups};
 use console_operating_system::recovery::{Participant, Recovery, Review};
 use console_operating_system::run_shared;
+use console_operating_system_workers::{LatestReceiver, LatestSender};
 use console_program_lifetime::threads::{Cause, Exit, Fiber, LocalThreads};
 use std::fs::File;
 use std::io;
@@ -192,13 +192,30 @@ fn apply_update<T: RecoveryRecord + Clone>(
 
 #[cfg(test)]
 mod tests {
+  use console_core_state_machine::{Decoder, Encoder, ParseError, RecoveryRecord, Serializable};
   use super::*;
-  use console_core_atomic_writes::filesystem::TemporaryPath;
-  use console_core_temporary_directories::{LocalTemporaryDirectories, private};
+  use console_operating_system_atomic_writes::filesystem::TemporaryPath;
+  use console_operating_system_temporary_directories::{LocalTemporaryDirectories, private};
 
-  console_core_state_machine::recovery_record! {
-    struct Entry("panel-test", 1) {
-      value: u32,
+  #[derive(Clone, PartialEq, Eq)]
+  struct Entry {
+    pub value: u32,
+  }
+
+  impl RecoveryRecord for Entry {
+    const APPLICATION: &'static str = "panel-test";
+    const VERSION: u8 = 1;
+  }
+
+  impl Serializable for Entry {
+    fn encode(&self, out: &mut Encoder) -> Result<(), Never> {
+      let Ok(()) = self.value.encode(out);
+      Ok(())
+    }
+
+    fn decode(input: &mut Decoder<'_>) -> Result<Self, ParseError> {
+      let value = Serializable::decode(input)?;
+      Ok(Self { value })
     }
   }
 

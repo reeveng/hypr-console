@@ -83,13 +83,6 @@ console_core_failures::failure! {
 
 impl std::error::Error for Unpainted {}
 
-#[cfg_attr(
-  dylint_lib = "explicit089_no_lossy_text",
-  expect(
-    explicit089_no_lossy_text,
-    reason = "child stderr is presented as a diagnostic and cannot name an action or path"
-  )
-)]
 pub fn diagnostic(bytes: &[u8]) -> Result<String, console_core_never::Never> {
   Ok(String::from_utf8_lossy(bytes).trim().to_owned())
 }

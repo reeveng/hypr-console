@@ -672,7 +672,6 @@ fn hb_ot_shape_fallback_spaces_checked<'a, 'x>(
   let _ = plan;
   let len = buffer.len;
   let Ok(is_horizontal) = buffer.direction.is_horizontal();
-  let horizontal = matches!(is_horizontal, Orientation::Horizontal);
   let scale = *({
     let Ok(explicit_value) = font_funcs.scale();
     explicit_value
@@ -724,7 +723,7 @@ fn hb_ot_shape_fallback_spaces_checked<'a, 'x>(
           None => continue,
         };
 
-        match Orientation::from(horizontal) {
+        match is_horizontal {
           Orientation::Horizontal => {
             let Ok(scale_scale_x) = scale.scale_x(length);
             pos.x_advance = scale_scale_x;
@@ -744,7 +743,7 @@ fn hb_ot_shape_fallback_spaces_checked<'a, 'x>(
           18,
         ));
 
-        match Orientation::from(horizontal) {
+        match is_horizontal {
           Orientation::Horizontal => {
             let Ok(scale_scale_x_2) = scale.scale_x(length);
             pos.x_advance = scale_scale_x_2;
@@ -757,14 +756,14 @@ fn hb_ot_shape_fallback_spaces_checked<'a, 'x>(
       }
 
       hb_unicode_funcs_t::SPACE_FIGURE => {
-        let Ok(()) = use_digit_advance(font_funcs, pos, Orientation::from(horizontal));
+        let Ok(()) = use_digit_advance(font_funcs, pos, is_horizontal);
       }
 
       hb_unicode_funcs_t::SPACE_PUNCTUATION => {
-        let Ok(()) = use_punctuation_advance(font_funcs, pos, Orientation::from(horizontal));
+        let Ok(()) = use_punctuation_advance(font_funcs, pos, is_horizontal);
       }
 
-      hb_unicode_funcs_t::SPACE_NARROW => match Orientation::from(horizontal) {
+      hb_unicode_funcs_t::SPACE_NARROW => match is_horizontal {
         Orientation::Horizontal => {
           pos.x_advance = pos.x_advance.wrapping_div(2);
         }

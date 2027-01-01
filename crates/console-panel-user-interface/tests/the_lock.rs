@@ -20,13 +20,13 @@ use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
-use console_core_external_programs::command_for;
-use console_core_processes::pipe::TimedReader;
+use console_device_external_programs::command_for;
+use console_operating_system_processes::pipe::TimedReader;
 use console_core_words::Words;
 use console_operating_system::Effect;
 use console_operating_system::program_lifetime::{BoundToParent, alongside};
 use console_program_lifetime::LocalChildren;
-use console_waiting::{Schedule, clock::LiveClock, until_some_handed_result};
+use console_operating_system_waiting::{Schedule, clock::LiveClock, until_some_handed_result};
 
 type Failure = Box<dyn std::error::Error>;
 
@@ -57,8 +57,8 @@ enum Ended {
 }
 
 fn runtime(what: &str) -> Result<PathBuf, Failure> {
-  let runtime = console_core_temporary_directories::LocalTemporaryDirectories::run(
-    console_core_temporary_directories::fresh(&format!("lock-{what}")),
+  let runtime = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+    console_operating_system_temporary_directories::fresh(&format!("lock-{what}")),
   )?;
 
   Ok(runtime)

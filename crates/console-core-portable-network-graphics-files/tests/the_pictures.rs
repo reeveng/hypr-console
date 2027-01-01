@@ -11,13 +11,6 @@ const PICTURE: Size<u32> = Size {
   height: 17,
 };
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "include_bytes needs a compile-time path; one fixture name supplies the matching PNG and libpng reference without repeating their names"
-  )
-)]
 macro_rules! fixture {
   ($name:literal) => {
     (

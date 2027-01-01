@@ -4,13 +4,6 @@ use std::ffi::c_uint;
 use std::sync::atomic::AtomicU32;
 use std::sync::atomic::Ordering;
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "bitflags generates its primitive capability query methods"
-  )
-)]
 mod capabilities {
   use bitflags::bitflags;
   use std::ffi::c_uint;
@@ -213,20 +206,6 @@ impl CpuFlags {
 }
 
 fn detected_cpu_flags() -> Result<CpuFlags, console_core_never::Never> {
-  #[cfg_attr(
-    dylint_lib = "explicit044_no_ambient_value",
-    expect(
-      explicit044_no_ambient_value,
-      reason = "SIMD detection runs once for the current processor, and every subsequent decoder reads the same immutable capability set"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit068_no_global_mutable_state",
-    expect(
-      explicit068_no_global_mutable_state,
-      reason = "SIMD detection runs once for the current processor, and every subsequent decoder reads the same immutable capability set"
-    )
-  )]
   static DETECTED: std::sync::OnceLock<CpuFlags> = std::sync::OnceLock::new();
 
   Ok(*DETECTED.get_or_init(|| {
@@ -235,20 +214,6 @@ fn detected_cpu_flags() -> Result<CpuFlags, console_core_never::Never> {
   }))
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit044_no_ambient_value",
-  expect(
-    explicit044_no_ambient_value,
-    reason = "the exported dav1d control sets a process-wide mask and the atomic value publishes it to every decoder"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit068_no_global_mutable_state",
-  expect(
-    explicit068_no_global_mutable_state,
-    reason = "the exported dav1d control sets a process-wide mask and the atomic value publishes it to every decoder"
-  )
-)]
 static rav1d_cpu_flags_mask: AtomicU32 = AtomicU32::new(!0);
 
 #[inline(always)]

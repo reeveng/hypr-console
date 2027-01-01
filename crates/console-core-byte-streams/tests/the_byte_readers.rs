@@ -945,13 +945,6 @@ fn each_source_says_whether_it_can_seek_and_how_long_it_is() -> Result<(), Failu
 }
 
 #[test]
-#[cfg_attr(
-  dylint_lib = "explicit057_no_unbounded_wait",
-  expect(
-    explicit057_no_unbounded_wait,
-    reason = "both fixture readers wrap an in-memory Cursor and cannot wait on a device"
-  )
-)]
 fn a_stream_reads_to_its_end_through_the_standard_reader() -> Result<(), Failure> {
   const FIXTURE_LENGTH: u32 = 491_520;
   const READ_LIMIT: u32 = 512 * 1024;

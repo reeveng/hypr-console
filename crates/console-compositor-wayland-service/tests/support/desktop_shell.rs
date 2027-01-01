@@ -2,7 +2,7 @@ use super::*;
 use console_core_arithmetic::WithinLimitsMultiply;
 use console_core_geometry::Size;
 use console_core_number_conversion::fixed_index;
-use console_core_places::{LocalPlaces, Locations};
+use console_device_locations::{LocalPlaces, Locations};
 use console_operating_system::wall_clock::measurements;
 use console_operating_system::wayland::client::protocol::wl_output;
 use console_operating_system::wayland::client::{
@@ -102,7 +102,7 @@ fn a_private_recovery_connection_can_replace_a_failed_lock_screen() -> Result<()
   let denied = observer_locks.lock(&observer_queue, ());
   expect_lock(&mut observer, LockObservation::Denied)?;
   denied.destroy();
-  LocalFiles::run(console_core_atomic_writes::publish(
+  LocalFiles::run(console_operating_system_atomic_writes::publish(
     &directory.join("abandon"),
     b"",
   ))?;
@@ -117,7 +117,7 @@ fn a_private_recovery_connection_can_replace_a_failed_lock_screen() -> Result<()
   let after_recovery =
     console_compositor::native::LocalDatagrams::run(native::session_protection(&control))?;
   assert_eq!(after_recovery, Protection::Locked);
-  LocalFiles::run(console_core_atomic_writes::publish(
+  LocalFiles::run(console_operating_system_atomic_writes::publish(
     &directory.join("unlock"),
     b"",
   ))?;
@@ -136,9 +136,9 @@ fn a_private_recovery_connection_can_replace_a_failed_lock_screen() -> Result<()
 }
 
 fn write_recovery_launcher(directory: &Path) -> Result<PathBuf> {
-  use console_core_atomic_writes::whole_with_permissions;
-  use console_core_external_programs::shell::quote;
-  use console_core_internal_programs::{InternalPrograms, LocalInternalPrograms};
+  use console_operating_system_atomic_writes::whole_with_permissions;
+  use console_device_external_programs::shell::quote;
+  use console_device_internal_programs::{InternalPrograms, LocalInternalPrograms};
   use std::os::unix::fs::PermissionsExt;
 
   let program = directory.join("recovery");
@@ -169,7 +169,7 @@ fn recovery_fixture(directory: &Path) -> Result<()> {
 
   match started {
     Marker::Absent => {
-      LocalFiles::run(console_core_atomic_writes::publish(&unclaimed, b""))?;
+      LocalFiles::run(console_operating_system_atomic_writes::publish(&unclaimed, b""))?;
 
       return wait_for_marker_within(
         &directory.join("unexpected-release"),
@@ -202,14 +202,14 @@ fn recovery_fixture(directory: &Path) -> Result<()> {
 
   match previous {
     Marker::Absent => {
-      LocalFiles::run(console_core_atomic_writes::publish(&first, b""))?;
+      LocalFiles::run(console_operating_system_atomic_writes::publish(&first, b""))?;
       wait_for_marker(&directory.join("abandon"))?;
       lock.destroy();
       client.roundtrip()?;
       let reused = manager.lock(&handle, ());
       expect_lock(&mut client, LockObservation::Denied)?;
       reused.destroy();
-      LocalFiles::run(console_core_atomic_writes::publish(
+      LocalFiles::run(console_operating_system_atomic_writes::publish(
         &directory.join("first-destroyed"),
         b"",
       ))?;
@@ -219,12 +219,12 @@ fn recovery_fixture(directory: &Path) -> Result<()> {
     Marker::Present => {}
   }
 
-  LocalFiles::run(console_core_atomic_writes::publish(
+  LocalFiles::run(console_operating_system_atomic_writes::publish(
     &directory.join("second-pending"),
     b"",
   ))?;
   expect_lock(&mut client, LockObservation::Locked)?;
-  LocalFiles::run(console_core_atomic_writes::publish(
+  LocalFiles::run(console_operating_system_atomic_writes::publish(
     &directory.join("recovered"),
     b"",
   ))?;
@@ -271,7 +271,7 @@ enum Marker {
 }
 
 fn marker(path: &Path) -> std::io::Result<Marker> {
-  let observed = LocalFiles::run(console_core_atomic_writes::filesystem::metadata(path));
+  let observed = LocalFiles::run(console_operating_system_atomic_writes::filesystem::metadata(path));
 
   match observed {
     Ok(_metadata) => Ok(Marker::Present),
@@ -346,13 +346,6 @@ delegate_dispatch!(super::Events: [ext_image_copy_capture_session_v1::ExtImageCo
 impl HandleEvent<ext_image_copy_capture_session_v1::ExtImageCopyCaptureSessionV1, ()>
   for super::Events
 {
-  #[cfg_attr(
-    dylint_lib = "explicit016_no_wildcard_arm",
-    expect(
-      explicit016_no_wildcard_arm,
-      reason = "the non-exhaustive session protocol also reports buffer constraints, and this fixture only records when they are ready"
-    )
-  )]
   fn event(
     state: &mut Self,
     _: &ext_image_copy_capture_session_v1::ExtImageCopyCaptureSessionV1,
@@ -382,13 +375,6 @@ delegate_dispatch!(super::Events: [ext_image_copy_capture_frame_v1::ExtImageCopy
 impl HandleEvent<ext_image_copy_capture_frame_v1::ExtImageCopyCaptureFrameV1, ()>
   for super::Events
 {
-  #[cfg_attr(
-    dylint_lib = "explicit016_no_wildcard_arm",
-    expect(
-      explicit016_no_wildcard_arm,
-      reason = "the non-exhaustive frame protocol can send other events that this test ignores"
-    )
-  )]
   fn event(
     state: &mut Self,
     _: &ext_image_copy_capture_frame_v1::ExtImageCopyCaptureFrameV1,
@@ -433,13 +419,6 @@ impl HandleEvent<ext_image_copy_capture_frame_v1::ExtImageCopyCaptureFrameV1, ()
 delegate_dispatch!(super::Events: [zwlr_layer_surface_v1::ZwlrLayerSurfaceV1: ()] => QueueEvents);
 
 impl HandleEvent<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, ()> for super::Events {
-  #[cfg_attr(
-    dylint_lib = "explicit016_no_wildcard_arm",
-    expect(
-      explicit016_no_wildcard_arm,
-      reason = "the non-exhaustive layer protocol supplies a configure event for the size checked by this fixture"
-    )
-  )]
   fn event(
     state: &mut Self,
     surface: &zwlr_layer_surface_v1::ZwlrLayerSurfaceV1,
@@ -466,13 +445,6 @@ impl HandleEvent<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, ()> for super::Event
 delegate_dispatch!(super::Events: [ext_session_lock_v1::ExtSessionLockV1: ()] => QueueEvents);
 
 impl HandleEvent<ext_session_lock_v1::ExtSessionLockV1, ()> for super::Events {
-  #[cfg_attr(
-    dylint_lib = "explicit016_no_wildcard_arm",
-    expect(
-      explicit016_no_wildcard_arm,
-      reason = "the non-exhaustive lock protocol can only update this fixture through locked and finished events"
-    )
-  )]
   fn event(
     state: &mut Self,
     _: &ext_session_lock_v1::ExtSessionLockV1,
@@ -498,13 +470,6 @@ impl HandleEvent<ext_session_lock_v1::ExtSessionLockV1, ()> for super::Events {
 delegate_dispatch!(super::Events: [ext_session_lock_surface_v1::ExtSessionLockSurfaceV1: ()] => QueueEvents);
 
 impl HandleEvent<ext_session_lock_surface_v1::ExtSessionLockSurfaceV1, ()> for super::Events {
-  #[cfg_attr(
-    dylint_lib = "explicit016_no_wildcard_arm",
-    expect(
-      explicit016_no_wildcard_arm,
-      reason = "the non-exhaustive lock surface protocol supplies a configure event for the size checked by this fixture"
-    )
-  )]
   fn event(
     state: &mut Self,
     surface: &ext_session_lock_surface_v1::ExtSessionLockSurfaceV1,
@@ -531,13 +496,6 @@ impl HandleEvent<ext_session_lock_surface_v1::ExtSessionLockSurfaceV1, ()> for s
 delegate_dispatch!(super::Events: [ext_idle_notification_v1::ExtIdleNotificationV1: bool] => QueueEvents);
 
 impl HandleEvent<ext_idle_notification_v1::ExtIdleNotificationV1, bool> for super::Events {
-  #[cfg_attr(
-    dylint_lib = "explicit016_no_wildcard_arm",
-    expect(
-      explicit016_no_wildcard_arm,
-      reason = "this fixture records idled and resumed from the non-exhaustive idle protocol"
-    )
-  )]
   fn event(
     state: &mut Self,
     _: &ext_idle_notification_v1::ExtIdleNotificationV1,
@@ -562,13 +520,6 @@ impl HandleEvent<ext_idle_notification_v1::ExtIdleNotificationV1, bool> for supe
 delegate_dispatch!(super::Events: [zwlr_screencopy_frame_v1::ZwlrScreencopyFrameV1: ()] => QueueEvents);
 
 impl HandleEvent<zwlr_screencopy_frame_v1::ZwlrScreencopyFrameV1, ()> for super::Events {
-  #[cfg_attr(
-    dylint_lib = "explicit016_no_wildcard_arm",
-    expect(
-      explicit016_no_wildcard_arm,
-      reason = "this fixture only needs shared-memory buffer, ready and failed events from the non-exhaustive screencopy protocol"
-    )
-  )]
   fn event(
     state: &mut Self,
     _: &zwlr_screencopy_frame_v1::ZwlrScreencopyFrameV1,
@@ -606,7 +557,7 @@ pub(super) fn pixels(
   let stride = width.within_limits_multiply(4);
   let length = stride.within_limits_multiply(height);
   let bytes = u64::try_from(length)?;
-  console_core_atomic_writes::run_shared(filesystem::set_file_length(bytes), &file)?;
+  console_operating_system_atomic_writes::run_shared(filesystem::set_file_length(bytes), &file)?;
   let pool = client.shared.create_pool(file.as_fd(), length, &handle, ());
   let buffer = pool.create_buffer(
     0,

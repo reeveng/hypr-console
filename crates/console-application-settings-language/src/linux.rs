@@ -6,12 +6,12 @@ use crate::{
 };
 use console_application_settings_controls::Linux;
 use console_application_settings_general::machine::MachineSetting;
-use console_core_atomic_writes::LocalFiles;
+use console_operating_system_atomic_writes::LocalFiles;
 use console_core_computer_concepts::Equality;
-use console_core_external_programs::Program;
+use console_device_external_programs::Program;
 use console_core_never::Never;
-use console_default_applications::keyboard::LocalDefaults;
-use console_default_applications::keyboard::{Automatic, AutomaticAction};
+use console_device_default_applications::keyboard::LocalDefaults;
+use console_device_default_applications::keyboard::{Automatic, AutomaticAction};
 use console_input_alphabets::Alphabet;
 use console_input_language::LocalLanguage;
 use console_panel_user_interface::before::{LocalObservations, keep, last};
@@ -101,12 +101,12 @@ impl LanguageSettings for Linux {
 struct Description<'a>(&'a str);
 
 fn run(at: &str, what: Description<'_>) -> Result<String, Never> {
-  let Ok(held) = LocalFiles::run(console_core_atomic_writes::read(Path::new(at)));
+  let Ok(held) = LocalFiles::run(console_operating_system_atomic_writes::read(Path::new(at)));
 
   Ok(match held {
-    console_core_atomic_writes::Stored::Text(said) => said,
-    console_core_atomic_writes::Stored::Absent => String::new(),
-    console_core_atomic_writes::Stored::Failed(fault) => {
+    console_operating_system_atomic_writes::Stored::Text(said) => said,
+    console_operating_system_atomic_writes::Stored::Absent => String::new(),
+    console_operating_system_atomic_writes::Stored::Failed(fault) => {
       console_core_logging::warn!(
         "settings-panel: {at} is {}, and it will not be read: {fault}. The list is \
                  drawn empty, which is a machine that says it can do nothing rather than one \
@@ -120,20 +120,6 @@ fn run(at: &str, what: Description<'_>) -> Result<String, Never> {
 }
 
 fn names() -> Result<&'static Names, Never> {
-  #[cfg_attr(
-    dylint_lib = "explicit044_no_ambient_value",
-    allow(
-      explicit044_no_ambient_value,
-      reason = "the names glibc gives the languages it ships, which are part of the installed system and do not change while a panel is up; the panel is an actor whose state is the row someone is looking at, and a table of language names is not that"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit068_no_global_mutable_state",
-    expect(
-      explicit068_no_global_mutable_state,
-      reason = "the process parses the installed ISO name tables once and shares an immutable lookup table"
-    )
-  )]
   static ASKED: OnceLock<Names> = OnceLock::new();
 
   Ok(ASKED.get_or_init(|| {
@@ -144,20 +130,6 @@ fn names() -> Result<&'static Names, Never> {
 }
 
 fn supported_languages() -> Result<&'static Vec<Language>, Never> {
-  #[cfg_attr(
-    dylint_lib = "explicit044_no_ambient_value",
-    allow(
-      explicit044_no_ambient_value,
-      reason = "what glibc can be asked to make, read off the installed system and unchanged while a panel is up; which of them has been made is the half that changes, and `generated` reads that again at every draw"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit068_no_global_mutable_state",
-    expect(
-      explicit068_no_global_mutable_state,
-      reason = "the process discovers installed locales once and only borrows the resulting snapshot"
-    )
-  )]
   static ASKED: OnceLock<Vec<Language>> = OnceLock::new();
 
   Ok(ASKED.get_or_init(|| {

@@ -448,8 +448,8 @@ fn keep_available(
   match Some(song)
     .reject(|path| !path.is_absolute())
     .reject(|path| {
-      !console_core_atomic_writes::LocalFiles::run(
-        console_core_atomic_writes::filesystem::metadata(&path),
+      !console_operating_system_atomic_writes::LocalFiles::run(
+        console_operating_system_atomic_writes::filesystem::metadata(&path),
       )
       .is_ok_and(|info| info.is_file())
     }) {

@@ -219,13 +219,6 @@ mod tests {
       self.traverse_impl(decycler, 0)
     }
 
-    #[cfg_attr(
-      dylint_lib = "explicit049_no_recursion",
-      expect(
-        explicit049_no_recursion,
-        reason = "This test traverses the fixture through a cycle guard to exercise repeated nodes and the depth limit"
-      )
-    )]
     fn traverse_impl(
       &self,
       decycler: &mut TestDecycler,

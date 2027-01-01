@@ -2,10 +2,10 @@ use console_core_time::Duration;
 use std::error::Error;
 use std::path::PathBuf;
 
-use console_core_external_programs::Program;
 use console_core_never::Never;
 use console_core_state_machine::MultiEffectMachine;
-use console_location::{Coordinates, Latitude, Longitude};
+use console_device_external_programs::Program;
+use console_device_geolocation::{Coordinates, Latitude, Longitude};
 use console_program_contract::{
   Answer, Change, Command, Effect, Event, EventGroup, Exit, ExitStatus, Fork, JobId, JobOwner,
   Subscription, Task, Timer,
@@ -284,7 +284,8 @@ fn a_rule_saved_while_the_daemon_is_running_changes_the_wallpaper() -> Result<()
   let table: Set = toml::from_str("[[picture]]\nname = 'bundled'\nsays = 'Bundled'")?;
   let folder = PathBuf::from("/home/ada/.config/console");
   let directory = folder.join("wallpaper-rules");
-  let group = EventGroup::Path(folder);
+  let Ok(path) = console_operating_system::files::file_paths::encode(&folder);
+  let group = EventGroup::Path(path);
   let watch = Subscription::EventGroup(group.clone());
   let script = rule_script(&watch)?;
   let showing = show_rule(&table, &directory, group, script)?;
@@ -843,7 +844,8 @@ fn scene_and_forecast_replies_with_the_same_number_are_independent() -> Result<(
 }
 
 #[test]
-fn the_session_withholds_launch_and_only_thaws_the_same_scene() -> Result<(), Failure> {
+fn a_hidden_login_stops_an_inherited_scene_and_resumes_only_after_exposure() -> Result<(), Failure>
+{
   let input = Input {
     going: Going::KeepGoing,
     pictures: &[],
@@ -855,11 +857,12 @@ fn the_session_withholds_launch_and_only_thaws_the_same_scene() -> Result<(), Fa
   let Ok(light) = sunlight();
 
   for (covered, expected) in [
+    (Covered::Yes, Some((JobId(1), SceneAction::Stop))),
     (Covered::Yes, None),
-    (Covered::No, Some((JobId(1), SceneAction::Start))),
-    (Covered::Yes, Some((JobId(2), SceneAction::Pause))),
+    (Covered::No, Some((JobId(2), SceneAction::Start))),
+    (Covered::Yes, Some((JobId(3), SceneAction::Pause))),
     (Covered::Yes, None),
-    (Covered::No, Some((JobId(3), SceneAction::Resume))),
+    (Covered::No, Some((JobId(4), SceneAction::Resume))),
   ] {
     reading.covered = covered;
     let event = Event::Custom(WallpaperEvent::Observed(reading.clone()));

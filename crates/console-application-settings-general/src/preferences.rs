@@ -3,17 +3,17 @@ use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 
 use console_application_settings_controls::rows::{answer, choices};
-use console_core_atomic_writes::LocalFiles;
+use console_operating_system_atomic_writes::LocalFiles;
 use console_core_controls::Switch;
 use console_core_never::Never;
-use console_core_places::{Base, LocalPlaces};
+use console_device_locations::{Base, LocalPlaces};
 use console_core_schema::{Codec, Schema};
-use console_defaults::LocalDefaults;
-use console_defaults::input::{DESKTOP, Editor, Value};
+use console_device_preferences::LocalDefaults;
+use console_device_preferences::input::{DESKTOP, Editor, Value};
 use console_panel_user_interface::page::{Aside, Handler, Initial, Row, Showing};
 
 pub fn search_terms() -> Result<Vec<&'static str>, Never> {
-  let mut terms = Vec::new();
+  let mut terms = vec![crate::haptics::TITLE, "vibration"];
   let Ok(fields) = DESKTOP.describe();
 
   for field in fields {
@@ -57,6 +57,8 @@ pub(crate) fn rows_in(folder: &Path) -> Result<Vec<Row>, Never> {
     rows.push(row);
   }
 
+  let Ok(feedback) = crate::haptics::rows(folder, &settings);
+  rows.extend(feedback);
   Ok(rows)
 }
 
@@ -173,7 +175,7 @@ pub(crate) fn notify(title: &str, detail: Option<&str>) -> Result<(), Never> {
 }
 
 pub fn toggle<T: Copy + PartialEq + Send + Sync + 'static>(
-  schema: console_defaults::Toggle<T>,
+  schema: console_device_preferences::Toggle<T>,
   current: T,
   apply: impl Fn(&dyn Showing, T) + Send + Sync + 'static,
 ) -> Result<Row, Never> {
@@ -194,7 +196,7 @@ fn switch<T: PartialEq>(current: T, enabled: T, disabled: T) -> Result<(Switch, 
 #[cfg(test)]
 mod tests {
   use super::*;
-  use console_defaults::input::{CapsLock, Placement};
+  use console_device_preferences::input::{CapsLock, Placement};
   use console_panel_user_interface::page::Control;
 
   #[test]
@@ -212,7 +214,7 @@ mod tests {
 
   #[test]
   fn keyboard_switches_present_each_advertised_state() {
-    use console_default_applications::keyboard::{Automatic, AutomaticAction};
+    use console_device_default_applications::keyboard::{Automatic, AutomaticAction};
 
     for action in AutomaticAction::EVERY {
       let Ok(schema) = action.schema();

@@ -19,7 +19,7 @@
 //! out somewhere else and mean the same thing, which is the only way five words
 //! can be offered on a machine this repository has never seen.
 //!
-//! [`console_screen::DRAWN_AT`] is Normal, and it is the one number here that is
+//! [`console_device_screen::DRAWN_AT`] is Normal, and it is the one number here that is
 //! about this desktop rather than about a screen: every surface was drawn and
 //! measured at 1024 across. The rungs either side are a quarter apart or so --
 //! far enough that changing rung is a change someone meant to make.
@@ -89,12 +89,14 @@
 //! would have seen, and the only symptom is a setting that does nothing.
 
 use console_core_never::Never;
+use console_core_schema::{Effect, Selection, Unknown, select_first};
 use console_core_words::Words;
-use console_screen::{Canvas, DRAWN_AT, Fits, Screen, Shape};
+use console_device_screen::{Canvas, DRAWN_AT, Fits, Screen, Shape};
 
 use crate::screens::{Output, Unnamed};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Words)]
+#[schema(written)]
 pub enum Size {
   #[words(written = "tiny")]
   Tiny,
@@ -108,13 +110,7 @@ pub enum Size {
   Huge,
 }
 
-pub const EVERY: [Size; 5] = [
-  Size::Tiny,
-  Size::Smaller,
-  Size::Normal,
-  Size::Bigger,
-  Size::Huge,
-];
+pub const EVERY: &[Size] = Size::VARIANTS;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Across {
@@ -160,21 +156,11 @@ impl Size {
   }
 
   pub fn of(said: &str) -> Result<Option<Self>, Never> {
-    Ok(EVERY.into_iter().find(|size| {
-      let Ok(written) = size.written();
-
-      written == said.trim()
-    }))
+    Ok(match Self::SCHEMA.decode_trimmed(said) {
+      Ok(size) => Some(size),
+      Err(Unknown::Encoding | Unknown::Value) => None,
+    })
   }
-}
-
-pub const NAMED: &str = "scale";
-
-pub fn shaped(shape: Shape) -> Result<&'static str, Never> {
-  Ok(match shape {
-    Shape::Wider => "wider",
-    Shape::Taller => "taller",
-  })
 }
 
 pub fn at(
@@ -182,13 +168,14 @@ pub fn at(
   panel: Output<'_>,
   shape: Shape,
 ) -> Result<std::path::PathBuf, Unnamed> {
-  let Ok(shaped) = shaped(shape);
-
-  panel.path_for(home, &format!("{NAMED}-{shaped}"))
+  let Ok(setting) = crate::screens::scale(shape);
+  setting.at(home, panel)
 }
 
-pub fn current_size(monitors: &[console_monitor::Monitor]) -> Result<Option<Size>, Never> {
-  let Ok(shown) = console_screen::shown(monitors);
+pub fn current_size(
+  monitors: &[console_core_display_modes::Monitor],
+) -> Result<Option<Size>, Never> {
+  let Ok(shown) = console_device_screen::shown(monitors);
 
   let screen = match shown {
     Some(screen) => screen,
@@ -199,32 +186,46 @@ pub fn current_size(monitors: &[console_monitor::Monitor]) -> Result<Option<Size
 }
 
 pub(crate) fn for_screen(screen: &Screen) -> Result<Option<Size>, Never> {
-  let mode = (i64::from(screen.mode.width), i64::from(screen.mode.height));
-  let actual_scale = |size: Size| {
-    let Ok(scale) = size.scale_on(screen);
-    scale
-  };
-  let exact = EVERY
-    .into_iter()
-    .find(|size| (actual_scale(*size) - screen.scale).abs() < 0.0001);
+  let Ok(exact) = matching_size(screen, Alignment::Exact);
 
-  Ok(exact.or_else(|| {
-    EVERY.into_iter().find(|size| {
-      let requested = console_compositor::setup::OutputScale(actual_scale(*size));
-      let Ok(adjusted) = crate::display::pixel_aligned_scale(mode, requested);
-      (adjusted.0 - screen.scale).abs() < 0.0001
-    })
-  }))
+  match exact {
+    Some(size) => Ok(Some(size)),
+    None => matching_size(screen, Alignment::PixelAligned),
+  }
 }
 
 #[derive(Clone, Copy)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "this dimensionless pixel density ratio is the scalar accepted by compositor monitor rules"
-  )
-)]
+enum Alignment {
+  Exact,
+  PixelAligned,
+}
+
+fn matching_size(screen: &Screen, alignment: Alignment) -> Result<Option<Size>, Never> {
+  use std::cmp::Ordering;
+
+  select_first(Size::VARIANTS, |&size| {
+    move |_: &mut ()| {
+      let Ok(scale) = size.scale_on(screen);
+      let actual = match alignment {
+        Alignment::Exact => scale,
+        Alignment::PixelAligned => {
+          let mode = (i64::from(screen.mode.width), i64::from(screen.mode.height));
+          let requested = console_compositor::setup::OutputScale(scale);
+          let Ok(adjusted) = crate::display::pixel_aligned_scale(mode, requested);
+          adjusted.0
+        }
+      };
+
+      Ok(match (actual - screen.scale).abs().partial_cmp(&0.0001) {
+        Some(Ordering::Less) => Selection::Take(size),
+        Some(Ordering::Equal | Ordering::Greater) | None => Selection::Skip,
+      })
+    }
+  })
+  .run(&mut ())
+}
+
+#[derive(Clone, Copy)]
 pub struct DisplayScale(pub f64);
 
 impl From<f64> for DisplayScale {
@@ -263,14 +264,14 @@ mod tests {
       },
       refresh: 60,
       scale: 1.0,
-      transform: console_screen::Transform::Normal,
+      transform: console_device_screen::Transform::Normal,
     })
   }
 
   fn scales(screen: &Screen) -> Result<Vec<f64>, Never> {
     Ok(
       EVERY
-        .into_iter()
+        .iter()
         .map(|size| {
           let Ok(scale) = size.scale_on(screen);
 
@@ -295,7 +296,7 @@ mod tests {
   fn divides_into_whole_pixels(screen: &Screen) -> Result<(), Never> {
     let Ok(held) = screen.pixels();
 
-    for size in EVERY {
+    for &size in EVERY {
       let Ok(scale) = size.scale_on(screen);
       let Ok(written) = size.written();
 
@@ -315,7 +316,7 @@ mod tests {
 
   #[test]
   fn the_offered_sizes_divide_the_panel_into_whole_pixels() -> Result<(), Failure> {
-    let screen = console_screen::from_hyprland_config()?;
+    let screen = console_device_screen::from_hyprland_config()?;
     let Ok(()) = divides_into_whole_pixels(&screen);
 
     Ok(())
@@ -329,7 +330,7 @@ mod tests {
 
   #[test]
   fn the_rungs_are_the_numbers_they_always_were_on_this_device() -> Result<(), Failure> {
-    let screen = console_screen::from_hyprland_config()?;
+    let screen = console_device_screen::from_hyprland_config()?;
 
     assert_eq!(
       scales(&screen),
@@ -356,7 +357,7 @@ mod tests {
       },
       refresh: 60,
       scale: 1.0,
-      transform: console_screen::Transform::Normal,
+      transform: console_device_screen::Transform::Normal,
     };
 
     let Ok(smaller) = Size::Smaller.width();
@@ -380,7 +381,7 @@ mod tests {
 
   #[test]
   fn normal_is_the_size_this_device_is_set_up_as() -> Result<(), Failure> {
-    let screen = console_screen::from_hyprland_config()?;
+    let screen = console_device_screen::from_hyprland_config()?;
 
     assert_eq!(Size::Normal.scale_on(&screen), Ok(screen.scale));
 
@@ -389,7 +390,7 @@ mod tests {
 
   #[test]
   fn the_ladder_climbs_and_every_step_is_one_anyone_would_see() -> Result<(), Failure> {
-    let screen = console_screen::from_hyprland_config()?;
+    let screen = console_device_screen::from_hyprland_config()?;
     let Ok(scales) = scales(&screen);
 
     for (below, above) in scales.iter().zip(scales.iter().skip(1)) {
@@ -405,7 +406,7 @@ mod tests {
 
   #[test]
   fn the_bottom_of_the_ladder_is_the_panel_at_its_own_pixels() -> Result<(), Failure> {
-    let screen = console_screen::from_hyprland_config()?;
+    let screen = console_device_screen::from_hyprland_config()?;
     let Ok(tiny) = Size::Tiny.scale_on(&screen);
     let Ok(logical) = screen.logical_at(tiny);
     let Ok(scales) = scales(&screen);
@@ -488,7 +489,7 @@ mod tests {
 
   #[test]
   fn the_compositor_is_handed_a_whole_screen_and_not_just_a_number() -> Result<(), Failure> {
-    let screen = console_screen::from_hyprland_config()?;
+    let screen = console_device_screen::from_hyprland_config()?;
     let Ok(bigger) = Size::Bigger.scale_on(&screen);
     let Ok(said) = lua_for(&screen, DisplayScale(bigger));
 
@@ -503,7 +504,7 @@ mod tests {
   #[test]
   fn the_touchscreen_is_read_through_the_quarter_the_picture_is_drawn_at() -> Result<(), Failure>
   {
-    let declared = console_screen::from_hyprland_config()?;
+    let declared = console_device_screen::from_hyprland_config()?;
 
     for transform in console_core_screen_orientation::EVERY {
       let screen = Screen {
@@ -547,7 +548,7 @@ mod tests {
 
   #[test]
   fn the_answer_is_written_down_as_the_rung_it_names() {
-    for size in EVERY {
+    for &size in EVERY {
       let Ok(written) = size.written();
 
       assert_eq!(Size::of(written), Ok(Some(size)));

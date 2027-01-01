@@ -8,12 +8,14 @@ authors = ["Axel Forsman <axelsfor@gmail.com>", "Mingzhen Zhuang <superfrankie62
 repository = "https://github.com/axelf4/unicode-linebreak"
 description = "Unicode line breaking with cancellable character iteration"
 
+[package.metadata.console]
+freestanding = "core"
+
 [lib]
 name = "console_core_line_breaking"
 path = "src/lib.rs"
 
 [dependencies]
-console-core-application-programming-interface-compatibility.workspace = true
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true
 

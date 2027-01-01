@@ -4,7 +4,7 @@ warning: review manual escaping or decoding with `strip_prefix`
 LL |     let _ = text.strip_prefix(FILE);
    |             ^^^^^^^^^^^^^^^^^^^^^^^
    |
-   = help: use `console_core_file_uniform_resource_locators::path` to percent-decode file path bytes. Validate any authority separately
+   = help: use `console_operating_system_file_uniform_resource_locators::path` to percent-decode file path bytes. Validate any authority separately
    = note: `#[warn(explicit135_owned_escaping)]` on by default
 
 warning: review manual escaping or decoding with `trim_start_matches`

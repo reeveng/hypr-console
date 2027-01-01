@@ -19,20 +19,6 @@ use crate::common::FloatFuncs;
 
 pub const DEFAULT_ACCURACY: f64 = 1e-6;
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  allow(
-    explicit002_infallible_result,
-    reason = "ParamCurve preserves its signature because Kurbo clients use its return values directly"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  allow(
-    explicit067_no_unit_less_quantity,
-    reason = "Kurbo clients supply ParamCurve coordinates and curve parameters as f64"
-  )
-)]
 pub trait ParamCurve: Sized {
   fn eval(&self, t: f64) -> Point;
 
@@ -55,20 +41,6 @@ pub trait ParamCurve: Sized {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  allow(
-    explicit002_infallible_result,
-    reason = "ParamCurveDeriv preserves its signature because Kurbo clients use its return values directly"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  allow(
-    explicit067_no_unit_less_quantity,
-    reason = "Kurbo clients supply ParamCurveDeriv coordinates and curve parameters as f64"
-  )
-)]
 pub trait ParamCurveDeriv {
   type DerivResult: ParamCurve;
 
@@ -86,27 +58,6 @@ pub trait ParamCurveDeriv {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  allow(
-    explicit002_infallible_result,
-    reason = "ParamCurveArclen preserves its signature because Kurbo clients use its return values directly"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit024_no_swappable_params",
-  allow(
-    explicit024_no_swappable_params,
-    reason = "Kurbo clients call ParamCurveArclen with the upstream positional argument order"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  allow(
-    explicit067_no_unit_less_quantity,
-    reason = "Kurbo clients supply ParamCurveArclen coordinates and curve parameters as f64"
-  )
-)]
 pub trait ParamCurveArclen: ParamCurve {
   fn arclen(&self, accuracy: f64) -> f64;
 
@@ -139,24 +90,10 @@ pub trait ParamCurveArclen: ParamCurve {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  allow(
-    explicit067_no_unit_less_quantity,
-    reason = "Kurbo clients supply ParamCurveArea coordinates and curve parameters as f64"
-  )
-)]
 pub trait ParamCurveArea {
   fn signed_area(&self) -> f64;
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  allow(
-    explicit067_no_unit_less_quantity,
-    reason = "Kurbo clients supply Nearest coordinates and curve parameters as f64"
-  )
-)]
 #[derive(Debug, Clone, Copy)]
 pub struct Nearest {
   pub distance_sq: f64,
@@ -191,31 +128,10 @@ impl Nearest {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  allow(
-    explicit067_no_unit_less_quantity,
-    reason = "Kurbo clients supply ParamCurveNearest coordinates and curve parameters as f64"
-  )
-)]
 pub trait ParamCurveNearest {
   fn nearest(&self, p: Point, accuracy: f64) -> Nearest;
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  allow(
-    explicit002_infallible_result,
-    reason = "ParamCurveCurvature preserves its signature because Kurbo clients use its return values directly"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  allow(
-    explicit067_no_unit_less_quantity,
-    reason = "Kurbo clients supply ParamCurveCurvature coordinates and curve parameters as f64"
-  )
-)]
 pub trait ParamCurveCurvature: ParamCurveDeriv
 where
   Self::DerivResult: ParamCurveDeriv,
@@ -232,16 +148,8 @@ where
   }
 }
 
-pub const MAX_EXTREMA: console_core_application_programming_interface_compatibility::NativeSize =
-  4;
+pub const MAX_EXTREMA: usize = 4;
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  allow(
-    explicit002_infallible_result,
-    reason = "ParamCurveExtrema preserves its signature because Kurbo clients use its return values directly"
-  )
-)]
 pub trait ParamCurveExtrema: ParamCurve {
   fn extrema(&self) -> FixedVec<f64, MAX_EXTREMA>;
 

@@ -43,7 +43,7 @@
 //! toolkit's. What replaced them is what was already here for films: ffmpeg
 //! reads every one of these types, scales while it reads, and writes out the
 //! run of RGBA a surface puts in a buffer -- so one package decodes the whole
-//! list, `console-pictures` is the one place that calls it, and the types a
+//! list, `console-media-pictures` is the one place that calls it, and the types a
 //! phone writes are read by dav1d and hevc rather than by an optional
 //! dependency of a dependency.
 //!
@@ -57,7 +57,7 @@
 //!
 //! A drawing is not on the list at all. SVG was the one thing ffmpeg does not
 //! read, and librsvg drew it as `rsvg-convert` until the renderer moved into
-//! the tree; `console-pictures` now draws one in its own process, so no
+//! the tree; `console-media-pictures` now draws one in its own process, so no
 //! package stands behind it.
 //!
 //! libvips was considered and is not being used. It is a processing library
@@ -70,7 +70,7 @@
 //! is slow, or the panel's RSS is ugly while one is open, that is the finding
 //! that justifies it. Nothing here has measured it.
 
-use console_content_types::MimeType;
+use console_device_content_types::MimeType;
 use console_core_never::Never;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

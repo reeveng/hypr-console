@@ -78,19 +78,19 @@ impl ShapedTextWidth {
 type InstalledMonospaceFont = (String, String, Arc<[u8]>, u32);
 
 fn installed_monospace_font() -> Result<InstalledMonospaceFont, Box<dyn std::error::Error>> {
-    let mut fonts = usvg::console_core_font_database::Database::new();
-    let Ok(()) = usvg::console_core_font_database::LocalFontSources::run(fonts.load_system_fonts());
+    let mut fonts = usvg::console_operating_system_font_database::Database::new();
+    let Ok(()) = usvg::console_operating_system_font_database::LocalFontSources::run(fonts.load_system_fonts());
     let face = fonts
         .faces()
         .find(|face| {
-            face.pitch == usvg::console_core_font_database::Pitch::Fixed
-                && face.weight == usvg::console_core_font_database::Weight::NORMAL
-                && face.style == usvg::console_core_font_database::Style::Normal
+            face.pitch == usvg::console_operating_system_font_database::Pitch::Fixed
+                && face.weight == usvg::console_operating_system_font_database::Weight::NORMAL
+                && face.style == usvg::console_operating_system_font_database::Style::Normal
         })
         .or_else(|| {
             fonts
                 .faces()
-                .find(|face| face.pitch == usvg::console_core_font_database::Pitch::Fixed)
+                .find(|face| face.pitch == usvg::console_operating_system_font_database::Pitch::Fixed)
         })
         .ok_or("no installed monospace font found")?;
     let face_id = face.id;

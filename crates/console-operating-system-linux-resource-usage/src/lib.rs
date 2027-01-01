@@ -108,24 +108,26 @@
 #![forbid(unsafe_code)]
 
 use console_core_arithmetic::{Percent, Portion, WithinLimitsAdd};
-use console_core_places::LocalPlaces;
+use console_device_locations::LocalPlaces;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use console_core_atomic_writes::{Effect, LocalFiles, filesystem, read};
-use console_core_external_programs::Program;
+use console_operating_system_atomic_writes::{Effect, LocalFiles, filesystem, read};
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::Program;
 use console_core_finite_numbers::FiniteF64;
 use console_core_never::Never;
 use console_core_number_conversion::{Float, fitted, index};
 use console_operating_system_battery::{PowerSource, charge, power_source};
 use console_operating_system_linux_battery::{LocalBattery, first_system_battery};
-use console_response_times::{LocalTiming, TimingSources, measuring};
+use console_program_response_times::{LocalTiming, TimingSources, measuring};
 
-pub use console_resource_usage::Sample;
-use console_resource_usage::{
-  EncodingError, MAX_RECORD_BYTES, Moment, Power, Seconds, Supply, WattHours, largest, serialize,
+pub use console_core_resource_usage::Sample;
+use console_device_resource_log::{EncodingError, MAX_RECORD_BYTES, serialize};
+use console_core_resource_usage::{
+  Moment, Power, Seconds, Supply, WattHours, largest,
 };
 
 mod hardware;
@@ -211,13 +213,13 @@ impl LocalResources {
   pub fn run<Value, Failure>(
     effect: impl Effect<Value, Failure, Self>,
   ) -> Result<Value, Failure> {
-    effect.provide_service(Self).run(&mut ())
+    effect.provide(Self).run(&mut ())
   }
 }
 
 impl Service for LocalResources {
   fn log_path(&mut self) -> Result<Option<PathBuf>, Never> {
-    let Ok(ours) = LocalPlaces::run(console_core_places::Base::State.ours());
+    let Ok(ours) = LocalPlaces::run(console_device_locations::Base::State.ours());
 
     Ok(ours.map(|ours_2| ours_2.join(STORE)))
   }
@@ -279,7 +281,7 @@ fn kernel_device(at: &Path) -> Result<Option<PathBuf>, Never> {
 
 fn kernel_word(at: &Path) -> Result<Option<String>, Never> {
   Ok(
-    match LocalFiles::run(console_core_atomic_writes::read_bounded_text(at, 128)) {
+    match LocalFiles::run(console_operating_system_atomic_writes::read_bounded_text(at, 128)) {
       Ok(word) => Some(word.trim().to_owned()),
       Err(_unavailable) => None,
     },
@@ -340,8 +342,8 @@ fn slept() -> Result<f64, Never> {
 }
 
 fn gpu() -> Result<Option<f64>, Never> {
-  let sensors = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_directory(SENSORS),
+  let sensors = match console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_directory(SENSORS),
   ) {
     Ok(sensors) => sensors,
     Err(_nothing_to_ask) => return Ok(None),
@@ -435,8 +437,8 @@ struct Running {
 }
 
 fn running_processes() -> Result<Running, Never> {
-  let running = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_directory(RUNNING),
+  let running = match console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_directory(RUNNING),
   ) {
     Ok(running) => running,
     Err(_nothing_to_ask) => {
@@ -633,8 +635,8 @@ fn dump_program_with_time(
 }
 
 fn crashes() -> Result<Vec<(String, f64)>, Never> {
-  let dumps = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_directory(COREDUMPS),
+  let dumps = match console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_directory(COREDUMPS),
   ) {
     Ok(dumps) => dumps,
     Err(_nothing_to_ask) => return Ok(Vec::new()),
@@ -746,7 +748,7 @@ fn power_reading(
   let Ok(supply) = supply_for(sample);
   let Ok(profile) = kernel_word(Path::new("/sys/firmware/acpi/platform_profile"));
   let Ok(boot) = kernel_word(Path::new("/proc/sys/kernel/random/boot_id"));
-  let Ok(build) = LocalTiming::run(console_response_times::observation::build());
+  let Ok(build) = LocalTiming::run(console_program_response_times::observation::build());
   let Ok(brightness_percent) = brightness();
 
   Ok(Moment {
@@ -828,8 +830,8 @@ fn append_moment(at: &Path, moment: &Moment) -> Result<(), Unsaid> {
   let text = append_text(moment)?;
 
   match at.parent() {
-    Some(holding) => console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::create_folders(holding),
+    Some(holding) => console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::create_folders(holding),
     )
     .map_err(|fault| Unsaid::Making(holding.to_path_buf(), fault))?,
     None => {}

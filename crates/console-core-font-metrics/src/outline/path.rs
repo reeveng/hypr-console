@@ -12,20 +12,15 @@ use core::fmt;
 #[derive(Clone, Debug)]
 pub enum ToPathError {
   #[doc = " Contour end point at this index was less than its preceding end point."]
-  ContourOrder(::console_core_application_programming_interface_compatibility::NativeSize),
+  ContourOrder(u64),
   #[doc = " Expected a quadratic off-curve point at this index."]
-  ExpectedQuad(::console_core_application_programming_interface_compatibility::NativeSize),
+  ExpectedQuad(u64),
   #[doc = " Expected a quadratic off-curve or on-curve point at this index."]
-  ExpectedQuadOrOnCurve(
-    ::console_core_application_programming_interface_compatibility::NativeSize,
-  ),
+  ExpectedQuadOrOnCurve(u64),
   #[doc = " Expected a cubic off-curve point at this index."]
-  ExpectedCubic(::console_core_application_programming_interface_compatibility::NativeSize),
+  ExpectedCubic(u64),
   #[doc = " Expected number of points to == number of flags"]
-  PointFlagMismatch {
-    num_points: ::console_core_application_programming_interface_compatibility::NativeSize,
-    num_flags: ::console_core_application_programming_interface_compatibility::NativeSize,
-  },
+  PointFlagMismatch { num_points: u64, num_flags: u64 },
 }
 
 impl fmt::Display for ToPathError {
@@ -74,7 +69,7 @@ pub(crate) fn to_path<C: PointCoord>(
 ) -> Result<(), ToPathError> {
   let mut start_ix = 0;
 
-  for (contour_ix, contours_element) in contours.iter().enumerate() {
+  for (contour_ix, contours_element) in (0_u64..).zip(contours) {
     let end_ix = {
       let Ok(migrated_value) =
         console_core_number_conversion::wrapped::<_, u64>(*contours_element);
@@ -92,11 +87,13 @@ pub(crate) fn to_path<C: PointCoord>(
     let points_2 = points
       .get(indices_inclusive.clone())
       .ok_or(ToPathError::ContourOrder(contour_ix))?;
+    let Ok(num_points) = console_core_number_conversion::fixed_index(points_2.len());
+    let Ok(num_flags) = console_core_number_conversion::fixed_index(flags.len());
     let flags_2 = flags
       .get(indices_inclusive)
       .ok_or(ToPathError::PointFlagMismatch {
-        num_points: points_2.len(),
-        num_flags: flags.len(),
+        num_points,
+        num_flags,
       })?;
     let endpoint = |(point, flags_3): (&Point<C>, &PointFlags)| ContourPoint {
       x: point.x,
@@ -127,17 +124,13 @@ pub(crate) fn to_path<C: PointCoord>(
       path_style,
       pen,
     )
-    .map_err(|e| {
-      let Ok(start) = console_core_number_conversion::index(start_ix);
-
-      match &e {
-        ToPathError::ExpectedCubic(ix) => ToPathError::ExpectedCubic(ix.wrapping_add(start)),
-        ToPathError::ExpectedQuad(ix) => ToPathError::ExpectedQuad(ix.wrapping_add(start)),
-        ToPathError::ExpectedQuadOrOnCurve(ix) => {
-          ToPathError::ExpectedQuadOrOnCurve(ix.wrapping_add(start))
-        }
-        ToPathError::ContourOrder(_) | ToPathError::PointFlagMismatch { .. } => e,
+    .map_err(|e| match &e {
+      ToPathError::ExpectedCubic(ix) => ToPathError::ExpectedCubic(ix.wrapping_add(start_ix)),
+      ToPathError::ExpectedQuad(ix) => ToPathError::ExpectedQuad(ix.wrapping_add(start_ix)),
+      ToPathError::ExpectedQuadOrOnCurve(ix) => {
+        ToPathError::ExpectedQuadOrOnCurve(ix.wrapping_add(start_ix))
       }
+      ToPathError::ContourOrder(_) | ToPathError::PointFlagMismatch { .. } => e,
     })?;
     start_ix = end_ix.within_limits_add(1);
   }
@@ -197,10 +190,10 @@ pub(crate) fn contour_to_path<C: PointCoord>(
   pen: &mut impl OutlinePen,
 ) -> Result<(), ToPathError> {
   match first_point.flags.point_control() {
-    PointControl::Cubic => {
+    Ok(PointControl::Cubic) => {
       return Err(ToPathError::ExpectedQuadOrOnCurve(0));
     }
-    PointControl::Quadratic | PointControl::None => {}
+    Ok(PointControl::Quadratic | PointControl::None) => {}
   }
 
   match style {
@@ -220,17 +213,17 @@ fn contour_to_path_freetype<C: PointCoord>(
   let mut omit_last = false;
 
   let start_point = match first_point.flags.point_control() {
-    PointControl::Quadratic => match last_point.flags.curve_membership() {
-      CurveMembership::OnCurve => {
+    Ok(PointControl::Quadratic) => match last_point.flags.curve_membership() {
+      Ok(CurveMembership::OnCurve) => {
         omit_last = true;
         last_point
       }
-      CurveMembership::OffCurve => {
+      Ok(CurveMembership::OffCurve) => {
         let Ok(explicit_value) = last_point.midpoint(first_point);
         explicit_value
       }
     },
-    PointControl::Cubic | PointControl::None => {
+    Ok(PointControl::Cubic | PointControl::None) => {
       points_2.next();
       first_point
     }
@@ -266,7 +259,7 @@ fn contour_to_path_harfbuzz<C: PointCoord>(
   let mut trailing_points = [None; 2];
 
   let start_point = match first_point.flags.point_control() {
-    PointControl::Quadratic => {
+    Ok(PointControl::Quadratic) => {
       points_2.next();
 
       let next_point = match points_2.peek().copied() {
@@ -275,13 +268,13 @@ fn contour_to_path_harfbuzz<C: PointCoord>(
       };
 
       match next_point.flags.curve_membership() {
-        CurveMembership::OnCurve => {
+        Ok(CurveMembership::OnCurve) => {
           points_2.next();
           trailing_points = [Some((0, first_point)), Some((1, next_point))];
 
           next_point
         }
-        CurveMembership::OffCurve => {
+        Ok(CurveMembership::OffCurve) => {
           trailing_points = [Some((0, first_point)), None];
 
           {
@@ -291,7 +284,7 @@ fn contour_to_path_harfbuzz<C: PointCoord>(
         }
       }
     }
-    PointControl::Cubic | PointControl::None => {
+    Ok(PointControl::Cubic | PointControl::None) => {
       points_2.next();
       first_point
     }
@@ -337,7 +330,10 @@ where
     point: ContourPoint<C>,
     pen: &mut impl OutlinePen,
   ) -> Result<(), ToPathError> {
-    match (*self, point.flags.point_control()) {
+    match (*self, {
+      let Ok(parsed) = point.flags.point_control();
+      parsed
+    }) {
       (Self::Empty, PointControl::Quadratic) => *self = Self::PendingQuad(point),
       (Self::Empty, PointControl::Cubic) => *self = Self::PendingCubic(point),
       (Self::Empty, PointControl::None) => {
@@ -356,10 +352,7 @@ where
         *self = Self::PendingQuad(point);
       }
       (Self::PendingQuad(_), PointControl::Cubic) => {
-        return Err(ToPathError::ExpectedQuadOrOnCurve({
-          let Ok(converted) = console_core_number_conversion::index(ix);
-          converted
-        }));
+        return Err(ToPathError::ExpectedQuadOrOnCurve(ix));
       }
       (Self::PendingQuad(quad), PointControl::None) => {
         let Ok(c0) = quad.point_f32();
@@ -372,10 +365,7 @@ where
       }
       (Self::PendingCubic(_), PointControl::Quadratic | PointControl::None)
       | (Self::TwoPendingCubics(_, _), PointControl::Quadratic) => {
-        return Err(ToPathError::ExpectedCubic({
-          let Ok(converted) = console_core_number_conversion::index(ix);
-          converted
-        }));
+        return Err(ToPathError::ExpectedCubic(ix));
       }
       (Self::TwoPendingCubics(cubic0, cubic1), PointControl::Cubic) => {
         let Ok(c0) = cubic0.point_f32();
@@ -409,7 +399,10 @@ where
     match self {
       Self::Empty => {}
       Self::PendingQuad(_) | Self::PendingCubic(_) | Self::TwoPendingCubics(..) => {
-        start_point.flags = PointFlags::on_curve();
+        start_point.flags = {
+          let Ok(parsed) = PointFlags::on_curve();
+          parsed
+        };
         self.emit(start_ix, start_point, pen)?;
       }
     }
@@ -452,14 +445,20 @@ mod tests {
       Ok(value)
     }
 
-    let mut flags = [PointFlags::off_curve_quad(); 4];
+    let mut flags = [{
+      let Ok(parsed) = PointFlags::off_curve_quad();
+      parsed
+    }; 4];
 
     match crate::explicit_answers::Flag::from(all_off_curve) {
       crate::explicit_answers::Flag::Clear => {
         *{
           let [_, _explicit_part, ..] = &mut flags;
           _explicit_part
-        } = PointFlags::on_curve();
+        } = {
+          let Ok(parsed) = PointFlags::on_curve();
+          parsed
+        };
       }
       crate::explicit_answers::Flag::Set => {}
     }
@@ -484,7 +483,7 @@ mod tests {
         explicit_value
       }),
     ];
-    let mut pen = SvgPen::with_precision(1);
+    let Ok(mut pen) = SvgPen::with_precision(1);
     to_path(&points, &flags, &contours, path_style, &mut pen)?;
     assert_eq!(pen.as_ref(), expected);
 

@@ -835,7 +835,7 @@ fn decompose_clusters_idx_steps(
   single: DecompositionPreference,
   count: u64,
   end: &mut u64,
-) -> Result<std::ops::Range<u64>, crate::BufferLimit> {
+) -> Result<core::ops::Range<u64>, crate::BufferLimit> {
   match LowerBound::from(*end < count) {
     LowerBound::Below => {
       *end = end.wrapping_sub(1);
@@ -1113,7 +1113,7 @@ fn map_variation_cluster_for_idx_step(
 fn map_variation_cluster_idx_steps(
   ctx: &mut hb_ot_shape_normalize_context_t,
   end: u64,
-) -> Result<std::ops::Range<u64>, crate::BufferLimit> {
+) -> Result<core::ops::Range<u64>, crate::BufferLimit> {
   let current_2 = ctx.buffer.cur(0)?;
   let Ok(base) = (current_2).as_codepoint();
   let current_3 = ctx.buffer.cur(1)?;

@@ -16,7 +16,7 @@
 //! inside the archive is a wrapper to lift away. This is the part that touches
 //! the machine.
 
-use console_core_atomic_writes::LocalFiles;
+use console_operating_system_atomic_writes::LocalFiles;
 use std::ffi::OsString;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
@@ -26,11 +26,11 @@ use console_application_files::paths::ChildName;
 use console_application_files::places::Is;
 use console_application_files::unzipping;
 use console_core_arguments::{Command, Operands, ValidationError, read};
-use console_core_external_programs::LocalPrograms;
+use console_device_external_programs::LocalPrograms;
 use console_core_iteration::Step;
 use console_core_never::Never;
 use console_core_state_machine::{MultiEffectMachine, Transition};
-use console_core_temporary_directories::{LocalTemporaryDirectories, create_private};
+use console_operating_system_temporary_directories::{LocalTemporaryDirectories, create_private};
 use console_notifications_client::saying::Content;
 
 #[path = "files-unzip/extraction.rs"]
@@ -352,7 +352,7 @@ fn run_extract<E: std::fmt::Display>(
 ) -> Result<(), Failure> {
   let contents = staging.join(extraction::CONTENTS);
 
-  LocalFiles::run(console_core_atomic_writes::filesystem::create_directory(
+  LocalFiles::run(console_operating_system_atomic_writes::filesystem::create_directory(
     &contents,
   ))
   .map_err(|fault| Failure::Detail(fault.to_string()))?;
@@ -370,7 +370,7 @@ fn publish_name(
     None => destination,
   };
 
-  match LocalFiles::run(console_core_atomic_writes::rename_without_overwriting(
+  match LocalFiles::run(console_operating_system_atomic_writes::rename_without_overwriting(
     source, target,
   )) {
     Ok(()) => Ok(Renamed::Published),
@@ -411,7 +411,7 @@ fn told(archive: &Source<'_>, failure: Failure) -> Result<(), Never> {
 }
 
 fn clean(staging: &Path) -> Result<(), Never> {
-  match LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+  match LocalFiles::run(console_operating_system_atomic_writes::filesystem::remove_folder_tree(
     staging,
   )) {
     Ok(()) => {}
@@ -461,8 +461,8 @@ fn collision(fault: io::Error) -> io::Result<Option<PathBuf>> {
 }
 
 fn inside(unpacking: &Path) -> Result<Vec<(OsString, Is)>, Never> {
-  let reading = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_directory(unpacking),
+  let reading = match console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_directory(unpacking),
   ) {
     Ok(reading) => reading,
     Err(_unreadable) => return Ok(Vec::new()),
@@ -473,8 +473,8 @@ fn inside(unpacking: &Path) -> Result<Vec<(OsString, Is)>, Never> {
       .flatten()
       .map(|entry| {
         let name = entry.file_name();
-        let is = match console_core_atomic_writes::LocalFiles::run(
-          console_core_atomic_writes::filesystem::metadata(entry.path()),
+        let is = match console_operating_system_atomic_writes::LocalFiles::run(
+          console_operating_system_atomic_writes::filesystem::metadata(entry.path()),
         ) {
           Ok(metadata) => Is::from(metadata.is_dir()),
           Err(_unavailable) => Is::AFile,
@@ -514,7 +514,7 @@ mod tests {
     let code = publish_native(&scratch)?;
     assert_eq!(code, ExitCode::SUCCESS);
     confirm(&scratch)?;
-    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+    LocalFiles::run(console_operating_system_atomic_writes::filesystem::remove_folder_tree(
       scratch,
     ))?;
 
@@ -522,8 +522,8 @@ mod tests {
   }
 
   fn scratch_dir() -> io::Result<PathBuf> {
-    console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::private("files-unzip"),
+    console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::private("files-unzip"),
     )
     .map_err(io::Error::other)
   }
@@ -532,10 +532,10 @@ mod tests {
     let first = staging_in(scratch)?;
     let second = staging_in(scratch)?;
     assert_ne!(first, second);
-    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+    LocalFiles::run(console_operating_system_atomic_writes::filesystem::remove_folder_tree(
       first,
     ))?;
-    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+    LocalFiles::run(console_operating_system_atomic_writes::filesystem::remove_folder_tree(
       second,
     ))?;
 
@@ -544,8 +544,8 @@ mod tests {
 
   fn publish_native(scratch: &Path) -> io::Result<ExitCode> {
     let existing = scratch.join("Archive");
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::symbolic_link("does not exist", &existing),
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::symbolic_link("does not exist", &existing),
     )?;
     let name = OsString::from_vec(b"wrapper-\xff".to_vec());
     let Ok(code) = unpacked(
@@ -564,11 +564,11 @@ mod tests {
   fn plant(staging: &Path, name: &OsString) -> io::Result<()> {
     let child = ChildName::new(name).map_err(io::Error::other)?;
     let wrapper = staging.join(child);
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::create_directory(&wrapper),
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::create_directory(&wrapper),
     )?;
 
-    LocalFiles::run(console_core_atomic_writes::whole(
+    LocalFiles::run(console_operating_system_atomic_writes::whole(
       &wrapper.join("contents"),
       b"unpacked",
     ))
@@ -576,15 +576,15 @@ mod tests {
   }
 
   fn confirm(scratch: &Path) -> io::Result<()> {
-    let dir = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_directory(scratch),
+    let dir = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read_directory(scratch),
     )?;
     assert_eq!(dir.count(), 2);
-    let existing_link = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_link(scratch.join("Archive")),
+    let existing_link = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read_link(scratch.join("Archive")),
     )?;
-    let bytes = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read(scratch.join("Archive 2/contents")),
+    let bytes = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read(scratch.join("Archive 2/contents")),
     )?;
     assert_eq!(existing_link, Path::new("does not exist"));
     assert_eq!(bytes, b"unpacked");

@@ -24,13 +24,6 @@ pub struct hb_ot_map_t {
 
 type LookupStages = ([Vec<lookup_map_t>; 2], [Vec<StageMap>; 2]);
 
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  expect(
-    explicit048_no_unreal_state,
-    reason = "ZWNJ and ZWJ handling, random alternate selection and syllable boundaries are independent feature flags"
-  )
-)]
 struct LookupOptions {
   mask: hb_mask_t,
   auto_zwnj: bool,
@@ -40,13 +33,6 @@ struct LookupOptions {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  expect(
-    explicit048_no_unreal_state,
-    reason = "Substitution and positioning indices are optional independently of the feature flags for joiners, alternates and syllables"
-  )
-)]
 pub struct feature_map_t {
   tag: Tag,
 
@@ -63,13 +49,6 @@ pub struct feature_map_t {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  expect(
-    explicit048_no_unreal_state,
-    reason = "Each lookup inherits independently configurable joiner handling, random alternates and syllable boundaries"
-  )
-)]
 pub struct lookup_map_t {
   pub index: u16,
 
@@ -829,7 +808,7 @@ impl<'a> hb_ot_map_builder_t<'a> {
   fn collect_lookup_stages_for_stage(
     lookups: &mut Vec<lookup_map_t>,
     output_stages: &mut Vec<StageMap>,
-    pauses: &mut std::iter::Peekable<std::slice::Iter<'_, stage_info_t>>,
+    pauses: &mut core::iter::Peekable<core::slice::Iter<'_, stage_info_t>>,
     stage: u64,
   ) -> Result<(), Never> {
     match pauses.next_if(|pause| pause.index == stage) {

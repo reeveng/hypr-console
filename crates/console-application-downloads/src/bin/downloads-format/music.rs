@@ -1,22 +1,22 @@
 //! Music conversion owns its lock through discovery, encoding and publishing.
 //! Its driver reads bounded batches and runs one conversion at a time.
 
-use console_core_atomic_writes::LocalFiles;
+use console_operating_system_atomic_writes::LocalFiles;
 use std::fs::{File, TryLockError};
 use std::io;
 use std::path::Path;
 use std::process::ExitCode;
 
-use console_concurrency::Cores;
-use console_core_directory_listing::{Entry, recursive};
 use console_core_effect::{Cause, Exit, acquire_release};
 use console_core_iteration::{Step, iterate};
 use console_core_never::Never;
-use console_core_places::Base;
-use console_core_places::LocalPlaces;
 use console_core_state_machine::{
   EffectDependencies, Service, SingleEffectMachine, SingleTransition,
 };
+use console_device_locations::Base;
+use console_device_locations::LocalPlaces;
+use console_operating_system_directory_listing::{Entry, recursive};
+use console_operating_system_workers::Cores;
 
 use super::{
   Converted, Made, Purpose, made_one, music_candidate, notify, refresh_music_catalogue,
@@ -88,10 +88,10 @@ fn open_claim() -> io::Result<File> {
   let cache =
     configured_cache.ok_or_else(|| io::Error::other("Music Library cache is unavailable"))?;
   let directory = cache.join("music");
-  LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
-    &directory,
-  ))?;
-  LocalFiles::run(console_core_atomic_writes::open_lock_file(
+  LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::create_folders(&directory),
+  )?;
+  LocalFiles::run(console_operating_system_atomic_writes::open_lock_file(
     &directory.join("conversion.lock"),
   ))
 }
@@ -222,12 +222,14 @@ impl Conversion {
 }
 
 fn drive(folder: &Path) -> io::Result<()> {
-  let Ok(entries) =
-    console_core_directory_listing::LocalDirectories::run(recursive(folder, |path| {
+  let Ok(entries) = console_operating_system_directory_listing::LocalDirectories::run(recursive(
+    folder,
+    |path| {
       let Ok(descend) = visible_entry(path);
 
       descend
-    }));
+    },
+  ));
   let Ok(turn) = Conversion::initialize(&(), None);
 
   iterate(
@@ -273,11 +275,12 @@ fn perform(
 
 fn convert(batch: &[Entry]) -> io::Result<Request> {
   let Ok(cores) = Cores::one();
-  let converted = console_concurrency::map(cores, batch, |entry| {
-    let Ok(result) = track(entry);
-    result
-  })
-  .map_err(io::Error::other)?;
+  let converted = cores
+    .run(console_operating_system_workers::map(batch, |entry| {
+      let Ok(result) = track(entry);
+      result
+    }))
+    .map_err(io::Error::other)?;
   Ok(Request::Converted(converted))
 }
 

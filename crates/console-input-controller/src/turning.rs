@@ -374,7 +374,7 @@ impl Turning {
     let Ok(held) = self.held.wake();
 
     let Ok(mut missing) = self.devices.missing();
-    let discovery = missing.find_map(|which| match which.wants() {
+    let discovery = missing.find_map(|which| match Wants::for_device(which) {
       Ok(Wants::One) => Some(Wake::Within(HUNT_SECONDS)),
       Ok(Wants::Every) => None,
     });
@@ -438,7 +438,7 @@ impl Turning {
     which: From,
     now: Seconds,
   ) -> Result<Vec<Effect>, Never> {
-    let Ok(wants) = which.wants();
+    let Ok(wants) = Wants::for_device(which);
 
     let Ok(active) = self.devices.paths(which);
 

@@ -72,7 +72,7 @@ use console_core_arithmetic::{SignedValue, WithinLimitsAdd, WithinLimitsDivide};
 use console_core_iteration::reject::*;
 use console_core_time::Duration;
 use console_core_time::ElapsedTime;
-use console_waiting::clock::Instant;
+use console_operating_system_waiting::clock::Instant;
 use std::cmp::Ordering;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -90,26 +90,27 @@ use crate::units::Fraction;
 use crate::waking::Wake;
 use crate::watching::{Alone, Since, ViewerEffect, Watch, Watching, alone, awake, stirred};
 use crate::{playing, saying};
-use console_concurrency::{HostWorkers, Worker, Workers};
-use console_content_types::{MimeType, Table};
 use console_core_arguments::{Command, CommandLine, Flag, NoSubcommand, Operands, Takes, read};
-use console_core_atomic_writes::filesystem::{self, FileSystem};
-use console_core_atomic_writes::{LocalFiles, Reader};
 use console_core_geometry::Size;
 use console_core_localization::positional;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_core_number_conversion::{Float, toward_zero_u64};
-use console_core_places::Folder;
-use console_core_places::session::{LocalSessions, Sessions};
-use console_core_places::{LocalPlaces, Locations};
+use console_device_content_types::{MimeType, Table};
+use console_device_locations::Folder;
+use console_device_locations::session::{LocalSessions, Sessions};
+use console_device_locations::{LocalPlaces, Locations};
 use console_core_state_machine::checkpoint::{Coverage, Record};
 use console_core_state_machine::{Service, SingleEffectMachine};
 use console_core_subtitle_files::Seconds;
 use console_core_time::MonotonicClock;
-use console_film_decoding::LocalFilmFiles;
+use console_media_film_decoding::LocalFilmFiles;
 use console_music_playback::sounding::{LocalPlayback, PlaybackApp, Progress, Sounding};
 use console_operating_system::recovery::{Listener, Outcome, Prepare};
+use console_operating_system_atomic_writes::filesystem::{self, FileSystem};
+use console_operating_system_atomic_writes::{LocalFiles, Reader};
+use console_operating_system_waiting::clock::SystemMonotonicClock;
+use console_operating_system_workers::{HostWorkers, Worker, Workers};
 use console_panel_user_interface::card::Card;
 use console_panel_user_interface::icons::Icon;
 use console_panel_user_interface::page::{
@@ -117,11 +118,10 @@ use console_panel_user_interface::page::{
   Subject, WakeOutcome,
 };
 use console_panel_user_interface::window::session::{Launch, Schema};
-use console_waiting::clock::SystemMonotonicClock;
 
 fn kinds(files: &mut impl Reader) -> Result<Table, Never> {
   Ok(
-    match console_core_atomic_writes::Effect::run(Table::here(), files) {
+    match console_operating_system_atomic_writes::Effect::run(console_device_content_types::here(), files) {
       Ok(table) => table,
       Err(why) => {
         console_core_logging::warn!("nothing says what a file is: {why}");
@@ -135,7 +135,7 @@ fn kinds(files: &mut impl Reader) -> Result<Table, Never> {
 #[must_use = "this effect does nothing until it is run"]
 fn listing<Dependency: Reader + FileSystem>(
   folder: &Path,
-) -> impl console_core_atomic_writes::Effect<Vec<(String, MimeType)>, Never, Dependency> {
+) -> impl console_operating_system_atomic_writes::Effect<Vec<(String, MimeType)>, Never, Dependency> {
   move |files: &mut Dependency| list_with(folder, files)
 }
 
@@ -145,14 +145,14 @@ fn list_with(
 ) -> Result<Vec<(String, MimeType)>, Never> {
   let Ok(kinds) = kinds(files);
   let entries =
-    console_core_atomic_writes::Effect::run(filesystem::read_directory(folder), files);
+    console_operating_system_atomic_writes::Effect::run(filesystem::read_directory(folder), files);
 
   let mut found = Vec::new();
 
   for entry in entries.into_iter().flatten().flatten() {
     let path = entry.path();
 
-    let status = console_core_atomic_writes::Effect::run(paths::status(&path), files);
+    let status = console_operating_system_atomic_writes::Effect::run(paths::status(&path), files);
 
     match status {
       Ok(Status::Directory) => continue,
@@ -185,7 +185,7 @@ fn visible_name(native: std::ffi::OsString) -> Result<Option<String>, Never> {
 }
 
 struct Looking {
-  cores: console_concurrency::Cores,
+  cores: console_operating_system_workers::Cores,
   folder: PathBuf,
   watching: Watching,
   began: Instant,
@@ -222,14 +222,15 @@ impl Record for PlaybackBookmark {
   const SERVICES: &'static [Service] = &[Service::Session];
 
   fn covers(&self, candidate: &Self) -> Result<Coverage, Never> {
-    Ok(Coverage::from(
-      (
-        &self.file,
-        &self.speed,
-        &self.captions,
-        self.second.abs_diff(candidate.second) < candidate.interval,
-      ) == (&candidate.file, &candidate.speed, &candidate.captions, true),
-    ))
+    let elapsed = self.second.abs_diff(candidate.second);
+
+    match console_core_arithmetic::checked_in(elapsed, ..candidate.interval) {
+      Err(_) => Ok(Coverage::Different),
+      Ok(_) => Coverage::between(
+        &(&self.file, self.speed, self.captions),
+        &(&candidate.file, candidate.speed, candidate.captions),
+      ),
+    }
   }
 }
 
@@ -243,13 +244,13 @@ struct LocalViewer(LocalFiles);
 
 impl LocalViewer {
   fn run<Value, Error>(
-    effect: impl console_core_atomic_writes::Effect<Value, Error, Self>,
+    effect: impl console_operating_system_atomic_writes::Effect<Value, Error, Self>,
   ) -> Result<Value, Error> {
-    console_core_atomic_writes::Effect::run(effect.provide_with(Self::acquire()), &mut ())
+    console_operating_system_atomic_writes::Effect::run(effect.provide_with(Self::acquire()), &mut ())
   }
 
   #[must_use = "acquire the local provider when the program runs"]
-  fn acquire<Error>() -> impl console_core_atomic_writes::Effect<Self, Error, ()> {
+  fn acquire<Error>() -> impl console_operating_system_atomic_writes::Effect<Self, Error, ()> {
     |_: &mut ()| Ok(Self(LocalFiles))
   }
 }
@@ -274,18 +275,18 @@ impl Looking {
   #[must_use = "this effect does nothing until it is run"]
   fn of<Dependency: ViewerSources>(
     asked: &Path,
-    cores: console_concurrency::Cores,
-  ) -> impl console_core_atomic_writes::Effect<Option<Looking>, Never, Dependency> {
+    cores: console_operating_system_workers::Cores,
+  ) -> impl console_operating_system_atomic_writes::Effect<Option<Looking>, Never, Dependency> {
     move |services: &mut Dependency| Self::open_with(asked, cores, services)
   }
 
   fn open_with(
     asked: &Path,
-    cores: console_concurrency::Cores,
+    cores: console_operating_system_workers::Cores,
     services: &mut impl ViewerSources,
   ) -> Result<Option<Looking>, Never> {
     let Ok(status) =
-      console_core_atomic_writes::Effect::run(paths::status(asked), services.files());
+      console_operating_system_atomic_writes::Effect::run(paths::status(asked), services.files());
     let (folder, opened) = match status {
       Status::Directory => (asked.to_path_buf(), String::new()),
       Status::File | Status::Other | Status::Unavailable => {
@@ -295,7 +296,7 @@ impl Looking {
       }
     };
 
-    let Ok(said) = console_core_atomic_writes::Effect::run(listing(&folder), services.files());
+    let Ok(said) = console_operating_system_atomic_writes::Effect::run(listing(&folder), services.files());
     let Ok(found) = Reel::of(&said, &opened);
 
     let reel = match found {
@@ -359,8 +360,8 @@ impl Looking {
     let Ok(at) = self.at();
 
     Ok(
-      match console_core_atomic_writes::LocalFiles::run(
-        console_core_atomic_writes::filesystem::metadata(&at),
+      match console_operating_system_atomic_writes::LocalFiles::run(
+        console_operating_system_atomic_writes::filesystem::metadata(&at),
       ) {
         Ok(held) => held.len(),
         Err(fault) => {
@@ -393,7 +394,7 @@ impl Looking {
     Ok(match kind {
       Kind::Film => (0, 0),
       Kind::Picture => {
-        match console_pictures::LocalPictureSources::run(console_pictures::measure(at)) {
+        match console_media_pictures::LocalPictureSources::run(console_media_pictures::measure(at)) {
           Ok(Some(Size {
             width: wide,
             height: tall,
@@ -702,8 +703,8 @@ impl Looking {
   fn view(&mut self) -> Result<View, Never> {
     let Ok(standing) = self.at();
 
-    match console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::metadata(&standing),
+    match console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::metadata(&standing),
     ) {
       Ok(_metadata) => {}
       Err(_file_unavailable) => {
@@ -754,8 +755,8 @@ impl Looking {
   fn view_path(&mut self) -> Result<Option<PathBuf>, Never> {
     let Ok(at) = self.at();
     Ok(
-      match console_core_atomic_writes::LocalFiles::run(
-        console_core_atomic_writes::filesystem::metadata(&at),
+      match console_operating_system_atomic_writes::LocalFiles::run(
+        console_operating_system_atomic_writes::filesystem::metadata(&at),
       ) {
         Ok(_metadata) => Some(at),
         Err(_file_unavailable) => None,
@@ -946,7 +947,7 @@ fn report(
   capture: Capture,
   sessions: &mut impl Sessions,
 ) -> Result<Outcome, Never> {
-  use console_core_atomic_writes::Effect;
+  use console_operating_system_atomic_writes::Effect;
   let result = match capture {
     Capture::Playing => reported.save(bookmark).run(sessions),
     Capture::Prepare => {
@@ -1003,15 +1004,45 @@ fn listen(address: Shared) -> Result<Option<Listener>, Never> {
 
 const HERE: &str = ".";
 
-console_core_state_machine::message_groups! {
-  enum Request => enum Operation {
-    Inspect { View, Location, Time },
-    Interact {
-      Event(heard: ViewerEvent),
-      Edit(edit: Edit, framed: Option<console_panel_user_interface::zoom::Framed>),
-      Open(at: PathBuf),
-      Wake,
-    },
+enum Request {
+  View,
+  Location,
+  Time,
+  Event(ViewerEvent),
+  Edit(Edit, Option<console_panel_user_interface::zoom::Framed>),
+  Open(PathBuf),
+  Wake,
+}
+
+enum Operation {
+  Inspect(Inspect),
+  Interact(Interact),
+}
+
+enum Inspect {
+  View,
+  Location,
+  Time,
+}
+
+enum Interact {
+  Event(ViewerEvent),
+  Edit(Edit, Option<console_panel_user_interface::zoom::Framed>),
+  Open(PathBuf),
+  Wake,
+}
+
+impl From<Request> for Operation {
+  fn from(message: Request) -> Self {
+    match message {
+      Request::View => Self::Inspect(Inspect::View),
+      Request::Location => Self::Inspect(Inspect::Location),
+      Request::Time => Self::Inspect(Inspect::Time),
+      Request::Event(heard) => Self::Interact(Interact::Event(heard)),
+      Request::Edit(edit, framed) => Self::Interact(Interact::Edit(edit, framed)),
+      Request::Open(at) => Self::Interact(Interact::Open(at)),
+      Request::Wake => Self::Interact(Interact::Wake),
+    }
   }
 }
 
@@ -1069,7 +1100,7 @@ impl Owner {
   #[must_use = "this effect does nothing until it is run"]
   fn start<Dependency: Workers>(
     looking: Looking,
-  ) -> impl console_concurrency::Effect<Owner, Dependency::StartError, Dependency> {
+  ) -> impl console_operating_system_workers::Effect<Owner, Dependency::StartError, Dependency> {
     move |workers: &mut Dependency| {
       let (address, received) = sync_channel(16);
       let worker = workers.start("media viewer state".to_string(), move || {
@@ -1086,7 +1117,7 @@ impl Owner {
   #[must_use = "this effect does nothing until it is run"]
   fn close<Dependency: Workers>(
     &mut self,
-  ) -> impl console_concurrency::Effect<(), Never, Dependency> {
+  ) -> impl console_operating_system_workers::Effect<(), Never, Dependency> {
     move |workers: &mut Dependency| self.close_with(workers)
   }
 
@@ -1114,13 +1145,6 @@ impl Drop for Owner {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit057_no_unbounded_wait",
-  expect(
-    explicit057_no_unbounded_wait,
-    reason = "the dedicated viewer worker opts out of polling and its owner can deliver Close or disconnect the mailbox"
-  )
-)]
 fn requested(looking: Looking, received: Receiver<Mail>) -> Result<(), Never> {
   use console_core_iteration::{Step, iterate};
 
@@ -1163,13 +1187,6 @@ fn requested_with_processed(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit057_no_unbounded_wait",
-  expect(
-    explicit057_no_unbounded_wait,
-    reason = "a queued viewer operation owns the single reply sender, which can only complete or disconnect, and an accepted edit must report its result"
-  )
-)]
 fn ask(held: &Shared, request: Request) -> Result<Option<Reply>, Never> {
   let (answer, answered) = sync_channel(1);
 
@@ -1744,17 +1761,17 @@ const CARD: u32 = 0;
 #[must_use = "this effect does nothing until it is run"]
 fn media_index<Places: Locations, Files: Reader + FileSystem>(
   here: &Path,
-) -> impl console_core_atomic_writes::Effect<Vec<index::Found>, Never, (Places, Files)> {
+) -> impl console_operating_system_atomic_writes::Effect<Vec<index::Found>, Never, (Places, Files)> {
   move |(places, files): &mut (Places, Files)| {
     let mut folders = Vec::new();
 
     for folder in MEDIA {
-      let Ok(found) = console_core_atomic_writes::Effect::run(folder.user(), places);
+      let Ok(found) = console_operating_system_atomic_writes::Effect::run(folder.user(), places);
       let at = match found {
         Some(at) => at,
         None => continue,
       };
-      let Ok(status) = console_core_atomic_writes::Effect::run(paths::status(&at), files);
+      let Ok(status) = console_operating_system_atomic_writes::Effect::run(paths::status(&at), files);
 
       match status {
         Status::Directory => folders.push(at),
@@ -1779,7 +1796,7 @@ fn read_for_the_index(
   files: &mut impl FileSystem,
 ) -> Result<Vec<index::Read>, Never> {
   let entries =
-    match console_core_atomic_writes::Effect::run(filesystem::read_directory(at), files) {
+    match console_operating_system_atomic_writes::Effect::run(filesystem::read_directory(at), files) {
       Ok(listing) => listing,
       Err(_unreadable_directory) => return Ok(Vec::new()),
     };
@@ -1791,7 +1808,7 @@ fn read_for_the_index(
       Err(_not_text) => continue,
     };
     let path = entry.path();
-    let Ok(status) = console_core_atomic_writes::Effect::run(paths::status(&path), files);
+    let Ok(status) = console_operating_system_atomic_writes::Effect::run(paths::status(&path), files);
     let Ok(classified) = index_entry(kinds, &name, status);
     found.extend(classified.map(|item| index::Read {
       name,
@@ -1828,7 +1845,7 @@ fn media_rows(held: &Shared) -> Result<Vec<Row>, Never> {
     Some(_) | None => return Ok(Vec::new()),
   };
   let Ok(found) =
-    console_core_atomic_writes::Effect::run(media_index(&folder), &mut (LocalPlaces, LocalFiles));
+    console_operating_system_atomic_writes::Effect::run(media_index(&folder), &mut (LocalPlaces, LocalFiles));
 
   let mut rows: Vec<Row> = Vec::new();
 
@@ -1941,7 +1958,7 @@ fn by_default() -> Result<Option<PathBuf>, Never> {
 
 fn standing_on(
   asked: &Path,
-  cores: console_concurrency::Cores,
+  cores: console_operating_system_workers::Cores,
 ) -> Result<Option<Looking>, Never> {
   let Ok(here) = LocalViewer::run(Looking::of(asked, cores));
 
@@ -1951,7 +1968,7 @@ fn standing_on(
   }
 
   let Ok(found) =
-    console_core_atomic_writes::Effect::run(media_index(asked), &mut (LocalPlaces, LocalFiles));
+    console_operating_system_atomic_writes::Effect::run(media_index(asked), &mut (LocalPlaces, LocalFiles));
 
   let first = match found.first() {
     Some(first) => first.path.clone(),
@@ -2010,7 +2027,7 @@ fn worth_opening_with_asked(asked_3: &PathBuf) -> Result<Worth, Never> {
     Ok(Status::File | Status::Other | Status::Unavailable) => {}
   }
 
-  let Ok(cores) = console_concurrency::Cores::one();
+  let Ok(cores) = console_operating_system_workers::Cores::one();
   let Ok(found) = LocalViewer::run(Looking::of(asked_3, cores));
 
   match found {
@@ -2125,7 +2142,7 @@ fn restore_playback_resume_option(
   Ok(())
 }
 
-pub fn card(arguments: &[String], cores: console_concurrency::Cores) -> Result<Card, Never> {
+pub fn card(arguments: &[String], cores: console_operating_system_workers::Cores) -> Result<Card, Never> {
   let line = match read(&COMMAND, arguments) {
     Ok(line) => line,
     Err(_invalid_arguments) => return saying_only(NO_FOLDER),
@@ -2141,7 +2158,7 @@ pub fn card(arguments: &[String], cores: console_concurrency::Cores) -> Result<C
 }
 
 fn card_with_asked(
-  cores: console_concurrency::Cores,
+  cores: console_operating_system_workers::Cores,
   line: &CommandLine<NoSubcommand>,
   asked_3: &PathBuf,
 ) -> Result<Card, Never> {
@@ -2194,7 +2211,7 @@ mod tests {
       &mut self,
       application: &str,
       arguments: &[&str],
-    ) -> Result<(), console_core_atomic_writes::Unwritten> {
+    ) -> Result<(), console_operating_system_atomic_writes::Unwritten> {
       assert_eq!(application, "console-application-media-viewer");
       let saved: Vec<_> = arguments.iter().map(|word| (*word).to_owned()).collect();
       self.current = Some(saved.clone());
@@ -2275,12 +2292,12 @@ mod tests {
   }
 
   fn a_folder_with_a_film() -> Result<PathBuf, Box<dyn Error>> {
-    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("viewer-card"),
+    let folder = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("viewer-card"),
     )?;
     let Ok(silent) = paths::fixture("red-then-blue.av1.mkv");
 
-    console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::filesystem::copy(
+    console_operating_system_atomic_writes::LocalFiles::run(console_operating_system_atomic_writes::filesystem::copy(
       silent,
       folder.join("silent.mkv"),
     ))?;
@@ -2293,7 +2310,7 @@ mod tests {
   -> Result<(), Box<dyn Error>> {
     let folder = a_folder_with_a_film()?;
     let source = folder.join("silent.mkv");
-    let Ok(cores) = console_concurrency::Cores::one();
+    let Ok(cores) = console_operating_system_workers::Cores::one();
     let Ok(opened) = LocalViewer::run(Looking::of(&source, cores));
     let mut looking = opened.ok_or("a folder with a film in it opens on the film")?;
 
@@ -2310,23 +2327,23 @@ mod tests {
 
     assert!(looking.film.is_some(), "play started nothing");
 
-    let Ok(patience) = console_waiting::Schedule::of(console_core_time::Duration::from_secs(20));
-    let Ok(moved) = console_waiting::clock::LiveClock::run(console_waiting::until_handed(
+    let Ok(patience) = console_operating_system_waiting::Schedule::of(console_core_time::Duration::from_secs(20));
+    let Ok(moved) = console_operating_system_waiting::clock::LiveClock::run(console_operating_system_waiting::until_handed(
       patience,
       &mut looking,
       |viewer| {
         let Ok(()) = viewer.in_step();
 
         Ok(match viewer.watching.along.at {
-          1.. => console_waiting::Ready::Yes,
-          0 => console_waiting::Ready::NotYet,
+          1.. => console_operating_system_waiting::Ready::Yes,
+          0 => console_operating_system_waiting::Ready::NotYet,
         })
       },
     ));
 
     assert_eq!(
       moved,
-      console_waiting::Outcome::Happened,
+      console_operating_system_waiting::Outcome::Happened,
       "the clock under the film never moved"
     );
 
@@ -2357,8 +2374,8 @@ mod tests {
 
   #[cfg(test)]
   fn check_resumed(folder: &Path, resumed: Option<f64>) -> Result<(), Box<dyn Error>> {
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::remove_folder_tree(folder),
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::remove_folder_tree(folder),
     )?;
 
     let from = resumed.ok_or("play again started nothing")?;
@@ -2373,7 +2390,7 @@ mod tests {
     let heic = EditError::Unsupported(PathBuf::from("/p/phone.heic"));
     let cmyk = EditError::Rejected(
       PathBuf::from("/p/print.jpg"),
-      console_pictures::Format::Jpeg,
+      console_media_pictures::Format::Jpeg,
     );
     let unnamed = EditError::Unsupported(PathBuf::from("/p/scan"));
 

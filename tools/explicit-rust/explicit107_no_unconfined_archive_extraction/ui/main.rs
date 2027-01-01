@@ -1,12 +1,12 @@
-// aux-build:console_core_external_programs.rs
+// aux-build:console_program_executables.rs
+// aux-build:console_device_external_programs.rs
 // aux-build:tar.rs
 // aux-build:zip.rs
-
-extern crate console_core_external_programs;
+extern crate console_device_external_programs;
 extern crate tar;
 extern crate zip;
 
-use console_core_external_programs::Program;
+use console_device_external_programs::{ExternalCommand as _, Program};
 use std::process::Command;
 
 fn main() {

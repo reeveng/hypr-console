@@ -6,6 +6,9 @@ rust-version.workspace = true
 license.workspace = true
 description = "Represents audio sample values and converts their numerical formats."
 
+[package.metadata.console]
+freestanding = "core"
+
 [dependencies]
 console-core-never.workspace = true
 console-core-number-conversion = { path = "../console-core-number-conversion", default-features = false }

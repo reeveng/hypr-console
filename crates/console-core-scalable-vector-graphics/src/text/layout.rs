@@ -7,7 +7,7 @@ use std::num::NonZeroU16;
 use std::sync::Arc;
 
 use console_core_finite_numbers::NonZeroPositiveF32;
-use console_core_font_database::{Database, ID};
+use console_operating_system_font_database::{Database, ID};
 use console_core_font_metrics::MetadataProvider;
 use console_core_font_metrics::Tag;
 use console_core_font_metrics::console_core_font_reading::TableProvider;
@@ -47,32 +47,11 @@ pub struct PositionedGlyph {
 
 impl PositionedGlyph {
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "The published glyph accessor returns its value directly"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "The public font size is in resolved SVG user units"
-    )
-  )]
   pub fn font_size(&self) -> f32 {
     self.font_size.get()
   }
 
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "The published glyph accessor returns its value directly"
-    )
-  )]
   pub fn transform(&self) -> Transform {
     let sx = self.font_size.get()
       / <f32 as ::core::convert::From<::core::primitive::u16>>::from(self.units_per_em);
@@ -88,13 +67,6 @@ impl PositionedGlyph {
   }
 
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "The published glyph accessor returns its value directly"
-    )
-  )]
   pub fn outline_transform(&self) -> Transform {
     let Ok(pre_concat) = ({ self.transform() }).pre_concat({
       let Ok(explicit_value) = Transform::from_scale_factors(ScaleFactors { x: 1.0, y: -1.0 });
@@ -105,27 +77,6 @@ impl PositionedGlyph {
   }
 
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "The published glyph accessor returns its value directly"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "Bitmap x and y are the stored glyph bearings in pixels and its density is pixels per em"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "The public bitmap transform has established positional parameters matching the font table coordinates"
-    )
-  )]
   pub fn cbdt_transform(&self, x: f32, y: f32, pixels_per_em: f32) -> Transform {
     let Ok(pre_concat) = ({ self.transform() }).pre_concat({
       let Ok(explicit_value) =
@@ -143,27 +94,6 @@ impl PositionedGlyph {
   }
 
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "The published glyph accessor returns its value directly"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "Bitmap bearings and height are pixels, outline minima are font units and density is pixels per em"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "The public bitmap transform has established positional parameters matching the font table coordinates"
-    )
-  )]
   pub fn sbix_transform(
     &self,
     x: f32,
@@ -202,38 +132,17 @@ impl PositionedGlyph {
   }
 
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "The published glyph accessor returns its value directly"
-    )
-  )]
   pub fn svg_transform(&self) -> Transform {
     self.transform()
   }
 
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "The published glyph accessor returns its value directly"
-    )
-  )]
   pub fn colr_transform(&self) -> Transform {
     self.outline_transform()
   }
 }
 
 #[derive(Clone, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  expect(
-    explicit048_no_unreal_state,
-    reason = "Visibility, fill, stroke and each decoration are independent authored span properties"
-  )
-)]
 pub struct Span {
   pub fill: Option<Fill>,
 
@@ -289,19 +198,12 @@ impl GlyphCluster {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "Font resolution receives the established copy-on-write database handle for nested documents"
-  )
-)]
 pub(crate) fn layout_text(
   text_node: &Text,
   resolver: &FontResolver,
-  console_core_font_database: &mut Arc<console_core_font_database::Database>,
+  console_operating_system_font_database: &mut Arc<console_operating_system_font_database::Database>,
 ) -> Result<Option<(Vec<Span>, NonZeroRect)>, Never> {
-  let Ok(fonts_cache) = layout_fonts(text_node, resolver, console_core_font_database);
+  let Ok(fonts_cache) = layout_fonts(text_node, resolver, console_operating_system_font_database);
   let mut spans = vec![];
   let mut char_offset = 0u64;
   let mut last_x = 0.0;
@@ -324,7 +226,7 @@ pub(crate) fn layout_text(
     };
 
     let ::core::result::Result::Ok(mut clusters) =
-      process_chunk(chunk, &fonts_cache, resolver, console_core_font_database);
+      process_chunk(chunk, &fonts_cache, resolver, console_operating_system_font_database);
 
     match clusters.len() {
       0 => {
@@ -411,17 +313,10 @@ fn layout_text_for_chunk(
   Ok(())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "Font resolution can extend the shared copy-on-write font catalogue"
-  )
-)]
 fn layout_fonts(
   text: &Text,
   resolver: &FontResolver,
-  database: &mut Arc<console_core_font_database::Database>,
+  database: &mut Arc<console_operating_system_font_database::Database>,
 ) -> Result<FontsCache, Never> {
   let mut fonts = HashMap::new();
 
@@ -681,13 +576,6 @@ fn collect_decoration_spans(
   ::core::result::Result::Ok(spans)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "The emitted decoration can share its immutable outline with clones of the text tree"
-  )
-)]
 fn convert_decoration(
   dy: UserLength,
   span: &TextSpan,
@@ -1063,13 +951,6 @@ struct PathNormal {
   angle: TextAngle,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "This type stores degrees for a path tangent rotation"
-  )
-)]
 struct TextAngle(f32);
 
 fn collect_normals(
@@ -1170,13 +1051,6 @@ fn collect_normals_offsets(
   Ok((offsets, normals))
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "Curve arc lengths and tolerances are measured in SVG user-space units"
-  )
-)]
 struct CurveDistance(f64);
 
 fn curve_normal(
@@ -1211,13 +1085,6 @@ fn glyph_positions(glyphs: &[Glyph]) -> Result<HashMap<ByteIndex, u64>, Never> {
   Ok(positions)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit053_no_while",
-  expect(
-    explicit053_no_while,
-    reason = "The shaper iterator advances by an entire cluster when glyph counts differ"
-  )
-)]
 fn merge_span_glyphs(
   glyphs: &mut Vec<Glyph>,
   span: &TextSpan,
@@ -1329,18 +1196,11 @@ fn replace_glyph_cluster(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "Font resolution receives the established copy-on-write catalogue while adding fallback faces"
-  )
-)]
 fn process_chunk(
   chunk: &TextChunk,
   fonts_cache: &FontsCache,
   resolver: &FontResolver,
-  console_core_font_database: &mut Arc<console_core_font_database::Database>,
+  console_operating_system_font_database: &mut Arc<console_operating_system_font_database::Database>,
 ) -> ::core::result::Result<Vec<GlyphCluster>, ::console_core_never::Never> {
   let mut glyphs = Vec::new();
 
@@ -1354,7 +1214,7 @@ fn process_chunk(
       font,
       span,
       resolver,
-      console_core_font_database,
+      console_operating_system_font_database,
     );
 
     match glyphs.len() {
@@ -1438,13 +1298,6 @@ fn apply_by_byte(
   Ok(())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "The cluster ordinal is translated at the boundary of its storage slice"
-  )
-)]
 fn adjust_clusters(
   clusters: &mut [GlyphCluster],
   ordinals: &[u64],
@@ -1784,13 +1637,6 @@ impl DatabaseExt for Database {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "This type stores a measurement in unscaled OpenType font units"
-  )
-)]
 struct FontMeasure(f32);
 
 fn rounded_font_metric(value: FontMeasure) -> Result<i16, Never> {
@@ -1998,13 +1844,6 @@ fn script_offsets_superscript(
   Ok(superscript)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "The fallback callback keeps access to the existing copy-on-write font database"
-  )
-)]
 fn shape_text(
   text: &str,
   font: ResolvedFont,
@@ -2118,10 +1957,10 @@ fn shape_text_with_font(
   text: &str,
   font: ResolvedFont,
   span: &TextSpan,
-  console_core_font_database: &Database,
+  console_operating_system_font_database: &Database,
 ) -> Result<Option<Vec<Glyph>>, Never> {
   let Ok(with_face_data) =
-    console_core_font_database.with_face_data(font.id, |font_data, face_index| {
+    console_operating_system_font_database.with_face_data(font.id, |font_data, face_index| {
       let Ok(shaped) = shaped_glyphs_from_face(text, font, span, font_data, face_index);
       shaped
     });

@@ -14,13 +14,6 @@ use crate::common::FloatFuncs;
 
 use crate::{ParamCurve, ParamCurveDeriv, PathEl, Point, common::GAUSS_LEGENDRE_COEFFS_6};
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  allow(
-    explicit067_no_unit_less_quantity,
-    reason = "Kurbo clients supply Moments coordinates and curve parameters as f64"
-  )
-)]
 #[derive(Debug, Default, Copy, Clone)]
 pub struct Moments {
   pub moment_x: f64,

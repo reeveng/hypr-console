@@ -62,13 +62,6 @@ fn font_records_reject_positions_outside_the_slice() -> Result<(), ReadError> {
 }
 
 #[derive(Clone)]
-#[cfg_attr(
-  dylint_lib = "explicit065_checked_constructors",
-  expect(
-    explicit065_checked_constructors,
-    reason = "the published ComputedArray Default contains no records and cannot request a record width or arguments"
-  )
-)]
 pub struct ComputedArray<'a, T: ReadArgs> {
   item_len: u64,
   len: u64,

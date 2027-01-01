@@ -27,8 +27,8 @@
 
 use std::fmt;
 
-use console_bus::messages::{ErrorName, Message, ValidationError, Value, Whom};
-use console_bus::properties::ObjectPath;
+use console_bus_freedesktop::messages::{ErrorName, Message, ValidationError, Value, Whom};
+use console_bus_freedesktop::properties::ObjectPath;
 use console_core_media_access_control_addresses::Address;
 use console_core_never::Never;
 use console_core_words::Words;
@@ -410,7 +410,7 @@ pub fn refused(asked: &Message, error: &RequestError) -> Result<Message, Never> 
 mod tests {
   use super::*;
 
-  use console_bus::messages::Kind;
+  use console_bus_freedesktop::messages::Kind;
 
   const AGENT: &str = "/console/bluetooth/agent";
 

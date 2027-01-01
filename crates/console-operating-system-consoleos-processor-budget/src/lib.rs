@@ -5,7 +5,7 @@
 extern crate alloc;
 
 use console_core_never::Never;
-use console_core_parallel_execution::{IndependentWorkUnavailable, Serial, Worker, Workers};
+use console_core_concurrency::{IndependentWorkUnavailable, Serial, Worker, Workers};
 pub use console_operating_system_processor_budget::{ProcessorBudget, worker_limit};
 use core::num::NonZeroU32;
 

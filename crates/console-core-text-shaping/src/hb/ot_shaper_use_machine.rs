@@ -314,13 +314,6 @@ pub fn find_syllables(buffer: &mut hb_buffer_t) -> Result<(), Never> {
   let Ok(eof) = p.end();
   let mut syllable_serial = 1u8;
 
-  #[cfg_attr(
-    dylint_lib = "explicit080_macro_budget",
-    expect(
-      explicit080_macro_budget,
-      reason = "The 21 machine actions supply a syllable kind while sharing the index conversion and serial update"
-    )
-  )]
   macro_rules! found_syllable {
     ($kind:expr) => {{
       let Ok(start_index) = ts.index();

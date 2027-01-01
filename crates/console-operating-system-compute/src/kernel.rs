@@ -11,13 +11,6 @@ use std::io;
 #[cfg(feature = "shader-source")]
 use crate::shader;
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "uses the same kernel body for the Rust invocation and the GLSL source so the CPU and GPU implementations cannot drift apart"
-  )
-)]
 #[macro_export]
 macro_rules! compute_kernel {
   ($visibility:vis static $name:ident = [$x:literal, $y:literal, $z:literal] |$item:ident| $body:block) => {

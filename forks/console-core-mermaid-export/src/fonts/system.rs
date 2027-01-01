@@ -5,7 +5,7 @@ use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use super::registry::{read_bounded, snapshot_cmap};
 use super::resolver::{ExpectedFace, FontCandidate};
 use super::*;
-use usvg::console_core_font_database::{Database, FaceInfo, ID, Source};
+use usvg::console_operating_system_font_database::{Database, FaceInfo, ID, Source};
 
 pub(super) struct SystemCatalogue {
     pub database: Arc<Database>,
@@ -646,7 +646,7 @@ mod tests {
                 .iter()
                 .flat_map(|span| &span.positioned_glyphs)
                 .map(|glyph| {
-                    tree.console_core_font_database()
+                    tree.console_operating_system_font_database()
                         .face(glyph.font)
                         .unwrap()
                         .post_script_name
@@ -688,7 +688,7 @@ mod tests {
                     .iter()
                     .flat_map(|span| &span.positioned_glyphs)
                     .map(|glyph| {
-                        tree.console_core_font_database()
+                        tree.console_operating_system_font_database()
                             .face(glyph.font)
                             .unwrap()
                             .post_script_name
@@ -754,9 +754,9 @@ mod tests {
         context.apply_to_usvg_options(&mut options);
         let tree = usvg::Tree::from_str(r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="30"><text x="0" y="20" font-family="Cousine">Paint</text></svg>"#, &options).unwrap();
         assert!(!tree.root().children().is_empty());
-        assert_eq!(tree.console_core_font_database().faces().count(), 1);
+        assert_eq!(tree.console_operating_system_font_database().faces().count(), 1);
         assert!(
-            tree.console_core_font_database()
+            tree.console_operating_system_font_database()
                 .faces()
                 .all(|face| matches!(face.source, Source::Binary(_)))
         );
@@ -1001,7 +1001,7 @@ mod tests {
                     .iter()
                     .flat_map(|span| &span.positioned_glyphs)
                 {
-                    let face = tree.console_core_font_database().face(glyph.font).unwrap();
+                    let face = tree.console_operating_system_font_database().face(glyph.font).unwrap();
                     assert_eq!(face.post_script_name, "Cousine-Regular");
                 }
             }

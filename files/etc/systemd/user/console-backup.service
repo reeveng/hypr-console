@@ -1,0 +1,15 @@
+[Unit]
+Description=Version personal documents and verify the daily Console backup
+ConditionPathExists=%h/.local/state/console-backup/destination
+PartOf=console.target
+
+[Service]
+Type=oneshot
+Slice=background.slice
+ExecStart=/usr/local/bin/console-backup scheduled %h
+TimeoutStartSec=50min
+UMask=0077
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX
+CPUWeight=20
+IOWeight=20

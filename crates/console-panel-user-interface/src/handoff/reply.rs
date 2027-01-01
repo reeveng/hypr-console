@@ -4,7 +4,9 @@
 
 use super::{DrawnBy, FRAME_TIME, Instant};
 use crate::completion::Progress;
-use console_core_state_machine::{Never, SingleEffectMachine, SingleTransition, effect_services};
+use console_core_state_machine::{
+  EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Reply {
@@ -35,11 +37,13 @@ pub(super) enum Work {
   Lost,
 }
 
-effect_services! {
-  Work {
-    Self::Report(_) => [Panels, FileSystem],
-    Self::Close => [Clock, Channels],
-    Self::Unaccepted | Self::Lost => [Diagnostics],
+impl EffectDependencies for Work {
+  fn services(&self) -> Result<&'static [Service], Never> {
+    Ok(match self {
+      Self::Report(_) => &[Service::Panels, Service::FileSystem],
+      Self::Close => &[Service::Clock, Service::Channels],
+      Self::Unaccepted | Self::Lost => &[Service::Diagnostics],
+    })
   }
 }
 

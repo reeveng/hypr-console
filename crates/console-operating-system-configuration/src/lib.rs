@@ -8,10 +8,10 @@ use std::ffi::OsStr;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use console_core_atomic_writes::{LocalFiles, ScopedFile, Unwritten};
+use console_operating_system_atomic_writes::{LocalFiles, ScopedFile, Unwritten};
 use console_core_never::Never;
-use console_core_places::Base;
-use console_core_places::LocalPlaces;
+use console_device_locations::Base;
+use console_device_locations::LocalPlaces;
 use console_program_runtime::configuration::{Error, File};
 
 use console_core_effect::portable::Effect;
@@ -126,13 +126,6 @@ fn map_io(kind: io::ErrorKind) -> Result<Error, Never> {
 
 #[must_use]
 fn map_write(mut fault: &Unwritten) -> Result<Error, Never> {
-  #[cfg_attr(
-    dylint_lib = "explicit054_no_loop",
-    expect(
-      explicit054_no_loop,
-      reason = "every iteration descends into one owned cleanup cause, ending at the original write failure"
-    )
-  )]
   loop {
     match fault {
       Unwritten::Naming(..) => return Ok(Error::DurabilityUnknown),

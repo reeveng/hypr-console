@@ -9,7 +9,9 @@ use console_core_bounded_reads::{Line, LineEnding, LinePart};
 use console_core_effect::portable::Effect;
 use console_core_effect::{Step, iterate_effect};
 use console_core_iteration::Endless;
-use console_core_state_machine::{Never, SingleEffectMachine, SingleTransition, effect_services};
+use console_core_state_machine::{
+  EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
+};
 use console_operating_system_linux_interprocess_communication::unix_stream::receive_line;
 use std::io::BufReader;
 use std::os::unix::net::UnixStream;
@@ -44,11 +46,24 @@ enum Action {
   Retire,
 }
 
-effect_services! {
-  Action {
-    Self::Deliver(_) => [Events, Clock, Scheduler, Channels],
-    Self::Read => [Events, Clock, Network, Scheduler, Channels],
-    Self::Disconnect | Self::Retire => [Events, Network],
+impl EffectDependencies for Action {
+  fn services(&self) -> Result<&'static [Service], Never> {
+    Ok(match self {
+      Self::Deliver(_) => &[
+        Service::Events,
+        Service::Clock,
+        Service::Scheduler,
+        Service::Channels,
+      ],
+      Self::Read => &[
+        Service::Events,
+        Service::Clock,
+        Service::Network,
+        Service::Scheduler,
+        Service::Channels,
+      ],
+      Self::Disconnect | Self::Retire => &[Service::Events, Service::Network],
+    })
   }
 }
 
@@ -130,7 +145,7 @@ impl Frame {
   }
 
   fn message(line: &str) -> Result<Self, Never> {
-    let Ok(message) = console_events_wire::decoded(line);
+    let Ok(message) = console_device_events_wire::decoded(line);
 
     Ok(match message {
       Some(Message::Publish(change)) => Self::Published(change),
@@ -191,7 +206,10 @@ pub(super) fn read_events(
   destination: &Destination,
   stopped: &Receiver<()>,
 ) -> Result<Round, Never> {
-  let Ok(frame) = Line::new(console_events_wire::REPLY_BYTES, LineEnding::Required);
+  let Ok(frame) = Line::new(
+    console_device_events_wire::REPLY_BYTES,
+    LineEnding::Required,
+  );
   let mut session = Session {
     input: BufReader::new(reading),
     frame,

@@ -27,7 +27,7 @@ wayland-server = ["wayland", "console-operating-system-linux/wayland-server"]
 console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
 console-operating-system-calendar-local.workspace = true
 console-operating-system-battery.workspace = true
-console-program-contract = { path = "../console-program-contract", default-features = false }
+console-program-contract.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 console-operating-system-linux.workspace = true

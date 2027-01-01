@@ -12,14 +12,7 @@ pub use console_program_runtime::configuration::Error;
 pub const APPLICATION: &str = "calculator";
 pub const RECORD: &str = "number-format";
 
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "The six serialized bytes are a fixed array length and the const generic parameter of configuration::Effect and Reply."
-  )
-)]
-const LENGTH: usize = 6;
+pub const LENGTH: usize = 6;
 
 #[cfg_attr(kani, derive(kani::Arbitrary))]
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]

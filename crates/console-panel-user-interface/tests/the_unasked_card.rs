@@ -7,8 +7,8 @@
 //! environment is emptied first, so a card that did get past its refusal has
 //! no screen to come up on and cannot answer anything either.
 
-use console_core_external_programs::command_for;
-use console_core_internal_programs::{CONFIRM_DOES, CONFIRM_UNASKED};
+use console_device_external_programs::command_for;
+use console_device_internal_programs::{CONFIRM_DOES, CONFIRM_UNASKED};
 
 const CARD: &str = env!("CARGO_BIN_EXE_console-confirm");
 

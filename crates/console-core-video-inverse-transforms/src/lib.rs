@@ -14,7 +14,7 @@
 pub mod av1;
 
 use console_core_never::Never;
-use core::num::NonZeroUsize;
+use core::num::NonZeroU32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StrideError {
@@ -23,51 +23,40 @@ pub enum StrideError {
   BufferTooShort,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "the stride and checked extent are slice offsets. This preserves the nonzero native index API shared with the decoder kernels"
-  )
-)]
 #[inline]
 pub fn strided_lane_mut<const N: usize>(
   samples: &mut [i32],
-  stride: NonZeroUsize,
+  stride: NonZeroU32,
 ) -> Result<&mut [i32], StrideError> {
   let last = N.checked_sub(1).ok_or(StrideError::EmptyLane)?;
-  let last_offset = last
+  let position = u32::try_from(last).map_err(|_| StrideError::ExtentOverflow)?;
+  let last_offset = position
     .checked_mul(stride.get())
     .ok_or(StrideError::ExtentOverflow)?;
-  samples
-    .get_mut(..=last_offset)
-    .ok_or(StrideError::BufferTooShort)
+  let end = console_core_number_conversion::checked_index(last_offset)
+    .map_err(|_| StrideError::ExtentOverflow)?;
+  samples.get_mut(..=end).ok_or(StrideError::BufferTooShort)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "the nonzero stride is the decoder's native slice index consumed by step_by after validating the lane"
-  )
-)]
 #[inline]
 pub fn transform_strided<const N: usize>(
   samples: &mut [i32],
-  stride: NonZeroUsize,
+  stride: NonZeroU32,
   transform: impl FnOnce([i32; N]) -> Result<[i32; N], Never>,
 ) -> Result<(), StrideError> {
   let lane = strided_lane_mut::<N>(samples, stride)?;
+  let step = console_core_number_conversion::checked_index(stride.get())
+    .map_err(|_| StrideError::ExtentOverflow)?;
 
   let mut input = [0; N];
 
-  for (value, &sample) in input.iter_mut().zip(lane.iter().step_by(stride.get())) {
+  for (value, &sample) in input.iter_mut().zip(lane.iter().step_by(step)) {
     *value = sample;
   }
 
   let Ok(output) = transform(input);
 
-  for (sample, value) in lane.iter_mut().step_by(stride.get()).zip(output) {
+  for (sample, value) in lane.iter_mut().step_by(step).zip(output) {
     *sample = value;
   }
 

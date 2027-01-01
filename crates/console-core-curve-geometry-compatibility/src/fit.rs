@@ -29,20 +29,6 @@ use crate::{
 )]
 use crate::common::FloatFuncs;
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  allow(
-    explicit002_infallible_result,
-    reason = "ParamCurveFit preserves its signature because Kurbo clients use its return values directly"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  allow(
-    explicit067_no_unit_less_quantity,
-    reason = "Kurbo clients supply ParamCurveFit coordinates and curve parameters as f64"
-  )
-)]
 pub trait ParamCurveFit {
   fn sample_pt_tangent(&self, t: f64, sign: f64) -> CurveFitSample;
 
@@ -95,20 +81,6 @@ impl CurveFitSample {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  allow(
-    explicit002_infallible_result,
-    reason = "fit_to_bezpath preserves its signature because Kurbo clients use its return values directly"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  allow(
-    explicit067_no_unit_less_quantity,
-    reason = "Kurbo clients supply fit_to_bezpath coordinates and curve parameters as f64"
-  )
-)]
 #[must_use]
 pub fn fit_to_bezpath(source: &impl ParamCurveFit, accuracy: f64) -> BezPath {
   let mut path = BezPath::new();
@@ -426,20 +398,6 @@ fn try_fit_line(
   Ok(Some((c, max_err2)))
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  allow(
-    explicit002_infallible_result,
-    reason = "fit_to_cubic preserves its signature because Kurbo clients use its return values directly"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  allow(
-    explicit067_no_unit_less_quantity,
-    reason = "Kurbo clients supply fit_to_cubic coordinates and curve parameters as f64"
-  )
-)]
 #[must_use]
 pub fn fit_to_cubic(
   source: &impl ParamCurveFit,
@@ -658,20 +616,6 @@ struct CubicFitArguments<T> {
   mx: T,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  allow(
-    explicit002_infallible_result,
-    reason = "fit_to_bezpath_opt preserves its signature because Kurbo clients use its return values directly"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  allow(
-    explicit067_no_unit_less_quantity,
-    reason = "Kurbo clients supply fit_to_bezpath_opt coordinates and curve parameters as f64"
-  )
-)]
 #[must_use]
 pub fn fit_to_bezpath_opt(source: &impl ParamCurveFit, accuracy: f64) -> BezPath {
   let mut pending = alloc::vec![0.0..1.0];

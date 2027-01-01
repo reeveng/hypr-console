@@ -439,25 +439,11 @@ pub(crate) fn itxfm_add_scalar_fallback<BD: BitDepth>(
   add_scalar::<BD>(tx_size_2, kind, dst, coeff, eob, bd)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "each dispatch arm uses the same call with its own compile-time dimensions and transform kind"
-  )
-)]
 macro_rules! scalar_transform_call {
   ($w:literal, $h:literal, $ty:expr, ($dst:expr, $coeff:expr, $eob:expr, $bd:expr)) => {
     inv_txfm_add_rust::<$w, $h, { $ty }, _>($dst, $coeff, $eob, $bd)
   };
 }
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "nine small transform dimensions share the sixteen compile-time transform kinds"
-  )
-)]
 macro_rules! dispatch_type_16 {
   ($w:literal, $h:literal, $kind:expr, $arguments:tt) => {
     match $kind {
@@ -481,13 +467,6 @@ macro_rules! dispatch_type_16 {
     }
   };
 }
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "five dimensions share the twelve kinds allowed when either length is 32 pixels"
-  )
-)]
 macro_rules! dispatch_type_12 {
   ($w:literal, $h:literal, $kind:expr, $arguments:tt) => {
     match $kind {
@@ -507,13 +486,6 @@ macro_rules! dispatch_type_12 {
     }
   };
 }
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "four large rectangular dimensions share the DCT and identity instantiations"
-  )
-)]
 macro_rules! dispatch_type_2 {
   ($w:literal, $h:literal, $kind:expr, $arguments:tt) => {
     match $kind {
@@ -609,6 +581,7 @@ impl Rav1dInvTxfmDSPContext {
     let full_coefficients = u64::from(width.min(32).wrapping_mul(height.min(32)));
     let Ok(available) = console_core_number_conversion::fixed_index(coeff.len());
     let Ok(ordinal) = size.ordinal();
+    #[cfg(not(target_arch = "x86_64"))]
     let Ok(tx_size) = console_core_number_conversion::index(ordinal);
 
     let dispatch = match ::core::cmp::Ord::cmp(
@@ -653,7 +626,7 @@ impl Rav1dInvTxfmDSPContext {
       ::core::cmp::Ordering::Less => TransformDispatch::Fallback,
     };
     let Ok(()) = crate::src::ablate::note_itx_shape(
-      tx_size,
+      ordinal,
       BD::BITDEPTH,
       matches!(dispatch, TransformDispatch::Applied),
     );

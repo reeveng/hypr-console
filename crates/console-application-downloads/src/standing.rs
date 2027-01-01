@@ -15,10 +15,12 @@
 //! folder is a note and not a fetch: the check is cheap, and a second copy
 //! arriving under a different name is the fault it prevents.
 
-use console_core_internal_programs::InternalProgram;
+use console_device_internal_programs::InternalProgram;
 use console_core_never::Never;
 use console_core_operation_slots::{InsertError, LatestOperation};
-use console_core_state_machine::{EffectCollector, MultiEffectMachine, Transition};
+use console_core_state_machine::{
+  EffectCollector, EffectDependencies, MultiEffectMachine, Service, Transition,
+};
 use console_program_contract::background_job::{Action, Media, Pausable, Work};
 
 use crate::getting::Have;
@@ -106,50 +108,160 @@ impl Standing {
   }
 }
 
-console_core_state_machine::message_groups! {
-  #[derive(Debug, Clone, PartialEq, Eq)]
-  pub enum DownloadsEvent => enum Input<'a> {
-    Query<'a> {
-      Typed {tab: u32, word: String},
-      LookFor {tab: u32, kind: Kind},
-      Landed {tab: u32, id: SearchId, result: Result<Looked, SearchFailure>},
-    },
-    Browse<'a> {
-      Offered {tab: u32, found: Found, from: u32},
-      Chose {tab: u32, kind: Kind, found: Found, have: Have, into: String},
-      Back {tab: u32},
-    },
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DownloadsEvent {
+  Typed {
+    tab: u32,
+    word: String,
+  },
+  LookFor {
+    tab: u32,
+    kind: Kind,
+  },
+  Landed {
+    tab: u32,
+    id: SearchId,
+    result: Result<Looked, SearchFailure>,
+  },
+  Offered {
+    tab: u32,
+    found: Found,
+    from: u32,
+  },
+  Chose {
+    tab: u32,
+    kind: Kind,
+    found: Found,
+    have: Have,
+    into: String,
+  },
+  Back {
+    tab: u32,
+  },
+}
+
+enum Input<'a> {
+  Query(Query<'a>),
+  Browse(Browse<'a>),
+}
+
+enum Query<'a> {
+  Typed {
+    tab: &'a u32,
+    word: &'a String,
+  },
+  LookFor {
+    tab: &'a u32,
+    kind: &'a Kind,
+  },
+  Landed {
+    tab: &'a u32,
+    id: &'a SearchId,
+    result: &'a Result<Looked, SearchFailure>,
+  },
+}
+
+enum Browse<'a> {
+  Offered {
+    tab: &'a u32,
+    found: &'a Found,
+    from: &'a u32,
+  },
+  Chose {
+    tab: &'a u32,
+    kind: &'a Kind,
+    found: &'a Found,
+    have: &'a Have,
+    into: &'a String,
+  },
+  Back {
+    tab: &'a u32,
+  },
+}
+
+impl<'a> From<&'a DownloadsEvent> for Input<'a> {
+  fn from(message: &'a DownloadsEvent) -> Self {
+    match message {
+      DownloadsEvent::Typed { tab, word } => Self::Query(Query::Typed { tab, word }),
+      DownloadsEvent::LookFor { tab, kind } => Self::Query(Query::LookFor { tab, kind }),
+      DownloadsEvent::Landed { tab, id, result } => {
+        Self::Query(Query::Landed { tab, id, result })
+      }
+      DownloadsEvent::Offered { tab, found, from } => {
+        Self::Browse(Browse::Offered { tab, found, from })
+      }
+      DownloadsEvent::Chose {
+        tab,
+        kind,
+        found,
+        have,
+        into,
+      } => Self::Browse(Browse::Chose {
+        tab,
+        kind,
+        found,
+        have,
+        into,
+      }),
+      DownloadsEvent::Back { tab } => Self::Browse(Browse::Back { tab }),
+    }
   }
 }
 
-console_core_state_machine::message_groups! {
-  #[derive(Debug, Clone, PartialEq, Eq)]
-  pub enum DownloadsEffect => pub(crate) enum Output<'a> {
-    Feedback<'a> {
-      Replace(row: u32),
-      Refresh,
-      Notify(message: String),
-      ForgetTyping,
-    },
-    SearchWork<'a> {
-      Search {tab: u32, kind: Kind, query: Search},
-      Cancel {tab: u32, id: SearchId},
-      Retain(result: Looked),
-    },
-    Transfer<'a> {
-      Background(action: Action),
-    },
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DownloadsEffect {
+  Replace(u32),
+  Refresh,
+  Notify(String),
+  ForgetTyping,
+  Search { tab: u32, kind: Kind, query: Search },
+  Cancel { tab: u32, id: SearchId },
+  Retain(Looked),
+  Background(Action),
+}
+
+pub(crate) enum Output<'a> {
+  Feedback(Feedback<'a>),
+  SearchWork,
+  Transfer(Transfer<'a>),
+}
+
+pub(crate) enum Feedback<'a> {
+  Replace(&'a u32),
+  Refresh,
+  Notify(&'a String),
+  ForgetTyping,
+}
+
+pub(crate) enum Transfer<'a> {
+  Background(&'a Action),
+}
+
+impl<'a> From<&'a DownloadsEffect> for Output<'a> {
+  fn from(message: &'a DownloadsEffect) -> Self {
+    match message {
+      DownloadsEffect::Replace(row) => Self::Feedback(Feedback::Replace(row)),
+      DownloadsEffect::Refresh => Self::Feedback(Feedback::Refresh),
+      DownloadsEffect::Notify(message) => Self::Feedback(Feedback::Notify(message)),
+      DownloadsEffect::ForgetTyping => Self::Feedback(Feedback::ForgetTyping),
+      DownloadsEffect::Search { .. }
+      | DownloadsEffect::Cancel { .. }
+      | DownloadsEffect::Retain(_) => Self::SearchWork,
+      DownloadsEffect::Background(action) => Self::Transfer(Transfer::Background(action)),
+    }
   }
 }
 
-console_core_state_machine::effect_services! {
-  DownloadsEffect {
-    Self::Notify(_) => [Notifications],
-    Self::Replace(_) | Self::Refresh | Self::ForgetTyping => [Panels],
-    Self::Search { .. } => [Process, Panels],
-    Self::Cancel { .. } => [Process],
-    Self::Retain(_) => [FileSystem],
-    Self::Background(_) => [FileSystem, Process],
+impl EffectDependencies for DownloadsEffect {
+  fn services(&self) -> Result<&'static [Service], Never> {
+    Ok(match self {
+      Self::Notify(_) => &[Service::Notifications],
+      Self::Replace(_) | Self::Refresh | Self::ForgetTyping => &[Service::Panels],
+      Self::Search { .. } => &[Service::Process, Service::Panels],
+      Self::Cancel { .. } => &[Service::Process],
+      Self::Retain(_) => &[Service::FileSystem],
+      Self::Background(_) => &[Service::FileSystem, Service::Process],
+    })
   }
 }
 

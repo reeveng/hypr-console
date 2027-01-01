@@ -182,7 +182,7 @@ pub(crate) fn run<Settings: SessionFiles>(
     clients,
     runtime,
     workspace: workspace::Workspace::default(),
-    link: crate::virtio_network::Link::New,
+    link: crate::virtio_network::Link::default(),
     access: access::Gate::default(),
     power,
     panels: panels::Panels::default(),
@@ -534,7 +534,7 @@ impl<Settings: SessionFiles> Session<'_, Settings> {
   }
 
   fn network_test(&mut self) -> Result<Action, Never> {
-    let Ok(()) = match self.link.fetch() {
+    let Ok(()) = match self.link.fetch(crate::virtio_network::accounting::Client::Diagnostics) {
       Ok(token) => line(format_args!(
         "Network token {:08x}",
         u32::from_be_bytes(token)

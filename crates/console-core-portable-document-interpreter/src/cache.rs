@@ -16,13 +16,6 @@ use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 type CacheMap = HashMap<u128, Option<Box<dyn Any + Send + Sync>>>;
 
 #[derive(Clone)]
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "deferred image callbacks retain the object cache independently of the document's font lifetime"
-  )
-)]
 pub(crate) struct Cache(Arc<Mutex<CacheMap>>);
 
 pub(crate) enum Cached<T> {
@@ -31,13 +24,6 @@ pub(crate) enum Cached<T> {
 }
 
 impl Cache {
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "the document creates one object cache for its deferred image callbacks"
-    )
-  )]
   pub(crate) fn new() -> Result<Self, Never> {
     Ok(Self(Arc::new(Mutex::new(HashMap::new()))))
   }

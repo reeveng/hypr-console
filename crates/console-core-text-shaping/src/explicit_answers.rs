@@ -382,14 +382,7 @@ pub enum Multiplication {
   Unchanged,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[doc = "Outcome of `is_horizontal`, `is_vertical`."]
-pub enum Orientation {
-  #[doc = "Horizontal."]
-  Horizontal,
-  #[doc = "Vertical."]
-  Vertical,
-}
+pub use console_core_font_reading::tables::kern::Orientation;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[doc = "Outcome of `intersects`, `buffer_intersects_machine`."]
@@ -1024,15 +1017,6 @@ impl From<bool> for Multiplication {
   }
 }
 
-impl From<bool> for Orientation {
-  fn from(value: bool) -> Self {
-    match value {
-      true => Self::Horizontal,
-      false => Self::Vertical,
-    }
-  }
-}
-
 impl From<bool> for Overlap {
   fn from(value: bool) -> Self {
     match value {
@@ -1360,20 +1344,7 @@ pub(crate) enum IndicSpecification {
   Modern,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum KerningAxis {
-  Across,
-  Along,
-}
-
-impl From<bool> for KerningAxis {
-  fn from(enabled: bool) -> Self {
-    match enabled {
-      true => Self::Across,
-      false => Self::Along,
-    }
-  }
-}
+pub(crate) use console_core_font_reading::tables::kern::KerningAxis;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LigatureStatus {

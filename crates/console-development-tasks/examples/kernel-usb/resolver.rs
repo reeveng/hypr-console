@@ -1,16 +1,15 @@
 //! Single-name Ethernet fixture. No listener and no upstream resolver.
 use super::{BoundToParent, Failure, alongside};
-use console_concurrency::{HostWorkers, Worker, Workers};
-use console_core_atomic_writes::{LocalFiles, read_bounded_bytes};
+use console_operating_system_workers::{HostWorkers, Worker, Workers};
+use console_operating_system_atomic_writes::{LocalFiles, read_bounded_bytes};
 use console_core_computer_concepts::Equality;
 use console_core_iteration::{Step, iterate};
 use console_core_number_conversion::{fixed_index, index};
-use console_core_processes::pipe::{LocalPipes, TimedPipe, TimedReadPipe};
+use console_operating_system_processes::pipe::{LocalPipes, TimedPipe, TimedReadPipe};
 use console_core_time::Duration;
-use console_waiting::clock::SystemMonotonicClock;
+use console_operating_system_waiting::clock::SystemMonotonicClock;
 use std::io;
 use std::os::fd::OwnedFd;
-use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::Command;
 
@@ -18,19 +17,24 @@ const MAC: &[u8] = b"\x52\x54\0\0\0\x35";
 const ADDRESS: &[u8] = &[10, 0, 2, 53];
 const QUESTION: &[u8] = b"\x07console\x04test\0\0\x01\0\x01";
 
-fn attach(command: &mut Command) -> Result<(UnixStream, std::path::PathBuf), Failure> {
+fn attach(command: &mut Command) -> Result<(Link, std::path::PathBuf), Failure> {
   let work = command
     .get_current_dir()
     .ok_or("missing fixture directory")?;
   let root = work.join("lan");
-  let (server, guest) = UnixStream::pair()?;
-  let descriptor = BoundToParent::inherit(command, OwnedFd::from(guest))?;
+  // QEMU mirrors guest requests to the peer. Only fixture replies enter
+  // the opposite direction. Both pipe endpoints expire with the child.
+  let (reader, outgoing) = io::pipe()?;
+  let (incoming, writer) = io::pipe()?;
+  let out = BoundToParent::inherit(command, OwnedFd::from(outgoing))?;
+  let input = BoundToParent::inherit(command, OwnedFd::from(incoming))?;
   command.args([
-    "-netdev",
-    &format!("socket,id=dns,fd={descriptor}"),
-    "-netdev",
-    "hubport,id=resolver,hubid=0,netdev=dns",
+    "-chardev", &format!("file,id=questions,path=/dev/fd/{out}"),
+    "-chardev", &format!("file,id=answers,path=/dev/null,input-path=/dev/fd/{input}"),
+    "-object", "filter-mirror,id=mirror,netdev=lan,queue=rx,outdev=questions",
+    "-object", "filter-redirector,id=resolver,netdev=lan,queue=tx,indev=answers",
   ]);
+  let server = Link::open(reader, writer)?;
   Ok((server, root))
 }
 
@@ -55,36 +59,30 @@ pub(super) fn with_guest(
 }
 
 struct Fixture {
-  server: UnixStream,
   worker: Worker,
   finished: std::sync::mpsc::Receiver<io::Result<()>>,
 }
 
 impl Fixture {
-  fn start(server: UnixStream, root: std::path::PathBuf) -> io::Result<Self> {
-    let stream = server.try_clone()?;
-    let link = Link::open(stream)?;
+  fn start(link: Link, root: std::path::PathBuf) -> io::Result<Self> {
     let (done, finished) = std::sync::mpsc::sync_channel(1);
     let worker = HostWorkers::default().start("guest-resolver".to_owned(), move || {
       let outcome = serve(link, &root);
       let _receiver_closed = done.send(outcome);
     })?;
     Ok(Self {
-      server,
       worker,
       finished,
     })
   }
 
   fn stop(self) -> Result<(), Failure> {
-    let shutdown = self.server.shutdown(std::net::Shutdown::Both);
     let served = self.finished.recv_timeout(FRAME_TIMEOUT)?;
     self
       .worker
       .join()
       .map_err(|_panic| "fixture thread failed")?;
     served?;
-    shutdown?;
     Ok(())
   }
 }
@@ -107,9 +105,8 @@ struct Link {
 }
 
 impl Link {
-  fn open(stream: UnixStream) -> io::Result<Self> {
-    let writer = stream.try_clone()?;
-    let input = LocalPipes::run(TimedReadPipe::new(OwnedFd::from(stream)))?;
+  fn open(reader: io::PipeReader, writer: io::PipeWriter) -> io::Result<Self> {
+    let input = LocalPipes::run(TimedReadPipe::new(OwnedFd::from(reader)))?;
     let output = LocalPipes::run(TimedPipe::new(OwnedFd::from(writer)))?;
     Ok(Self { input, output })
   }

@@ -10,7 +10,7 @@ use std::{
   sync::Arc,
 };
 
-use console_core_effect::Effect;
+use console_core_effect_hosted::Effect;
 
 use console_core_never::Never;
 use console_core_state_machine::{EffectDependencies, Service};
@@ -102,13 +102,6 @@ impl<'blocks> Checksums<'blocks> {
 }
 
 #[doc = "Submit the existing checksum calculation to the Compute service."]
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "the immutable block batch can be reused by multiple requests without duplicating input. The compute worker owns each dispatch"
-  )
-)]
 pub fn checksums_effect(
   blocks: Arc<[Block]>,
   result: Output,

@@ -12,10 +12,7 @@ use std::cell::LazyCell;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 
-use console_concurrency::Cores;
-use console_content_types::Table;
-use console_core_atomic_writes::{Effect, LocalFiles};
-use console_core_directory_listing::FolderQueue;
+use console_device_content_types::Table;
 use console_core_effect::sink::Demand;
 use console_core_effect::stream::{self, Machine, Stop, Update};
 use console_core_never::Never;
@@ -26,7 +23,10 @@ use console_core_state_machine::{
 };
 use console_core_time::{Duration, MonotonicClock};
 use console_operating_system::processor_budget::{SystemProcessorBudget, cores};
-use console_response_times::LocalTiming;
+use console_operating_system_atomic_writes::{Effect, LocalFiles};
+use console_operating_system_directory_listing::FolderQueue;
+use console_operating_system_workers::Cores;
+use console_program_response_times::LocalTiming;
 
 use crate::listing::{self, Entry};
 use crate::paths::{ChildName, InvalidName, RelativePath};
@@ -181,7 +181,7 @@ fn read_folders(
         _ => {}
       }
 
-      match console_concurrency::map(cores, &folders, read) {
+      match cores.run(console_operating_system_workers::map(&folders, read)) {
         Ok(directories) => ReadBatch::Parallel(directories),
         Err(fault) => {
           console_core_logging::warn!("files: reading folders in parallel: {fault}");
@@ -735,11 +735,11 @@ mod tests {
   #[test]
   fn parallel_folder_reads_keep_breadth_first_order_and_share_file_types()
   -> Result<(), Box<dyn Error>> {
-    use console_core_temporary_directories::LocalTemporaryDirectories;
+    use console_operating_system_temporary_directories::LocalTemporaryDirectories;
 
-    let root = LocalTemporaryDirectories::run(console_core_temporary_directories::private(
-      "files-search-types",
-    ))?;
+    let root = LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::private("files-search-types"),
+    )?;
     let folders = ["a", "b", "c", "d", "e", "f", "g", "h"];
 
     create_previews(&root, &folders)?;
@@ -772,9 +772,9 @@ mod tests {
     let serial = serial.ok_or("single-slot search cancelled")?;
     assert_eq!(serial.parallel_batches, 0);
     assert_eq!(serial.found, searched.found);
-    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
-      root,
-    ))?;
+    LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::remove_folder_tree(root),
+    )?;
 
     let paths: Vec<_> = searched
       .found
@@ -805,7 +805,9 @@ mod tests {
     for folder in folders.iter().copied().rev().chain(["a/deeper"]) {
       let relative = RelativePath::new(Path::new(folder))?;
       let file = root.join(relative).join("preview.search-test");
-      LocalFiles::run(console_core_atomic_writes::whole_with_folders(&file, b""))?;
+      LocalFiles::run(console_operating_system_atomic_writes::whole_with_folders(
+        &file, b"",
+      ))?;
     }
 
     Ok(())

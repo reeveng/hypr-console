@@ -5,7 +5,7 @@ use super::{
   BuiltInJob, Command, DownloadJob, Entry, FileOperation, INVALID, Intent, Key, LIMIT, MUSIC,
   Media, Never, Path, WORKER, Work, io,
 };
-use console_core_internal_programs::InternalProgram;
+use console_device_internal_programs::InternalProgram;
 
 struct BuiltIn {
   tag: &'static str,

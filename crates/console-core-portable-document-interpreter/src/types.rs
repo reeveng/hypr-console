@@ -284,13 +284,6 @@ pub enum GlyphDrawMode {
 }
 
 #[derive(Clone, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "drawing devices receive PDF line widths and dash distances in user units and a dimensionless miter ratio"
-  )
-)]
 pub struct StrokeProps {
   pub line_width: f32,
 

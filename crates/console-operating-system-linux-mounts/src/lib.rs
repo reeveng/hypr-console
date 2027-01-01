@@ -10,7 +10,7 @@ use std::path::Path;
 
 use console_operating_system_linux_descriptor_polling::{Conditions, WatchSource};
 
-use console_core_atomic_writes::{LocalFiles, filesystem};
+use console_operating_system_atomic_writes::{LocalFiles, filesystem};
 use console_core_effect::portable::Effect;
 use console_operating_system_linux_descriptor_polling::{LocalPolling, Wake};
 

@@ -14,13 +14,6 @@ pub(crate) mod flate {
   use crate::filter::lzw_flate::{PredictorParams, apply_predictor};
   use crate::object::Dict;
 
-  #[cfg_attr(
-    dylint_lib = "explicit049_no_recursion",
-    expect(
-      explicit049_no_recursion,
-      reason = "Predictor fields can resolve indirect references through the bounded object reader"
-    )
-  )]
   pub(crate) fn decode(data: &[u8], params: &Dict<'_>) -> Result<Option<Vec<u8>>, Never> {
     #[cfg(feature = "unsafe")]
     let Ok(stream) = decode_stream(data);
@@ -819,13 +812,6 @@ pub(crate) mod lzw {
 
   const LZW_OVERFLOW_PROBE: u64 = 256 * 1024 * 1024 + 1;
 
-  #[cfg_attr(
-    dylint_lib = "explicit049_no_recursion",
-    expect(
-      explicit049_no_recursion,
-      reason = "LZW parameters use indirect resolution with a fixed ancestry limit"
-    )
-  )]
   pub(crate) fn decode(data: &[u8], params: &Dict<'_>) -> Result<Option<Vec<u8>>, Never> {
     let Ok(predictor) = PredictorParams::from_params(params);
     let parameters = Parameters {
@@ -878,13 +864,6 @@ impl Default for PredictorParams {
 }
 
 impl PredictorParams {
-  #[cfg_attr(
-    dylint_lib = "explicit049_no_recursion",
-    expect(
-      explicit049_no_recursion,
-      reason = "Indirect dictionary values resolve through the reader context's visited objects"
-    )
-  )]
   fn from_params(dict: &Dict<'_>) -> Result<Self, Never> {
     let defaults = Self::default();
     let Ok(predictor) = dict.get::<u8>(PREDICTOR);
@@ -1059,7 +1038,7 @@ fn decode_predicted_rows(
   lengths: RowLengths,
 ) -> Result<Option<Vec<u8>>, Never> {
   let zero_row = (0..lengths.row_len).map(|_| 0).collect::<Vec<_>>();
-  let Ok(samples) = index(layout.samples);
+  let samples = u64::from(layout.samples);
   let Ok(initial) = BitChunks::new(&zero_row, layout.bits, samples);
   let previous = match initial {
     Some(row) => row,
@@ -1117,7 +1096,7 @@ impl PredictionRows<'_> {
 
     let Ok((decoded, writer)) = self.writer.split_off();
     self.writer = writer;
-    let Ok(samples) = index(self.layout.samples);
+    let samples = u64::from(self.layout.samples);
     let Ok(chunks) = BitChunks::new(decoded, self.layout.bits, samples);
     Ok(chunks.map(|previous| Self { previous, ..self }))
   }
@@ -1140,7 +1119,7 @@ impl PredictionRows<'_> {
   }
 
   fn filtered(&mut self, bytes: &[u8], filter: RowFilter) -> Result<Option<()>, Never> {
-    let Ok(samples) = index(self.layout.samples);
+    let samples = u64::from(self.layout.samples);
     let Ok(chunked) = BitChunks::new(bytes, self.layout.bits, samples);
     let row = match chunked {
       Some(row) => row,
@@ -1179,7 +1158,7 @@ impl PredictionRows<'_> {
     } = self;
     let mut left = zero.clone();
     let mut upper_left = zero.clone();
-    let Ok(samples) = index(layout.samples);
+    let samples = u64::from(layout.samples);
     let Ok(mask) = bit_mask(layout.bits);
 
     for (current, above) in input.zip(previous) {
@@ -1197,8 +1176,7 @@ impl PredictionRows<'_> {
       }
 
       let Ok(output) = writer.get_data();
-      let Ok(offset) = index(position);
-      let Ok(mut reader) = BitReader::new_with(output, offset);
+      let Ok(mut reader) = BitReader::new_with(output, position);
       let Ok(decoded) = BitChunk::from_reader(&mut reader, layout.bits, samples);
       left = match decoded {
         Some(chunk) => chunk,

@@ -9,7 +9,7 @@
 //! the panel: a folder of two hundred photographs takes seconds to work through
 //! and a panel that waited for it would show nothing at all until it was done.
 //! What is here is one picture made: a photograph or a drawing through
-//! `console-pictures`, and a film from three seconds in, because the first
+//! `console-media-pictures`, and a film from three seconds in, because the first
 //! moment of a film is a black screen or a title more often than it is the film.
 //! A film shorter than that is drawn from its start.
 //!
@@ -20,16 +20,16 @@
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use console_concurrency::Cores;
-use console_content_types::MimeType;
-use console_core_atomic_writes::Effect;
-use console_core_atomic_writes::filesystem::{self, FileSystem};
+use console_device_content_types::MimeType;
 use console_core_bytes::Bytes;
 use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_portable_network_graphics_files::{Picture, PngError, Text, encoded_with_text};
-use console_film_decoding::{FilmError, FilmFiles, open};
-use console_pictures::{PictureError, PictureSources, decoded, fit_within};
+use console_media_film_decoding::{FilmError, FilmFiles, open};
+use console_operating_system_atomic_writes::Effect;
+use console_operating_system_atomic_writes::filesystem::{self, FileSystem};
+use console_operating_system_workers::Cores;
+use console_media_pictures::{PictureError, PictureSources, decoded, fit_within};
 
 use console_core_checksums::md5;
 
@@ -75,7 +75,7 @@ pub fn address<Files: FileSystem>(path: &Path) -> impl Effect<Option<String>, Ne
       None => return Ok(None),
     };
 
-    let Ok(url) = console_core_file_uniform_resource_locators::url(&absolute);
+    let Ok(url) = console_operating_system_file_uniform_resource_locators::url(&absolute);
 
     Ok(Some(url))
   }
@@ -184,20 +184,20 @@ fn into_a_film(
 fn into_a_film_run_shared(
   cores: Cores,
   within: Size<u32>,
-  film: &console_film_decoding::Film,
+  film: &console_media_film_decoding::Film,
 ) -> Result<Option<Picture>, FilmError> {
-  let pictures = film.pictures(console_film_decoding::Seconds(INTO_A_FILM), &cores)?;
+  let pictures = film.pictures(console_media_film_decoding::Seconds(INTO_A_FILM), &cores)?;
 
   let mut pictures_3 = match pictures {
     Some(pictures_2) => pictures_2,
     None => return Ok(None),
   };
 
-  let decoded = console_film_decoding::Effect::run(
-    console_film_decoding::Pictures::next_picture(),
+  let decoded = console_media_film_decoding::Effect::run(
+    console_media_film_decoding::Pictures::next_picture(),
     &mut pictures_3,
   );
-  let Ok(()) = console_film_decoding::run_shared(pictures_3.close(), &cores);
+  let Ok(()) = console_media_film_decoding::run_shared(pictures_3.close(), &cores);
   let shown = decoded?;
 
   Ok(shown.map(|shown_3| {
@@ -299,11 +299,11 @@ mod tests {
   use super::*;
   use crate::paths::RelativePath;
   use console_core_arithmetic::WithinLimitsAdd;
-  use console_core_atomic_writes::LocalFiles;
   use console_core_geometry::Point;
   use console_core_time::Duration;
-  use console_film_decoding::LocalFilmFiles;
-  use console_pictures::LocalPictureSources;
+  use console_media_film_decoding::LocalFilmFiles;
+  use console_operating_system_atomic_writes::LocalFiles;
+  use console_media_pictures::LocalPictureSources;
   use std::error::Error;
 
   fn fixture(name: &str) -> Result<PathBuf, Box<dyn Error>> {
@@ -427,16 +427,19 @@ mod tests {
 
   #[cfg(test)]
   fn prepare_answers() -> Result<Vec<FilmResult>, Box<dyn Error>> {
-    let long_file = fixture("console-film-decoding/tests/films/dark-then-green.h264.mp4")?;
-    let short_file = fixture("console-film-decoding/tests/films/red-then-blue.h264.mp4")?;
+    let long_file = fixture("console-media-film-decoding/tests/films/dark-then-green.h264.mp4")?;
+    let short_file = fixture("console-media-film-decoding/tests/films/red-then-blue.h264.mp4")?;
     let workers = std::num::NonZeroU32::MIN.within_limits_add(1);
     let Ok(cores) = Cores::limited(workers);
-    let answers = console_concurrency::for_each(cores, &[long_file, short_file], |path| {
-      let Ok(single_core) = Cores::one();
+    let answers = cores.run(console_operating_system_workers::for_each(
+      &[long_file, short_file],
+      |path| {
+        let Ok(single_core) = Cores::one();
 
-      drawn(single_core, path, &MimeType::VIDEO_MP4, None)
-        .run(&mut (LocalFilmFiles, LocalPictureSources))
-    })?;
+        drawn(single_core, path, &MimeType::VIDEO_MP4, None)
+          .run(&mut (LocalFilmFiles, LocalPictureSources))
+      },
+    ))?;
     Ok(answers)
   }
 
@@ -469,7 +472,7 @@ mod tests {
     ))?;
     let at =
       fixture("console-core-joint-photographic-experts-group-files/tests/pictures/full.jpg")?;
-    let measured = LocalPictureSources::run(console_pictures::measure(&at))?;
+    let measured = LocalPictureSources::run(console_media_pictures::measure(&at))?;
     let had = measured.ok_or("the photograph has no size")?;
     let Ok(fitted) = fit_within(
       had,
@@ -559,7 +562,8 @@ mod tests {
     ];
 
     for (path, digest) in held {
-      let Ok(said) = console_core_file_uniform_resource_locators::url(Path::new(path));
+      let Ok(said) =
+        console_operating_system_file_uniform_resource_locators::url(Path::new(path));
 
       let Ok(one) = of(Path::new("/store"), &said);
 
@@ -587,8 +591,8 @@ mod tests {
 
   #[test]
   fn lookup_finds_a_current_thumbnail_and_skips_a_stale_one() -> Result<(), Box<dyn Error>> {
-    let root = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("thumbnail-lookup"),
+    let root = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("thumbnail-lookup"),
     )?;
     check_lookup(&root)?;
     LocalFiles::run(filesystem::remove_folder_tree(root))?;
@@ -599,7 +603,9 @@ mod tests {
     let source = root.join("image.jpg");
     let cache = root.join("cache");
     let Ok(cache_store) = store(&cache);
-    LocalFiles::run(console_core_atomic_writes::whole(&source, b"source"))?;
+    LocalFiles::run(console_operating_system_atomic_writes::whole(
+      &source, b"source",
+    ))?;
     let Ok(location) = LocalFiles::run(address(&source));
     let url = location.ok_or("source URL")?;
     let thumbnail = thumbnail_path(&cache_store, &url)?;
@@ -609,7 +615,7 @@ mod tests {
       Ok(None)
     );
 
-    LocalFiles::run(console_core_atomic_writes::whole_with_folders(
+    LocalFiles::run(console_operating_system_atomic_writes::whole_with_folders(
       &thumbnail,
       b"thumbnail",
     ))?;

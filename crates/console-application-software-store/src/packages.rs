@@ -8,15 +8,16 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use console_applications::service::{self, Availability, Launcher};
-use console_concurrency::{HostWorkers, Workers};
-use console_core_atomic_writes::filesystem::{self, FileSystem};
-pub use console_core_external_programs::LocalPrograms;
-use console_core_external_programs::{
+use console_device_applications::service::{self, Availability, Launcher};
+use console_operating_system_workers::{HostWorkers, Workers};
+use console_operating_system_atomic_writes::filesystem::{self, FileSystem};
+use console_device_external_programs::ExternalCommand as _;
+pub use console_device_external_programs::LocalPrograms;
+use console_device_external_programs::{
   Effect, Installed, Program, Programs, installed, path_entries,
 };
-pub use console_core_places::LocalPlaces;
-use console_core_places::{Base, Locations};
+pub use console_device_locations::LocalPlaces;
+use console_device_locations::{Base, Locations};
 use console_operating_system::gio::Gio;
 use console_operating_system::program_runtime::commands::check_output;
 use console_package_manager::catalogue::{

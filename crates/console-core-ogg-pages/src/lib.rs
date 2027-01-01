@@ -37,13 +37,6 @@ pub use page::{Page, PageHeader};
 
 pub const MAX_CONTENT_SIZE: u64 = 255 * 255;
 
-#[cfg_attr(
-  dylint_lib = "explicit057_no_unbounded_wait",
-  expect(
-    explicit057_no_unbounded_wait,
-    reason = "the caller sets the Read implementation's deadline, and Ogg reads only the requested number of bytes"
-  )
-)]
 fn fill(data: &mut impl Read, into: &mut [u8]) -> io::Result<()> {
   data.read_exact(into)
 }

@@ -6,13 +6,6 @@ pub enum PaintOrderKind {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit065_checked_constructors",
-  expect(
-    explicit065_checked_constructors,
-    reason = "paint orders are represented by typed paint kinds and the default is the SVG normal paint order"
-  )
-)]
 pub struct PaintOrder {
   pub order: [PaintOrderKind; 3],
 }

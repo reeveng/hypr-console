@@ -6,6 +6,9 @@ rust-version.workspace = true
 license.workspace = true
 description = "XKB key symbols mapped to names, characters, and case."
 
+[package.metadata.console]
+freestanding = "alloc"
+
 [dependencies]
 console-core-iteration.workspace = true
 console-core-arithmetic.workspace = true

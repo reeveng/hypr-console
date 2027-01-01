@@ -78,12 +78,8 @@ impl Engine<'_> {
     .within_limits_subtract(start);
 
     for _ in 0..remaining_bytes {
-      let decoded = self
-        .program
-        .decoder
-        .decode()
-        .ok_or(HintErrorKind::UnexpectedEndOfBytecode)?;
-      let ins = decoded?;
+      let decoded = self.program.decoder.decode()?;
+      let ins = decoded.ok_or(HintErrorKind::UnexpectedEndOfBytecode)?;
 
       (!(matches!(ins.opcode, Opcode::FDEF | Opcode::IDEF)))
         .then_some(())
@@ -136,9 +132,8 @@ impl Engine<'_> {
         Err(HintErrorKind::InvalidDefinition(opcode)) => {
           let opcode_byte = u8::try_from(opcode)
             .map_err(|_not_an_opcode| HintErrorKind::InvalidStackValue(opcode))?;
-          Err(HintErrorKind::UnhandledOpcode(Opcode::from_byte(
-            opcode_byte,
-          )))
+          let Ok(parsed_from_byte) = Opcode::from_byte(opcode_byte);
+          Err(HintErrorKind::UnhandledOpcode(parsed_from_byte))
         }
         Ok(definition) => Ok(definition),
         Err(

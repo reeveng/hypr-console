@@ -5,27 +5,8 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
-[features]
-default = ["host"]
-host = [
-  "console-core-effect-platform-error/host",
-  "console-core-effect-filesystem/host",
-  "dep:console-core-effect-layer-memoization",
-  "dep:console-core-effect-platform-runtime",
-  "console-core-effect-supervisor/host",
-  "console-program-lifetime/host",
-  "dep:console-core-effect-execution-plan",
-  "dep:console-core-effect-fiber-diagnostics",
-  "dep:console-core-effect-fiber-handle",
-  "dep:console-core-effect-fiber-map",
-  "dep:console-core-effect-fiber-set",
-  "dep:console-core-effect-managed-runtime",
-  "dep:console-core-effect-pool",
-  "dep:console-core-effect-runtime",
-  "dep:console-core-effect-standard-input-output",
-  "dep:console-core-effect-synchronized-reference",
-  "dep:console-waiting",
-]
+[package.metadata.console]
+freestanding = "alloc"
 
 [dependencies]
 console-core-effect-budget = { path = "../console-core-effect-budget" }
@@ -35,7 +16,6 @@ console-core-effect-channel = { path = "../console-core-effect-channel" }
 console-core-effect-channel-schema = { path = "../console-core-effect-channel-schema" }
 console-core-effect-circuit-breaker = { path = "../console-core-effect-circuit-breaker" }
 console-core-effect-configuration = { path = "../console-core-effect-configuration" }
-console-core-effect-configuration-provider = { path = "../console-core-effect-configuration-provider" }
 console-core-effect-console = { path = "../console-core-effect-console" }
 console-core-effect-context = { path = "../console-core-effect-context" }
 console-core-effect-cron = { path = "../console-core-effect-cron" }
@@ -43,19 +23,11 @@ console-core-effect-date-time = { path = "../console-core-effect-date-time" }
 console-core-effect-deadline = { path = "../console-core-effect-deadline" }
 console-core-effect-environment = { path = "../console-core-effect-environment" }
 console-core-effect-error-reporter = { path = "../console-core-effect-error-reporter" }
-console-core-effect-event-log = { path = "../console-core-effect-event-log" }
-console-core-effect-execution-plan = { path = "../console-core-effect-execution-plan", optional = true }
-console-core-effect-fiber-diagnostics = { path = "../console-core-effect-fiber-diagnostics", optional = true }
-console-core-effect-fiber-handle = { path = "../console-core-effect-fiber-handle", optional = true }
-console-core-effect-fiber-map = { path = "../console-core-effect-fiber-map", optional = true }
-console-core-effect-fiber-set = { path = "../console-core-effect-fiber-set", optional = true }
 console-core-effect-filesystem = { path = "../console-core-effect-filesystem" }
 console-core-effect-iteration = { path = "../console-core-effect-iteration" }
 console-core-effect-layer = { path = "../console-core-effect-layer" }
 console-core-effect-layer-map = { path = "../console-core-effect-layer-map" }
-console-core-effect-layer-memoization = { path = "../console-core-effect-layer-memoization", optional = true }
 console-core-effect-layer-reference = { path = "../console-core-effect-layer-reference" }
-console-core-effect-managed-runtime = { path = "../console-core-effect-managed-runtime", optional = true }
 console-core-effect-metric = { path = "../console-core-effect-metric" }
 console-core-effect-partitioned-semaphore = { path = "../console-core-effect-partitioned-semaphore" }
 console-core-effect-path = { path = "../console-core-effect-path" }
@@ -63,10 +35,7 @@ console-core-effect-persistence = { path = "../console-core-effect-persistence" 
 console-core-effect-platform = { path = "../console-core-effect-platform" }
 console-core-effect-platform-error = { path = "../console-core-effect-platform-error" }
 console-core-effect-platform-logger = { path = "../console-core-effect-platform-logger" }
-console-core-effect-platform-runtime = { path = "../console-core-effect-platform-runtime", optional = true }
-console-core-effect-pool = { path = "../console-core-effect-pool", optional = true }
 console-core-effect-process = { path = "../console-core-effect-process" }
-console-core-effect-publish-subscribe = { path = "../console-core-effect-publish-subscribe" }
 console-core-effect-pull = { path = "../console-core-effect-pull" }
 console-core-effect-queue = { path = "../console-core-effect-queue" }
 console-core-effect-random = { path = "../console-core-effect-random" }
@@ -79,19 +48,15 @@ console-core-effect-reference-counted-reference = { path = "../console-core-effe
 console-core-effect-remote-procedure-call = { path = "../console-core-effect-remote-procedure-call" }
 console-core-effect-request = { path = "../console-core-effect-request" }
 console-core-effect-request-resolver = { path = "../console-core-effect-request-resolver" }
-console-core-effect-runtime = { path = "../console-core-effect-runtime", optional = true }
 console-core-effect-scope = { path = "../console-core-effect-scope" }
 console-core-effect-scoped-cache = { path = "../console-core-effect-scoped-cache" }
 console-core-effect-scoped-reference = { path = "../console-core-effect-scoped-reference" }
 console-core-effect-semaphore = { path = "../console-core-effect-semaphore" }
 console-core-effect-sink = { path = "../console-core-effect-sink" }
 console-core-effect-socket = { path = "../console-core-effect-socket" }
-console-core-effect-standard-input-output = { path = "../console-core-effect-standard-input-output", optional = true }
 console-core-effect-stream = { path = "../console-core-effect-stream" }
 console-core-effect-subscription = { path = "../console-core-effect-subscription" }
-console-core-effect-subscription-reference = { path = "../console-core-effect-subscription-reference" }
 console-core-effect-supervisor = { path = "../console-core-effect-supervisor", default-features = false }
-console-core-effect-synchronized-reference = { path = "../console-core-effect-synchronized-reference", optional = true }
 console-core-effect-take = { path = "../console-core-effect-take" }
 console-core-effect-terminal = { path = "../console-core-effect-terminal" }
 console-core-effect-testing = { path = "../console-core-effect-testing" }
@@ -108,7 +73,6 @@ console-core-effect-reconnect = { path = "../console-core-effect-reconnect" }
 console-core-schedules.workspace = true
 console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
 console-program-lifetime = { path = "../console-program-lifetime", default-features = false }
-console-waiting = { workspace = true, optional = true }
 
 [dev-dependencies]
 console-core-arithmetic.workspace = true

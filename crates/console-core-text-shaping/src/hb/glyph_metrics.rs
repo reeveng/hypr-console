@@ -451,7 +451,7 @@ impl<'a> GlyphMetrics<'a> {
 
     match self.vorg.as_ref() {
       Some(vorg) => {
-        let origin = vorg.vertical_origin_y(gid_2);
+        let Ok(origin) = vorg.vertical_origin_y(gid_2);
         return Ok(Some(i32::from(origin).wrapping_add(delta)));
       }
       None => {}

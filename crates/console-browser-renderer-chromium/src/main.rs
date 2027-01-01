@@ -7,7 +7,7 @@ use std::process::ExitCode;
 
 use console_browser_renderer::Effect;
 use console_core_never::Never;
-use console_core_places::{LocalPlaces, Locations};
+use console_device_locations::{LocalPlaces, Locations};
 use console_operating_system::program_runtime::background_job::queue::WORKER;
 
 fn main() -> ExitCode {

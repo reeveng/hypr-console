@@ -8,8 +8,8 @@
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-use console_core_atomic_writes::{Effect, filesystem};
-use console_core_internal_programs::EXECUTABLE_DIRECTORY;
+use console_operating_system_atomic_writes::{Effect, filesystem};
+use console_device_internal_programs::EXECUTABLE_DIRECTORY;
 use console_core_never::Never;
 use console_core_words::Words;
 
@@ -97,7 +97,7 @@ pub fn state<Dependency: filesystem::FileSystem>(
 }
 
 pub fn how<'a>(names: impl IntoIterator<Item = BuildName<'a>>) -> Result<Vec<String>, Never> {
-  let Ok(compositor) = console_core_internal_programs::InternalProgram::CompositorService.name();
+  let Ok(compositor) = console_device_internal_programs::InternalProgram::CompositorService.name();
   let mut arguments = vec![
     "build".to_owned(),
     "--release".to_owned(),
@@ -192,7 +192,7 @@ mod tests {
     let program = BuildName::parse("console-panel")?;
 
     assert_eq!(
-      console_core_atomic_writes::LocalFiles::run(state(nowhere, program)),
+      console_operating_system_atomic_writes::LocalFiles::run(state(nowhere, program)),
       Ok(State::Unbuilt)
     );
 

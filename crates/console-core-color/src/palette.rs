@@ -9,6 +9,8 @@ use console_core_never::Never;
 use crate::{Oklch, Rgba};
 
 mod theme;
+mod preferences;
+pub use preferences::{InvalidTheme, ThemeSchema};
 pub use theme::{Appearance, ColorRole, ColorScheme, Overrides, Theme, ThemeSettings};
 
 pub fn read(said: &str) -> Result<BTreeMap<String, String>, Never> {

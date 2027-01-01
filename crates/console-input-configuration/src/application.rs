@@ -1,9 +1,9 @@
 //! App-local overrides and the focused app's read-only shortcut list.
 //! Registration never installs a global accelerator.
 
-use console_core_atomic_writes::{Effect, Reader, Writer, filesystem};
+use console_operating_system_atomic_writes::{Effect, Reader, Writer, filesystem};
 use console_core_never::Never;
-use console_core_places::Locations;
+use console_device_locations::Locations;
 use std::path::Path;
 
 use crate::bindings::{self, Binding, Job, KeyConfiguration, Registration, Shortcuts, Tasks};
@@ -31,7 +31,7 @@ impl Registry {
     name: &str,
   ) -> impl Effect<Self, Never, (Places, Files)> {
     move |(places, files): &mut (Places, Files)| {
-      let Ok(home) = console_core_places::home().run(places);
+      let Ok(home) = console_device_locations::home().run(places);
       let tasks = match home {
         Some(directory) => {
           let Ok(saved) = bindings::for_home(&directory).run(files);
@@ -100,7 +100,7 @@ impl Registry {
     &self,
   ) -> impl Effect<(), Never, (Places, Files)> {
     move |(places, files): &mut (Places, Files)| {
-      let Ok(runtime) = console_core_places::application_runtime().run(places);
+      let Ok(runtime) = console_device_locations::application_runtime().run(places);
       let Ok(file) = file_name(&self.name);
       let (directory, leaf) = match (runtime, file) {
         (Some(root), Some(leaf)) => (root.join("shortcuts"), leaf),
@@ -127,7 +127,7 @@ impl Registry {
 
     let Ok(text) = self.manifest();
 
-    match console_core_atomic_writes::publish(&directory.join(leaf), text.as_bytes()).run(files) {
+    match console_operating_system_atomic_writes::publish(&directory.join(leaf), text.as_bytes()).run(files) {
       Ok(()) => {}
       Err(fault) => console_core_logging::warn!("publishing application shortcuts: {fault}"),
     }

@@ -23,15 +23,15 @@ path = "src/bin/steamos-session-select.rs"
 [dependencies]
 console-core-time.workspace = true
 console-compositor.workspace = true
-console-core-external-programs.workspace = true
-console-core-internal-programs.workspace = true
+console-device-external-programs.workspace = true
+console-device-internal-programs.workspace = true
 console-program-lifetime.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }
 console-core-never.workspace = true
-console-core-places.workspace = true
+console-device-locations.workspace = true
 console-core-state-machine.workspace = true
 console-session.workspace = true
-console-waiting.workspace = true
+console-operating-system-waiting.workspace = true
 
 [lints]
 workspace = true

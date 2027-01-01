@@ -1,3 +1,4 @@
+use console_device_external_programs::ExternalCommand as _;
 use super::listing::TestReader;
 use super::*;
 use crate::surface;
@@ -26,13 +27,6 @@ fn touching_a_command_row_carries_its_words_out_of_the_panel() -> Result<(), Fai
 
 #[test]
 #[ignore = "opt-in Criterion benchmark of panel launch acceptance"]
-#[cfg_attr(
-  dylint_lib = "explicit047_no_captured_permission",
-  expect(
-    explicit047_no_captured_permission,
-    reason = "Criterion Bencher callbacks have no fixture argument; the launch benchmark owns its local panel state"
-  )
-)]
 fn benchmark_panel_launch_acceptance() -> Result<(), Failure> {
   use std::hint::black_box;
 
@@ -57,28 +51,28 @@ fn benchmark_panel_launch_acceptance() -> Result<(), Failure> {
 
 pub(super) struct Door {
   path: PathBuf,
-  room: console_core_atomic_writes::filesystem::TemporaryPath,
+  room: console_operating_system_atomic_writes::filesystem::TemporaryPath,
 }
 
 pub(super) fn fixture_room(
   directory: PathBuf,
-) -> Result<console_core_atomic_writes::filesystem::TemporaryPath, Never> {
-  console_core_atomic_writes::filesystem::TemporaryPath::directory(directory, |room, fault| {
+) -> Result<console_operating_system_atomic_writes::filesystem::TemporaryPath, Never> {
+  console_operating_system_atomic_writes::filesystem::TemporaryPath::directory(directory, |room, fault| {
     console_core_logging::warn!("could not remove panel fixture {}: {fault}", room.display())
   })
 }
 
 fn wait_for_tasks(
-  tasks: &console_actor::Actor<crate::tasks::Tasks>,
-) -> Result<console_waiting::Outcome, Never> {
-  let Ok(patience) = console_waiting::Schedule::of(Duration::from_secs(10));
+  tasks: &console_core_concurrency_actors::Actor<crate::tasks::Tasks>,
+) -> Result<console_operating_system_waiting::Outcome, Never> {
+  let Ok(patience) = console_operating_system_waiting::Schedule::of(Duration::from_secs(10));
   let Ok(ended) =
-    console_waiting::clock::LiveClock::run(console_waiting::until(patience, || {
+    console_operating_system_waiting::clock::LiveClock::run(console_operating_system_waiting::until(patience, || {
       let Ok(running) = crate::tasks::running_now(tasks);
 
       Ok(match running.started.len() {
-        0 => console_waiting::Ready::Yes,
-        1.. => console_waiting::Ready::NotYet,
+        0 => console_operating_system_waiting::Ready::Yes,
+        1.. => console_operating_system_waiting::Ready::NotYet,
       })
     }));
   Ok(ended)
@@ -86,14 +80,14 @@ fn wait_for_tasks(
 
 fn wait_for_exit_notification(
   waking: &crate::frames::WakeReceiver,
-) -> Result<console_waiting::Outcome, Never> {
-  let Ok(patience) = console_waiting::Schedule::of(Duration::from_secs(10));
-  let Ok(told) = console_waiting::clock::LiveClock::run(console_waiting::until(patience, || {
+) -> Result<console_operating_system_waiting::Outcome, Never> {
+  let Ok(patience) = console_operating_system_waiting::Schedule::of(Duration::from_secs(10));
+  let Ok(told) = console_operating_system_waiting::clock::LiveClock::run(console_operating_system_waiting::until(patience, || {
     let Ok(woken) = waking.state();
 
     Ok(match woken.rows {
-      crate::frames::FrameReceived::Yes => console_waiting::Ready::Yes,
-      crate::frames::FrameReceived::No => console_waiting::Ready::NotYet,
+      crate::frames::FrameReceived::Yes => console_operating_system_waiting::Ready::Yes,
+      crate::frames::FrameReceived::No => console_operating_system_waiting::Ready::NotYet,
     })
   }));
 
@@ -102,10 +96,10 @@ fn wait_for_exit_notification(
 
 pub(super) fn ended_quietly(
   door: Door,
-  tasks: &console_actor::Actor<crate::tasks::Tasks>,
+  tasks: &console_core_concurrency_actors::Actor<crate::tasks::Tasks>,
   waking: &crate::frames::WakeReceiver,
 ) -> Result<(), Failure> {
-  let Ok(mut launch) = console_core_external_programs::Program::Sh.command();
+  let Ok(mut launch) = console_device_external_programs::Program::Sh.command();
   launch.args(["-c", ": > \"$1\"", "sh"]).arg(&door.path);
   let opening = console_operating_system::Effect::run(
     console_operating_system::program_lifetime::alongside(),
@@ -115,8 +109,8 @@ pub(super) fn ended_quietly(
   drop(opening);
 
   match ended {
-    console_waiting::Outcome::Happened => {}
-    console_waiting::Outcome::RanOut => {
+    console_operating_system_waiting::Outcome::Happened => {}
+    console_operating_system_waiting::Outcome::RanOut => {
       return Err(Failure::from("the panel task stayed at the fixture FIFO"));
     }
   }
@@ -125,23 +119,23 @@ pub(super) fn ended_quietly(
   let Ok(()) = LocalFiles::run(door.room.cleanup());
 
   match told {
-    console_waiting::Outcome::Happened => Ok(()),
-    console_waiting::Outcome::RanOut => Err(Failure::from(
+    console_operating_system_waiting::Outcome::Happened => Ok(()),
+    console_operating_system_waiting::Outcome::RanOut => Err(Failure::from(
       "the panel was not notified when the fixture task exited",
     )),
   }
 }
 
 fn a_door_held_shut(named: &str) -> Result<Door, Box<dyn std::error::Error>> {
-  let room = console_core_temporary_directories::LocalTemporaryDirectories::run(
-    console_core_temporary_directories::fresh(named),
+  let room = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+    console_operating_system_temporary_directories::fresh(named),
   )?;
   let Ok(owner) = fixture_room(room);
   let door = Door {
     path: owner.join("held"),
     room: owner,
   };
-  let Ok(mut making) = console_core_external_programs::Program::Sh.command();
+  let Ok(mut making) = console_device_external_programs::Program::Sh.command();
   let made = console_program_lifetime::Effect::run(
     console_program_lifetime::wait_for_exit(),
     making.args(["-c", "mkfifo \"$1\"", "sh"]).arg(&door.path),
@@ -162,7 +156,7 @@ fn waiting_at(
   let at = door.to_str().ok_or("the fixture door path must be UTF-8")?;
 
   let Ok(command) = console_program_contract::Command::external(
-    console_core_external_programs::Program::Sh,
+    console_device_external_programs::Program::Sh,
     &["-c", "cat \"$1\" >/dev/null", "sh", at, word],
   );
 
@@ -334,7 +328,7 @@ fn a_row_in_progress_asks_whether_to_stop_and_stopping_ends_what_it_started()
 
   assert_eq!(
     stopped,
-    console_waiting::Outcome::Happened,
+    console_operating_system_waiting::Outcome::Happened,
     "the pairing ran on behind a door nobody opened"
   );
 

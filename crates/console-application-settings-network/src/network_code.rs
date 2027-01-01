@@ -17,12 +17,13 @@
 //! share a name, and a changed password is a new picture rather than the old
 //! one read back.
 
-use console_core_atomic_writes::LocalFiles;
-use console_core_places::LocalPlaces;
+use console_operating_system_atomic_writes::LocalFiles;
+use console_device_locations::LocalPlaces;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 
-use console_core_external_programs::{Effect, LocalPrograms, Program, Programs};
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::{Effect, LocalPrograms, Program, Programs};
 use console_core_geometry::Size;
 use console_core_never::Never;
 use console_panel_user_interface::page::{Aside, Picture, Row};
@@ -46,7 +47,7 @@ console_core_failures::failure! {
     TooLong(name: String) => "The name and password of {name} are too long for a code.",
     Bitmap(inner: console_core_quick_response_codes::BitmapTooLarge) => "{inner}",
     Making(at: PathBuf, inner: std::io::Error) => ("{}: {inner}", at.display()),
-    Unwritten(inner: console_core_atomic_writes::Unwritten) => "{inner}",
+    Unwritten(inner: console_operating_system_atomic_writes::Unwritten) => "{inner}",
   }
 }
 
@@ -62,7 +63,7 @@ pub fn put_away() -> Result<(), Never> {
 }
 
 fn remove_code_folder(path: &Path) -> Result<(), Never> {
-  let fault = match LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+  let fault = match LocalFiles::run(console_operating_system_atomic_writes::filesystem::remove_folder_tree(
     path,
   )) {
     Ok(()) => return Ok(()),
@@ -93,7 +94,7 @@ pub fn rows(network: &wifi::Network) -> Result<Vec<Row>, Never> {
 }
 
 fn folder() -> Result<Option<PathBuf>, Never> {
-  let runtime = LocalPlaces::run(console_core_places::application_runtime())?;
+  let runtime = LocalPlaces::run(console_device_locations::application_runtime())?;
 
   Ok(runtime.map(|at| at.join(FOLDER)))
 }
@@ -163,7 +164,7 @@ fn write_qr_code(network: &wifi::Network) -> Result<PathBuf, Unshared> {
   let prepared = prepared_code(network, &word)?;
   let (said, code) = prepared;
   let drawn = code.render(SCALE).map_err(Unshared::Bitmap)?;
-  let Ok(bytes) = console_pictures::portable_pixmap(
+  let Ok(bytes) = console_media_pictures::portable_pixmap(
     Size {
       width: drawn.side,
       height: drawn.side,
@@ -203,7 +204,7 @@ fn code_folder() -> Result<PathBuf, Unshared> {
 }
 
 fn store_code(folder: &Path, said: &str, bytes: &[u8]) -> Result<PathBuf, Unshared> {
-  LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+  LocalFiles::run(console_operating_system_atomic_writes::filesystem::create_folders(
     folder,
   ))
   .map_err(|fault| Unshared::Making(folder.to_path_buf(), fault))?;
@@ -211,7 +212,7 @@ fn store_code(folder: &Path, said: &str, bytes: &[u8]) -> Result<PathBuf, Unshar
   let Ok(name) = file_name_for(said);
   let at = folder.join(name);
 
-  LocalFiles::run(console_core_atomic_writes::whole(&at, bytes)).map_err(Unshared::Unwritten)?;
+  LocalFiles::run(console_operating_system_atomic_writes::whole(&at, bytes)).map_err(Unshared::Unwritten)?;
 
   Ok(at)
 }

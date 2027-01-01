@@ -1,0 +1,88 @@
+{
+  "version": 4,
+  "compositor": "console",
+  "preferences": {
+    "desktop": {
+      "caps-lock": "default",
+      "consoleos-input-delay-ms": "0",
+      "new-window-workspace": "current",
+      "pointer-acceleration": "",
+      "pointer-speed": "0"
+    },
+    "keyboard": {
+      "alphabets": "latin,thai",
+      "automatic-close-on-screen-keyboard": "on",
+      "automatic-on-screen-keyboard": "on",
+      "dictation": "auto",
+      "keyboard-layout": ""
+    },
+    "applications": {
+      "clock": "24",
+      "measuring": "off",
+      "picture-editor": "org.kde.krita.desktop",
+      "search": "duckduckgo",
+      "sound-effects": "off",
+      "text-editor": "org.kde.kate.desktop",
+      "web-page-editor": "org.kde.kate.desktop"
+    },
+    "battery": {
+      "battery-low": "25",
+      "battery-lower": "10",
+      "battery-protect": "5"
+    },
+    "books": {
+      "books-background": "desktop",
+      "books-text": "desktop",
+      "books-text-size": "22",
+      "books-typeface": "serif"
+    },
+    "idle": {
+      "lock-screen-idle-delay": "300",
+      "lock-screen-method": "automatic",
+      "lock-screen-on-suspend": "on",
+      "screen-blank-idle-delay": "300",
+      "screen-dim-idle-delay": "120",
+      "screen-dim-idle-delay-on-battery": "60",
+      "system-suspend-idle-delay": "600"
+    },
+    "device": {
+      "brightness-maximum": "977",
+      "brightness-minimum": "49",
+      "brightness-step": "92",
+      "controller-game-haptics": "on",
+      "controller-router-haptics": "off",
+      "follow-light": "yes",
+      "night-light-schedule": "6500 3000 120 30 3 19:30 07:00"
+    }
+  },
+  "night_light": "clock",
+  "theme": "Forest\n",
+  "wallpaper": "lazy-river",
+  "displays": [],
+  "installation": {
+    "packages": [
+      { "pacman": "kate" },
+      { "pacman": "krita" },
+      { "flatpak": { "id": "org.videolan.VLC", "scope": "user", "branch": "stable" } }
+    ],
+    "layouts": [
+      {
+        "outputs": [
+          {
+            "built_in": true,
+            "mode": [1920, 1080],
+            "refresh": 60,
+            "position": [0, 0],
+            "scale": 1.25,
+            "transform": 0
+          }
+        ]
+      }
+    ],
+    "filters": { "color": "off", "ads": "on", "trackers": "on", "third_party_cookies": "off" },
+    "accessibility": { "reduced_motion": "on", "text_percent": 125 },
+    "audio": { "output": "automatic", "volume_percent": 35 },
+    "power": { "on_battery": "power-saver", "plugged_in": "balanced" },
+    "updates": "notify"
+  }
+}

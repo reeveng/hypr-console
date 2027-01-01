@@ -4,7 +4,7 @@ use std::cmp::Ordering;
 use std::io::{self, Read};
 use std::path::Path;
 
-use console_core_atomic_writes::{Reader, filesystem, run_shared};
+use console_operating_system_atomic_writes::{Reader, filesystem, run_shared};
 use console_core_filesystem_contract::{LinkResolution, open_nonblocking_read};
 use rustix::io::Errno;
 
@@ -15,13 +15,6 @@ const MAX_READ_BYTES: u64 = 128 * 1024 * 1024 + 1;
 pub struct RegularFiles;
 
 impl Reader for RegularFiles {
-  #[cfg_attr(
-    dylint_lib = "explicit057_no_unbounded_wait",
-    allow(
-      explicit057_no_unbounded_wait,
-      reason = "the descriptor is opened nonblocking, must name a regular file, and the read has a byte ceiling"
-    )
-  )]
   fn bytes_up_to(&mut self, at: &Path, limit: u64) -> io::Result<Vec<u8>> {
     let budget = limit.min(MAX_READ_BYTES);
 

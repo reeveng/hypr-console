@@ -105,13 +105,6 @@ pub struct ChapterDisplay {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  allow(
-    explicit048_no_unreal_state,
-    reason = "ChapterFlagHidden and ChapterFlagEnabled are two elements a muxer writes independently, and the string UID and the end time beside them are elements a file may leave out; every combination is one a ChapterAtom may hold"
-  )
-)]
 pub struct Chapter {
   pub uid: u64,
   pub string_uid: Option<String>,
@@ -130,13 +123,6 @@ impl Chapter {
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  allow(
-    explicit048_no_unreal_state,
-    reason = "EditionFlagHidden, EditionFlagDefault and EditionFlagOrdered are three elements a muxer writes independently, and an EditionUID is one a file may leave out; every combination is one an EditionEntry may hold"
-  )
-)]
 pub struct Edition {
   pub uid: Option<u64>,
   pub hidden: bool,
@@ -169,13 +155,6 @@ impl Default for TagTargets {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  allow(
-    explicit048_no_unreal_state,
-    reason = "TagDefault is an element of its own, and TagString and TagBinary are two elements a SimpleTag may hold, either, both or neither; the flag says nothing about whether the values are there"
-  )
-)]
 pub struct SimpleTag {
   pub name: String,
   pub language: String,

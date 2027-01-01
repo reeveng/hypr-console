@@ -23,7 +23,7 @@ use crate::id3v2_fields::{
   FrameFields, FrameIdentifier, FrameNameValidity, check_frame_name, read_frame_fields,
   read_frame_identifier, synchsafe_word, undo_unsynchronisation,
 };
-use console_content_types::MimeType;
+use console_core_content_types::MimeType;
 use console_core_arithmetic::WithinLimitsSubtract;
 use console_core_audio_decoding_interfaces::io::BufReader;
 use console_core_never::Never;

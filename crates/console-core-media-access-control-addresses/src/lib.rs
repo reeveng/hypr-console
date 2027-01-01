@@ -23,13 +23,6 @@
 
 #![no_std]
 #![forbid(unsafe_code)]
-#![cfg_attr(
-  dylint_lib = "explicit065_checked_constructors",
-  expect(
-    explicit065_checked_constructors,
-    reason = "the fixed-size array enforces the entire Address invariant; only the text representation can fail to parse"
-  )
-)]
 
 extern crate alloc;
 

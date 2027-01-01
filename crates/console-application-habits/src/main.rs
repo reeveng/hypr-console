@@ -18,13 +18,13 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
-use console_core_atomic_writes::LocalFiles;
-use console_core_atomic_writes::filesystem::{self, FileSystem};
-use console_core_atomic_writes::whole;
+use console_operating_system_atomic_writes::LocalFiles;
+use console_operating_system_atomic_writes::filesystem::{self, FileSystem};
+use console_operating_system_atomic_writes::whole;
 use console_core_finite_numbers::FiniteF64;
 use console_core_number_conversion::{Float, whole_u64};
-use console_core_places::Base;
-use console_core_places::LocalPlaces;
+use console_device_locations::Base;
+use console_device_locations::LocalPlaces;
 use console_operating_system::Effect;
 use console_operating_system_wall_clock::WallClock;
 
@@ -44,9 +44,9 @@ struct Paths {
 
 impl Paths {
   fn new() -> Result<Self> {
-    let Ok(user_home) = LocalPlaces::run(console_core_places::home());
+    let Ok(user_home) = LocalPlaces::run(console_device_locations::home());
     let home = user_home.ok_or("HOME is required")?;
-    let Ok(user_runtime) = LocalPlaces::run(console_core_places::runtime());
+    let Ok(user_runtime) = LocalPlaces::run(console_device_locations::runtime());
     let runtime_base = user_runtime.ok_or("XDG_RUNTIME_DIR is required")?;
     let Ok(state_base) = xdg(Base::State, &home);
     let runtime = runtime_base.join("habits");

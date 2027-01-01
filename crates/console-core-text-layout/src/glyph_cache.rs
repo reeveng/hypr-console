@@ -36,7 +36,7 @@ impl core::ops::BitOrAssign for CacheKeyFlags {
 
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct CacheKey {
-  pub font_id: console_core_font_database::ID,
+  pub font_id: console_operating_system_font_database::ID,
 
   pub glyph_id: u16,
 
@@ -46,18 +46,18 @@ pub struct CacheKey {
 
   pub y_bin: SubpixelBin,
 
-  pub font_weight: console_core_font_database::Weight,
+  pub font_weight: console_operating_system_font_database::Weight,
 
   pub flags: CacheKeyFlags,
 }
 
 impl CacheKey {
   pub fn new(
-    font_id: console_core_font_database::ID,
+    font_id: console_operating_system_font_database::ID,
     glyph_id: u16,
     font_size: impl Into<crate::FontSize>,
     pos: (f32, f32),
-    weight: console_core_font_database::Weight,
+    weight: console_operating_system_font_database::Weight,
     flags: CacheKeyFlags,
   ) -> Result<(Self, i32, i32), console_core_never::Never> {
     {

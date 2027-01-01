@@ -94,18 +94,17 @@ impl<'a> Engine<'a> {
   }
 
   pub fn decode(&mut self) -> Result<Option<Instruction<'a>>, HintError> {
-    let decoded = match self.program.decoder.decode() {
-      Some(decoded) => decoded,
-      None => return Ok(None),
-    };
-    let ins = decoded.map_err(|_decode_error| HintError {
-      program: self.program.current,
-      glyph_id: None,
-      pc: self.program.decoder.pc,
-      opcode: None,
-      kind: HintErrorKind::UnexpectedEndOfBytecode,
-    })?;
-    Ok(Some(ins))
+    self
+      .program
+      .decoder
+      .decode()
+      .map_err(|_decode_error| HintError {
+        program: self.program.current,
+        glyph_id: None,
+        pc: self.program.decoder.pc,
+        opcode: None,
+        kind: HintErrorKind::UnexpectedEndOfBytecode,
+      })
   }
 
   pub fn dispatch(&mut self, ins: &Instruction) -> Result<(), HintError> {

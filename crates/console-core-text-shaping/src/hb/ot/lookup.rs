@@ -212,6 +212,8 @@ mod cache {
 #[cfg(not(feature = "std"))]
 mod cache {
   use super::{LookupHost, LookupInfo, Vec};
+  use console_core_font_reading::array::FontSlice;
+  use console_core_never::Never;
 
   #[derive(Default)]
   pub(crate) struct LookupCache {
@@ -219,23 +221,29 @@ mod cache {
   }
 
   impl LookupCache {
-    pub fn new<'a>(host: &impl LookupHost<'a>) -> Self {
-      let count = host.lookup_count();
-      let mut lookups = Vec::with_capacity(count as usize);
-      for i in 0..count {
-        lookups.push(
-          match host.lookup_data(i) {
-            Ok(value) => Some(value),
-            Err(_invalid_lookup) => None,
+    pub fn new<'a>(host: &impl LookupHost<'a>) -> Result<Self, Never> {
+      let lookups = (0..host.lookup_count())
+        .map(|index| match host.lookup_data(index) {
+          Ok(data) => {
+            let Ok(info) = LookupInfo::new(&data);
+            info
           }
-          .and_then(|data| LookupInfo::new(&data)),
-        );
-      }
-      Self { lookups }
+          Err(_invalid_lookup) => None,
+        })
+        .collect();
+
+      Ok(Self { lookups })
     }
 
-    pub fn get<'a>(&self, _host: &impl LookupHost<'a>, index: u16) -> Option<&LookupInfo> {
-      self.lookups.get(index as usize)?.as_ref()
+    pub fn get<'a>(
+      &self,
+      _host: &impl LookupHost<'a>,
+      index: u16,
+    ) -> Result<Option<&LookupInfo>, Never> {
+      Ok(match self.lookups.font_record(u64::from(index)) {
+        Ok(info) => info.as_ref(),
+        Err(_out_of_bounds) => None,
+      })
     }
   }
 }
@@ -750,13 +758,6 @@ impl SubtableInfo {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "Each of 20 OpenType formats needs two named function pointers for ordinary and cached dispatch"
-  )
-)]
 macro_rules! apply_fns {
   ($apply:ident, $apply_cached:ident, $ty:ident) => {
     fn $apply(

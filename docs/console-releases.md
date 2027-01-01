@@ -95,7 +95,7 @@ A staged release with `--no-latest` requires selecting the tag explicitly.
 Sign out and back in after installing. Session startup imports missing
 desktop preferences into `~/.config/console/defaults` and leaves the old
 files in place. The managed `factory-defaults` file supplies fallback
-values. See [preference migration](../crates/console-defaults/README.md#migrating-an-existing-installation)
+values. See [preference migration](../crates/console-device-preferences/README.md#migrating-an-existing-installation)
 for the keys, precedence and retry behavior. Rolling back restores the
 previous software. Older versions can still read the old preference files
 and may not see edits made in `defaults` after the upgrade.

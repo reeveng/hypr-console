@@ -41,14 +41,14 @@ fn resuming_a_stream_preserves_the_last_key_without_cloning_it() {
   let Ok(mut first) = Distinct::initialize(&(), None);
   assert_eq!(first.state, Distinct::Unknown);
   assert_eq!(first.effect, None);
-  assert_eq!(
-    Distinct::apply_to(&mut first.state, observe()),
-    Ok(Some(Changed))
-  );
+  let Ok(initial) = Distinct::apply_to(&mut first.state, observe());
+  assert_eq!(initial, Some(Changed));
   let Ok(mut resumed) = Distinct::initialize(&(), Some(first.state));
   assert_eq!(resumed.effect, None);
-  assert_eq!(resumed.state.changed(message()), Ok(None));
-  assert_eq!(resumed.state.invalidate(), Ok(()));
-  assert_eq!(resumed.state.changed(message()), Ok(Some(&message())));
+  let Ok(duplicate) = resumed.state.changed(message());
+  assert_eq!(duplicate, None);
+  let Ok(()) = resumed.state.invalidate();
+  let Ok(refreshed) = resumed.state.changed(message());
+  assert_eq!(refreshed, Some(&message()));
   assert_eq!(resumed.state, Distinct::Current(message()));
 }

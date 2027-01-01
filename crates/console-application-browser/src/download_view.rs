@@ -254,7 +254,7 @@ impl View {
   }
 
   fn catalogue_file(catalogue: &Catalogue, id: &Id) -> io::Result<PathBuf> {
-    match console_core_atomic_writes::LocalFiles::run(catalogue.file(id)) {
+    match console_operating_system_atomic_writes::LocalFiles::run(catalogue.file(id)) {
       Ok(path) => Ok(path),
       Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
         std::cmp::Ordering::Equal => {

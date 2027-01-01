@@ -93,13 +93,6 @@ struct BlueZone {
 #[doc = " variation coordinates of a glyph. They can be retained and reused"]
 #[doc = " if those values remain the same."]
 #[derive(Copy, Clone, PartialEq, Default)]
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  expect(
-    explicit048_no_unreal_state,
-    reason = "Overshoot suppression is computed from scale and blue zones while em box hints depend on language and alignment zones"
-  )
-)]
 pub(crate) struct HintState {
   scale: Fixed,
   blue_scale: Fixed,
@@ -159,7 +152,10 @@ impl HintState {
   fn build_zones(&mut self, params: &HintParams) -> Result<(), Never> {
     self.do_em_box_hints = false;
 
-    match (self.language_group, params.blues.values()) {
+    match (self.language_group, {
+      let Ok(parsed) = params.blues.values();
+      parsed
+    }) {
       (1, [(bottom_min, bottom_max), (top_min, top_max)]) => {
         match (
           (*bottom_min).max(*bottom_max) < ICF_BOTTOM,
@@ -186,7 +182,9 @@ impl HintState {
     let mut max_zone_height = Fixed::ZERO;
     let mut zone_ix = 0u64;
 
-    for blue in params.blues.values().iter().take({
+    let Ok(parsed_values) = params.blues.values();
+
+    for blue in parsed_values.iter().take({
       let Ok(position) = console_core_number_conversion::index(MAX_BLUES);
       position
     }) {
@@ -225,7 +223,9 @@ impl HintState {
       zone_ix = zone_ix.wrapping_add(1);
     }
 
-    for blue in params.other_blues.values().iter().take({
+    let Ok(parsed_values_2) = params.other_blues.values();
+
+    for blue in parsed_values_2.iter().take({
       let Ok(position) = console_core_number_conversion::index(MAX_OTHER_BLUES);
       position
     }) {
@@ -1560,8 +1560,8 @@ impl HintState {
   fn align_family_zones(&self, params: &HintParams, zones: &mut [BlueZone]) -> Result<(), Never> {
     let units_per_pixel = Fixed::ONE / self.scale;
     let Ok(darkening) = twice(self.darken_y);
-    let family = params.family_blues.values();
-    let other = params.family_other_blues.values();
+    let Ok(family) = params.family_blues.values();
+    let Ok(other) = params.family_other_blues.values();
 
     for zone in zones {
       let limits = (zone.cs_flat_edge, units_per_pixel);
@@ -1867,10 +1867,11 @@ mod tests {
   fn make_hint_state() -> Result<HintState, Never> {
     #[must_use]
     fn make_blues(values: &[f64]) -> Result<Blues, Never> {
-      Ok(Blues::new(values.iter().copied().map(|input| {
+      let Ok(parsed_new) = Blues::new(values.iter().copied().map(|input| {
         let Ok(value) = Fixed::from_f64(input);
         value
-      })))
+      }));
+      Ok(parsed_new)
     }
 
     let params = HintParams {

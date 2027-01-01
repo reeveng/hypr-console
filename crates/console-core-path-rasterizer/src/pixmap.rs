@@ -1,7 +1,7 @@
 use alloc::vec::Vec;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 #[cfg(feature = "png-format")]
-use console_core_atomic_writes::{Effect, Writer, filesystem};
+use console_operating_system_atomic_writes::{Effect, Writer, filesystem};
 
 use console_core_never::Never;
 use console_core_number_conversion::{checked_index, fixed_index, index};
@@ -13,8 +13,7 @@ use crate::{Color, IntRect};
 use crate::color::PremultipliedColorU8;
 use crate::geom::{offset_in_rect, visible_rect};
 
-pub const BYTES_PER_PIXEL:
-  ::console_core_application_programming_interface_compatibility::NativeSize = 4;
+pub const BYTES_PER_PIXEL: u64 = 4;
 
 #[derive(Clone, PartialEq)]
 pub struct Pixmap {
@@ -23,13 +22,6 @@ pub struct Pixmap {
 }
 
 impl Pixmap {
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "the existing constructor accepts width then height and validates them before forwarding to with_size"
-    )
-  )]
   pub fn new(
     width: u32,
     height: u32,
@@ -173,13 +165,6 @@ impl Pixmap {
     Ok(self.data.as_mut_slice())
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "the existing pixel accessor takes an x column then a y row"
-    )
-  )]
   pub fn pixel(
     &self,
     x: u32,
@@ -288,13 +273,6 @@ pub struct PixmapRef<'a> {
 }
 
 impl<'a> PixmapRef<'a> {
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "existing pixel buffer views take width then height"
-    )
-  )]
   pub fn from_bytes(data: &'a [u8], width: u32, height: u32) -> Result<Option<Self>, Never> {
     let Ok(dimensions) = IntSize::from_wh(width, height);
     let size = match dimensions {
@@ -339,13 +317,6 @@ impl<'a> PixmapRef<'a> {
     Ok(self.data)
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "the existing pixel accessor takes an x column then a y row"
-    )
-  )]
   pub fn pixel(
     &self,
     x: u32,
@@ -397,10 +368,10 @@ impl<'a> PixmapRef<'a> {
     let Ok(original_width) = self.width();
     let Ok(crop_width) = crop.width();
     let Ok(crop_height) = crop.height();
-    let stride = u64::from(original_width).within_limits_multiply(BYTES_IN_PIXEL);
-    let bytes_per_row = u64::from(crop_width).within_limits_multiply(BYTES_IN_PIXEL);
+    let stride = u64::from(original_width).within_limits_multiply(BYTES_PER_PIXEL);
+    let bytes_per_row = u64::from(crop_width).within_limits_multiply(BYTES_PER_PIXEL);
     let Ok(pixel_offset) = offset_in_rect(original_width, &crop);
-    let origin = pixel_offset.within_limits_multiply(BYTES_IN_PIXEL);
+    let origin = pixel_offset.within_limits_multiply(BYTES_PER_PIXEL);
 
     for row in 0..u64::from(crop_height) {
       let source = origin.within_limits_add(row.within_limits_multiply(stride));
@@ -451,7 +422,7 @@ impl<'a> PixmapRef<'a> {
   ) -> impl Effect<(), std::io::Error, Dependency> {
     move |files: &mut Dependency| {
       let data = self.encode_png()?;
-      console_core_atomic_writes::whole(path.as_ref(), &data)
+      console_operating_system_atomic_writes::whole(path.as_ref(), &data)
         .run(files)
         .map_err(std::io::Error::other)
     }
@@ -487,13 +458,6 @@ pub struct PixmapMut<'a> {
 }
 
 impl<'a> PixmapMut<'a> {
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "existing pixel buffer views take width then height"
-    )
-  )]
   pub fn from_bytes(data: &'a mut [u8], width: u32, height: u32) -> Result<Option<Self>, Never> {
     let Ok(dimensions) = IntSize::from_wh(width, height);
     let size = match dimensions {
@@ -588,7 +552,7 @@ impl<'a> PixmapMut<'a> {
     };
     let Ok(real_width) = self.width();
     let Ok(offset) = offset_in_rect(real_width, &slice);
-    let Ok(byte_start) = index(offset.within_limits_multiply(BYTES_IN_PIXEL));
+    let Ok(byte_start) = index(offset.within_limits_multiply(BYTES_PER_PIXEL));
     let Ok(size) = slice.size();
 
     Ok(self.data.get_mut(byte_start..).map(|data| SubPixmapMut {
@@ -635,21 +599,9 @@ impl SubPixmapMut<'_> {
   }
 }
 
-const BYTES_IN_PIXEL: u64 = 4;
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "Vec byte capacity is limited by the host allocator's maximum signed address offset"
-  )
-)]
-const MAX_BUFFER_LENGTH:
-  console_core_application_programming_interface_compatibility::NativeSize =
-  isize::MAX.unsigned_abs();
-
 fn data_len_for_size(size: IntSize) -> Result<Option<u64>, Never> {
   let Ok((width, height)) = size.dimensions();
-  let row_bytes = u64::from(width).within_limits_multiply(BYTES_IN_PIXEL);
+  let row_bytes = u64::from(width).within_limits_multiply(BYTES_PER_PIXEL);
 
   Ok(
     (row_bytes <= u64::from(i32::MAX.unsigned_abs()))
@@ -658,26 +610,19 @@ fn data_len_for_size(size: IntSize) -> Result<Option<u64>, Never> {
 }
 
 pub(crate) fn zeroed_pixel_data(count: u64) -> Result<Option<Vec<u8>>, Never> {
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "Vec reservation and resizing take a checked host-sized byte count"
-    )
-  )]
   let length = match checked_index(count) {
     Ok(bytes) => bytes,
     Err(_outside_address_space) => return Ok(None),
   };
 
-  match ::core::cmp::PartialOrd::partial_cmp(&(length), &(MAX_BUFFER_LENGTH)) {
+  match ::core::cmp::PartialOrd::partial_cmp(&(length), &(isize::MAX.unsigned_abs())) {
     Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Equal) => {}
     Some(::core::cmp::Ordering::Greater) | None => return Ok(None),
   }
 
   let mut data = Vec::new();
 
-  match data.try_reserve_exact(length.min(MAX_BUFFER_LENGTH)) {
+  match data.try_reserve_exact(length) {
     Ok(()) => {}
     Err(error) => {
       console_core_logging::warn!("could not allocate {count} bytes for raster pixels: {error}");

@@ -16,4 +16,4 @@ let child = events.try_recv().unwrap();
 assert_eq!(child.span.parent, Some(parent.span.id));
 ```
 
-See crates/console-events-client/src/ipc/watch.rs.
+See crates/console-device-events-client/src/ipc/watch.rs.

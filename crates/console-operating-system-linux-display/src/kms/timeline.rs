@@ -1,11 +1,11 @@
 //! DRM syncobj timelines belong to a render node. They remain valid when
 //! the display master is dropped on a seat change or a connector reprobe.
 
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
+use console_core_arithmetic::WithinLimitsAdd;
 use console_operating_system_files_local::transactions::open_read_write;
+use console_operating_system_linux_wall_clock::measurements::monotonic;
 use drm::control::{Device, syncobj};
 use drm::node::{DrmNode, NodeType};
-use rustix::time::{ClockId, clock_gettime};
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 
@@ -59,12 +59,8 @@ impl Timelines {
 
 impl Timeline {
   pub fn wait(&self, point: u64) -> io::Result<()> {
-    let now = clock_gettime(ClockId::Monotonic);
-    let deadline = now
-      .tv_sec
-      .within_limits_multiply(1_000_000_000)
-      .within_limits_add(now.tv_nsec)
-      .within_limits_add(100_000_000);
+    let now = i64::try_from(monotonic()?.as_nanos()).map_err(io::Error::other)?;
+    let deadline = now.within_limits_add(100_000_000);
     let _ready =
       self
         .device
@@ -93,7 +89,7 @@ impl Drop for Timeline {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use console_core_places::{LocalPlaces, Locations};
+  use console_device_locations::{LocalPlaces, Locations};
   use console_operating_system_files_local::open_read_only;
   use std::path::Path;
 

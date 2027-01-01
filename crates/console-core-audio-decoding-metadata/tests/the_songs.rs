@@ -1,5 +1,5 @@
-use console_content_types::MimeType;
-use console_core_atomic_writes::LocalFiles;
+use console_core_content_types::MimeType;
+use console_operating_system_atomic_writes::LocalFiles;
 use std::collections::HashSet;
 use std::fmt::Write;
 use std::path::{Component, Path, PathBuf};
@@ -243,8 +243,8 @@ fn described_in_any_order(tag: &Tag, into: &mut String) -> Result<(), Failure> {
 }
 
 fn opened(path: &Path, into: &mut String) -> Result<Option<TaggedFile>, Failure> {
-  let read = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::open_read_only(path),
+  let read = console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::open_read_only(path),
   )
   .map_err(FileParseError::Open)
   .and_then(|mut reader| console_core_audio_decoding_metadata::read(&mut reader, path));
@@ -302,13 +302,6 @@ fn fixture_path(folder: &Path, name: &str) -> Result<PathBuf, std::io::Error> {
     (_, _) => return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput)),
   };
 
-  #[cfg_attr(
-    dylint_lib = "explicit086_no_climbing_join",
-    expect(
-      explicit086_no_climbing_join,
-      reason = "the match accepts only one normal path component"
-    )
-  )]
   let path = folder.join(checked);
 
   Ok(path)
@@ -367,8 +360,8 @@ fn written_tag() -> Result<Tag, Never> {
 
 fn every_write() -> Result<String, Failure> {
   let Ok(folder) = fixtures();
-  let scratch = console_core_temporary_directories::LocalTemporaryDirectories::run(
-    console_core_temporary_directories::fresh("audio-metadata-the-songs"),
+  let scratch = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+    console_operating_system_temporary_directories::fresh("audio-metadata-the-songs"),
   )?;
   let Ok(tag) = written_tag();
   let mut said = String::new();
@@ -390,11 +383,11 @@ fn every_write() -> Result<String, Failure> {
 
 fn every_write_on_song(folder: &PathBuf, song: &str, at: &PathBuf) -> Result<Vec<u8>, Failure> {
   let fixture = fixture_path(folder, song)?;
-  let original = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read(fixture),
+  let original = console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read(fixture),
   )?;
 
-  LocalFiles::run(console_core_atomic_writes::whole(at, &original))?;
+  LocalFiles::run(console_operating_system_atomic_writes::whole(at, &original))?;
   Ok(original)
 }
 
@@ -405,12 +398,12 @@ fn check_song(
   original: &[u8],
 ) -> Result<Vec<u8>, Failure> {
   match console_core_audio_decoding_metadata::tagged_wave(original, tag) {
-    Ok(changed) => LocalFiles::run(console_core_atomic_writes::whole(at, &changed))?,
+    Ok(changed) => LocalFiles::run(console_operating_system_atomic_writes::whole(at, &changed))?,
     Err(fault) => writeln!(said, "unwritten: {fault}")?,
   }
 
-  let after = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read(at),
+  let after = console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read(at),
   )?;
   Ok(after)
 }

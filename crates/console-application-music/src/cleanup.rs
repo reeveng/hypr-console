@@ -5,9 +5,9 @@ use std::collections::BTreeSet;
 use std::io;
 use std::path::Path;
 
-use console_core_atomic_writes::{Effect, LocalFiles};
+use console_operating_system_atomic_writes::{Effect, LocalFiles};
 use console_core_never::Never;
-use console_core_places::LocalPlaces;
+use console_device_locations::LocalPlaces;
 use console_music_library::library::{DiskPresence, disk_presence};
 use console_music_library::selection::Selection;
 use console_music_playback::loudness::{self, LocalLoudness};

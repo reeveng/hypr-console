@@ -11,11 +11,12 @@ use std::num::NonZeroU32;
 use std::path::Path;
 use std::sync::Mutex;
 
-use console_concurrency::Cores;
-use console_core_external_programs::LocalPrograms;
-use console_core_external_programs::Program;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::LocalPrograms;
+use console_device_external_programs::Program;
+use console_operating_system_workers::Cores;
 use console_panel_user_interface::activity::{BrowserHistory, Coverage, Scope, VisitedPage};
 use serde::Deserialize;
 
@@ -214,7 +215,8 @@ fn read(
   bounds: Bounds,
   publish: impl Fn(History) -> Result<(), Never> + Sync,
 ) -> Result<History, Never> {
-  let Ok(profiles) = console_core_atomic_writes::LocalFiles::run(profiles::find(home, config));
+  let Ok(profiles) =
+    console_operating_system_atomic_writes::LocalFiles::run(profiles::find(home, config));
 
   match profiles.as_slice() {
     [] => return Ok(History::NoProfiles),
@@ -247,15 +249,8 @@ fn scan(
   let Ok(cores) = Cores::limited(NonZeroU32::MIN.within_limits_add(3));
   let Ok(profile_count) = fitted::<_, u32>(profiles.len());
   let collected = Mutex::new(Collection::default());
-  let scanned = console_concurrency::for_each(cores, profiles, |profile: &Profile| {
+  let scanned = cores.run(console_operating_system_workers::for_each(profiles, |profile: &Profile| {
     let outcome = reader::LocalHistory::run(reader::counts(sqlite, profile, bounds));
-    #[cfg_attr(
-      dylint_lib = "explicit057_no_unbounded_wait",
-      expect(
-        explicit057_no_unbounded_wait,
-        reason = "scoped readers contend only while merging finite query results and publishing an in-memory snapshot"
-      )
-    )]
     let mut current = collected.lock().map_err(|_| ScanPoisoned)?;
     let Ok(()) = current.record(outcome);
 
@@ -268,7 +263,7 @@ fn scan(
     }
 
     Ok::<(), ScanPoisoned>(())
-  });
+  }));
 
   let Ok(()) = read_scanned(scanned);
 
@@ -292,7 +287,7 @@ fn read_profile_count(profile_count: u32, current: &Collection) -> Result<Histor
 }
 
 fn read_scanned(
-  scanned: Result<Vec<Result<(), ScanPoisoned>>, console_concurrency::Error>,
+  scanned: Result<Vec<Result<(), ScanPoisoned>>, console_operating_system_workers::Error>,
 ) -> Result<(), Never> {
   match scanned {
     Ok(_) => {}

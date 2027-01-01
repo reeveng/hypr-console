@@ -8,13 +8,6 @@ use console_core_never::Never;
 use console_core_number_conversion::whole_i32;
 
 #[derive(Clone, Copy)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "this type gives fractional layout coordinates and displacements their logical pixel unit"
-  )
-)]
 struct LogicalPixels(f64);
 
 #[derive(Clone, Copy)]

@@ -7,10 +7,10 @@
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-use console_core_atomic_writes::Effect;
-use console_core_atomic_writes::filesystem::{self, FileSystem};
+use console_operating_system_atomic_writes::Effect;
+use console_operating_system_atomic_writes::filesystem::{self, FileSystem};
 use console_core_never::Never;
-use console_core_places::{Base, Locations, application_runtime};
+use console_device_locations::{Base, Locations, application_runtime};
 use console_weather_client::conditions::Weather;
 
 use crate::choose::Wanted;
@@ -44,21 +44,21 @@ impl Feed {
     self,
     word: &str,
     wallpapers: &mut impl WallpaperFiles,
-  ) -> Result<(), console_core_atomic_writes::Unwritten> {
+  ) -> Result<(), console_operating_system_atomic_writes::Unwritten> {
     let Ok(runtime) = application_runtime().run(wallpapers.places());
     let directory = match runtime {
       Some(directory) => directory,
       None => return Ok(()),
     };
     let Ok(path) = self.path(&directory);
-    console_core_atomic_writes::whole_with_folders(&path, word.as_bytes()).run(wallpapers.files())
+    console_operating_system_atomic_writes::whole_with_folders(&path, word.as_bytes()).run(wallpapers.files())
   }
 }
 
 #[must_use = "publish only a successful weather reading"]
 pub fn publish_weather<Dependency: WallpaperFiles>(
   weather: Weather,
-) -> impl Effect<(), console_core_atomic_writes::Unwritten, Dependency> {
+) -> impl Effect<(), console_operating_system_atomic_writes::Unwritten, Dependency> {
   move |wallpapers: &mut Dependency| {
     let Ok(word) = weather.word();
     Feed::Weather.publish(word, wallpapers)
@@ -86,7 +86,7 @@ impl Light {
   #[must_use = "publish the local sky without disclosing coordinates"]
   pub fn publish<Dependency: WallpaperFiles>(
     self,
-  ) -> impl Effect<(), console_core_atomic_writes::Unwritten, Dependency> {
+  ) -> impl Effect<(), console_operating_system_atomic_writes::Unwritten, Dependency> {
     move |wallpapers: &mut Dependency| {
       let Ok(sky) = self.sky.word();
       let Ok(season) = self.season.word();

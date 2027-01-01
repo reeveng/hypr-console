@@ -49,8 +49,9 @@
 //! PAM may omit LANG. Keep the system language in that case so shells can
 //! measure a Unicode prompt in columns and redraw input in the right place.
 
+use console_device_external_programs::ExternalCommand as _;
 use console_core_iteration::reject::*;
-use console_core_places::{LocalPlaces, Locations};
+use console_device_locations::{LocalPlaces, Locations};
 use console_operating_system_descriptors::{IoCondition, classify_io};
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
@@ -61,8 +62,9 @@ use std::path::Path;
 use std::process::{ChildStdin, ChildStdout, Command, ExitCode, Stdio};
 
 use console_core_arguments::{Flag, Operands, Presence, Reason, Takes, ValidationError, read};
-use console_core_internal_programs::InternalProgram;
-use console_core_internal_programs::LocalInternalPrograms;
+use console_device_internal_programs::InternalCommand as _;
+use console_device_internal_programs::InternalProgram;
+use console_device_internal_programs::LocalInternalPrograms;
 use console_core_iteration::{Endless, Step, iterate};
 use console_core_never::Never;
 use console_core_state_machine::portable::Effect;
@@ -82,7 +84,7 @@ use console_operating_system::descriptor_wait::{self, LocalPolling, Polling, Wak
 use console_operating_system::program_lifetime::{BoundToParent, LocalSignals, alongside};
 use console_operating_system_descriptors::{Conditions, WatchSource, wait_sources};
 use console_program_lifetime::LocalChildren;
-use console_readiness::LocalServiceManager;
+use console_operating_system::systemd::readiness::LocalServiceManager;
 use console_session::{LoginBackend, PlasmaLogin};
 
 const CONSOLE: &str = "/dev/tty1";
@@ -162,7 +164,7 @@ fn main() -> ExitCode {
   let worker = words
     .split_first()
     .map(|(flag, arguments)| (flag.as_str(), arguments));
-  let Ok(account) = LocalPlaces::run(console_core_places::login_name());
+  let Ok(account) = LocalPlaces::run(console_device_locations::login_name());
   let login_name = account.as_deref().and_then(OsStr::to_str);
 
   match worker {
@@ -178,10 +180,10 @@ fn main() -> ExitCode {
         service,
         login_name,
         input,
-        &console_waiting::clock::SystemMonotonicClock,
+        &console_operating_system_waiting::clock::SystemMonotonicClock,
       )
-      .provide_service((
-        console_core_processes::pipe::LocalPipes,
+      .provide((
+        console_operating_system_processes::pipe::LocalPipes,
         console_login_window::LocalAuthenticationFiles,
         console_login_session::LocalPam,
       ))
@@ -197,14 +199,14 @@ fn main() -> ExitCode {
       let _installed =
         console_core_logging::LocalLogging::run(console_core_logging::install(&JOURNAL));
       let Ok(now) =
-        console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
+        console_operating_system_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
       let request = fingerprint::WorkerRequest {
         operation,
         person,
         login_name,
       };
       let Ok(status) = fingerprint::work(request, now)
-        .provide_service((fingerprint::LocalBus, console_login_session::LocalPam))
+        .provide((fingerprint::LocalBus, console_login_session::LocalPam))
         .run(&mut ());
       return status;
     }
@@ -362,7 +364,7 @@ fn turn(around: Turn<'_>, before: Before) -> Result<Step<Before, ()>, LoginWindo
     greeter,
     autologin,
   } = around;
-  let looked = console_core_atomic_writes::LocalFiles::run(stored_pattern::stored(&person.home));
+  let looked = console_operating_system_atomic_writes::LocalFiles::run(stored_pattern::stored(&person.home));
   let stored = looked.map_err(LoginWindowError::Pattern)?;
   let Ok(way) = way_in(autologin, before, stored);
   let choice = match way {
@@ -390,7 +392,7 @@ fn turn_with_person(
       Ok(Step::Again(Before::Desktop(now)))
     }
     Choice::Terminal => {
-      let Ok(mut starting) = console_core_external_programs::Program::Systemctl.command();
+      let Ok(mut starting) = console_device_external_programs::Program::Systemctl.command();
 
       let started = console_program_lifetime::Effect::run(
         console_program_lifetime::wait_for_exit(),
@@ -538,7 +540,7 @@ fn desktop(person: &Person) -> Result<Ended, LoginWindowError> {
 const STARTED: [u8; 1] = [1];
 
 fn announce_startup(worker: &mut BoundToParent) -> io::Result<()> {
-  use console_core_processes::pipe::{LocalPipes, TimedReadPipe};
+  use console_operating_system_processes::pipe::{LocalPipes, TimedReadPipe};
   use std::os::fd::OwnedFd;
   const STARTUP_TIMEOUT: console_core_time::Duration = console_core_time::Duration::from_secs(30);
 
@@ -548,7 +550,7 @@ fn announce_startup(worker: &mut BoundToParent) -> io::Result<()> {
   let mut message = [0];
   let length = LocalPipes::run(reader.read_some(&mut message, STARTUP_TIMEOUT))?;
   session_started(length, message)?;
-  LocalServiceManager::run(console_readiness::ready())
+  LocalServiceManager::run(console_operating_system::systemd::readiness::ready())
 }
 
 fn session_started(length: u32, message: [u8; 1]) -> io::Result<()> {
@@ -635,7 +637,7 @@ fn desktop_session(
     .ok_or(LoginWindowError::NoDesktop(named))?;
 
   let session = open_desktop(person)?;
-  let Ok(mut starting) = console_core_external_programs::command_for(program);
+  let Ok(mut starting) = console_device_external_programs::command_for(program);
   let Ok(()) = prepared(&mut starting, &session, person);
   let _console = wire_desktop(&mut starting)?;
   starting.args(rest);
@@ -669,8 +671,8 @@ fn wire_desktop(starting: &mut Command) -> Result<File, LoginWindowError> {
 fn desktop_command(named: &str) -> Result<Vec<String>, LoginWindowError> {
   let file = SessionEntry::from_name(named)?;
   let path = Path::new(SESSIONS).join(file);
-  let entry = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_text(&path),
+  let entry = match console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_text(&path),
   ) {
     Ok(entry) => entry,
     Err(why) => {
@@ -813,7 +815,7 @@ fn greeted_iterate(
   Ok(iterate(conversation, |current| {
     Ok(
       match current.heard(hash, || {
-        let Ok(clock_reading) = console_waiting::clock::SystemMonotonicClock::observe();
+        let Ok(clock_reading) = console_operating_system_waiting::clock::SystemMonotonicClock::observe();
         clock_reading
       }) {
         Ok(Step::Again(())) => Step::Again(current),
@@ -830,7 +832,7 @@ fn greeted_with_running(
 ) -> Result<Choice, LoginWindowError> {
   match choice {
     Choice::LoggedIn => {
-      let _greeter_exit = console_waiting::clock::LiveClock::run(running.wait())
+      let _greeter_exit = console_operating_system_waiting::clock::LiveClock::run(running.wait())
         .inspect_err(|why| eprintln!("login-window: cannot wait for the greeter: {why}"));
     }
     Choice::Terminal => {}
@@ -850,7 +852,7 @@ impl Conversation {
   fn heard(
     &mut self,
     hash: &Hash,
-    clock: impl Fn() -> console_waiting::clock::Instant,
+    clock: impl Fn() -> console_operating_system_waiting::clock::Instant,
   ) -> Result<Step<(), Choice>, LoginWindowError> {
     let ready = listening(&self.input, &self.fingerprint).map_err(LoginWindowError::Starting)?;
 
@@ -866,7 +868,7 @@ impl Conversation {
   fn read_request(
     &mut self,
     hash: &Hash,
-    clock: impl Fn() -> console_waiting::clock::Instant,
+    clock: impl Fn() -> console_operating_system_waiting::clock::Instant,
   ) -> Result<Step<(), Choice>, LoginWindowError> {
     let line = match self.input.read() {
       Ok(Some(line)) => line,
@@ -886,7 +888,7 @@ impl Conversation {
     &mut self,
     request: Option<FromGreeter>,
     hash: &Hash,
-    clock: impl Fn() -> console_waiting::clock::Instant,
+    clock: impl Fn() -> console_operating_system_waiting::clock::Instant,
   ) -> Result<Step<(), Choice>, LoginWindowError> {
     let reply = match request {
       Some(FromGreeter::Ready) => return Self::signal_ready(),
@@ -909,7 +911,7 @@ impl Conversation {
   }
 
   fn signal_ready() -> Result<Step<(), Choice>, LoginWindowError> {
-    LocalServiceManager::run(console_readiness::ready()).map_err(LoginWindowError::Starting)?;
+    LocalServiceManager::run(console_operating_system::systemd::readiness::ready()).map_err(LoginWindowError::Starting)?;
     Ok(Step::Again(()))
   }
 
@@ -1012,7 +1014,7 @@ mod tests {
       (Some("en_US.UTF-8"), None, "en_US.UTF-8"),
       (Some("en_US.UTF-8"), Some("LANG=nl_BE.UTF-8"), "nl_BE.UTF-8"),
     ] {
-      let Ok(mut command) = console_core_external_programs::Program::Sh.command();
+      let Ok(mut command) = console_device_external_programs::Program::Sh.command();
       command.env("UNRELATED", "discard");
       let pairs = pam.into_iter().map(OsString::from).collect();
       let Ok(()) = session_environment(&mut command, system, pairs);
@@ -1055,7 +1057,7 @@ mod tests {
   #[test]
   fn only_the_session_process_exiting_ends_a_login() -> io::Result<()> {
     for (code, expected) in [("0", Ended::Well), ("7", Ended::Fell)] {
-      let Ok(mut command) = console_core_external_programs::Program::Sh.command();
+      let Ok(mut command) = console_device_external_programs::Program::Sh.command();
       command.args(["-c", "exit \"$1\"", "sh", code]);
       let mut polling = SessionPoll::default();
       let ended = run_session(&mut command, &mut polling, |_| Ok(()))
@@ -1075,7 +1077,7 @@ mod tests {
     assert!(matches!(session_started(1, STARTED), Ok(_started)));
     let signalled = std::cell::Cell::new(None);
     let Ok(mut missing) =
-      console_core_external_programs::Program::Sh.command_from(Path::new("/dev/null"));
+      console_device_external_programs::Program::Sh.command_from(Path::new("/dev/null"));
     let result = run_session(&mut missing, &mut LocalPolling, |_| {
       signalled.set(Some(()));
       Ok(())

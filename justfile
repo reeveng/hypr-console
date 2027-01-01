@@ -121,7 +121,7 @@ alone +command:
 # as a page a browser opens, where a node tapped lights what it touches. The
 # docs rather than the crate, because the pictures are the one thing in the
 # tree meant to be looked at rather than read, and because the facts are what
-# the rules in `console-architecture/tests` are asked over -- the crate is the
+# the rules in `console-development-architecture/tests` are asked over -- the crate is the
 # reading of them, not where they live. `just map-check` checks the saved map
 # and its facts on demand.
 #
@@ -193,13 +193,20 @@ literals:
     @{{ runner }} literals
 
 # Deployment requires the vocabulary check, test VMs, Clippy and Explicit Rust.
-# Clippy and Explicit Rust use the crates reached since the last recorded pass.
-# When there is no config file, supply Dylint's default once so every rule
-# can skip the workspace metadata lookup for each crate.
+# EXPLICIT_BASELINE selects a reviewed full-workspace report for the rules.
 
 # everything that must hold before a deploy
 ready:
-    @if [ ! -e dylint.toml ]; then export DYLINT_TOML="${DYLINT_TOML-}"; fi; cargo x ready
+    @cargo x ready
+
+# Include external rule and baseline changes in the deployment pass identity.
+_ready-key:
+    @{{ runner }} ready-key
+
+# A workspace baseline must always be compared with the complete workspace.
+[positional-arguments]
+_ready-rules *scope:
+    @{{ runner }} ready-rules "$@"
 
 # The words `vocabulary.conf` retired, renamed one definition at a time.
 #
@@ -247,12 +254,21 @@ explicit:
 # while the backlog is open. A scoped audit without a baseline requires zero.
 [positional-arguments]
 explicit-gate *scope:
-    @{{ runner }} explicit-batch audit "$@"
+    @{{ runner }} explicit-gate "$@"
 
-# Check lint configuration and run the compiler fixtures for changed rules.
+# Check Explicit Rust exceptions and the shared Cargo lint policy.
+explicit-policy:
+    @{{ runner }} explicit-batch policy
+
+# Find the owning crate and supported API in the latest hypr-console tree.
+[positional-arguments]
+owner name:
+    @{{ runner }} owner "$1"
+
+# Validate Legion attributes and run the shared rules, gate and service fixtures.
 [positional-arguments]
 explicit-test base="HEAD":
-    @bash tools/explicit-rust/test.sh "$1"
+    @{{ runner }} explicit-test "$1"
 
 # Run library proof harnesses in every workspace package that owns them.
 [positional-arguments]
@@ -481,7 +497,7 @@ browser-privacy-check:
 # Run the local browser, process, disposable app and permission regression checks.
 privacy-check: browser-privacy-check
     cargo test --locked -p console-operating-system-linux --lib files::access -- --include-ignored
-    cargo test --locked -p console-operating-system-linux-files -p console-application-settings -p console-launcher --lib --bin console-security --test the_restricted_commands -- --include-ignored
+    cargo test --locked -p console-operating-system-linux-files -p console-application-settings -p console-application-device-launcher --lib --bin console-security --test the_restricted_commands -- --include-ignored
 
 [private]
 browser-servo-build:
@@ -595,6 +611,24 @@ consoleos-image:
 consoleos-boot:
     @{{ consoleos_prepared }} boot
 
+# Run the Linux replacement test with both a pipe fixture and curl on loopback.
+document-lifecycle:
+    @cargo test --locked -p console-operating-system-linux --test the_document_lifecycle -- --include-ignored
+    @cargo test --locked -p console-operating-system-linux --lib files::backup
+    @cargo test --locked -p console-program-contract --test the_backup
+
+# Save or restore private state on a stopped ConsoleOS installation.
+[positional-arguments]
+consoleos-backup directory archive:
+    @{{ consoleos }} backup "$1" "$2"
+
+[positional-arguments]
+consoleos-restore directory archive:
+    @{{ consoleos }} restore "$1" "$2"
+
+consoleos-recovery-check: consoleos-image
+    @{{ consoleos }} recovery-check
+
 # Exercise the installed application, persistence and damaged media in fresh guests.
 consoleos-check: consoleos-image
     @{{ consoleos }} check
@@ -668,3 +702,27 @@ consoleos-accounts-rollback:
 # Audit the exact firmware executable and user entry instructions on the built disk.
 consoleos-verify:
     @cargo os verify consoleos
+
+# Connect native ConsoleOS to a disposable Linux Wi-Fi microVM.
+[positional-arguments]
+kernel-network-driver release="":
+    @set -eu; \
+    root="${TMPDIR:-$PWD/target}/builds"; \
+    mkdir -p "$root"; \
+    work="$(mktemp -d "$root/console-network-driver.XXXXXXXX")"; \
+    trap 'rm -rf -- "$work" && test ! -e "$work"' EXIT; \
+    kernel="${1:-}"; \
+    if [ -z "$kernel" ]; then \
+      kernel=$(uname -r); \
+      for candidate in /usr/lib/modules/*-lts; do \
+        if [ -f "$candidate/vmlinuz" ]; then kernel="${candidate##*/}"; break; fi; \
+      done; \
+    fi; \
+    printf 'Linux driver kernel %s\n' "$kernel"; \
+    cargo build --locked -q --release --target x86_64-unknown-uefi -p console-operating-system-unified-extensible-firmware-interface --features driver-network; \
+    mkdir -p "$work/esp/EFI/BOOT"; \
+    cp target/x86_64-unknown-uefi/release/console-kernel.efi "$work/esp/EFI/BOOT/BOOTX64.EFI"; \
+    RUSTFLAGS="-Ctarget-cpu=x86-64" cargo build --target x86_64-unknown-linux-gnu --locked -q -p console-operating-system-consoleos-hypertext-transfer --example driver-vm; \
+    runner="$PWD/target/x86_64-unknown-linux-gnu/debug/examples/driver-vm"; \
+    cd "$work"; \
+    timeout --kill-after=3s 90 "$runner" "/usr/lib/modules/$kernel"

@@ -245,9 +245,9 @@ pub fn from_the_corner(at: Point<u32>, corner: Point<i64>) -> Result<Point<u32>,
 }
 
 pub fn on_the_screen(at: Point<u32>, room: Size<u32>) -> Result<Where, Never> {
-  Ok(match console_screen::logical_position(at, room) {
+  Ok(match console_device_screen::logical_position(at, room) {
     Ok(_) => Where::OnTheScreen,
-    Err(console_screen::OffScreen { .. }) => Where::OffIt,
+    Err(console_device_screen::OffScreen { .. }) => Where::OffIt,
   })
 }
 

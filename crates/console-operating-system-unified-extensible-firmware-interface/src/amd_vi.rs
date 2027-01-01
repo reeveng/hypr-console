@@ -332,20 +332,6 @@ impl Command<'_> {
 }
 
 #[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "the page allocation's size crosses the Rust allocator ABI here"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit066_no_heap_after_init",
-  allow(
-    explicit066_no_heap_after_init,
-    reason = "these pages are reserved once at driver start and remain owned by the remapper until machine shutdown"
-  )
-)]
-#[cfg_attr(
   dylint_lib = "explicit058_contain_unsafe",
   expect(
     explicit058_contain_unsafe,
@@ -374,13 +360,6 @@ pub(super) fn reserve(bytes: u64) -> Result<u64, Error> {
 
 impl Word {
   #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "the x86-64 physical address is converted at the pointer boundary"
-    )
-  )]
-  #[cfg_attr(
     dylint_lib = "explicit058_contain_unsafe",
     expect(
       explicit058_contain_unsafe,
@@ -395,13 +374,6 @@ impl Word {
     Ok(unsafe { ptr::with_exposed_provenance::<u64>(base).read_volatile() })
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "the x86-64 physical address is converted at the pointer boundary"
-    )
-  )]
   #[cfg_attr(
     dylint_lib = "explicit058_contain_unsafe",
     expect(

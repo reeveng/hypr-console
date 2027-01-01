@@ -17,7 +17,7 @@ use std::process::ExitCode;
 use console_core_never::Never;
 use console_core_state_machine::Queued;
 use console_input_controller::finding::{self, DeviceInfo};
-use console_input_controller::reading::From;
+use console_input_controller::reading::{From, path_from_environment};
 use console_input_controller::returning::{Return, ReturningEvent};
 use console_input_controller::turning::HUNT_SECONDS;
 use console_input_event_devices::InputEvent;
@@ -129,7 +129,7 @@ impl Pad {
 struct Closed;
 
 fn find_pad() -> Result<Option<(String, Device)>, Never> {
-  let Ok(told) = console_core_places::LocalPlaces::run(From::Pad.path_from_environment());
+  let Ok(told) = console_device_locations::LocalPlaces::run(path_from_environment(From::Pad));
 
   let Ok(path) = pad_path(told);
 

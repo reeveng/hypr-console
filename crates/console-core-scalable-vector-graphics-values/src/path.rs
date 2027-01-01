@@ -111,13 +111,6 @@ pub enum PathSegment {
   },
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "one table keeps the SVG command letters and ordered numeric operands in sync for parsing, recognition and serialization"
-  )
-)]
 macro_rules! path_commands {
   ($($letter:literal => $variant:ident { $($field:ident),* }),+ $(,)?) => {
     impl PathSegment {

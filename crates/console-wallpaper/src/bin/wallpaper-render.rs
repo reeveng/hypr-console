@@ -23,15 +23,15 @@
 use console_core_arguments::{
   Command, CommandLine, Flag, NoSubcommand, Operands, Reason, Takes, ValidationError,
 };
-use console_core_atomic_writes::LocalFiles;
+use console_operating_system_atomic_writes::LocalFiles;
 use console_core_geometry::Size;
-use console_core_internal_programs::{WALLPAPER_CONFIGURED, WALLPAPER_DROPPED, WALLPAPER_TAKE};
+use console_device_internal_programs::{WALLPAPER_CONFIGURED, WALLPAPER_DROPPED, WALLPAPER_TAKE};
 use console_core_never::Never;
 use console_core_number_conversion::Float;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use console_screen::{CONFIGURATION, Screen};
+use console_device_screen::{CONFIGURATION, Screen};
 use console_wallpaper::choose::{Picture, Selection, Set, Wanted};
 use console_wallpaper::grade::{Grade, Ramp, cube};
 use console_wallpaper::palette;
@@ -98,11 +98,11 @@ console_core_failures::failure! {
       ("{} could not be read: {fault}", at.display()),
     Painting(fault: Unpainted) => "{fault}",
     Theme(fault: console_core_color::palette::WearingError) => "{fault}",
-    Undeclared(reason: console_screen::Undeclared) => "{reason}",
+    Undeclared(reason: console_device_screen::Undeclared) => "{reason}",
     Grade(fault: InvalidGrade) => "{fault}",
     Holding(at: PathBuf, reason: std::io::Error) =>
       ("{} could not be made: {reason}", at.display()),
-    Unwritten(reason: console_core_atomic_writes::Unwritten) => "{reason}",
+    Unwritten(reason: console_operating_system_atomic_writes::Unwritten) => "{reason}",
     Untabled(reason: toml::de::Error) => "the table does not parse: {reason}",
     NoCache => "nothing says where a cache is, so there is nowhere to keep what is fetched",
     BadName(named: String) => "{named:?} is not a single wallpaper file name",
@@ -121,8 +121,8 @@ impl From<Unpainted> for Unrendered {
   }
 }
 
-impl From<console_screen::Undeclared> for Unrendered {
-  fn from(fault: console_screen::Undeclared) -> Self {
+impl From<console_device_screen::Undeclared> for Unrendered {
+  fn from(fault: console_device_screen::Undeclared) -> Self {
     Unrendered::Undeclared(fault)
   }
 }
@@ -304,8 +304,8 @@ fn dropped_dir() -> Result<PathBuf, Unrendered> {
 }
 
 fn dropped_files(at: &Path) -> Result<Vec<PathBuf>, Unrendered> {
-  let reading = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_directory(at),
+  let reading = console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_directory(at),
   )
   .map_err(|fault| Unrendered::Read(at.to_path_buf(), fault))?;
   let mut found = Vec::new();
@@ -326,7 +326,7 @@ fn dropped_files(at: &Path) -> Result<Vec<PathBuf>, Unrendered> {
 
 fn dropped_file(
   at: &Path,
-  found: std::io::Result<console_core_atomic_writes::filesystem::DirectoryEntry>,
+  found: std::io::Result<console_operating_system_atomic_writes::filesystem::DirectoryEntry>,
 ) -> Result<Option<PathBuf>, Unrendered> {
   let entry = found.map_err(|fault| Unrendered::Read(at.to_path_buf(), fault))?;
   let path = entry.path();
@@ -352,7 +352,7 @@ fn read(named: SourceFile) -> Result<String, Unrendered> {
     SourceFile::Sky => tree.join("theme/sky.toml"),
   };
 
-  LocalFiles::run(console_core_atomic_writes::read_text(&at))
+  LocalFiles::run(console_operating_system_atomic_writes::read_text(&at))
     .map_err(|fault| Unrendered::Read(at, fault))
 }
 
@@ -365,7 +365,7 @@ fn read_ramp() -> Result<Ramp, Unrendered> {
     .collect::<Vec<_>>()
     .join("\n");
   let Ok(settings) =
-    console_operating_system_palette::LocalPalette::run(console_palette::current_settings());
+    console_operating_system_palette::LocalPalette::run(console_device_palette::current_settings());
   let worn = match console_core_color::palette::with_theme(&base, &settings) {
     Ok(worn) => worn,
     Err(fault) => return Err(Unrendered::Theme(fault)),
@@ -376,7 +376,7 @@ fn read_ramp() -> Result<Ramp, Unrendered> {
 
 fn theme_said() -> Result<String, Unrendered> {
   let Ok(settings) =
-    console_operating_system_palette::LocalPalette::run(console_palette::current_settings());
+    console_operating_system_palette::LocalPalette::run(console_device_palette::current_settings());
   let Ok(written) = settings.serialize();
 
   Ok(written)
@@ -438,7 +438,7 @@ impl RenderCache {
   }
 
   fn stamp(&self, at: &Path) -> Result<(), Unrendered> {
-    LocalFiles::run(console_core_atomic_writes::whole(
+    LocalFiles::run(console_operating_system_atomic_writes::whole(
       &at.with_extension("theme"),
       self.theme.as_bytes(),
     ))
@@ -447,7 +447,7 @@ impl RenderCache {
 }
 
 fn read_stamp(at: &Path) -> Result<Option<String>, Unrendered> {
-  match LocalFiles::run(console_core_atomic_writes::read_text(at)) {
+  match LocalFiles::run(console_operating_system_atomic_writes::read_text(at)) {
     Ok(theme) => Ok(Some(theme)),
     Err(fault) => match fault.kind().cmp(&std::io::ErrorKind::NotFound) {
       std::cmp::Ordering::Equal => Ok(None),
@@ -483,7 +483,7 @@ fn read_grade(how: &str) -> Result<Grade, Unrendered> {
 fn write_cube(ramp: &Ramp, how: &Grade, into: &Path) -> Result<(), Unrendered> {
   match into.parent() {
     Some(holding) => {
-      LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+      LocalFiles::run(console_operating_system_atomic_writes::filesystem::create_folders(
         holding,
       ))
       .map_err(|fault| Unrendered::Holding(holding.to_path_buf(), fault))?;
@@ -493,7 +493,7 @@ fn write_cube(ramp: &Ramp, how: &Grade, into: &Path) -> Result<(), Unrendered> {
 
   let Ok(written) = cube(ramp, how, SIDE);
 
-  LocalFiles::run(console_core_atomic_writes::whole(into, written.as_bytes()))
+  LocalFiles::run(console_operating_system_atomic_writes::whole(into, written.as_bytes()))
     .map_err(Unrendered::Unwritten)
 }
 
@@ -521,7 +521,7 @@ fn write_one(
 fn prepare_holding(into: &Path) -> Result<(), Unrendered> {
   match into.parent() {
     Some(holding) => {
-      LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+      LocalFiles::run(console_operating_system_atomic_writes::filesystem::create_folders(
         holding,
       ))
       .map_err(|fault| Unrendered::Holding(holding.to_path_buf(), fault))?;
@@ -533,7 +533,7 @@ fn prepare_holding(into: &Path) -> Result<(), Unrendered> {
 }
 
 fn cube_beside(into: &Path) -> Result<PathBuf, Unrendered> {
-  let Ok(spare) = LocalFiles::run(console_core_atomic_writes::beside(
+  let Ok(spare) = LocalFiles::run(console_operating_system_atomic_writes::beside(
     &into.with_extension("cube"),
   ));
 
@@ -556,8 +556,8 @@ fn paint_cube(
 }
 
 fn forget_cube(cube: &Path) -> Result<(), Never> {
-  match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::remove_file(cube),
+  match console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::remove_file(cube),
   ) {
     Ok(()) => Ok(()),
     Err(fault) => {
@@ -569,12 +569,12 @@ fn forget_cube(cube: &Path) -> Result<(), Never> {
 }
 
 fn store_pictures(into: &Path, rendered: &render::Rendered) -> Result<(), Unrendered> {
-  LocalFiles::run(console_core_atomic_writes::whole(
+  LocalFiles::run(console_operating_system_atomic_writes::whole(
     &into.with_extension("webp"),
     &rendered.animation,
   ))
   .map_err(Unrendered::Unwritten)?;
-  LocalFiles::run(console_core_atomic_writes::whole(
+  LocalFiles::run(console_operating_system_atomic_writes::whole(
     &into.with_extension("still.webp"),
     &rendered.still,
   ))
@@ -625,7 +625,7 @@ fn saved_table() -> Result<Option<Set>, Unrendered> {
 }
 
 fn selection_at(at: &Path) -> Result<Option<Set>, Unrendered> {
-  let saved = LocalFiles::run(console_core_atomic_writes::read_text(at))
+  let saved = LocalFiles::run(console_operating_system_atomic_writes::read_text(at))
     .map_err(|fault| Unrendered::Read(at.to_path_buf(), fault))?;
   let wanted = toml::from_str::<Wanted>(&saved).map_err(Unrendered::Untabled)?;
   configured_table(wanted, sky_table)
@@ -920,7 +920,7 @@ fn press_one(source: &Path, grade: &Grade, into: &Path) -> Result<(), Unrendered
 #[cfg(test)]
 mod tests {
   use super::*;
-  use console_core_atomic_writes::{filesystem, whole};
+  use console_operating_system_atomic_writes::{filesystem, whole};
   use std::error::Error;
 
   fn pictures() -> Result<Set, Unrendered> {
@@ -961,8 +961,8 @@ mod tests {
 
   #[test]
   fn a_complete_pair_survives_an_unfinished_batch() -> Result<(), Box<dyn Error>> {
-    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("wallpaper-cache"),
+    let folder = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("wallpaper-cache"),
     )?;
     let cache = RenderCache {
       again: Again::No,

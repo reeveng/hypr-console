@@ -1,6 +1,6 @@
 use super::*;
 use crate::host::LocalHost;
-use console_concurrency::HostWorkers;
+use console_operating_system_workers::HostWorkers;
 
 type Failure = Box<dyn std::error::Error>;
 const LIMIT: Duration = crate::CLOSE_PATIENCE;

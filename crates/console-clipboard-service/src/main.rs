@@ -7,15 +7,15 @@ mod selection;
 mod wayland;
 
 use console_core_never::Never;
-use console_waiting::clock::Instant;
+use console_operating_system_waiting::clock::Instant;
 use std::io::{self, Write};
 use std::process::ExitCode;
 
-use console_core_internal_programs::{CLIPBOARD_READ_TEXT, CLIPBOARD_WATCH};
+use console_device_internal_programs::{CLIPBOARD_READ_TEXT, CLIPBOARD_WATCH};
 use console_core_randomness::{Randomness, SystemRandomness};
 use console_core_state_machine::portable::Effect;
 use console_core_time::MonotonicClock;
-use console_waiting::clock::SystemMonotonicClock;
+use console_operating_system_waiting::clock::SystemMonotonicClock;
 use ipc::LocalClipboard;
 use wayland::{LocalSelection, read_system_text, watch};
 

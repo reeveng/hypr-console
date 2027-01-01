@@ -135,7 +135,7 @@ fn assert_note_bounds(
         assert!(!glyphs.is_empty(), "note row {index} must shape glyphs");
         for glyph in glyphs {
             assert_eq!(
-                tree.console_core_font_database()
+                tree.console_operating_system_font_database()
                     .face(glyph.font)
                     .unwrap()
                     .post_script_name,

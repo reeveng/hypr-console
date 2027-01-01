@@ -272,13 +272,6 @@ impl TileAxes {
 }
 
 #[derive(Clone, Copy)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "Frequency counts lattice cells per output pixel along one axis"
-  )
-)]
 struct Frequency(f64);
 
 struct TileAxis {
@@ -358,13 +351,6 @@ struct TileSample {
 }
 
 #[derive(Clone, Copy)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "The position is measured along the Perlin lattice in cells"
-  )
-)]
 struct NoisePosition(f64);
 
 #[derive(Clone, Copy)]
@@ -441,13 +427,6 @@ struct LatticeAxis {
   distances: [f64; 2],
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "The weight is a dimensionless interpolation ratio"
-  )
-)]
 struct Interpolation(f64);
 
 impl Interpolation {

@@ -9,40 +9,12 @@ use console_core_font_types::BoundingBox;
 use core::fmt::{self, Write};
 
 pub trait OutlinePen {
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "the published OutlinePen move callback accepts f32 contour coordinates in the caller drawing space"
-    )
-  )]
   fn move_to(&mut self, x: f32, y: f32);
 
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "the published OutlinePen line callback accepts f32 contour coordinates in the caller drawing space"
-    )
-  )]
   fn line_to(&mut self, x: f32, y: f32);
 
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "the published OutlinePen quadratic callback accepts f32 control point and endpoint coordinates"
-    )
-  )]
   fn quad_to(&mut self, cx0: f32, cy0: f32, x: f32, y: f32);
 
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "the published OutlinePen cubic callback accepts two f32 control points and an endpoint"
-    )
-  )]
   fn curve_to(&mut self, cx0: f32, cy0: f32, cx1: f32, cy1: f32, x: f32, y: f32);
 
   fn curve_to_points(
@@ -149,39 +121,18 @@ impl OutlinePen for NullPen {
 pub struct SvgPen(String, Option<u64>);
 
 impl SvgPen {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `SvgPen::new` method supports direct construction or chaining with its existing Self return"
-    )
-  )]
-  pub fn new() -> Self {
-    Self::default()
+  pub fn new() -> Result<Self, console_core_never::Never> {
+    Ok(Self::default())
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `SvgPen::with_precision` method supports direct construction or chaining with its existing Self return"
-    )
-  )]
-  pub fn with_precision(precision: u64) -> Self {
-    Self(String::default(), Some(precision))
+  pub fn with_precision(precision: u64) -> Result<Self, console_core_never::Never> {
+    Ok(Self(String::default(), Some(precision)))
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `SvgPen::clear` method is called through its existing unit-returning signature"
-    )
-  )]
-  pub fn clear(&mut self) {
+  pub fn clear(&mut self) -> Result<(), console_core_never::Never> {
     self.0.clear();
+
+    Ok(())
   }
 
   fn maybe_push_space(&mut self) -> core::result::Result<(), console_core_never::Never> {
@@ -303,28 +254,12 @@ impl fmt::Display for SvgPen {
 pub struct ControlBoundsPen(Option<BoundingBox<f32>>);
 
 impl ControlBoundsPen {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `ControlBoundsPen::new` method supports direct construction or chaining with its existing Self return"
-    )
-  )]
-  pub fn new() -> Self {
-    Self(None)
+  pub fn new() -> Result<Self, console_core_never::Never> {
+    Ok(Self(None))
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `ControlBoundsPen::bounding_box` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn bounding_box(&self) -> Option<BoundingBox<f32>> {
-    self.0
+  pub fn bounding_box(&self) -> Result<Option<BoundingBox<f32>>, console_core_never::Never> {
+    Ok(self.0)
   }
 
   fn update_bounds(
@@ -390,8 +325,14 @@ mod tests {
   fn svg_pen_precision() {
     let svg_data = [None, Some(1), Some(4)].map(|prec| {
       let mut pen = match prec {
-        None => SvgPen::new(),
-        Some(prec_2) => SvgPen::with_precision(prec_2),
+        None => {
+          let Ok(parsed) = SvgPen::new();
+          parsed
+        }
+        Some(prec_2) => {
+          let Ok(parsed) = SvgPen::with_precision(prec_2);
+          parsed
+        }
       };
       pen.move_to(1.0, 2.45556);
       pen.line_to(1.2, 4.0);

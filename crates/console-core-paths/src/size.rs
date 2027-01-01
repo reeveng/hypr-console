@@ -13,13 +13,6 @@ use crate::NoStdFloat;
 pub struct IntSize(console_core_geometry::Size<LengthU32>);
 
 impl IntSize {
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "The public size constructor takes width then height in pixels"
-    )
-  )]
   pub fn from_wh(width: u32, height: u32) -> Result<Option<Self>, Never> {
     Ok(Some(Self(console_core_geometry::Size {
       width: match LengthU32::new(width) {
@@ -53,13 +46,6 @@ impl IntSize {
   }
 
   #[inline]
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "The public scaling factor is a dimensionless ratio"
-    )
-  )]
   pub fn scale_by(&self, factor: f32) -> Result<Option<Self>, Never> {
     let Ok(width) = extent_as_float(self.0.width);
     let Ok(height) = extent_as_float(self.0.height);
@@ -121,13 +107,6 @@ impl IntSize {
     Ok(Some(Self(console_core_geometry::Size { width, height })))
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit004_no_panic",
-    expect(
-      explicit004_no_panic,
-      reason = "A nonzero u32 always converts to a positive finite f32"
-    )
-  )]
   pub fn to_size(&self) -> Result<Size, Never> {
     let Ok(width) = extent_as_float(self.0.width);
     let Ok(height) = extent_as_float(self.0.height);
@@ -136,13 +115,6 @@ impl IntSize {
     Ok(size.unwrap())
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "The public position takes x then y in pixels"
-    )
-  )]
   pub fn to_int_rect(&self, x: i32, y: i32) -> Result<Option<IntRect>, Never> {
     IntRect::from_xywh(x, y, self.0.width.get(), self.0.height.get())
   }
@@ -221,20 +193,6 @@ impl Size {
     FloatRectangle::at_origin(self.0)
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "The public size constructor takes width then height in path units"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "The public dimensions are in path coordinate units"
-    )
-  )]
   pub fn from_wh(width: f32, height: f32) -> Result<Option<Self>, Never> {
     Ok(Some(Self(console_core_geometry::Size {
       width: match NonZeroPositiveF32::new(width) {
@@ -265,13 +223,6 @@ impl Size {
   }
 
   #[inline]
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "The public scaling factor is a dimensionless ratio"
-    )
-  )]
   pub fn scale_by(&self, factor: f32) -> Result<Option<Self>, Never> {
     let Ok(width) = self.width();
     let Ok(height) = self.height();
@@ -281,13 +232,6 @@ impl Size {
   }
 
   #[inline]
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "The requested width is in path coordinate units"
-    )
-  )]
   pub fn scale_to_width(&self, new_width: f32) -> Result<Option<Self>, Never> {
     let Ok(height) = self.height();
     let Ok(width) = self.width();
@@ -298,13 +242,6 @@ impl Size {
   }
 
   #[inline]
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "The requested height is in path coordinate units"
-    )
-  )]
   pub fn scale_to_height(&self, new_height: f32) -> Result<Option<Self>, Never> {
     let Ok(width) = self.width();
     let Ok(height) = self.height();
@@ -330,38 +267,10 @@ impl Size {
     )
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "The public position takes x then y in path units"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "The position is in path coordinate units"
-    )
-  )]
   pub fn to_rect(&self, x: f32, y: f32) -> Result<Option<FloatRectangle>, Never> {
     FloatRectangle::from_xywh(x, y, self.0.width.get(), self.0.height.get())
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "The public position takes x then y in path units"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "The position is in path coordinate units"
-    )
-  )]
   pub fn to_non_zero_rect(&self, x: f32, y: f32) -> Result<Option<NonZeroRect>, Never> {
     NonZeroRect::from_xywh(x, y, self.0.width.get(), self.0.height.get())
   }

@@ -80,13 +80,6 @@ impl Encoder {
     Ok(())
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit014_no_index_slice",
-    allow(
-      explicit014_no_index_slice,
-      reason = "the reference encoder receives only seven-bit contexts and computes a two-bit range column"
-    )
-  )]
   fn decision(&mut self, context: &mut u8, bin: Bin) -> Result<(), Never> {
     let state = *context;
     let Ok(row) = index(state.wrapping_shr(1));

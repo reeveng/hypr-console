@@ -34,7 +34,7 @@ use console_core_state_machine::portable;
 use console_core_state_machine::{
   EffectDependencies, Service, SingleEffectMachine, SingleTransition,
 };
-use console_default_applications::keyboard::{Automatic, LocalDefaults, Store};
+use console_device_default_applications::keyboard::{Automatic, LocalDefaults, Store};
 use console_operating_system::program_runtime::{Clock, Interpreter};
 use console_program_contract::{Effect, Event, Exit};
 
@@ -42,7 +42,7 @@ use console_input_alphabets::keyboard_socket::{
   self, Connection, Delivery, LocalKeyboardSocket, RELOAD_LAYOUTS, TOGGLE,
 };
 
-pub use console_default_applications::keyboard::AutomaticAction;
+pub use console_device_default_applications::keyboard::AutomaticAction;
 pub use keyboard_socket::socket;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -469,8 +469,8 @@ mod tests {
 
   #[test]
   fn a_word_sent_is_a_word_heard_at_the_socket() -> Result<(), Failure> {
-    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("keyboard-remote"),
+    let folder = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("keyboard-remote"),
     )?;
     let here = folder.join("keyboard.sock");
     let hearing = console_operating_system::unix_datagram::LocalDatagrams::run(
@@ -484,8 +484,8 @@ mod tests {
 
     assert_eq!(Command::read(&word_2), Ok(Some(Command::Show)));
 
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::remove_file(&here),
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::remove_file(&here),
     )?;
 
     Ok(())

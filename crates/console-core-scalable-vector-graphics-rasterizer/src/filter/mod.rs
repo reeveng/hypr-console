@@ -21,13 +21,6 @@ use std::rc::Rc;
 use console_core_path_rasterizer::IntRect;
 use console_core_scalable_vector_graphics::{ApproxZeroUlps, ZeroProximity};
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "Gaussian deviations are measured in output pixels along each axis"
-  )
-)]
 struct BlurDeviation {
   horizontal: f64,
   vertical: f64,
@@ -345,13 +338,6 @@ fn convert_channels(data: &mut [Rgba8], table: &[u8; 256]) -> Result<(), Never> 
 }
 
 #[derive(Clone, Copy)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "A filter channel is a ratio relative to a fully lit sample"
-  )
-)]
 struct ChannelValue(f32);
 
 impl ChannelValue {
@@ -377,13 +363,6 @@ impl ChannelValue {
 #[derive(Clone)]
 struct Image {
   #[doc = "Immutable pixels that can be named by several completed filter primitives."]
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "Several later filter primitives can read the same immutable pixmap. Mutation requires taking or copying the pixmap first"
-    )
-  )]
   image: Rc<Pixmap>,
   #[doc = "The nontransparent region in global coordinates, used by the tile primitive."]
   region: IntRect,
@@ -401,13 +380,6 @@ impl Image {
     Ok(image_2)
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "The reference-counted pixmap is only read by stages that reference this completed filter result"
-    )
-  )]
   fn with_region(
     image: Pixmap,
     region: IntRect,
@@ -436,13 +408,6 @@ impl Image {
     Ok(converted)
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "Attempt to take the only reference to this immutable result before allocating a private editable copy"
-    )
-  )]
   fn take(self) -> Result<Pixmap, Error> {
     match Rc::try_unwrap(self.image) {
       Ok(pixmap) => Ok(pixmap),
@@ -479,13 +444,6 @@ struct FilterResult {
   image: Image,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Filter image children are rendered with the inherited, bounded context"
-  )
-)]
 pub(super) fn apply(
   filter: &Filter,
   context: &crate::render::Context<'_>,
@@ -514,13 +472,6 @@ fn clear_failed_filter(source: &mut Pixmap, problem: Error) -> Result<(), Never>
   Ok(())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Every stage receives the current context for bounded nested SVG paint operations"
-  )
-)]
 fn apply_inner(
   filter: &Filter,
   context: &crate::render::Context<'_>,
@@ -577,13 +528,6 @@ impl FilterStage<'_> {
     get_input(input, self.region, self.source, self.results)
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit049_no_recursion",
-    expect(
-      explicit049_no_recursion,
-      reason = "The image primitive retains the filter stage’s inherited depth budget"
-    )
-  )]
   fn run(&self, primitive: &Primitive) -> Result<Image, Error> {
     let Ok(rectangle) = primitive.rect();
     let mut subregion = transformed_region(rectangle, self.transform)?;
@@ -1228,13 +1172,6 @@ fn origin_in_path_units(rect: IntRect) -> Result<Point, Never> {
   Ok(Point { x, y })
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Filter image children inherit this render context and each new child consumes one unit"
-  )
-)]
 fn apply_image(
   image: &console_core_scalable_vector_graphics::filter::Image,
   region: IntRect,

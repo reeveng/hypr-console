@@ -183,14 +183,18 @@ impl<'tcx> LateLintPass<'tcx> for Explicit091ClosesOnExec {
     }
 }
 
-#[test]
-fn ui() {
-    dylint_testing::ui_test_example(env!("CARGO_PKG_NAME"), "main");
-}
+#[cfg(all(test, unix))]
+#[path = "../../shared/unix_examples.rs"]
+mod unix_examples;
 
+#[cfg(all(test, unix))]
 #[test]
-fn reviewed_pipes() {
-    dylint_testing::ui::Test::example(env!("CARGO_PKG_NAME"), "owned_pipe")
-        .dylint_toml(r#"explicit091_local_pipes = ["owned_pipe::local_test_channel", "owned_pipe::tests::receives_a_local_pipe"]"#)
-        .run();
+fn descriptors() -> std::io::Result<()> {
+    unix_examples::run(|lint| {
+        dylint_testing::ui_test_example(lint, "main");
+        #[cfg(target_os = "linux")]
+        dylint_testing::ui::Test::example(lint, "owned_pipe")
+            .dylint_toml(r#"explicit091_local_pipes = ["owned_pipe::local_test_channel", "owned_pipe::tests::receives_a_local_pipe"]"#)
+            .run();
+    })
 }

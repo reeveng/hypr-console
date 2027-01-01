@@ -7,7 +7,9 @@
 use core::cmp::Ordering;
 use std::collections::VecDeque;
 
-use console_core_state_machine::{Never, SingleEffectMachine, SingleTransition, effect_services};
+use console_core_state_machine::{
+  EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
+};
 
 use super::PointerEvent;
 
@@ -65,9 +67,15 @@ enum ContactChange {
   Cancelled,
 }
 
-effect_services! {
-  ContactChange {
-    Self::Down {..} | Self::Moved {..} | Self::Pinched {..} | Self::Up | Self::Cancelled => []
+impl EffectDependencies for ContactChange {
+  fn services(&self) -> Result<&'static [Service], Never> {
+    Ok(match self {
+      Self::Down { .. }
+      | Self::Moved { .. }
+      | Self::Pinched { .. }
+      | Self::Up
+      | Self::Cancelled => &[],
+    })
   }
 }
 
@@ -119,10 +127,17 @@ fn move_finger_with_now(
   })
 }
 
-effect_services! {
-  PointerEvent {
-    Self::Down { .. } | Self::Moved { .. } | Self::Scrolled { .. } | Self::Pinched { .. }
-    | Self::Up | Self::Cancelled | Self::Left => []
+impl EffectDependencies for PointerEvent {
+  fn services(&self) -> Result<&'static [Service], Never> {
+    Ok(match self {
+      Self::Down { .. }
+      | Self::Moved { .. }
+      | Self::Scrolled { .. }
+      | Self::Pinched { .. }
+      | Self::Up
+      | Self::Cancelled
+      | Self::Left => &[],
+    })
   }
 }
 

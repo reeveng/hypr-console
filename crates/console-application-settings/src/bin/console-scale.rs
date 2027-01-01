@@ -57,17 +57,19 @@
 //! the internet gives comes back with a complaint and the only symptom is a
 //! setting that does nothing.
 
-use console_core_atomic_writes::LocalFiles;
-use console_core_places::LocalPlaces;
+use console_core_schema::{Codec, Effect};
+use console_device_locations::LocalPlaces;
+use console_operating_system_atomic_writes::{LocalFiles, Reader};
 use std::process::ExitCode;
 
-use console_application_settings::screens::{Output, Unnamed};
+use console_application_settings::screens::{self, Output, TURN, Unnamed};
 use console_application_settings::size::{self, Size};
 use console_application_settings::turning::{self, Turn};
 use console_compositor::setup::{OutputRule, OutputScale, Outputs, TouchUpdate};
 use console_core_arguments::{Flag, Operands, Subcommand, Takes, read_with};
-use console_core_external_programs::Program;
 use console_core_never::Never;
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::Program;
 
 const BAR: &str = "console-bar.service";
 
@@ -133,19 +135,6 @@ impl Subcommand for Scale {
   }
 }
 
-fn read_file(at: &std::path::Path) -> Result<String, Never> {
-  Ok(
-    match LocalFiles::run(console_core_atomic_writes::text_or_empty(at)) {
-      Ok(message) => message,
-      Err(fault) => {
-        eprintln!("console-scale: {fault}");
-
-        String::new()
-      }
-    },
-  )
-}
-
 fn standing() -> Result<ExitCode, Never> {
   let Ok(monitors) = query_monitors();
 
@@ -155,7 +144,7 @@ fn standing() -> Result<ExitCode, Never> {
   };
 
   let Ok(standing) = size::current_size(&monitors_3);
-  let Ok(shown) = console_screen::shown(&monitors_3);
+  let Ok(shown) = console_device_screen::shown(&monitors_3);
 
   Ok(match (standing, shown) {
     (Some(size), _) => {
@@ -184,10 +173,25 @@ struct Parsed {
 }
 
 struct Adjustment {
-  size: Option<Size>,
-  turn: Option<Turn>,
+  preferences: Preferences,
   remembering: std::path::PathBuf,
   said: String,
+}
+
+console_core_failures::failure! {
+  #[derive(Debug)]
+  enum AdjustmentError {
+    Path(fault: Unnamed) => fault,
+    InvalidChoice(fault: console_core_schema::Unknown) => "invalid display choice: {fault:?}",
+  }
+}
+
+impl std::error::Error for AdjustmentError {}
+
+impl From<Unnamed> for AdjustmentError {
+  fn from(fault: Unnamed) -> Self {
+    Self::Path(fault)
+  }
 }
 
 fn main() -> ExitCode {
@@ -246,7 +250,7 @@ fn parsed_scale(words: &[String]) -> Result<Parsed, console_core_arguments::Vali
 }
 
 fn person_home() -> Result<Option<std::path::PathBuf>, Never> {
-  let Ok(said) = LocalPlaces::run(console_core_places::home());
+  let Ok(said) = LocalPlaces::run(console_device_locations::home());
 
   Ok(match said {
     Some(home) => Some(home),
@@ -326,7 +330,7 @@ fn place_wanted(
 struct Scene<'a> {
   output: &'a console_compositor::setup::Output,
   outputs: &'a [console_compositor::setup::Output],
-  screen: &'a console_screen::Screen,
+  screen: &'a console_device_screen::Screen,
 }
 
 fn remember_and_apply(
@@ -335,58 +339,41 @@ fn remember_and_apply(
   scene: Scene<'_>,
   editing: std::fs::File,
 ) -> Result<ExitCode, Never> {
-  let Ok(turn) = wanted_turn(wanted);
-  let kept = match remembers(home, Output(&scene.output.connector), scene.screen, turn) {
-    Ok(kept) => kept,
-    Err(why) => {
-      eprintln!("console-scale: {why}, so there is nowhere to remember this");
-
-      return Ok(ExitCode::FAILURE);
-    }
+  let panel = Output(&scene.output.connector);
+  let adjustment = match LocalFiles::run(adjustment_of(home, panel, scene.screen, wanted)) {
+    Ok(adjustment) => adjustment,
+    Err(fault) => return display::failed(&format!("console-scale: {fault}")),
   };
-  let Ok(adjustment) = adjustment_of(wanted, &kept);
 
   store_adjustment(scene, editing, &adjustment)
 }
 
-fn wanted_turn(wanted: Wanted) -> Result<Option<Turn>, Never> {
-  Ok(match wanted {
-    Wanted::Turned(turn) => Some(turn),
-    Wanted::Sized(_a_rung) => None,
-  })
-}
-
-fn adjustment_of(wanted: Wanted, kept: &Remembers) -> Result<Adjustment, Never> {
-  let (size, turn) = match wanted {
-    Wanted::Sized(size) => (Some(size), kept.turn),
-    Wanted::Turned(turn) => (kept.size, Some(turn)),
-  };
-  let Ok((remembering, said)) = remembered_words(wanted, kept);
-
-  Ok(Adjustment {
-    size,
-    turn,
-    remembering,
-    said,
-  })
-}
-
-fn remembered_words(
+#[must_use = "prepare the checked value and its path before applying the live change"]
+fn adjustment_of<Files: Reader>(
+  home: &std::path::Path,
+  panel: Output<'_>,
+  screen: &console_device_screen::Screen,
   wanted: Wanted,
-  kept: &Remembers,
-) -> Result<(std::path::PathBuf, String), Never> {
-  Ok(match wanted {
-    Wanted::Sized(size) => {
-      let Ok(written) = size.written();
+) -> impl Effect<Adjustment, AdjustmentError, Files> {
+  move |files: &mut Files| {
+    let preferences = resolve(home, panel, screen, Some(wanted)).run(files)?;
+    let (path, encoded) = match wanted {
+      Wanted::Sized(size) => {
+        let Ok(shape) = preferences.standing.shape();
+        let Ok(setting) = screens::scale(shape);
+        (setting.at(home, panel), setting.encode(&size))
+      }
+      Wanted::Turned(turn) => (TURN.at(home, panel), TURN.encode(&turn)),
+    };
+    let remembering = path?;
+    let said = encoded.map_err(AdjustmentError::InvalidChoice)?;
 
-      (kept.size_at.clone(), written.to_string())
-    }
-    Wanted::Turned(turn) => {
-      let Ok(written) = turn.written();
-
-      (kept.turn_at.clone(), written.to_string())
-    }
-  })
+    Ok(Adjustment {
+      preferences,
+      remembering,
+      said,
+    })
+  }
 }
 
 fn store_adjustment(
@@ -400,7 +387,7 @@ fn store_adjustment(
     Some(code) => Ok(code),
     None => {
       let Ok(previous) = scene.output.rule(scene.outputs);
-      let Ok(rule) = configuration(previous, scene.screen, adjustment.size, adjustment.turn);
+      let Ok(rule) = configuration(previous, &adjustment.preferences);
 
       apply_remembered(scene.output, previous, rule, editing, adjustment)
     }
@@ -415,9 +402,9 @@ fn ensure_parent(remembering: &std::path::Path) -> Result<Option<ExitCode>, Neve
 }
 
 fn make_holding(holding: &std::path::Path) -> Result<Option<ExitCode>, Never> {
-  match LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
-    holding,
-  )) {
+  match LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::create_folders(holding),
+  ) {
     Ok(()) => Ok(None),
     Err(fault) => {
       let Ok(status) = display::failed(&format!("{}: {fault}", holding.display()));
@@ -451,9 +438,9 @@ fn write_remembered(
   editing: std::fs::File,
   adjustment: &Adjustment,
 ) -> Result<ExitCode, Never> {
-  match LocalFiles::run(console_core_atomic_writes::whole(
+  match LocalFiles::run(console_operating_system_atomic_writes::whole(
     &adjustment.remembering,
-    format!("{}\n", adjustment.said).as_bytes(),
+    adjustment.said.as_bytes(),
   )) {
     Err(fault) => {
       let Ok(status) = display::restored(previous, rule, output.id, &fault.to_string());
@@ -506,75 +493,58 @@ fn restart_status(status: std::process::ExitStatus) -> Result<ExitCode, Never> {
   Ok(ExitCode::SUCCESS)
 }
 
-struct Remembers {
+struct Preferences {
+  standing: console_device_screen::Screen,
   size: Option<Size>,
   turn: Option<Turn>,
-  size_at: std::path::PathBuf,
-  turn_at: std::path::PathBuf,
 }
 
-fn remembers(
+#[must_use = "determine the target orientation before reading its zoom"]
+fn orientation<Files: Reader>(
   home: &std::path::Path,
   panel: Output<'_>,
-  screen: &console_screen::Screen,
-  wanted: Option<Turn>,
-) -> Result<Remembers, Unnamed> {
-  let turn_at = turning::at(home, panel)?;
-  let Ok(written) = read_file(&turn_at);
-  let Ok(turn) = Turn::of(&written);
-  let Ok(standing) = standing_screen(screen, wanted.or(turn));
-  let (size, size_at) = saved_size(home, panel, &standing)?;
-
-  Ok(Remembers {
-    size,
-    turn,
-    size_at,
-    turn_at,
-  })
+  screen: &console_device_screen::Screen,
+  wanted: Option<Wanted>,
+) -> impl Effect<(Option<Turn>, console_device_screen::Screen), Unnamed, Files> {
+  move |files: &mut Files| {
+    let turn = match wanted {
+      Some(Wanted::Turned(turn)) => Some(turn),
+      Some(Wanted::Sized(_)) | None => TURN.load(home, panel).run(files)?,
+    };
+    let standing = match turn {
+      Some(choice) => {
+        let Ok(turned) = turning::rotate(screen, choice);
+        turned
+      }
+      None => *screen,
+    };
+    Ok((turn, standing))
+  }
 }
 
-fn standing_screen(
-  screen: &console_screen::Screen,
-  turn: Option<Turn>,
-) -> Result<console_screen::Screen, Never> {
-  Ok(match turn {
-    Some(turn_2) => {
-      let Ok(turned) = turning::rotate(screen, turn_2);
-
-      turned
-    }
-    None => *screen,
-  })
-}
-
-fn saved_size(
+#[must_use = "read only the choices not supplied by the request"]
+fn resolve<Files: Reader>(
   home: &std::path::Path,
   panel: Output<'_>,
-  standing: &console_screen::Screen,
-) -> Result<(Option<Size>, std::path::PathBuf), Unnamed> {
-  let Ok(shape) = standing.shape();
-  let size_at = size::at(home, panel, shape)?;
-  let Ok(written) = read_file(&size_at);
-  let Ok(said) = Size::of(&written);
-  let size = match said {
-    Some(size) => Some(size),
-    None => other_size(home, panel, shape)?,
-  };
+  screen: &console_device_screen::Screen,
+  wanted: Option<Wanted>,
+) -> impl Effect<Preferences, Unnamed, Files> {
+  move |files: &mut Files| {
+    let (turn, standing) = orientation(home, panel, screen, wanted).run(files)?;
+    let size = match wanted {
+      Some(Wanted::Sized(size)) => Some(size),
+      Some(Wanted::Turned(_)) | None => {
+        let Ok(shape) = standing.shape();
+        panel.saved_size(home, shape).run(files)?
+      }
+    };
 
-  Ok((size, size_at))
-}
-
-fn other_size(
-  home: &std::path::Path,
-  panel: Output<'_>,
-  shape: console_screen::Shape,
-) -> Result<Option<Size>, Unnamed> {
-  let Ok(other) = shape.other();
-  let at = size::at(home, panel, other)?;
-  let Ok(written) = read_file(&at);
-  let Ok(said) = Size::of(&written);
-
-  Ok(said)
+    Ok(Preferences {
+      standing,
+      size,
+      turn,
+    })
+  }
 }
 
 fn applied(home: &std::path::Path) -> Result<ExitCode, Never> {
@@ -613,7 +583,7 @@ fn apply_output(
     Some(found) => found,
     None => return Ok(()),
   };
-  let kept = match remembers(home, Output(&output.connector), &screen, None) {
+  let kept = match LocalFiles::run(resolve(home, Output(&output.connector), &screen, None)) {
     Ok(kept) => kept,
     Err(fault) => {
       eprintln!("console-scale: {fault}");
@@ -622,27 +592,25 @@ fn apply_output(
     }
   };
 
-  apply_kept(output, outputs, &screen, kept.size, kept.turn)
+  apply_kept(output, outputs, &kept)
 }
 
 fn output_screen(
   output: &console_compositor::setup::Output,
-) -> Result<Option<console_screen::Screen>, Never> {
+) -> Result<Option<console_device_screen::Screen>, Never> {
   display::screen(output)
 }
 
 fn apply_kept(
   output: &console_compositor::setup::Output,
   outputs: &[console_compositor::setup::Output],
-  screen: &console_screen::Screen,
-  size: Option<Size>,
-  turn: Option<Turn>,
+  kept: &Preferences,
 ) -> Result<(), Never> {
-  match (size, turn) {
+  match (kept.size, kept.turn) {
     (None, None) => Ok(()),
-    (size_2, turn_2) => {
+    (Some(_), None | Some(_)) | (None, Some(_)) => {
       let Ok(previous) = output.rule(outputs);
-      let Ok(rule) = configuration(previous, screen, size_2, turn_2);
+      let Ok(rule) = configuration(previous, kept);
 
       match display::apply(rule, output.id) {
         Err(fault) => {
@@ -659,21 +627,12 @@ fn apply_kept(
 #[must_use]
 fn configuration<'a>(
   previous: OutputRule<'a>,
-  screen: &console_screen::Screen,
-  size: Option<Size>,
-  turn: Option<Turn>,
+  preferences: &Preferences,
 ) -> core::result::Result<OutputRule<'a>, Never> {
-  let standing = match turn {
-    Some(turn_2) => {
-      let Ok(turned) = turning::rotate(screen, turn_2);
-
-      turned
-    }
-    None => *screen,
-  };
-  let scale = match size {
+  let standing = &preferences.standing;
+  let scale = match preferences.size {
     Some(size_2) => {
-      let Ok(scale) = size_2.scale_on(&standing);
+      let Ok(scale) = size_2.scale_on(standing);
 
       let Ok(adjusted) = console_application_settings::display::pixel_aligned_scale(
         previous.mode,
@@ -684,16 +643,11 @@ fn configuration<'a>(
     None => OutputScale(standing.scale),
   };
   let Ok(transform) = standing.transform.number();
+  let Ok(touch) = TouchUpdate::for_transform(previous.connector, previous.transform, transform);
   Ok(OutputRule {
     scale,
     transform,
-    touch: TouchUpdate::from(matches!(
-      (
-        previous.connector.starts_with("eDP-"),
-        transform != previous.transform
-      ),
-      (true, true)
-    )),
+    touch,
     ..previous
   })
 }
@@ -716,7 +670,117 @@ fn query_monitors() -> Result<Option<Vec<console_compositor::Monitor>>, Never> {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use console_compositor::setup::RefreshHertz;
   use console_core_arguments::ValidationError;
+  use console_device_screen::Transform;
+  use std::path::{Path, PathBuf};
+
+  #[derive(Default)]
+  struct Files(std::collections::BTreeMap<PathBuf, Vec<u8>>);
+
+  impl Reader for Files {
+    fn bytes_up_to(&mut self, at: &Path, _: u64) -> std::io::Result<Vec<u8>> {
+      self
+        .0
+        .get(at)
+        .cloned()
+        .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))
+    }
+  }
+
+  impl Files {
+    fn remember(&mut self, adjustment: Adjustment) -> Result<(), Never> {
+      self
+        .0
+        .insert(adjustment.remembering, adjustment.said.into_bytes());
+      Ok(())
+    }
+  }
+
+  fn two_orientations(
+    home: &Path,
+    panel: Output<'_>,
+    screen: &console_device_screen::Screen,
+  ) -> Result<Files, AdjustmentError> {
+    let mut files = Files::default();
+    let change = |wanted| adjustment_of(home, panel, screen, wanted);
+
+    let landscape = change(Wanted::Sized(Size::Bigger)).run(&mut files)?;
+    let wider = screens::SCALE_WIDER.at(home, panel)?;
+    assert_eq!(landscape.remembering, wider);
+    let Ok(()) = files.remember(landscape);
+    let left = change(Wanted::Turned(Turn::Left)).run(&mut files)?;
+    assert_eq!(left.preferences.size, Some(Size::Bigger));
+    assert_eq!(left.preferences.standing.transform, Transform::Degrees180);
+    let Ok(()) = files.remember(left);
+    let portrait = change(Wanted::Sized(Size::Normal)).run(&mut files)?;
+    let taller = screens::SCALE_TALLER.at(home, panel)?;
+    assert_eq!(portrait.remembering, taller);
+    let Ok(()) = files.remember(portrait);
+    Ok(files)
+  }
+
+  #[test]
+  fn zoom_follows_the_target_orientation_and_replays_per_connector()
+  -> Result<(), Box<dyn std::error::Error>> {
+    let home = Path::new("/home/test");
+    let panel = Output("eDP-1");
+    let screen = console_device_screen::from_hyprland_config()?;
+    let mut files = two_orientations(home, panel, &screen)?;
+
+    let saved = resolve(home, panel, &screen, None).run(&mut files)?;
+    assert_eq!(saved.size, Some(Size::Normal));
+    assert_eq!(saved.turn, Some(Turn::Left));
+    let upright =
+      adjustment_of(home, panel, &screen, Wanted::Turned(Turn::Upright)).run(&mut files)?;
+    assert_eq!(upright.preferences.size, Some(Size::Bigger));
+    let other = resolve(home, Output("HDMI-A-1"), &screen, None).run(&mut files)?;
+    assert_eq!((other.turn, other.size), (None, None));
+    Ok(())
+  }
+
+  fn with_invalid_portrait(home: &Path, panel: Output<'_>) -> Result<Files, Unnamed> {
+    let turn = TURN.at(home, panel)?;
+    let wider = screens::SCALE_WIDER.at(home, panel)?;
+    let taller = screens::SCALE_TALLER.at(home, panel)?;
+    let mut files = Files::default();
+    files.0.insert(turn, b"right\n".to_vec());
+    files.0.insert(wider, b"bigger\n".to_vec());
+    files.0.insert(taller, b"bad\n".to_vec());
+    Ok(files)
+  }
+
+  #[test]
+  fn replay_uses_the_rotated_width_and_updates_touch_only_on_the_internal_panel()
+  -> Result<(), Box<dyn std::error::Error>> {
+    let home = Path::new("/home/test");
+    let screen = console_device_screen::from_hyprland_config()?;
+
+    for (connector, touch) in [
+      ("eDP-1", TouchUpdate::Rotate),
+      ("card2:eDP-1", TouchUpdate::Rotate),
+      ("DP-1", TouchUpdate::Preserve),
+      ("card2:DP-1", TouchUpdate::Preserve),
+    ] {
+      let panel = Output(connector);
+      let mut files = with_invalid_portrait(home, panel)?;
+      let saved = resolve(home, panel, &screen, None).run(&mut files)?;
+      let previous = OutputRule {
+        connector,
+        mode: (1600, 2560),
+        position: (0, 0),
+        refresh: RefreshHertz(144.0),
+        scale: OutputScale(2.5),
+        transform: 1,
+        mirror: None,
+        touch: TouchUpdate::Preserve,
+      };
+      let Ok(rule) = configuration(previous, &saved);
+      assert_eq!((rule.transform, rule.scale.0, rule.touch), (0, 2.0, touch));
+    }
+
+    Ok(())
+  }
 
   #[test]
   fn every_size_and_every_turn_is_a_word_it_reads() -> Result<(), ValidationError> {
@@ -729,6 +793,10 @@ mod tests {
       let read = line?;
 
       assert_eq!(read.subcommand(), Ok(Some(Scale::Wear(wanted))), "{word}");
+
+      let request = parsed_scale(&["--output".to_owned(), "DP-2".to_owned(), word.to_owned()])?;
+      assert_eq!(request.connector.as_deref(), Some("DP-2"));
+      assert_eq!(request.asked, Some(Scale::Wear(wanted)));
     }
 
     Ok(())

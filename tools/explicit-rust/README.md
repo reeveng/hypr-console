@@ -17,13 +17,34 @@ above by `exclude = ["tools/*"]`. Lint crates link against `rustc_private`,
 which stable cannot do; `rust-toolchain.toml` pins the nightly and the
 `rustc-dev` component it needs, and `cargo dylint` builds them on demand.
 
-    just explicit        the rules, by kind, by count
+    just owner rayon     find the Console owner of a library capability
+    just explicit-policy   check Cargo lint settings and inheritance
+    just explicit        the local rules, by kind, by count
     just explicit-gate   run the merge audit
     just explicit-test   check lint configuration and compiler fixtures
     just explicit-fix PACKAGE   apply automatic fixes to one package
     just explicit-fix-branches -p PACKAGE --all-targets   apply the enum match rewrites
     just explicit-rust fix-all  apply and recheck fixes across the workspace and the UEFI kernel
     just explicit-batch audit   count findings and available fixes for all rules
+
+## Shared analysis
+
+The gate, batch runner, rule tests and owner lookup use the sibling
+`../code-analysis` checkout. Set `CODE_ANALYSIS_ROOT` to an absolute path
+for another location. Linked worktrees look beside the main checkout.
+These commands fail if the shared checkout is missing. The legacy summary,
+individual migration tools and architecture map still use local code.
+
+Run `just explicit-gate --package console-core-never` for one package.
+Repeat `--package` to include dependent packages. Use
+`just explicit-batch fix --package PACKAGE` to preview a batch before
+adding `--apply`. Reports go to `target/explicit-batch` in this checkout.
+The [batch guide](migration-collector/BATCHES.md#merge-audit) describes
+reviewed baselines and the deployment gate.
+
+`just owner LIBRARY` uses the GitHub CLI to check the latest
+`reeveng/hypr-console` revision. Confirm the suggested API meets the
+operation's contract before changing dependencies.
 
 ## Writing Explicit Rust
 
@@ -80,11 +101,10 @@ checks both method calls and qualified references to the standard adapters.
    lint audit. If the package already has findings, compare with a successful
    base-revision report using `--baseline` and the same scope and settings.
    Review the diff after any [automatic fix](#applying-automatic-fixes). Keep
-   exceptions local and give the concrete reason the rule's concern is absent.
-   Match the surrounding hand formatting.
+   unsolved findings visible. Only [unsafe boundary exceptions](#where-a-rule-does-not-apply)
+   can use a local `allow` or `expect`. Match the surrounding hand formatting.
 5. Keep imported names consistent with their definitions. Qualify paths when
-   names collide. If a collision requires an alias, use a local allow that
-   names the conflict ([EXPLICIT106](#import-names)).
+   names collide ([EXPLICIT106](#import-names)).
 
 ### Translating between models
 
@@ -136,8 +156,56 @@ patterns outside methods implementing `console_core_schema::Schema`.
   or inside `Some` or `Ok`. Use a checked vocabulary as described above.
 
 The rule checks local expressions. It cannot infer a format from arbitrary
-text or follow a conversion through helpers. For intentional text processing
-that matches a pattern, explain the grammar in a local `expect`.
+text or follow a conversion through helpers.
+
+### Caller-provided storage
+
+Start freestanding libraries with [the core profile](../../crates/console-development-architecture/HOST_SERVICES.md#freestanding-libraries).
+Borrow inputs and return iterators over borrowed values where possible. For
+fixed output, accept a mutable slice. For variable output, use an iterator
+or a fallible sink. When an operation needs scratch storage, expose its
+required size and check capacity before changing the output. Return a
+typed error on insufficient storage. Document the amount written and how
+to resume if the operation deliberately supports partial progress.
+
+Keep owned adapters behind an optional `alloc` feature. A `std` feature can
+enable it. [Byte sources](../../crates/console-core-byte-sources/src/lib.rs)
+accept caller buffers, and [initialization files](../../crates/console-core-initialization-files/src/lib.rs)
+collect borrowed iterators only for callers requesting owned results.
+
+- [EXPLICIT143](explicit143_caller_storage/src/lib.rs) checks exported function
+  and method signatures, trait declarations and public fields for resolved
+  collection types including aliases and nested arguments. A private field
+  can still hold an implementation's own storage.
+- [EXPLICIT144](explicit144_hidden_scratch/src/lib.rs) flags direct construction
+  of heap collections in public operations that take a mutable slice or array.
+  It recognizes common constructors, collection, copying and formatting.
+  It cannot follow arbitrary helper calls or prove a capacity check correct.
+  Test short, exact and oversized buffers. EXPLICIT056 also checks common
+  panicking slice operations.
+
+The merge audit checks these rules in minimum-feature builds. For a focused check run
+
+```sh
+just explicit-gate --package console-core-byte-sources \
+  --rules explicit143_caller_storage,explicit144_hidden_scratch --selected-rules-only
+```
+
+### Portable public contracts
+
+Keep Rustix dependencies in target-specific Linux and Unix implementations.
+Expose operations in terms of portable types such as `std::fs::File`,
+`std::io::PipeReader`, `std::io::PipeWriter` and `std::io::Error`. A domain
+type can own a native handle in a private field.
+
+[EXPLICIT145](explicit145_portable_contracts/src/lib.rs) warns when public
+signatures, fields, variants, trait bounds, associated types or re-exports
+expose Rustix or `std::os` definitions. It resolves renamed imports and
+type aliases, including local aliases for `RawFd`. Private helpers and
+function bodies can use native types. The architecture checks separately
+reject Rustix dependencies outside the permitted providers and Rustix leaks
+in public interfaces. From `tools/explicit-rust`, run the compiler fixtures with
+`cargo test --lib -p explicit145_portable_contracts`.
 
 ### State machines and effects
 
@@ -185,6 +253,42 @@ method can suffice for a synchronous update (EXPLICIT048, 076).
   Exercise the normal driver entry point when the change depends on how a
   request arrives or how an effect runs.
 
+### Choosing the failure boundary
+
+Before adding recovery, name the smallest unit that can safely end and
+the owner that will observe its exit. A deterministic handler can decide
+to stop. Keep that decision explicit and leave cleanup to the driver.
+
+| What the component knows | Decision |
+| --- | --- |
+| The request is invalid and state is still trustworthy | Refuse that request and keep serving others. |
+| A fresh attempt can succeed safely | Release the attempt's resources, reconcile any uncertain write, recheck authority and retry within the owner's budget. |
+| The current state or configuration cannot support further work | End the effect, actor or program with a reason. Preserve the last trusted snapshot. |
+| The owner cannot restore safe operation | Pass the failure and any cleanup failure to its own owner. |
+
+Use a typed error for a failed operation. Use `retry_classified` or
+`retry_when` when some failures are fatal. Plain `retry` selects every
+ordinary typed error. Keep cancellation distinct. A long-lived subscription
+may reconnect while its owner is active, with bounded attempts and backoff.
+Explain what can change between attempts. For example, a bus can come back
+online, but the process needs a new configuration to supply a missing address.
+
+A program can emit `Effect::Stop(Exit::Failure(reason))`. The driver skips
+later effects. For a [mailbox actor](../../crates/console-core-concurrency-actors/src/lib.rs),
+give `Supervision` a pure `validate` function that matches the machine's state.
+Return `Err(Fatal("…"))` for a terminal state. Use a public diagnostic.
+The actor discards that turn's effects and state. Set `max_restarts` to
+zero when a handler panic requires replacing the whole component. The
+default allows one restart per mailbox lifetime. Use `scope.finish()` to
+join and inspect the exit before deciding whether to start a fresh actor.
+
+Test a refusal followed by a valid request, a transient failure followed
+by recovery, exhaustion, cancellation during backoff and a fatal failure
+with outstanding work. Check which effects ran, which replies were released
+and what a replacement can restore. Verify the outer supervisor also honors
+the intended stop policy. See the [actor tests](../../crates/console-core-concurrency-actors/tests/the_actors.rs)
+and [program simulation](../../crates/console-program-runtime/tests/the_simulation.rs).
+
 ### Reviewing a decision
 
 Follow a fact from observation to the action it authorizes. When multiple
@@ -203,7 +307,7 @@ networks over the full signal range.
 For decisions with memory, use a row per event and a column per starting
 state. Assert the next state and the emitted effects together. Include
 repeated requests, failures, deadlines and replies after shutdown. The
-[sampling tests](../../crates/console-status-bar/src/bin/console-bar/readings.rs)
+[sampling tests](../../crates/console-application-status-bar/src/bin/console-bar/readings.rs)
 check this table and exercise coalesced reads through the worker driver.
 
 ### Composing decisions across processes
@@ -245,7 +349,7 @@ and defects as well as typed errors. Keep the provider call that actually
 does the work inside the interpreter. Constructing another effect around
 an already completed call cannot defer it.
 
-Use [`verify`](../../crates/console-core-state-machine/src/transcript.rs)
+Use [`verify`](../../crates/console-core-state-machine-replay/src/transcript.rs)
 when a property must hold after every request. Its callback sees initialization
 and each transition, including silent ones, with both states and the ordered
 effects. Return a typed error to stop at the first violation. Only this test
@@ -255,7 +359,7 @@ leave state unchanged and emit nothing, even when a later completion would
 make the final state look correct.
 
 For a deterministic machine with a `verify` check, use
-[`exploration::Contract`](../../crates/console-core-state-machine/src/exploration.rs)
+[`exploration::Contract`](../../crates/console-core-state-machine-replay/src/exploration/search.rs)
 to reuse the initialization and transition checks. Use `SingleContract` for
 a `SingleEffectMachine`. The
 [downloads test](../../crates/console-application-downloads/tests/the_async_searches.rs)
@@ -264,7 +368,7 @@ setup. Specify an action alphabet, depth and sample cap. The setup survives
 shrinking, and a passing run reports only the number of histories sampled.
 
 For a custom model with a finite set of actions, implement
-[`exploration::Model`](../../crates/console-core-state-machine/src/exploration.rs)
+[`exploration::Model`](../../crates/console-core-state-machine-replay/src/exploration.rs)
 using the real transition. Include all decision-relevant data in the state's
 ordering. Check effects in `step` even for a self-loop. `explore` checks the
 reachable graph breadth first and returns a shortest failing action sequence.
@@ -280,7 +384,7 @@ Keep changing payloads out of fault identity. The
 [refresh test](../../crates/console-core-state-machine/tests/machines/the_exploration.rs)
 checks three deliberately broken transitions. Each witness must trigger
 the expected fault on the mutation and pass on the production transition.
-The [handoff model](../../crates/console-core-state-machine/src/handoff/exploration.rs)
+The [handoff model](../../crates/console-core-state-machine-handoff/src/handoff/exploration.rs)
 includes restarts, stale replies and lost acknowledgments.
 
 For a rule that must hold for arbitrary inputs, state the condition on the
@@ -299,9 +403,8 @@ to check those laws. An invariant over arbitrary histories also needs an
 initial-state proof and preservation across every admitted transition.
 
 Declare the services each effect may use in `EffectDependencies::services`.
-Use [`effect_services!`](../../crates/console-core-state-machine/src/dependency.rs)
-for a fixed mapping from exhaustive enum patterns to service lists. It
-generates the implementation and literal slices that the compiler checks.
+Implement the trait with an exhaustive match on the effect variants.
+Return a literal service slice for each arm so the compiler can check it.
 For example, Downloads needs both `Process` and `Panels` to launch a search
 and request a redraw. Keeping the result requires `FileSystem` even when
 the user has no cache directory.
@@ -313,7 +416,7 @@ service slices shared by an enum or returned by a match on its variants.
 The [host operation classifier](shared/host.rs) is shared with the architecture
 collector. It recognizes selected file, process, clock, environment, network,
 console and scheduler operations. Function summaries cover other services.
-Use [package host service limits](../../crates/console-architecture/HOST_SERVICES.md)
+Use [package host service limits](../../crates/console-development-architecture/HOST_SERVICES.md)
 for direct host access. Portable CI checks every root workspace package
 and treats omitted permissions as an empty list.
 
@@ -337,11 +440,11 @@ use no services. A handler may return a read action. The driver owns the
 call to the file provider.
 On a function, the line also exports the complete set of services callers
 must declare. Rust carries it in crate metadata even when the caller cannot
-inspect the body. See [LocalFiles::run](../../crates/console-operating-system-atomic-writes/src/lib.rs)
+inspect the body. See [LocalFiles::run](../../crates/console-operating-system-unix-atomic-writes/src/lib.rs)
 and [frames::tell](../../crates/console-panel-user-interface/src/frames.rs).
 To require explicit evidence for every call the lint visits, add this line
 to the function, trait method, implementation or module. For example, the
-[refresh machine](../../crates/console-core-state-machine/src/refresh.rs)
+[refresh machine](../../crates/console-core-state-machine-refresh/src/refresh.rs)
 inherits its empty service limit from `MultiEffectMachine`.
 
 ```rust
@@ -397,14 +500,14 @@ exercise moves, branches, explicit release, and reversed acquisitions.
 
 Run cleanup explicitly after the last user of a resource finishes. Save the
 operation's result, run the release effect on both success and failure, then
-return the result. For example, [WorkQueue::drain](../../crates/console-concurrency/src/host/work_queue.rs)
+return the result. For example, [WorkQueue::drain](../../crates/console-operating-system-workers/src/host/work_queue.rs)
 joins workers through the executor after the caller releases any queue lock.
 The effect runs synchronously on the caller. Consume the owner or take its
 handles so a later destructor cannot repeat the work. Keep a fallback for
 unwinding and for cancellation before the release effect runs.
 
 For a fallback that must finish synchronously, call
-[`portable::run_on_drop`](../../crates/console-core-state-machine/src/portable.rs)
+[`portable::run_on_drop`](../../crates/console-core-state-machine-contract/src/portable.rs)
 directly in `Drop`. Pass the release effect, `self`, and a nonempty
 literal explaining the lifetime guarantee. A method taking `&mut self` and
 returning a `Result` already implements the portable effect interface, as in
@@ -413,7 +516,7 @@ The runner returns the effect's result to the owner. EXPLICIT112 still
 checks other calls in the destructor, indirect calls to the runner, and
 waits under a guard.
 
-Use [TemporaryPath](../../crates/console-operating-system-atomic-writes/src/filesystem/temporary_path.rs)
+Use [TemporaryPath](../../crates/console-operating-system-unix-atomic-writes/src/filesystem/temporary_path.rs)
 for an exclusively owned file or scratch directory. Call `moved` immediately
 after a successful rename. Run `cleanup()` with the filesystem to report
 failures through the owner's callback, or call `remove` to handle a deletion
@@ -423,8 +526,8 @@ The guard check uses whole local variables in compiler MIR. It skips test
 functions and test modules, where a lock often serializes a shared fixture.
 Guards stored in containers, deferred work and indirect calls can escape
 analysis. The destructor check follows statically resolved local helpers.
-For intrinsic destructor work such as returning a timed mutex's value,
-document the invariant at the operation with a local `expect`.
+For intrinsic destructor work, document the invariant at the operation
+and test the cleanup path.
 These checks do not prove deadlock freedom.
 
 The [resource proof](../../crates/console-program-lifetime/proofs/resource.rs)
@@ -444,10 +547,14 @@ The Rust checks workflow runs EXPLICIT111 on all workspace targets with
 all features enabled. It also runs the exploration, replay, budget and
 single-use handle tests independently of which files changed.
 
-`just explicit-test [BASE]` checks the lint configuration and runs the compiler
-fixtures for rules changed since BASE (default HEAD), including new local rules.
-It always runs EXPLICIT018, 105, 111 and 112. These tests check that invalid
-examples still produce the expected diagnostics and valid examples stay clean.
+`just explicit-test [BASE]` validates Legion's configuration, runs all shared
+compiler fixtures and checks the regression gate. The optional Git base is
+validated for compatibility. Legion and the shared rules have separate
+histories, so a Legion diff cannot safely narrow the fixture set.
+For a focused check while editing a rule, run
+`just test-rules -p explicit113_function_size` from the code-analysis checkout.
+These tests check that invalid examples still produce the expected diagnostics
+and valid examples stay clean.
 The blocking fixtures compile against our real locks, workers and filesystem
 runner. When a method moves, check the operation table and the fixture together.
 A missing diagnostic can otherwise go unnoticed in both revisions of an audit.
@@ -457,6 +564,11 @@ workspace lints. They check literal `dylint_lib` predicates against the lint
 workspace's Cargo metadata, including in code disabled on this target. They also
 check that a gated Explicit Rust `allow` or `expect` names the corresponding
 rule. Clippy attributes can be written directly with a reason.
+
+`just explicit-policy`, `just explicit-test` and `just explicit-gate` also run
+the [repository test](../../crates/console-repository/tests/explicit_allowances.rs)
+for [permitted exceptions](#where-a-rule-does-not-apply). Run it independently
+with `cargo test -p console-repository --test explicit_allowances`.
 
 The Rust checks workflow compares Explicit Rust findings in changed workspace
 packages and owned forks against the base revision. It uses the same default
@@ -619,7 +731,7 @@ process, and login boundaries.
     EXPLICIT124  use iterate for open-ended steps driven by repeated unit
     EXPLICIT125  use workspace worker budgets, supervised scoped joins and lock recovery
     EXPLICIT126  use workspace saturation and elapsed-time operations
-    EXPLICIT127  resolve user directories through console-core-places
+    EXPLICIT127  resolve user directories through console-device-locations
     EXPLICIT128  distinguish a complete bounded read from a prefix
     EXPLICIT129  parse finite f64 input through FiniteF64
     EXPLICIT130  preserve grapheme clusters when shortening text
@@ -635,6 +747,9 @@ process, and login boundaries.
     EXPLICIT140  use fitted when clamping to an integer maximum
     EXPLICIT141  name checked index and offset conversions
     EXPLICIT142  keep structured text conversions in their schema
+    EXPLICIT143  let callers choose storage for freestanding APIs
+    EXPLICIT144  expose scratch storage in caller-buffer operations
+    EXPLICIT145  keep native platform types out of public contracts
 
 EXPLICIT113 holds a function to Orbit's blocking scores: cyclomatic
 complexity at six, and five parameters with the receiver among them.
@@ -658,22 +773,20 @@ configure an `OpenOptions` to pass to the filesystem provider.
 
 | Host boundary | Workspace API |
 | --- | --- |
-| Files and directories | `console-core-atomic-writes`, with `console-core-directory-listing` for recursive traversal |
-| Executable selection | `console-core-external-programs` and `console-core-internal-programs` |
-| Child execution and capture | `console-core-processes` and `console-program-lifetime` |
+| Files and directories | `console-operating-system-atomic-writes`, with `console-operating-system-directory-listing` for recursive traversal |
+| Executable selection | `console-device-external-programs` and `console-device-internal-programs` |
+| Child execution and capture | `console-operating-system-processes` and `console-program-lifetime` |
 | Unix sockets | `console_operating_system::unix_stream` and `unix_datagram` |
-| Environment locations and temporary paths | `console-core-places` for user and session locations, `console-core-external-programs` for executable `PATH`, and `console-core-temporary-directories` for `TMPDIR` and directory creation |
-| Clocks and sleeping | `console-core-time` and `console-waiting` for monotonic time and scheduled polling. `console-operating-system-wall-clock` for the shared wall-clock effect, and `console_operating_system::wall_clock` for its hosted provider |
-| Threads and queues | `console-concurrency` and `console-program-lifetime`, with `console-core-parallel-execution::Workers` for an injected executor. Request a worker limit through `console-operating-system-processor-budget` and run it with the target-selected provider from `console_operating_system::processor_budget` |
+| Environment locations and temporary paths | `console-device-locations` for user and session locations, `console-device-external-programs` for executable `PATH`, and `console-operating-system-temporary-directories` for `TMPDIR` and directory creation |
+| Clocks and sleeping | `console-core-time` and `console-operating-system-waiting` for monotonic time and scheduled polling. `console-operating-system-wall-clock` for the shared wall-clock effect, and `console_operating_system::wall_clock` for its hosted provider |
+| Threads and queues | `console-operating-system-workers` and `console-program-lifetime`, with `console-core-concurrency::Workers` for an injected executor. Request a worker limit through `console-operating-system-processor-budget` and run it with the target-selected provider from `console_operating_system::processor_budget` |
 | Entropy | `console-core-randomness` |
 | Library diagnostics | `console-core-logging`, with `Effect::Print` for output through the program contract |
 | Program arguments | Read at the executable entry point and parse with `console-core-arguments` |
 
 EXPLICIT026 covers dynamic and service-specific environment reads. EXPLICIT087
 covers unbounded reads. Use `console-core-bounded-reads` for streams and
-`console-core-atomic-writes` for bounded file reads. Provider code that needs a
-raw operation for a documented reason can use a local `expect` as for other
-Explicit Rust rules.
+`console-operating-system-atomic-writes` for bounded file reads.
 
 Run the ownership check for one package with the existing merge audit.
 
@@ -692,7 +805,7 @@ The rule resolves aliases before matching calls. For `Instant::now()` it
 looks for a borrowed `MonotonicClock` parameter with the same instant type
 and runs `monotonic_time()` against that clock. The observation changes
 while the type of the stored instant stays the same. Executables with
-`console-waiting` can also use `SystemMonotonicClock` for direct reads and
+`console-operating-system-waiting` can also use `SystemMonotonicClock` for direct reads and
 elapsed time. Wall-clock reads need a separate decision.
 
 Metadata, link, canonicalization and read-only open calls can use a mutable
@@ -731,9 +844,9 @@ same policy and an unrelated method with the same name stays usable.
 
 | Rule | What it checks | What to use |
 | --- | --- | --- |
-| [EXPLICIT123](explicit123_owned_instant/src/lib.rs) | Imports, re-exports and paths naming `std::time::Instant` | `C::Instant` where `C: console_core_time::MonotonicClock`. Hosted drivers can use `console_waiting::clock::Instant` with the `std` feature. EXPLICIT108 checks the clock read itself. |
+| [EXPLICIT123](explicit123_owned_instant/src/lib.rs) | Imports, re-exports and paths naming `std::time::Instant` | `C::Instant` where `C: console_core_time::MonotonicClock`. Hosted drivers can use `console_operating_system_waiting::clock::Instant` with the `std` feature. EXPLICIT108 checks the clock read itself. |
 | [EXPLICIT124](explicit124_owned_iteration/src/lib.rs) | A `for`, fold, search, scan or for-each driven directly by `repeat(())` or `repeat_with` yielding unit | Use `console_core_iteration::iterate` with `Step::Again` and `Step::Halt`. Carry the deadline, budget or shutdown condition in the state. For deferred steps use `console_core_effect_iteration::iterate_effect`. Bounded iterators such as `repeat_n` and `take` stay usable. |
-| [EXPLICIT125](explicit125_owned_concurrency/src/lib.rs) | `thread::available_parallelism` and `ScopedJoinHandle::join` | Request `console_operating_system_processor_budget::worker_limit` or use the supplied executor's `Workers::parallelism`. Pass the limit through `Cores::limited` to `console_concurrency::map`. Use `console_program_lifetime::threads::join_scoped` for supervised joins. |
+| [EXPLICIT125](explicit125_owned_concurrency/src/lib.rs) | `thread::available_parallelism` and `ScopedJoinHandle::join` | Request `console_operating_system_processor_budget::worker_limit` or use the supplied executor's `Workers::parallelism`. Pass the limit through `Cores::limited` to `console_operating_system_workers::map`. Use `console_program_lifetime::threads::join_scoped` for supervised joins. |
 | EXPLICIT125 | `PoisonError::into_inner` | Only when protected state remains valid after an interrupted update, pass the lock result to `console_core_synchronization::nonpoison::unpoison` or `try_guard`. Keep failure handling explicit when recovery requires validation or repair. |
 | [EXPLICIT126](explicit126_owned_arithmetic/src/lib.rs) | Standard integer and duration saturation with a matching workspace operation, and `Instant::duration_since` or `saturating_duration_since` | Use the [workspace arithmetic traits](#writing-explicit-rust) and `ElapsedTime::time_since_or_zero`. Use checked operations when overflow or reversed observations indicate failure. The rule leaves checked time differences and fallible `SystemTime` comparisons alone. |
 
@@ -770,14 +883,14 @@ The other rules catch code that implements a similar operation directly.
 
 | Rule | What to review | Workspace API |
 | --- | --- | --- |
-| [EXPLICIT127](explicit127_owned_locations/src/lib.rs) | Joining or pushing a known XDG location onto a variable or field named for the home directory, such as `home.join(".config/app")` | Use `console_core_places::Base` or `Folder`. Choose `user()` for the configured location or `under(home)` for a supplied home. |
+| [EXPLICIT127](explicit127_owned_locations/src/lib.rs) | Joining or pushing a known XDG location onto a variable or field named for the home directory, such as `home.join(".config/app")` | Use `console_device_locations::Base` or `Folder`. Choose `user()` for the configured location or `under(home)` for a supplied home. |
 | [EXPLICIT128](explicit128_owned_bounded_reads/src/lib.rs) | Reading a `std::io::Take` to EOF can silently return a prefix. EXPLICIT087 already covers unbounded reads. | Run `console_core_bounded_reads::bytes` or `text` on the original reader when excess input must produce `ReadError::TooLong`. Keep intentional prefix and frame reads bounded. |
 | [EXPLICIT129](explicit129_finite_float_input/src/lib.rs) | Parsing an `f64` can accept NaN or infinity, even from a decimal exponent | Parse `console_core_finite_numbers::FiniteF64` and handle `ParseError`. |
 | [EXPLICIT130](explicit130_grapheme_truncation/src/lib.rs) | Collecting `chars().take(n)` or `chars().skip(n)` into a string can split a visible character | Use `console_core_text_boundaries::UnicodeSegmentation` with `ClusterKind::Extended` for display text. A protocol may specify a scalar count instead. |
 | [EXPLICIT131](explicit131_owned_hex_bytes/src/lib.rs) | `u8::from_str_radix(text, 16)` accepts variable-width numbers | For byte pairs use `console_core_bytes::hex::decode_pair`. For a sequence use `hex::decode` with the `alloc` feature. |
-| [EXPLICIT132](explicit132_file_url_format/src/lib.rs) | A format placeholder immediately after `file://` or `file:///` | Pass the path to `console_core_file_uniform_resource_locators::url` before interpolating the full URL. |
-| [EXPLICIT134](explicit134_owned_program_lookup/src/lib.rs) | `std::env::current_exe` calls, references and public aliases | Use `console_core_internal_programs::current_command`, `beside_this_program` or the supplied `InternalPrograms::current_executable`. |
-| [EXPLICIT135](explicit135_owned_escaping/src/lib.rs) | Removing a file or data URL scheme by hand, or replacing apostrophes with a POSIX quote escape | Use `console_core_file_uniform_resource_locators::path` after validating the authority, `console_core_uniform_resource_locators::DataUrl::process` or `console_core_shells::quote_word` as appropriate. |
+| [EXPLICIT132](explicit132_file_url_format/src/lib.rs) | A format placeholder immediately after `file://` or `file:///` | Pass the path to `console_operating_system_file_uniform_resource_locators::url` before interpolating the full URL. |
+| [EXPLICIT134](explicit134_owned_program_lookup/src/lib.rs) | `std::env::current_exe` calls, references and public aliases | Use `console_device_internal_programs::current_command`, `beside_this_program` or the supplied `InternalPrograms::current_executable`. |
+| [EXPLICIT135](explicit135_owned_escaping/src/lib.rs) | Removing a file or data URL scheme by hand, or replacing apostrophes with a POSIX quote escape | Use `console_operating_system_file_uniform_resource_locators::path` after validating the authority, `console_core_uniform_resource_locators::DataUrl::process` or `console_core_shells::quote_word` as appropriate. |
 | [EXPLICIT136](explicit136_derive_words/src/lib.rs) | An inherent method matches each unit variant of `self` to a string literal and returns `Result<&'static str, Never>` | Derive `console_core_words::Words` and put each spelling on its variant, such as `#[words(name = "open")]`. Check visibility and existing names such as `from_name` and `VARIANTS`. |
 | [EXPLICIT137](explicit137_owned_walking/src/lib.rs) | Stepping around a slice or vector, or selecting from it by taking a remainder against its length | For positions and lengths that fit `u32`, handle the empty case at `console_core_walking::Ring::of` and use `step` or `at`. |
 | [EXPLICIT138](explicit138_owned_decoding/src/lib.rs) | Replacing a percent escape with its ASCII equivalent, or collecting copied bytes into a string via `char::from` | Use `console_core_percent_decoding::decoded` for one complete pass or `escaped_byte` for selective decoding. For unlabelled text use `console_core_text_encodings::decode` or `decode_file`. Keep strict Latin-1 where required. |
@@ -785,6 +898,9 @@ The other rules catch code that implements a similar operation directly.
 | [EXPLICIT140](explicit140_fitted_conversion/src/lib.rs) | Matching an unsigned integer conversion to return its value on success and the fixed-width target's maximum on failure | Use `console_core_number_conversion::fitted`. A negative input would clamp at the lower end, so the rule skips signed inputs. |
 | [EXPLICIT141](explicit141_checked_positions/src/lib.rs) | Converting primitive integers to `usize` or `isize` using `TryFrom` or `TryInto` | Use `console_core_number_conversion::checked_index` or `checked_offset`. These preserve the conversion error for the caller. |
 | [EXPLICIT142](explicit142_text_representation/src/lib.rs) | Copying paths into optional text, splitting lists of text fields or decoding enum spellings | Keep the typed value and use [a schema at the boundary](#text-representations). |
+| [EXPLICIT143](explicit143_caller_storage/src/lib.rs) | Collection types in freestanding contracts | [Borrow storage](#caller-provided-storage) and offer optional owned adapters. |
+| [EXPLICIT144](explicit144_hidden_scratch/src/lib.rs) | Heap temporaries in public buffer operations | Work in place or take scratch space from the caller. |
+| [EXPLICIT145](explicit145_portable_contracts/src/lib.rs) | Rustix or `std::os` types exposed by a public API | Use [portable public contracts](#portable-public-contracts) and keep native handles private. |
 
 ## Security across transitions
 
@@ -875,7 +991,7 @@ before deciding whether a separate machine would add a guarantee.
 | [Browser session writer](../../crates/console-application-browser/src/session_writer.rs) | `SessionWriter` and `Offered` represent no checkpoint, pending write and published checkpoint with nested options. Give retry and shutdown explicit outcomes. Preserve the fresh reply channel per write. | Supersede a failed write, then close. Only the newest accepted checkpoint can become current. |
 | [Spare panel connection](../../crates/console-panel-service/src/connection.rs) | `Spare` manages a queued preparation, a reply receiver and a connection separately. Make empty, preparing, ready and disconnected outcomes explicit. | A full queue preserves the accepted reply channel. Disconnection retires it without publishing stale frames. |
 
-The [overview workspace refresh](../../crates/console-overview/src/bin/console-overview/workspaces.rs)
+The [overview workspace refresh](../../crates/console-application-overview/src/bin/console-application-overview/workspaces.rs)
 already cancels publication by dropping the previous receiver. Its late-reply
 test is a reason to preserve that ownership model when reviewing a finding.
 
@@ -903,9 +1019,10 @@ EXPLICIT057 separately checks blocking waits, with `Child::try_wait` available
 to deadline-aware callers. EXPLICIT088 checks DEFLATE and zlib size arguments
 and LZW `Parameters::output_limit`. EXPLICIT107 recognizes filesystem extraction
 through tar and ZIP library APIs and literal extraction options on known tar
-and 7-Zip commands. It follows command construction within a function. These
-checks use source and type information, so independently enforced bounds in
-another function or process need a concrete local lint expectation.
+and 7-Zip commands. It follows command construction within a function. When
+another function or process enforces a bound, make that contract visible
+to the caller and test the boundary. Keep the finding visible until the
+rule recognizes the contract.
 
 `just kani-laws --list` lists workspace library packages containing Kani proof
 harnesses. `just kani-laws` runs that set with Cargo Kani and reports package
@@ -921,7 +1038,7 @@ All of them are written. Each is one crate with a `ui/` case beside it.
 One crate here is not a rule. `architecture_facts` walks the same resolved
 paths the rules do and says nothing; it writes down what each crate runs,
 subscribes to, asks and opens, for `just map` to draw and for the rules in
-`crates/console-architecture/tests` to be asked over. It is named outside the
+`crates/console-development-architecture/tests` to be asked over. It is named outside the
 `explicit*` pattern so the gate never loads it, and its own head says why a
 lint is the door it goes through.
 
@@ -1026,17 +1143,16 @@ for.
 
 The four came out together and each one came out the same shape: where someone
 at the edge could hold the answer, it moved there and became a parameter, and
-where the process really is the only thing that can hold it, the site carries
-the allow and EXPLICIT018 makes the reason say why. 040 was the largest by a
+where only the process could hold it, the original migration left an
+exception. These findings are now visible again. 040 was the largest by a
 long way and the least argued-with -- nearly every site was one call and two
 words -- and the two that were more than that are worth knowing: the session
 that decides what comes back after a reboot was streamed into an open file a
 line at a time and is now built whole and written once, and the add-on packer
 had written its own beside-and-rename with neither `fsync`, which is the half of
-the argument `console-core-atomic-writes` was written for. 044 found a fifth
+the argument `console-operating-system-atomic-writes` was written for. 044 found a fifth
 crate quietly deciding what marks the top of this tree, and it now asks
-`console_repository` like the other four. Each rule's own head says what it
-found and what carries its allows.
+`console_repository` like the other four.
 
 038 was the last one standing there before these, and the largest arrival since
 019: not a sweep at all but an enum per crate naming the ways its calls fail,
@@ -1055,9 +1171,9 @@ stdout, because what it found on stderr was almost all a fault or a usage line
 going to the journal, which is where EXPLICIT038 already sends one; then to the
 crates that name the actions rather than the crates that name the contract at
 all, because what was left was mostly `Topic` in a bar module whose whole output
-is one line down a pipe. `console-central-processing-unit-boost`
+is one line down a pipe. `console-operating-system-linux-processor-boost`
 decides nothing from the clock because `asked(now)` takes the instant and the
-binary does the reading; `console-core-atomic-writes` is where a file is written
+binary does the reading; `console-operating-system-atomic-writes` is where a file is written
 whole; `Action::Print` is on the list a program hands back. What the rules do is
 stop the other spelling.
 
@@ -1273,8 +1389,7 @@ keeps fallback evaluation eager when it has effects or moves an owned value.
 Run `just explicit-fix-reviewed --offline --locked --allow-dirty --allow-staged`
 to apply the reviewed presets together to the host workspace and the UEFI
 kernel. This includes test failure propagation, checked decoder bounds, AV1
-macro rewrites, reviewed enum outcomes, process-local pipes and the public API
-compatibility boundary.
+macro rewrites, reviewed enum outcomes, process-local pipes and typed path coordinates.
 Cargo prints the files it edits and checks them with the active target features.
 
 With `explicit004_fixed_array_bounds = true`, supported AV1 SIMD conversions
@@ -1355,10 +1470,8 @@ includes immutable `Ok` bindings whose error type is uninhabited. It can also
 use a fixed-width counter for small constant ranges whose arithmetic stays
 within the original bounds. Small literals passed to native wrapping shifts
 use a `u16` or `i16` conversion boundary and keep the native shift's modulo
-behavior. With `explicit051_public_compatibility = true`,
-exported signatures can use `NativeSize` and `NativeOffset` from
-`console-core-application-programming-interface-compatibility`. These preserve the types external callers
-already use. Private storage and local variables still receive diagnostics.
+behavior. Exported fields and signatures follow the same fixed-width rule as
+private storage. Convert at the point where a library needs a native index.
 
 Set `DYLINT_TOML='explicit004_test_results = true'` when running a fix to
 report test setup failures through the Rust test harness. The fixer replaces
@@ -1559,7 +1672,7 @@ timers with them, because a callback that runs because time passed is the same
 assumption wearing a main loop.
 
 It has somewhere to point, the way 002 needed `console-core-never`.
-`console-waiting` is the loop that asks: a patience, a question, and an answer
+`console-operating-system-waiting` is the loop that asks: a patience, a question, and an answer
 that says which of the two ways it ended. Every wait in the tree that was a
 number became one of those, and the fixing found faults rather than only moving
 lines -- `make_the_screen` was three sleeps in a row, and each of them is now a
@@ -1575,35 +1688,13 @@ for another language's grammar would be a second mechanism with a second set of
 edge cases, and the same argument that keeps 020's rule in one place keeps this
 one in the other.
 
-The allows it left behind are the point of the rule rather than a hole in it. A
-click is a press and a release with a gap between them; a note is shown for a
-moment; a backoff is the waiting between two tries; the emulator is playing back
-how long someone held a button. In each of those the elapsing *is* what is
-being asked for, and the reason at the site says so. The test the README already
-gives applies unchanged: the allow is right where the harm the rule names is
-absent, and "poll instead" is not a thing that can be said about a duration
-someone wanted.
+For a press, backoff or playback interval, the duration is part of the
+request. Give the wait to the clock provider. When waiting for a condition,
+check the condition and give the poll a deadline.
 
-One allow is worth naming here because it is the rule's own foundation.
-`console_waiting::between` is a `thread::sleep`, and it has to be: the gap
-between two questions about a thing nothing will announce is the one wait a poll
-cannot poll for. It is one site in the tree rather than fifty, which is what
-makes the rest of them answerable.
-
-`console_test_stages::device::settle` is the other one. It is the gap the
-device stage's own `until` is built from, so it is the same site as above --
-but it is also `pub`, and most checks once reached for it directly with a
-number in hand. The rule cannot see the difference between the two uses: from
-where 021 stands there is one sleep there and it is already excused. That is
-what 022 is for.
-
-**022 is 021 asked at the call instead of at the sleep.** An allow excuses a
-site, and a `pub fn` around an excused site turns one of them into as many as
-anyone cares to write. `console_waiting::between` is private, so it is still
-one site; `console_test_stages::device::Device::settle` is public, and every
-check that reached for it is another wait 021 cannot see, because each of them
-is a call to a function whose sleep already carries a reason -- a reason that
-is true of exactly one caller.
+**022 checks the caller of a wait.** A public helper can hide a fixed sleep
+from EXPLICIT021. Calling `Device::settle` for an arbitrary interval still
+leaves the caller guessing when the device is ready.
 
 So the rule is asked where the decision is: at the call. It resolves the method
 rather than reading its name, because `settle` is a word four other types in
@@ -1614,14 +1705,8 @@ daemon this process is running and is not a clock at all; the rule is silent on
 it, and on the flows, which is most of what a name-matching version would have
 shouted about.
 
-`Device::until` carries the allow, and it is the same sentence as
-`console_waiting::between`'s: the gap between two questions is what a poll is
-built out of. The checks have all crossed and the rule is denied, so what
-`settle` is now is a word said deliberately, wherever it is said, with the
-reason beside it. It stays `pub` because all but the gap are written in another
-crate, which is a smaller thing than it was: the rule stands between a number
-and anyone who would name one without saying why. The `checks.md` note in Orbit
-argues for what a crossed check looks like.
+Use `Device::until` with a condition and a deadline to wait for an
+observable change.
 
 ## The six that came later
 
@@ -1692,8 +1777,8 @@ something else instead: do not read somebody else's open enum wide. The
 question a catch-all over `io::ErrorKind` is really asking is whether the kind
 is one particular kind, and that is an answer with two names --
 `match fault.kind() == NotFound { true => …, false => … }`. Where the wide
-reading is the job, which on this desktop is a Wayland protocol event, the
-allow stays on the conversion and nowhere else. `console-wayland`'s `heard`
+reading is the job, which on this desktop is a Wayland protocol event, keep
+the classification at the conversion boundary. `console-operating-system-linux-wayland`'s `heard`
 and `heard_server` name every event this desktop acts on and answer `Other`
 for the rest, because the compiler still demands an arm for the events this
 version of the protocol has not heard of, and a caller matches that enum.
@@ -1707,12 +1792,9 @@ a `return`, a block's tail, or the whole body of a `match` arm -- the
 positions a scanning eye already reads as an exit. Everything else lifts out
 into a `let` of its own.
 
-**018** moves this README's own oldest policy into the attribute: a rule is
-allowed only where the harm it names is absent, and the allow says which. What
-used to be a comment above the attribute is now
-`allow(<name>, reason = "…")`, where the compiler keeps it next to the site it
-excuses. `expect` is held to the same sentence; `warn` and `deny` hide
-nothing and have nothing to explain.
+**018** requires a reason on both `allow` and `expect`. The
+[repository policy](#where-a-rule-does-not-apply) determines which Explicit
+Rust rules can have such an exception. A reason alone cannot waive a rule.
 
 **019** requires an exhaustive `match` on named outcomes. When a decision
 depends on past requests, make it in the
@@ -1738,7 +1820,7 @@ For key lookup and vocabulary conversion, see
 
 For example, the [folder view](../../crates/console-operating-system-consoleos/src/filesystem/folders.rs)
 requires separate roots. An edit through a shared root would change both
-listings. The [Distinct machine](../../crates/console-core-state-machine/src/distinct.rs)
+listings. The [Distinct machine](../../crates/console-core-state-machine-distinct/src/distinct.rs)
 starts with the home root and supplies a second root only when the work
 identity changes. The view uses that second root or rejects the layout.
 
@@ -1789,82 +1871,48 @@ person.
 
 Use an item's original name in imports and re-exports. When two items have
 the same name, use qualified paths such as `std::fmt::Error` and
-`std::io::Error`. If the collision requires an alias, choose a name that
-identifies its source, use it consistently, and put the allow on the
-individual import. Name both conflicting items in the reason.
-
-```rust
-#[cfg_attr(
-    dylint_lib = "explicit106_no_import_alias",
-    allow(
-        explicit106_no_import_alias,
-        reason = "this module uses both its own Error and std::fmt::Error"
-    )
-)]
-use std::fmt::Error as FormattingError;
-```
+`std::io::Error`.
 
 EXPLICIT106 denies `as` clauses in authored `use`, `pub use`, and
 `extern crate` declarations. This covers grouped imports, redundant aliases
 such as `use std::path::Path as Path;`, and anonymous aliases such as
-`use std::fmt::Write as _;`. A collision still requires the explicit allow.
+`use std::fmt::Write as _;`.
 
 ## Where a rule does not apply
 
-A rule is allowed at a call site only when the harm it names is absent there,
-and the allow says which. That is a narrower test than "the rule is
-inconvenient here", and it is the only test: a rule no one may ever allow is a
-rule people work around in silence, and a rule anyone may allow is not a rule.
+Reserve `allow` and `expect` for operations where an external contract
+requires a step Rust cannot check. Only these Explicit Rust rules qualify.
 
-Every allow in the tree is one of these, and each carries its reason:
+| Rule | What the reason must establish |
+| --- | --- |
+| EXPLICIT058 | Who upholds the invariant required by the unsafe block, function or implementation |
+| EXPLICIT059 | Why an unchecked API is necessary and how the caller satisfies its preconditions |
+| EXPLICIT090 | Which interface requires a raw descriptor and who owns it during and after the call |
+| EXPLICIT095 | Why the operation is safe in a signal handler or between fork and exec |
+| EXPLICIT096 | Who guarantees memory validity, initialization, lifetime and ownership |
 
-  - **`picker::showing`.** EXPLICIT011. A function turned into the number
-    `signal` takes it as. No trait does that, and the way out is a signalfd,
-    which changes how a running process is asked to go away and wants deciding
-    on its own rather than inside a lint sweep.
+Use the narrowest scope and prefer `expect` so a stale exception is reported.
+Keep the safety documentation and the separate unsafe inventory up to date.
 
-  - **`console-core-words`' derive.** EXPLICIT002. A derive answers the
-    compiler in token streams, and a `Result` does not cross that boundary any
-    more than it crosses an `extern` one -- which is the exemption this rule
-    already writes for itself, arrived at by a road none of its four kinds
-    names. `#[proc_macro_derive]` decides the signature, so there is nothing to
-    choose here, and a derive that cannot do what it was asked says so in a
-    `compile_error!` where someone reading the build will see it rather than in
-    an `Err` with no caller to meet it. It is the one function in the tree that
-    is reached this way, which is why the exemption is written here rather than
-    into the lint: a `proc_macro_derive` cannot be spelled in a `ui/` case,
-    because it is only a derive inside a crate that is one, and a branch in a
-    lint that no case presses is worse than an allow that says what it is for.
+```rust
+#[cfg_attr(
+    dylint_lib = "explicit096_no_unchecked_memory",
+    expect(
+        explicit096_no_unchecked_memory,
+        reason = "the C caller lends an initialized buffer for this call and we check its length"
+    )
+)]
+```
 
-  - **The waits.** EXPLICIT021, and there are more of these than of anything
-    else, because the rule is the only one in the suite whose exception is a
-    whole category rather than an accident. Each is a site where a duration is
-    what was asked for: `console_waiting::between`, which is the gap a poll is
-    built out of; `console-core-effect-reconnect` and the retries that share its
-    shape; the press, the tap and the hold, where a compositor is being told
-    how long a person's finger was down; the coalescing windows, where the
-    thing being waited for is a burst of events stopping; the cadences a
-    program falls back to when the channel that used to wake it is gone; and
-    `console-input-gamepad`'s `Clock`, which is playing a capture back at the
-    speed it was made. The rule's own README section says how to read one that
-    is not on this list.
+All other findings stay visible, including in tests, owned forks, generated
+sources and tools. Only the lint suite's compiler fixtures may demonstrate
+suppressed diagnostics. For unbounded work, make a limit, deadline, or
+shutdown condition explicit and test what happens when it is reached.
+If the lint misses an existing guarantee, add a compiler fixture and improve
+the rule. A documented assumption alone cannot establish a bound.
 
-  - **`Device::until`, and the calls that keep a number on purpose.**
-    EXPLICIT022. The first is the gap between two questions to the handheld,
-    which is what a poll is built out of and is the same sentence as
-    `console_waiting::between`'s. The rest are the d-pad held down so the
-    highlight walks, where the duration is the press, and the checks whose
-    whole assertion is that nothing happened, where there is no question to ask
-    and the number is how long the desktop is given to do the wrong thing.
-    Every other caller of `settle` named a number and asked nothing, and each
-    of those has crossed; `settle` stays `pub` because all but the gap are
-    written outside the crate that holds it.
+### Replacing exceptions
 
-The form is `#[cfg_attr(dylint_lib = "<name>", allow(<name>))]`, which is inert
-under an ordinary build. `dylint_lib` is an unexpected cfg there, so the crate
-declares it in its own `[lints.rust]`; that keeps the root manifest out of it.
-
-One allow that used to be on this list came off it, and how is worth keeping.
 `checking::ought` took an assertion's condition as a `bool`, and the argument
 for it was that the condition is spelled out at the call site -- `ought(came ==
 0, ...)` -- so nothing is left to look up. That held for the comparisons and
@@ -1886,14 +1934,9 @@ once a float is in pieces the rest is integer arithmetic. So the crate now
 decodes the exponent and shifts the significand, and saturating is three cases
 in a type rather than something the arithmetic is trusted to arrive at.
 
-What made that safe to write by hand is the exemption below. A hand-rolled
-float decoder is exactly the kind of code whose bug is a slightly wrong number
-rather than a crash, so the tests hold every family against `as` itself, over
-the named edges -- both NaNs, both infinities, the subnormals, the ends of
-every width and a half either side of them -- and a long sweep besides. Tests
-may write `as`, so the claim the module comment used to make is now a claim the
-suite checks. An allow that is replaced by a test is the ratchet working the
-way it is meant to.
+The conversion tests compare against Rust casts over NaNs, infinities,
+subnormals, integer limits and rounding boundaries. Test code is subject
+to the same suppression policy as production code.
 
 Three things were considered and rejected as ways around a rule, and they are
 written down because each looks reasonable until it is said out loud. Wrapping
@@ -1992,7 +2035,7 @@ at the site.
 ### A helper for a repeated fault belongs to one crate
 
 Where a crate meets one kind of fault in several places and answers it the same
-way each time, a private helper is right. `console-onscreen` has one:
+way each time, a private helper is right. `console-device-visibility` has one:
 
     fn asked(name: &str) -> Result<String, String> {
         std::env::var(name).map_err(|fault| format!("{name}: {fault}"))
@@ -2117,11 +2160,9 @@ clamp to `within_limits_*` and leaves nowhere for a hand-written `MAX` to be.
 **026** is the format rule said about ambient state. A `.desktop` file is read
 in one crate and `desktop.conf` in another because a second reading of one
 thing drifts quietly; a variable read from the environment is the same shape
-with less ceremony, and `console-core-places` exists because two crates once
-answered `/root` for `HOME` and neither of them said so. The rule denies the
-call and lets the owning crate carry the allow, which makes the set of owners
-greppable -- and makes a second crate wanting the same name come and take the
-allow off the first one.
+with less ceremony, and `console-device-locations` exists because two crates once
+answered `/root` for `HOME` and neither of them said so. Centralize reads in
+the provider and pass the result to callers.
 
 Then 027 through 032, which are about what a line costs rather than what it
 says. The suite's sentence still holds and only the noun changes: an allocation
@@ -2167,7 +2208,7 @@ was already that borrow. It is asked only where the copy and the thing are the
 same type once references are peeled, which is where `&held` is exactly what
 was meant. What it found is worth reading rather than deleting: a copy lent to
 one argument of a call whose next argument moves the original is a copy the
-compiler asked for, and that is the site's allow.
+compiler asked for. Check whether the borrow can end before the move.
 
 **031** is the shape 014 left behind. Stock clippy's `needless_range_loop`
 fires where a counter is used to index, and indexing is denied here -- so what
@@ -2266,7 +2307,7 @@ to both the attempt and the wait.
 
 **036 is `architecture008`, and it turns a scan into a question.** A program
 this desktop runs and did not write has been a variant of
-`console_core_external_programs::Program` for a while, crossed against
+`console_device_external_programs::Program` for a while, crossed against
 `[packages]` by a test; what held the rule was a scan of the source for a
 string literal at the front of an arguments, which is a net, and the README of that
 crate already says what is wrong with nets. The lint asks the compiler instead:
@@ -2277,7 +2318,7 @@ What the sweep found was the half no one had looked at. Every literal left in
 the tree was one of *our own* programs -- `console-say`, `panel-pictures`,
 `console-dictate` -- which are on the device only because `desktop.conf`'s
 `[build]` names them, and were therefore exactly the same unchecked claim the
-foreign ones had stopped being. `console-core-internal-programs` is the other list,
+foreign ones had stopped being. `console-device-internal-programs` is the other list,
 crossed against `[build]` by the test beside the one that crosses `[packages]`.
 It also resolves: a program of ours is looked for beside the binary that is
 running before it is looked for on `PATH`, because a nested desktop runs what
@@ -2291,7 +2332,7 @@ the compiler, and that is now one of the four kinds of signature it does not
 ask about. The reason there was nothing else is 002: every function here goes
 through `Result`, and `Result` carries the attribute itself. 037 denies
 `to_ne_bytes` and `from_ne_bytes`, which are the one property of a layout that
-is nowhere in the line that writes it; `console-bus` reads a byte order out of
+is nowhere in the line that writes it; `console-bus-freedesktop` reads a byte order out of
 the first byte of a D-Bus header and has never reached for the native one.
 
 Neither of those two is a rule the tree earned by breaking it, and both are
@@ -2350,8 +2391,7 @@ is about -- or beside another flag, which is the same shape with the payload
 left out. Two `Option` fields are frequently two optional things and are left
 alone. The message says how many fields it read that way and how many spellings
 they make, so what `just explicit` prints is a distance to argue with rather
-than a verdict -- and where the fields really are independent, the site carries
-the allow and EXPLICIT018 asks the reason to say so.
+than a verdict. Model independent fields separately and test the combinations.
 
 The fix at a site is usually more than a rename, and the help says so. Where the
 flag was set by a check, the variant holds what the check found -- `Yes(Socket)`
@@ -2379,10 +2419,8 @@ a pair whose fourth spelling the drawing quietly ignored. Every one of those
 lost a combination no one meant, and two of them were answered by an enum the
 same file already had. The rest were fields that really are independent -- a
 wayland surface's separate promises, the flags someone typed on a command
-line, what hyprctl says about one window -- and each carries the allow with a
-sentence saying which different question each field answers. Neither half was
-available to anyone who could not see the list, which is what the tier was
-for.
+line, what hyprctl says about one window. Each field answers a separate
+question.
 
 ## The three TigerStyle asked for
 
@@ -2432,16 +2470,17 @@ stages called in order. 051 is denied with it, ahead of the tree: it is in
 every crate, and goes the way 002 did, a crate at a time, with the gate red
 until the last one is answered. `just explicit` prints the rest.
 
-**052 keeps system calls in platform adapters.** Only the adapters listed in
-`RUSTIX_ADAPTERS` use Rustix. Their callers request operations such as waiting
-for a descriptor or stopping a supervised child. Portable interfaces keep
-Rustix types out of their signatures and re-exports. The hosted
+**052 keeps system calls in platform adapters.** Only Linux and Unix
+implementations can depend on Rustix under their platform's target condition.
+Their callers request operations such as waiting for a descriptor or stopping
+a supervised child. The architecture checks enforce dependency ownership and
+reject Rustix types in public signatures and re-exports. The hosted
 `console-operating-system` facade selects the Linux provider on Linux.
 
 Rustix represents ownership with `OwnedFd` and reports errors through `Result`.
 Signal handler installation needs the return restorer supplied by glibc.
-`console-operating-system-signals` declares that one symbol and supplies
-the implementation behind `console-signals`.
+`console-operating-system-unix-signals` declares that one symbol and supplies
+the implementation behind `console-operating-system-signals`.
 
 **053 is the `if` at the head of a loop.** A `while` asks a question every
 time round and leaves on the false answer, and that answer is written nowhere:
@@ -2459,8 +2498,8 @@ ends wherever a `break` was written, which is further from its head than a
 `successors` or `from_fn`, a search with `find_map`, and a program that runs
 for as long as something hands it events is a `for` over the receiver or the
 reader that hands them, which ends when that source does. Waiting for a thing
-is `console-waiting`'s, and it is written the same way. It arrived denied with
-053, and `console-core-directory-listing` is where the most common of the loops
+is `console-operating-system-waiting`'s, and it is written the same way. It arrived denied with
+053, and `console-operating-system-directory-listing` is where the most common of the loops
 it found went: a stack of directories and a `while let` over its pop, written
 out in about ten crates.
 
@@ -2594,7 +2633,8 @@ call, and that half is the checks'.
 
 ## Merge audit
 
-`just explicit-gate` runs `just explicit-batch audit`. Its full matrix
+`just explicit-gate` checks the shared policy and runs the same inventory
+as `just explicit-batch audit`. Its full matrix
 includes workspace targets, UEFI kernel targets, and owned fork libraries
 resolved by the desktop. The default requires zero findings. During migration,
 pass `--baseline PATH/TO/remaining.json` to reject new findings against a
@@ -2602,7 +2642,9 @@ reviewed inventory. The [batch guide](migration-collector/BATCHES.md)
 describes the matrix, report format, and internalization checks.
 
 `just explicit` prints a workspace summary for inspection. `cargo x rules`
-enforces the lint levels declared in their crates for the deploy checks.
+remains available as a local check. Deployment uses the shared gate through
+`just ready`. Set `EXPLICIT_BASELINE` to an absolute path when using a
+reviewed full-workspace report across deployment worktrees.
 
 ## It needs rustup on PATH
 
@@ -2611,8 +2653,8 @@ enforces the lint levels declared in their crates for the deploy checks.
 `CARGO_HOME/bin` whether or not that directory is on PATH, which is the trap:
 without `rustup` the run gets far enough to look like it started and then dies,
 and a summary that greps for warnings then reports a clean workspace when
-nothing was ever linted. Both recipes put `CARGO_HOME/bin` on PATH and check
-the run before they count it.
+nothing was ever linted. Make sure both `rustup` and `cargo-dylint` are on
+PATH for the shared gate.
 
 Nothing here is on the device's path. The device compiles what
 `desktop.conf`'s `[build]` names, and this is not in it.

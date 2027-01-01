@@ -10,13 +10,6 @@ use super::{BoundsCheck, Magnitude, Parameter, Scalar64};
 use console_core_paths::NoStdFloat;
 
 #[derive(Clone, Copy)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "a polynomial root is a dimensionless Bézier parameter before filtering"
-  )
-)]
 pub(super) struct RealRoot(pub(super) f64);
 
 pub(super) type RealRoots = FixedVec<RealRoot, 3>;

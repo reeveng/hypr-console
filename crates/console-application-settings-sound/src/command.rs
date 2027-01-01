@@ -9,14 +9,14 @@ use console_application_settings_controls::level::Muted;
 use console_core_arguments::{Operand, Operands, Reason, Subcommand, ValidationError};
 use console_core_arithmetic::Percent;
 use console_core_controls::Switch;
-use console_core_external_programs::{LocalPrograms, Program, Programs};
 use console_core_never::Never;
 use console_core_schema::Codec;
 use console_core_words::Words;
-use console_sound_effects::SoundEffects;
+use console_device_external_programs::LocalPrograms;
+use console_media_sound_effects::SoundEffects;
 
 use crate::Band;
-use crate::playback::{MAX_GAIN, MIN_GAIN};
+use crate::preferences::{CLI_SWITCH, GAIN, Leveling};
 use crate::rocker::{self, sound_server};
 use crate::sound::{self, VolumeStep, volume_argument};
 pub const COMMAND: console_core_arguments::Command = console_core_arguments::Command {
@@ -314,33 +314,23 @@ fn parsed_percent(said: &str) -> Result<Percent, Reason> {
 }
 
 fn parsed_gain(said: &str) -> Result<i32, Reason> {
-  let value = match said.parse::<i32>() {
-    Ok(value) => value,
-    Err(_not_a_number) => {
-      return Operand("DB").invalid(said);
-    }
-  };
-
-  match value {
-    MIN_GAIN..=MAX_GAIN => Ok(value),
-    _outside => Operand("DB").invalid(said),
+  match GAIN.decode(said) {
+    Ok(value) if said.trim() == said => Ok(value),
+    Ok(_) | Err(_) => Operand("DB").invalid(said),
   }
 }
 
 fn parsed_band(said: &str) -> Result<Band, Reason> {
-  match said {
-    "bass" => Ok(Band::Bass),
-    "midrange" => Ok(Band::Midrange),
-    "treble" => Ok(Band::Treble),
-    _unknown => Operand("BAND").invalid(said),
+  match Band::WORD_SCHEMA.decode(said) {
+    Ok(band) => Ok(band),
+    Err(_unknown) => Operand("BAND").invalid(said),
   }
 }
 
 fn parsed_switch(said: &str) -> Result<Switch, Reason> {
-  match said {
-    "on" => Ok(Switch::On),
-    "off" => Ok(Switch::Off),
-    _unknown => Operand("on or off").invalid(said),
+  match CLI_SWITCH.decode(said) {
+    Ok(value) => Ok(value),
+    Err(_unknown) => Operand("on or off").invalid(said),
   }
 }
 
@@ -362,10 +352,10 @@ pub fn carry(request: &Request) -> io::Result<Vec<String>> {
 
 fn carry_dynamics(request: &DynamicsRequest) -> io::Result<Vec<String>> {
   match request {
-    DynamicsRequest::Leveling => get_switch(sound::AUTOMATIC_LEVELING),
-    DynamicsRequest::LevelingSet(next) => set_switch(sound::AUTOMATIC_LEVELING, *next),
-    DynamicsRequest::Night => get_switch(sound::NIGHT_MODE),
-    DynamicsRequest::NightSet(next) => set_switch(sound::NIGHT_MODE, *next),
+    DynamicsRequest::Leveling => get_switch(Leveling::Automatic),
+    DynamicsRequest::LevelingSet(next) => set_switch(Leveling::Automatic, *next),
+    DynamicsRequest::Night => get_switch(Leveling::Night),
+    DynamicsRequest::NightSet(next) => set_switch(Leveling::Night, *next),
   }
 }
 
@@ -612,14 +602,6 @@ fn set_app(name: &str, percent: Percent) -> io::Result<Vec<String>> {
   get_app(name)
 }
 
-fn band_key(band: Band) -> Result<&'static str, Never> {
-  Ok(match band {
-    Band::Bass => "console.balanced-playback.bass",
-    Band::Midrange => "console.balanced-playback.mid",
-    Band::Treble => "console.balanced-playback.treble",
-  })
-}
-
 enum Chosen {
   Current,
   Available,
@@ -634,49 +616,10 @@ impl From<bool> for Chosen {
   }
 }
 
-fn wpctl(arguments: &[&str]) -> io::Result<String> {
-  output(Program::Wpctl, arguments)
-}
-
-fn output(program: Program, arguments: &[&str]) -> io::Result<String> {
-  let Ok(mut command) = program.command();
-  command.args(arguments);
-  let said = LocalPrograms::run(capture(command))?;
-
-  Ok(said)
-}
-
-#[must_use = "this effect does nothing until it is run"]
-fn capture<Dependency: Programs>(
-  mut command: std::process::Command,
-) -> impl console_core_external_programs::Effect<String, io::Error, Dependency> {
-  move |programs: &mut Dependency| {
-    let output = programs.capture(&mut command)?;
-
-    match output.status.code() {
-      Some(0) => String::from_utf8(output.stdout).map_err(io::Error::other),
-      Some(_) | None => {
-        let diagnostic = String::from_utf8(output.stderr).map_err(io::Error::other)?;
-
-        Err(io::Error::other(diagnostic))
-      }
-    }
-  }
-}
-
-fn gain_of(report: &str) -> io::Result<i32> {
-  let present = report
-    .strip_prefix("Value: ")
-    .and_then(|value| value.split_whitespace().next())
-    .ok_or_else(|| io::Error::other("wpctl reported no equalizer gain"))?;
-
-  present.parse::<i32>().map_err(io::Error::other)
-}
-
 fn get_equalizer() -> io::Result<Vec<String>> {
   let mut lines = Vec::new();
 
-  for band in [Band::Bass, Band::Midrange, Band::Treble] {
+  for &band in Band::VARIANTS {
     let line = equalizer_line(band)?;
     lines.push(line);
   }
@@ -685,57 +628,37 @@ fn get_equalizer() -> io::Result<Vec<String>> {
 }
 
 fn equalizer_line(band: Band) -> io::Result<String> {
-  let Ok(key) = band_key(band);
-  let report = wpctl(&["settings", key])?;
-  let gain = gain_of(&report)?;
-  let Ok(word) = band_word(band);
+  let Ok(setting) = band.preference();
+  let gain = LocalPrograms::run(setting.current())?;
+  let Ok(word) = band.word();
 
   Ok(format!("{word}\t{gain}"))
 }
 
-fn band_word(band: Band) -> Result<&'static str, Never> {
-  Ok(match band {
-    Band::Bass => "bass",
-    Band::Midrange => "midrange",
-    Band::Treble => "treble",
-  })
-}
-
 fn set_equalizer(band: Band, gain: i32) -> io::Result<Vec<String>> {
-  let value = format!(" {gain}");
-  let Ok(key) = band_key(band);
-  let _reply = wpctl(&["settings", "--save", key, &value])?;
-
+  let Ok(setting) = band.preference();
+  LocalPrograms::run(setting.save(gain))?;
   get_equalizer()
 }
 
-fn switch_of(report: &str) -> io::Result<Switch> {
-  let Ok(found) = sound::automatic_leveling(report);
+fn get_switch(mode: Leveling) -> io::Result<Vec<String>> {
+  let Ok(setting) = mode.preference();
+  let switch = LocalPrograms::run(setting.current())?;
+  let word = CLI_SWITCH
+    .encode(&switch)
+    .map_err(|fault| io::Error::other(format!("{fault:?}")))?;
 
-  found.ok_or_else(|| io::Error::other("wpctl reported no switch"))
+  Ok(vec![word])
 }
 
-fn get_switch(key: &str) -> io::Result<Vec<String>> {
-  let report = wpctl(&["settings", key])?;
-  let switch = switch_of(&report)?;
-
-  let Ok(word) = switch_word(switch);
-
-  Ok(vec![word.to_string()])
-}
-
-fn set_switch(key: &str, next: Switch) -> io::Result<Vec<String>> {
-  let value = match next {
-    Switch::On => "true",
-    Switch::Off => "false",
-  };
-  let _reply = wpctl(&["settings", "--save", key, value])?;
-
-  get_switch(key)
+fn set_switch(mode: Leveling, next: Switch) -> io::Result<Vec<String>> {
+  let Ok(setting) = mode.preference();
+  LocalPrograms::run(setting.save(next))?;
+  get_switch(mode)
 }
 
 fn get_effects() -> io::Result<Vec<String>> {
-  let Ok(effects) = console_sound_effects::LocalDefaults::run(SoundEffects::current());
+  let Ok(effects) = console_media_sound_effects::LocalDefaults::run(SoundEffects::current());
 
   let Ok(word) = effects.key();
 
@@ -743,7 +666,7 @@ fn get_effects() -> io::Result<Vec<String>> {
 }
 
 fn set_effects(next: SoundEffects) -> io::Result<Vec<String>> {
-  let Ok(()) = console_sound_effects::LocalDefaults::run(next.choose());
+  let Ok(()) = console_media_sound_effects::LocalDefaults::run(next.choose());
 
   get_effects()
 }
@@ -752,13 +675,6 @@ fn muted_word(muted: Muted) -> Result<&'static str, Never> {
   Ok(match muted {
     Muted::Yes => "muted",
     Muted::No => "live",
-  })
-}
-
-fn switch_word(switch: Switch) -> Result<&'static str, Never> {
-  Ok(match switch {
-    Switch::On => "on",
-    Switch::Off => "off",
   })
 }
 

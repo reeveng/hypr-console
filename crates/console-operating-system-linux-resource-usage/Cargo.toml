@@ -11,15 +11,16 @@ console-core-iteration.workspace = true
 console-core-arithmetic.workspace = true
 console-program-lifetime.workspace = true
 console-operating-system-battery.workspace = true
-console-resource-usage.workspace = true
+console-core-resource-usage.workspace = true
+console-device-resource-log.workspace = true
 console-core-finite-numbers.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }
-console-core-atomic-writes.workspace = true
-console-core-external-programs.workspace = true
+console-operating-system-atomic-writes.workspace = true
+console-device-external-programs.workspace = true
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true
-console-core-places.workspace = true
-console-response-times.workspace = true
+console-device-locations.workspace = true
+console-program-response-times.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 console-operating-system-linux-battery.workspace = true

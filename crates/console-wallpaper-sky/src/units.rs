@@ -1,25 +1,11 @@
 //! The units used by the astronomical and rendering calculations.
 
-pub use console_location::sun::UnixSeconds;
+pub use console_device_geolocation::sun::UnixSeconds;
 
 #[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "this is a relative proportion used for blending or measuring an area"
-  )
-)]
 pub struct Fraction(pub f64);
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "this is a relative interval in seconds and retains fractional frame timing"
-  )
-)]
 pub struct Seconds(pub f64);
 
 impl<'de> serde::Deserialize<'de> for Fraction {

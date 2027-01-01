@@ -198,13 +198,6 @@ pub(crate) fn traverse_with_callbacks<'instance, P: ColorPainter>(
   traverse_paint(paint, walk, MAX_TRAVERSAL_DEPTH)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Each paint consumes one level before dispatch and rejects exhausted paths before invoking the painter"
-  )
-)]
 fn traverse_paint<'instance, P: ColorPainter>(
   paint: &ResolvedPaint<'_>,
   walk: &mut TraverseWalk<'instance, '_, P>,
@@ -291,13 +284,6 @@ fn traverse_fill<'instance, P: ColorPainter>(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Each child reenters traverse_paint with the remaining levels already decremented for its parent"
-  )
-)]
 fn traverse_glyph_source<'instance, P: ColorPainter>(
   glyph: console_core_font_reading::types::GlyphId16,
   child: Option<&console_core_font_reading::tables::colr::Paint<'_>>,
@@ -310,13 +296,6 @@ fn traverse_glyph_source<'instance, P: ColorPainter>(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Each child reenters traverse_paint with the remaining levels already decremented for its parent"
-  )
-)]
 fn traverse_resolved_paint<'instance, P: ColorPainter>(
   paint: &ResolvedPaint<'_>,
   walk: &mut TraverseWalk<'instance, '_, P>,
@@ -344,13 +323,6 @@ fn traverse_resolved_paint<'instance, P: ColorPainter>(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Each child reenters traverse_paint with the remaining levels already decremented for its parent"
-  )
-)]
 fn traverse_colr_layers<'instance, P: ColorPainter>(
   range: &Range<u64>,
   walk: &mut TraverseWalk<'instance, '_, P>,
@@ -363,13 +335,6 @@ fn traverse_colr_layers<'instance, P: ColorPainter>(
   Ok(())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Each child reenters traverse_paint with the remaining levels already decremented for its parent"
-  )
-)]
 fn traverse_one_colr_layer<'instance, P: ColorPainter>(
   layer_index: u64,
   walk: &mut TraverseWalk<'instance, '_, P>,
@@ -669,13 +634,6 @@ fn sweep_angles(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Each child reenters traverse_paint with the remaining levels already decremented for its parent"
-  )
-)]
 fn traverse_glyph_fields<'instance, P: ColorPainter>(
   glyph_id: console_core_font_reading::types::GlyphId16,
   glyph_paint: &console_core_font_reading::tables::colr::Paint<'_>,
@@ -706,13 +664,6 @@ fn traverse_glyph_fields<'instance, P: ColorPainter>(
   result
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Each child reenters traverse_paint with the remaining levels already decremented for its parent"
-  )
-)]
 fn traverse_clipped_glyph<'instance, P: ColorPainter>(
   glyph_paint: &console_core_font_reading::tables::colr::Paint<'_>,
   resolved_glyph: GlyphId,
@@ -727,13 +678,6 @@ fn traverse_clipped_glyph<'instance, P: ColorPainter>(
   result
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Each child reenters traverse_paint with the remaining levels already decremented for its parent"
-  )
-)]
 fn traverse_colr_glyph<'instance, P: ColorPainter>(
   glyph_id: console_core_font_reading::types::GlyphId16,
   walk: &mut TraverseWalk<'instance, '_, P>,
@@ -747,13 +691,6 @@ fn traverse_colr_glyph<'instance, P: ColorPainter>(
   traverse_found_colr_glyph(resolved_glyph, v1_base_glyph, walk, child_levels)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Each child reenters traverse_paint with the remaining levels already decremented for its parent"
-  )
-)]
 fn traverse_found_colr_glyph<'instance, P: ColorPainter>(
   resolved_glyph: GlyphId,
   v1_base_glyph: Option<(console_core_font_reading::tables::colr::Paint<'_>, u64)>,
@@ -781,13 +718,6 @@ fn traverse_found_colr_glyph<'instance, P: ColorPainter>(
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Each child reenters traverse_paint with the remaining levels already decremented for its parent"
-  )
-)]
 fn traverse_uncached_colr_glyph<'instance, P: ColorPainter>(
   resolved_glyph: GlyphId,
   base_glyph: &console_core_font_reading::tables::colr::Paint<'_>,
@@ -816,13 +746,6 @@ fn traverse_uncached_colr_glyph<'instance, P: ColorPainter>(
   result
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Each child reenters traverse_paint with the remaining levels already decremented for its parent"
-  )
-)]
 fn traverse_transform_paint<'instance, P: ColorPainter>(
   paint: &ResolvedPaint<'_>,
   next_paint: &console_core_font_reading::tables::colr::Paint<'_>,
@@ -838,13 +761,6 @@ fn traverse_transform_paint<'instance, P: ColorPainter>(
   result
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit049_no_recursion",
-  expect(
-    explicit049_no_recursion,
-    reason = "Each child reenters traverse_paint with the remaining levels already decremented for its parent"
-  )
-)]
 fn traverse_composite_fields<'instance, P: ColorPainter>(
   source_paint: &console_core_font_reading::tables::colr::Paint<'_>,
   mode: CompositeMode,
@@ -1004,13 +920,6 @@ mod tests {
 
     const CLIPBOX_SHIFT: f32 = 200.0122;
 
-    #[cfg_attr(
-      dylint_lib = "explicit080_macro_budget",
-      expect(
-        explicit080_macro_budget,
-        reason = "Four variation fixtures select different clip box fields by identifier and apply the same bounds check"
-      )
-    )]
     macro_rules! test_entry {
       ($axis:literal, $shift:expr, $field:ident) => {
         (

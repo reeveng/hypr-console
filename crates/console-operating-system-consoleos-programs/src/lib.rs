@@ -941,13 +941,6 @@ mod tests {
     }
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit066_no_heap_after_init",
-    expect(
-      explicit066_no_heap_after_init,
-      reason = "the host test initializes at most two store objects with fixed names and empty bodies"
-    )
-  )]
   fn program(store: &mut Store<Fixed>, label: &str) -> Result<StorePath, Fault> {
     let object = Object {
       kind: Kind::Program,
@@ -960,13 +953,6 @@ mod tests {
     Ok(path)
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit066_no_heap_after_init",
-    expect(
-      explicit066_no_heap_after_init,
-      reason = "the host test initializes one empty settings file at a fixed path before launching the program"
-    )
-  )]
   fn initial_files(settings: FileId) -> Result<Files<Fixed>, FilesError> {
     let Ok(empty) = Files::new(Fixed);
     empty.apply(&[Operation::Create {

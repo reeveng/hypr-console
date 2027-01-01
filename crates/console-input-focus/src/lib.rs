@@ -39,7 +39,7 @@
 //! here says who *should* have the input. It hands out one claim, refuses the
 //! second, and that is all it does.
 //!
-//! `console-onscreen` is the precedent and the argument. It exists because the
+//! `console-device-visibility` is the precedent and the argument. It exists because the
 //! panel and the daemon both needed to know what was in front of you, and a
 //! daemon reading a pad twenty times a second should not carry a toolkit to
 //! find out. Same shape here: three callers, one answer, where there were three

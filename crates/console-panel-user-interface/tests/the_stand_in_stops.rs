@@ -26,9 +26,9 @@ use std::path::Path;
 use std::process::{ExitCode, ExitStatus};
 use std::thread::Builder;
 
-use console_core_internal_programs::{LocalInternalPrograms, current_command};
+use console_device_internal_programs::{LocalInternalPrograms, current_command};
 use console_core_never::Never;
-use console_core_temporary_directories::Unmade;
+use console_operating_system_temporary_directories::Unmade;
 use console_operating_system::unix_stream::{self, LocalSocket};
 use console_panel_user_interface::handoff::{self, DrawnBy};
 use console_program_lifetime::threads::{LocalThreads, spawn};
@@ -131,8 +131,8 @@ fn main_stands_in_and_is_stopped(
 }
 
 fn asks_a_child() -> Result<Verdict, Unrun> {
-  let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
-    console_core_temporary_directories::fresh("panel-stand-in-stops"),
+  let folder = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+    console_operating_system_temporary_directories::fresh("panel-stand-in-stops"),
   )
   .map_err(Unrun::Folder)?;
   let mut command = LocalInternalPrograms::run(current_command()).map_err(Unrun::Myself)?;
@@ -168,13 +168,6 @@ fn stands_in_and_is_stopped(at: &Path) -> Result<Verdict, Unrun> {
     .map_err(|_overdue| Unrun::HungUp)?;
   read?;
 
-  #[cfg_attr(
-    dylint_lib = "explicit057_no_unbounded_wait",
-    expect(
-      explicit057_no_unbounded_wait,
-      reason = "the worker has sent its final outcome and has no remaining work; joining ensures the child is single-threaded for the signal assertion"
-    )
-  )]
   let joined = hanging_up.join();
   joined.map_err(|_panicked| Unrun::HungUp)?;
 

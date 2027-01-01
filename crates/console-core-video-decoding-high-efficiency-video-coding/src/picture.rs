@@ -240,20 +240,15 @@ impl Frame {
   ) -> Result<(), RowLayoutError> {
     let Ok(coded) = self.component_extent(requested.plane);
     let Ok(shift) = self.band_shift(requested.plane);
-    let Ok(width) = index(coded.width);
-    let Ok(height) = index(coded.height);
     let stride =
       i64::try_from(output.stride).map_err(|_not_a_signed_stride| RowLayoutError::Stride)?;
     let layout = RowLayout::new(requested.size, 0, stride)?;
 
     copy_clamped_window(
-      Size { width, height },
+      coded,
       requested.origin,
       (&layout, output.samples),
-      |y, columns| {
-        let Ok(line) = fixed_index(y);
-        let Ok(first) = fixed_index(columns.start);
-        let Ok(last) = fixed_index(columns.end);
+      |line, columns| {
         let Ok(row) = self.row(line.wrapping_shr(shift));
 
         match row {
@@ -261,7 +256,7 @@ impl Frame {
             let Ok(samples) = row_2.samples(requested.plane);
             let within = line & 1u64.wrapping_shl(shift).wrapping_sub(1);
             let base = within.wrapping_mul(coded.width);
-            let span = base.wrapping_add(first)..base.wrapping_add(last);
+            let span = base.wrapping_add(columns.start)..base.wrapping_add(columns.end);
             let Ok(native) = indices(span);
             samples.get(native)
           }
@@ -374,13 +369,6 @@ fn published_row(row: &OnceLock<FrameRow>) -> Result<Option<&FrameRow>, Never> {
   Ok(row.get())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "the DPB and workers read the same once-published row buffers; old references must remain alive until queued consumers finish"
-  )
-)]
 pub type FrameRef = Arc<Frame>;
 
 #[derive(Clone)]

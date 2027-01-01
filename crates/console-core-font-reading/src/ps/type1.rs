@@ -142,7 +142,13 @@ impl Type1Font {
 
     #[cfg(feature = "agl")]
     {
-      font.unicode_charmap = Charmap::from_glyph_names(font.glyph_names());
+      font.unicode_charmap = {
+        let Ok(parsed) = Charmap::from_glyph_names({
+          let Ok(parsed) = font.glyph_names();
+          parsed
+        });
+        parsed
+      };
     }
 
     Ok(Some(font))
@@ -309,245 +315,122 @@ impl Type1Font {
     Ok(())
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Type1Font::name` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn name(&self) -> Option<&str> {
-    self.name.as_deref()
+  pub fn name(&self) -> Result<Option<&str>, console_core_never::Never> {
+    Ok(self.name.as_deref())
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Type1Font::full_name` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn full_name(&self) -> Option<&str> {
-    self.full_name.as_deref()
+  pub fn full_name(&self) -> Result<Option<&str>, console_core_never::Never> {
+    Ok(self.full_name.as_deref())
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Type1Font::family_name` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn family_name(&self) -> Option<&str> {
-    self.family_name.as_deref()
+  pub fn family_name(&self) -> Result<Option<&str>, console_core_never::Never> {
+    Ok(self.family_name.as_deref())
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Type1Font::weight` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn weight(&self) -> Option<&str> {
-    self.weight.as_deref()
+  pub fn weight(&self) -> Result<Option<&str>, console_core_never::Never> {
+    Ok(self.weight.as_deref())
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Type1Font::italic_angle` method returns `i32` directly in the existing parser interface"
-    )
-  )]
-  pub fn italic_angle(&self) -> i32 {
-    self.italic_angle
+  pub fn italic_angle(&self) -> Result<i32, console_core_never::Never> {
+    Ok(self.italic_angle)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Type1Font::pitch` method returns `Pitch` directly in the existing parser interface"
-    )
-  )]
-  pub fn pitch(&self) -> Pitch {
-    self.pitch
+  pub fn pitch(&self) -> Result<Pitch, console_core_never::Never> {
+    Ok(self.pitch)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Type1Font::underline_position` method returns `i32` directly in the existing parser interface"
-    )
-  )]
-  pub fn underline_position(&self) -> i32 {
-    self.underline_position
+  pub fn underline_position(&self) -> Result<i32, console_core_never::Never> {
+    Ok(self.underline_position)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Type1Font::underline_thickness` method returns `i32` directly in the existing parser interface"
-    )
-  )]
-  pub fn underline_thickness(&self) -> i32 {
-    self.underline_thickness
+  pub fn underline_thickness(&self) -> Result<i32, console_core_never::Never> {
+    Ok(self.underline_thickness)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Type1Font::bbox` method returns `BoundingBox` directly in the existing parser interface"
-    )
-  )]
-  pub fn bbox(&self) -> BoundingBox<Fixed> {
-    self.bbox
+  pub fn bbox(&self) -> Result<BoundingBox<Fixed>, console_core_never::Never> {
+    Ok(self.bbox)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Type1Font::num_glyphs` method returns `u32` directly in the existing parser interface"
-    )
-  )]
-  pub fn num_glyphs(&self) -> u32 {
+  pub fn num_glyphs(&self) -> Result<u32, console_core_never::Never> {
     let Ok(num_glyphs) = self.charstrings.num_glyphs();
 
-    num_glyphs
+    Ok(num_glyphs)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Type1Font::upem` method returns `i32` directly in the existing parser interface"
-    )
-  )]
-  pub fn upem(&self) -> i32 {
-    self.matrix.scale
+  pub fn upem(&self) -> Result<i32, console_core_never::Never> {
+    Ok(self.matrix.scale)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Type1Font::matrix` method returns `FontMatrix` directly in the existing parser interface"
-    )
-  )]
-  pub fn matrix(&self) -> FontMatrix {
-    self.matrix.matrix
+  pub fn matrix(&self) -> Result<FontMatrix, console_core_never::Never> {
+    Ok(self.matrix.matrix)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Type1Font::transform` method returns `Transform` directly in the existing parser interface"
-    )
-  )]
-  pub fn transform(&self, ppem: Option<f32>) -> Transform {
-    let scale = ppem.map(|ppem_2| Transform::compute_scale(ppem_2, self.upem()));
-    Transform {
-      matrix: self.matrix(),
+  pub fn transform(&self, ppem: Option<f32>) -> Result<Transform, console_core_never::Never> {
+    let scale = ppem.map(|ppem_2| {
+      let Ok(parsed) = Transform::compute_scale(ppem_2, {
+        let Ok(parsed) = self.upem();
+        parsed
+      });
+      parsed
+    });
+    Ok(Transform {
+      matrix: {
+        let Ok(parsed) = self.matrix();
+        parsed
+      },
       scale,
-    }
-  }
-
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Type1Font::encoding` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn encoding(&self) -> Option<Encoding<'_>> {
-    self.encoding.as_ref().map(|enc| Encoding {
-      encoding: enc,
-      charstrings: &self.charstrings,
     })
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Type1Font::unicode_charmap` method returns a borrow tied to the source lifetime directly"
-    )
-  )]
-  pub fn unicode_charmap(&self) -> &Charmap {
-    &self.unicode_charmap
+  pub fn encoding(&self) -> Result<Option<Encoding<'_>>, console_core_never::Never> {
+    Ok(self.encoding.as_ref().map(|enc| Encoding {
+      encoding: enc,
+      charstrings: &self.charstrings,
+    }))
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Type1Font::glyph_name` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn glyph_name(&self, gid: GlyphId) -> Option<&str> {
+  pub fn unicode_charmap(&self) -> Result<&Charmap, console_core_never::Never> {
+    Ok(&self.unicode_charmap)
+  }
+
+  pub fn glyph_name(&self, gid: GlyphId) -> Result<Option<&str>, console_core_never::Never> {
     let Ok(value_1) = gid.to_u32();
 
     let Ok(name) = self.charstrings.name(value_1);
 
-    name
+    Ok(name)
   }
 
   #[must_use = "iterators are lazy and must be consumed"]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Type1Font::glyph_names` method returns its iterator or trait value directly for existing callers to compose"
+  pub fn glyph_names(
+    &self,
+  ) -> Result<impl Iterator<Item = (GlyphId, &str)>, console_core_never::Never> {
+    Ok(
+      (0..{
+        let Ok(parsed) = self.num_glyphs();
+        parsed
+      })
+        .flat_map(|idx| {
+          let Ok(value_7) = GlyphId::new(idx);
+
+          let Ok(own_name) = self.charstrings.name(idx);
+          let name = own_name?;
+
+          Some((value_7, name))
+        }),
     )
-  )]
-  pub fn glyph_names(&self) -> impl Iterator<Item = (GlyphId, &str)> {
-    (0..self.num_glyphs()).flat_map(|idx| {
-      let Ok(value_7) = GlyphId::new(idx);
-
-      let Ok(own_name) = self.charstrings.name(idx);
-      let name = own_name?;
-
-      Some((value_7, name))
-    })
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Type1Font::remapped_gid` method returns `GlyphId` directly in the existing parser interface"
-    )
-  )]
-  pub fn remapped_gid(&self, original_gid: GlyphId) -> GlyphId {
+  pub fn remapped_gid(
+    &self,
+    original_gid: GlyphId,
+  ) -> Result<GlyphId, console_core_never::Never> {
     let stored_notdef = match self.charstrings.orig_notdef_index {
       Some(position) => position,
-      None => return original_gid,
+      None => return Ok(original_gid),
     };
 
-    match Equality::from(original_gid == GlyphId::NOTDEF) {
+    Ok(match Equality::from(original_gid == GlyphId::NOTDEF) {
       Equality::Equal => {
         let Ok(numeric_id) = wrapped::<_, u32>(stored_notdef);
         let Ok(remapped) = GlyphId::new(numeric_id);
@@ -565,7 +448,7 @@ impl Type1Font {
           ::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater => original_gid,
         }
       }
-    }
+    })
   }
 
   pub fn evaluate_charstring(
@@ -586,12 +469,13 @@ impl Type1Font {
     ppem: Option<f32>,
     pen: &mut impl OutlinePen,
   ) -> Result<Option<f32>, Error> {
-    let mut nop_filter = NopFilterSink::new(pen);
-    let transform = self.transform(ppem);
-    let mut transformer = TransformSink::new(&mut nop_filter, transform);
+    let Ok(mut nop_filter) = NopFilterSink::new(pen);
+    let Ok(transform) = self.transform(ppem);
+    let Ok(mut transformer) = TransformSink::new(&mut nop_filter, transform);
     let width = self.evaluate_charstring(gid, &mut transformer)?;
     Ok(width.map(|w| {
-      let Ok(value_5) = transform.transform_h_metric(w).to_f32();
+      let Ok(parsed_transform_h_metric) = transform.transform_h_metric(w);
+      let Ok(value_5) = parsed_transform_h_metric.to_f32();
 
       value_5.max(0.0)
     }))
@@ -606,7 +490,7 @@ impl CharstringContext for Type1Font {
   fn seac_components(&self, base_code: i32, accent_code: i32) -> Result<[&[u8]; 2], Error> {
     let decode = |code: i32| {
       let map_err = code.try_into().map_err(|_| Error::InvalidSeacCode(code))?;
-      let name = PredefinedEncoding::Standard.name(map_err);
+      let Ok(name) = PredefinedEncoding::Standard.name(map_err);
       let Ok(index_for_name) = self.charstrings.index_for_name(name);
 
       index_for_name
@@ -648,60 +532,45 @@ pub struct Encoding<'a> {
 }
 
 impl<'a> Encoding<'a> {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Encoding::predefined` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn predefined(&self) -> Option<PredefinedEncoding> {
-    match self.encoding {
+  pub fn predefined(&self) -> Result<Option<PredefinedEncoding>, console_core_never::Never> {
+    Ok(match self.encoding {
       RawEncoding::Predefined(encoding) => Some(*encoding),
       RawEncoding::Custom(_) => None,
-    }
+    })
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Encoding::glyph_name` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn glyph_name(&self, code: u8) -> Option<&'a str> {
-    match self.encoding {
-      RawEncoding::Predefined(pre) => Some(pre.name(code)),
+  pub fn glyph_name(&self, code: u8) -> Result<Option<&'a str>, console_core_never::Never> {
+    Ok(match self.encoding {
+      RawEncoding::Predefined(pre) => Some({
+        let Ok(parsed) = pre.name(code);
+        parsed
+      }),
       RawEncoding::Custom(custom) => {
         let Ok(value_26) = console_core_number_conversion::index({
           let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(code);
           migrated_value
         });
 
-        let checked_value = custom.get(value_26)?;
+        let checked_value = match custom.get(value_26) {
+          Some(present) => present,
+          None => return Ok(None),
+        };
         let Ok(value_6) = checked_value.to_u32();
 
         let Ok(name) = self.charstrings.name(value_6);
 
         name
       }
-    }
+    })
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Encoding::map` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn map(&self, code: u8) -> Option<GlyphId> {
-    match self.encoding {
+  pub fn map(&self, code: u8) -> Result<Option<GlyphId>, console_core_never::Never> {
+    Ok(match self.encoding {
       RawEncoding::Predefined(pre) => {
-        let Ok(index_for_name) = self.charstrings.index_for_name(pre.name(code));
+        let Ok(index_for_name) = self.charstrings.index_for_name({
+          let Ok(parsed) = pre.name(code);
+          parsed
+        });
 
         index_for_name.map(|argument| {
           let Ok(value_21) = GlyphId::new(argument);
@@ -717,7 +586,7 @@ impl<'a> Encoding<'a> {
 
         custom.get(value_31).copied()
       }
-    }
+    })
   }
 }
 
@@ -3711,7 +3580,7 @@ mod tests {
         ));
       }
     };
-    assert_eq!((font.num_glyphs()), 3);
+    assert_eq!(font.num_glyphs(), Ok(3));
     let Ok(name) = font.charstrings.name(0);
     assert_eq!(name, ::core::option::Option::Some(".notdef"));
     let Ok(font_name) = font.charstrings.name(1);
@@ -3745,30 +3614,30 @@ mod tests {
         let Ok(explicit_value) = GlyphId::new(0);
         explicit_value
       }),
-      {
+      Ok({
         let Ok(value) = GlyphId::new(2);
         value
-      }
+      })
     );
     assert_eq!(
       font.remapped_gid({
         let Ok(explicit_value) = GlyphId::new(1);
         explicit_value
       }),
-      {
+      Ok({
         let Ok(value) = GlyphId::new(1);
         value
-      }
+      })
     );
     assert_eq!(
       font.remapped_gid({
         let Ok(explicit_value) = GlyphId::new(2);
         explicit_value
       }),
-      {
+      Ok({
         let Ok(value) = GlyphId::new(0);
         value
-      }
+      })
     );
     ::core::result::Result::Ok(())
   }
@@ -3791,30 +3660,30 @@ mod tests {
         let Ok(explicit_value) = GlyphId::new(0);
         explicit_value
       }),
-      {
+      Ok({
         let Ok(value) = GlyphId::new(1);
         value
-      }
+      })
     );
     assert_eq!(
       font.remapped_gid({
         let Ok(explicit_value) = GlyphId::new(1);
         explicit_value
       }),
-      {
+      Ok({
         let Ok(value) = GlyphId::new(0);
         value
-      }
+      })
     );
     assert_eq!(
       font.remapped_gid({
         let Ok(explicit_value) = GlyphId::new(2);
         explicit_value
       }),
-      {
+      Ok({
         let Ok(value) = GlyphId::new(2);
         value
-      }
+      })
     );
     ::core::result::Result::Ok(())
   }
@@ -3894,17 +3763,17 @@ mod tests {
   #[track_caller]
   fn check_type1_font(font: &Type1Font) -> core::result::Result<(), console_core_never::Never> {
     {
-      assert_eq!(font.name(), Some("NotoSerif-Regular"));
-      assert_eq!(font.full_name(), Some("Noto Serif Regular"));
-      assert_eq!(font.family_name(), Some("Noto Serif"));
-      assert_eq!(font.weight(), Some("Book"));
-      assert_eq!(font.italic_angle(), 0);
-      assert_eq!(font.pitch(), Pitch::Proportional);
-      assert_eq!(font.underline_position(), -125);
-      assert_eq!(font.underline_thickness(), 50);
+      assert_eq!(font.name(), Ok(Some("NotoSerif-Regular")));
+      assert_eq!(font.full_name(), Ok(Some("Noto Serif Regular")));
+      assert_eq!(font.family_name(), Ok(Some("Noto Serif")));
+      assert_eq!(font.weight(), Ok(Some("Book")));
+      assert_eq!(font.italic_angle(), Ok(0));
+      assert_eq!(font.pitch(), Ok(Pitch::Proportional));
+      assert_eq!(font.underline_position(), Ok(-125));
+      assert_eq!(font.underline_thickness(), Ok(50));
       assert_eq!(
         font.bbox(),
-        BoundingBox {
+        Ok(BoundingBox {
           x_min: {
             let Ok(value) = Fixed::from_i32(5);
             value
@@ -3918,9 +3787,9 @@ mod tests {
             let Ok(value) = Fixed::from_i32(775);
             value
           }
-        }
+        })
       );
-      assert_eq!((font.num_glyphs()), 9);
+      assert_eq!(font.num_glyphs(), Ok(9));
       assert_eq!(font.subrs.index.len(), 5);
       assert_eq!(
         font.matrix,
@@ -3931,11 +3800,13 @@ mod tests {
       );
 
       assert!(
-        font
-          .glyph_names()
-          .map(|(_, name)| name)
-          .take(4)
-          .eq([".notdef", "H", "f", "i"].into_iter())
+        {
+          let Ok(parsed) = font.glyph_names();
+          parsed
+        }
+        .map(|(_, name)| name)
+        .take(4)
+        .eq([".notdef", "H", "f", "i"].into_iter())
       )
     };
 
@@ -4089,8 +3960,10 @@ mod tests {
     assert_eq!(
       ::core::primitive::u64::wrapping_sub(
         {
-          let Ok(migrated_value) =
-            console_core_number_conversion::wrapped::<_, u64>(font.num_glyphs());
+          let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>({
+            let Ok(parsed) = font.num_glyphs();
+            parsed
+          });
           migrated_value
         },
         1
@@ -4103,7 +3976,12 @@ mod tests {
     );
     let mut commands = CaptureCommandSink::default();
 
-    for (gid, expected_prefix) in (1..(font.num_glyphs())).zip(&expected_eval_prefix) {
+    for (gid, expected_prefix) in (1..{
+      let Ok(parsed) = font.num_glyphs();
+      parsed
+    })
+      .zip(&expected_eval_prefix)
+    {
       commands.0.clear();
       crate::test_support::fixture_value(
         font.evaluate_charstring(
@@ -4128,7 +4006,9 @@ mod tests {
     let mut commands = CaptureCommandSink::default();
     let mut widths = Vec::new();
 
-    for id in 0..font.num_glyphs() {
+    let Ok(num_glyphs) = font.num_glyphs();
+
+    for id in 0..num_glyphs {
       commands.0.clear();
       let Ok(glyph) = GlyphId::new(id);
       let width = font.evaluate_charstring(glyph, &mut commands)?;
@@ -4151,7 +4031,8 @@ mod tests {
     let i_code = 105;
     let [x_data, i_data] = font.seac_components(x_code, i_code)?;
     let name_to_gid = |name| {
-      font.glyph_names().find_map(|(glyph, glyph_name)| {
+      let Ok(mut parsed_glyph_names) = font.glyph_names();
+      parsed_glyph_names.find_map(|(glyph, glyph_name)| {
         let Ok(id) = glyph.to_u32();
         (name == glyph_name).then_some(id)
       })
@@ -4211,7 +4092,8 @@ mod tests {
       Type1Font::new(console_core_font_fixtures::type1::NOTO_SERIF_REGULAR_SUBSET_PFA),
       "fixture value",
     )?;
-    let encoding = crate::test_support::fixture_value(font.encoding(), "fixture value")?;
+    let Ok(parsed_encoding) = font.encoding();
+    let encoding = crate::test_support::fixture_value(parsed_encoding, "fixture value")?;
 
     let expected = [
       (0, 0, ".notdef"),
@@ -4223,12 +4105,17 @@ mod tests {
     for (code, gid, name) in expected {
       assert_eq!(
         encoding.glyph_name(code),
-        ::core::option::Option::Some(name)
+        Ok(::core::option::Option::Some(name))
       );
       assert_eq!(
         ({
-          let fixture_value =
-            crate::test_support::fixture_value(encoding.map(code), "fixture value")?;
+          let fixture_value = crate::test_support::fixture_value(
+            {
+              let Ok(parsed) = encoding.map(code);
+              parsed
+            },
+            "fixture value",
+          )?;
           let Ok(value) = fixture_value.to_u32();
           value
         }),

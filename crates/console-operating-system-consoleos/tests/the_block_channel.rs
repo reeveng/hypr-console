@@ -3,7 +3,7 @@
 
 use console_core_never::Never;
 use console_core_state_machine::portable::Effect;
-use console_kernel_handles::{
+use console_kernel::handles::{
   Boot, ByteCount, ChannelHandle, CreatedProcess, HandleValue, Kernel,
 };
 use console_operating_system_consoleos::{
@@ -371,5 +371,48 @@ fn replacement_recovers_the_receipt_without_a_second_write() -> Result<(), Failu
   new.close(&mut boot)?;
   assert_eq!(boot.kernel.object_count(), Ok(objects));
   assert_eq!(boot.kernel.budget(boot.root, boot.root_job), Ok(original));
+  Ok(())
+}
+
+#[test]
+fn a_suspended_block_call_leaves_the_kernel_available_and_refunds_on_timeout()
+-> Result<(), Failure> {
+  let mut boot = Kernel::boot_with_memory_backing(ByteCount(65536), ByteCount(0), 0)?;
+  let original = boot.kernel.budget(boot.root, boot.root_job)?;
+  let objects = boot.kernel.object_count()?;
+  let mut session = Session::open(&mut boot, 1)?;
+  timeout_and_retry(&mut boot, &mut session)?;
+  session.close(&mut boot)?;
+  assert_eq!(boot.kernel.object_count(), Ok(objects));
+  assert_eq!(boot.kernel.budget(boot.root, boot.root_job), Ok(original));
+  Ok(())
+}
+
+fn timeout_and_retry(boot: &mut Boot, session: &mut Session) -> Result<(), Failure> {
+  let caller = session.task.id;
+  let call = session
+    .channel
+    .begin::<Invalid>(&mut boot.kernel, caller, Operation::Write(0), &[7; 512])
+    .map_err(|_| Failure::Offline)?;
+  let Ok(request) = call.request();
+  let Ok(tag) = request.tag();
+  let late =
+    Reply::new(tag, Operation::Write(0), Completion::Written).map_err(|_| Failure::Stale)?;
+
+  let peer = Session::open(boot, 2)?;
+  peer.close(boot)?;
+  assert_eq!(
+    call.finish::<Invalid>(&mut boot.kernel, Err(Error::Transport(Failure::Offline))),
+    Err(Error::Transport(Failure::Offline))
+  );
+
+  let retry = session
+    .channel
+    .begin::<Invalid>(&mut boot.kernel, caller, Operation::Write(0), &[7; 512])
+    .map_err(|_| Failure::Offline)?;
+  assert_eq!(
+    retry.finish::<Invalid>(&mut boot.kernel, Ok(late)),
+    Err(Error::Protocol(Invalid::RequestNumber))
+  );
   Ok(())
 }

@@ -321,13 +321,6 @@ unsafe extern "C" fn dav1d_default_picture_release(
 
 #[cfg(feature = "c-ffi")]
 impl Default for Rav1dPicAllocator {
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "each C picture can return its buffer after its allocating decoder has closed"
-    )
-  )]
   fn default() -> Self {
     let Ok(mem_pool) = MemPool::new();
 
@@ -385,13 +378,6 @@ impl Rav1dPicAllocator {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "the frame context and C picture each retain the immutable AV1 headers through their own release"
-  )
-)]
 struct PictureAllocation {
   size: Size<i32>,
   sequence_header: Option<Arc<DRav1d<Rav1dSequenceHeader, Dav1dSequenceHeader>>>,
@@ -406,13 +392,6 @@ enum PictureStorage {
   Allocated,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "the picture allocation is still exclusively held here, and becomes shareable only after the initial plane policy is installed"
-  )
-)]
 fn picture_alloc_with_edges(
   logger: &Option<Rav1dLogger>,
   allocator: &Rav1dPicAllocator,
@@ -466,13 +445,6 @@ fn picture_alloc_with_edges(
   Ok(())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "the C picture exports pointers into immutable metadata that must survive the decoder and other pictures"
-  )
-)]
 pub fn rav1d_picture_copy_props(
   p: &mut Rav1dPicture,
   content_light: Option<Arc<Rav1dContentLightLevel>>,
@@ -490,13 +462,6 @@ pub fn rav1d_picture_copy_props(
   Ok(())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "published pictures retain the immutable display metadata across changes on the decoder state"
-  )
-)]
 pub(crate) struct ThreadPictureRequest<'a> {
   pub(crate) content_light: Option<Arc<Rav1dContentLightLevel>>,
   pub(crate) mastering_display: Option<Arc<Rav1dMasteringDisplay>>,
@@ -571,13 +536,6 @@ pub(crate) fn rav1d_thread_picture_alloc(
   Ok(())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "copies of the image may independently release the same immutable C metadata payload"
-  )
-)]
 pub(crate) fn rav1d_picture_alloc_copy(
   logger: &Option<Rav1dLogger>,
   dst: &mut Rav1dPicture,

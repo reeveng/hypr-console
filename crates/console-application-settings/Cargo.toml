@@ -86,9 +86,9 @@ path = "src/bin/console-security.rs"
 
 [dependencies]
 console-core-schema.workspace = true
-console-defaults.workspace = true
+console-device-preferences.workspace = true
 console-core-search.workspace = true
-console-launcher-search.workspace = true
+console-device-launcher-search.workspace = true
 console-core-failures.workspace = true
 console-operating-system.workspace = true
 console-core-arithmetic.workspace = true
@@ -108,32 +108,32 @@ console-application-settings-sound = { path = "../console-application-settings-s
 console-application-settings-status-bar = { path = "../console-application-settings-status-bar" }
 console-application-settings-theme = { path = "../console-application-settings-theme" }
 console-application-settings-wallpaper = { path = "../console-application-settings-wallpaper" }
-console-battery.workspace = true
-console-battery-alert-settings.workspace = true
+console-core-battery.workspace = true
+console-device-battery-alert-settings.workspace = true
 console-operating-system-palette.workspace = true
-console-bus.workspace = true
+console-bus-freedesktop.workspace = true
 console-compositor.workspace = true
 console-core-arguments.workspace = true
-console-core-atomic-writes.workspace = true
+console-operating-system-atomic-writes.workspace = true
 console-core-color.workspace = true
-console-core-external-programs.workspace = true
+console-device-external-programs.workspace = true
 console-program-lifetime.workspace = true
 console-core-geometry.workspace = true
-console-core-internal-programs.workspace = true
+console-device-internal-programs.workspace = true
 console-core-iteration.workspace = true
 console-core-localization.workspace = true
 console-core-logging.workspace = true
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true
-console-core-places.workspace = true
+console-device-locations.workspace = true
+console-device-lock-configuration.workspace = true
 console-core-state-machine.workspace = true
 console-core-words.workspace = true
-console-default-applications.workspace = true
+console-device-default-applications.workspace = true
 console-input-alphabets.workspace = true
-console-events-client.workspace = true
-console-home-screen.workspace = true
+console-device-events-client.workspace = true
+console-application-home-screen.workspace = true
 console-input-event-devices.workspace = true
-console-lock-screen.workspace = true
 console-login-greeter.workspace = true
 console-login-pattern.workspace = true
 console-login-window.workspace = true
@@ -141,22 +141,23 @@ console-night-light-client.workspace = true
 console-notifications-client.workspace = true
 console-panel-user-interface.workspace = true
 console-program-contract.workspace = true
-console-response-times.workspace = true
-console-screen.workspace = true
-console-sound-effects.workspace = true
-console-status-bar.workspace = true
-console-waiting.workspace = true
+console-program-response-times.workspace = true
+console-device-screen.workspace = true
+console-media-sound-effects.workspace = true
+console-device-status-bar-configuration.workspace = true
+console-operating-system-waiting.workspace = true
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 [dev-dependencies]
+console-application-status-bar.workspace = true
 console-application-settings-controls = { path = "../console-application-settings-controls", features = ["testing"] }
 console-core-controls.workspace = true
-console-default-applications.workspace = true
-console-response-times.workspace = true
+console-device-default-applications.workspace = true
+console-program-response-times.workspace = true
 console-bluetooth-client = { workspace = true, features = ["written"] }
 console-core-initialization-files.workspace = true
-console-core-temporary-directories.workspace = true
+console-operating-system-temporary-directories.workspace = true
 
 [lints]
 workspace = true

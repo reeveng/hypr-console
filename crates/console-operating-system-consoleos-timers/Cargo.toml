@@ -5,10 +5,13 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[package.metadata.console]
+freestanding = "alloc"
+
 [dependencies]
 console-core-effect.workspace = true
 console-core-time.workspace = true
-console-program-contract = { path = "../console-program-contract", default-features = false }
+console-program-contract.workspace = true
 
 [lints]
 workspace = true

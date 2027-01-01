@@ -222,7 +222,10 @@ fn child_coverage(request: ChildCoverage<'_>) -> Result<Option<u16>, Never> {
       request.component_gid == request.glyph_id,
       request.stack.contains(&request.component_gid),
     ) {
-      (false, false) => request.coverage.get(request.component_gid),
+      (false, false) => {
+        let Ok(parsed) = request.coverage.get(request.component_gid);
+        parsed
+      }
       _ => None,
     },
   )
@@ -399,9 +402,7 @@ fn read_varc_assembly<'a>(
 ) -> Result<VarcAssembly<'a>, ReadError> {
   let head = font.head()?;
   let Ok(units_per_em) = head.units_per_em();
-  let Ok(axis_count) = match font.axes().len() {
-    Ok(count) => console_core_number_conversion::fixed_index(count),
-  };
+  let Ok(axis_count) = font.axes().len();
   let coverage = varc.coverage()?;
   let var_store = varc.multi_var_store()?;
   let regions = var_store
@@ -506,8 +507,8 @@ impl<'a> Outlines<'a> {
 
   pub fn outline(&self, glyph_id: GlyphId) -> Result<Option<Outline>, ReadError> {
     let coverage_index = match self.coverage.get(glyph_id) {
-      Some(coverage_index) => coverage_index,
-      None => return Ok(None),
+      Ok(Some(coverage_index)) => coverage_index,
+      Ok(None) => return Ok(None),
     };
     let max_component_memory = self.compute_max_component_memory(glyph_id, coverage_index)?;
     Ok(Some(Outline {
@@ -519,7 +520,8 @@ impl<'a> Outlines<'a> {
 
   #[doc = " Lightweight coverage lookup without computing max_component_memory."]
   fn coverage_index(&self, glyph_id: GlyphId) -> Result<Option<u16>, ReadError> {
-    Ok(self.coverage.get(glyph_id))
+    let Ok(parsed_get) = self.coverage.get(glyph_id);
+    Ok(parsed_get)
   }
 
   fn compute_max_component_memory(
@@ -531,13 +533,6 @@ impl<'a> Outlines<'a> {
     self.max_component_memory_for_glyph(glyph_id, coverage_index, &mut stack)
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit049_no_recursion",
-    expect(
-      explicit049_no_recursion,
-      reason = "The component stack rejects cycles and stops at GLYF_COMPOSITE_RECURSION_LIMIT"
-    )
-  )]
   fn max_component_memory_for_glyph(
     &self,
     glyph_id: GlyphId,
@@ -562,13 +557,6 @@ impl<'a> Outlines<'a> {
     Ok(max_memory)
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit049_no_recursion",
-    expect(
-      explicit049_no_recursion,
-      reason = "Each nested component enters max_component_memory_for_glyph with the same cycle-checked stack capped at GLYF_COMPOSITE_RECURSION_LIMIT"
-    )
-  )]
   fn max_memory_from_components(
     &self,
     glyph_id: GlyphId,
@@ -581,22 +569,24 @@ impl<'a> Outlines<'a> {
       migrated_value
     })?;
 
-    for component in glyph.components() {
+    let Ok(parsed_components) = glyph.components();
+
+    for component in parsed_components {
       let component_2 = component?;
-      let component_memory = self.memory_for_component(glyph_id, component_2.gid(), stack)?;
+      let component_memory = self.memory_for_component(
+        glyph_id,
+        {
+          let Ok(parsed) = component_2.gid();
+          parsed
+        },
+        stack,
+      )?;
       max_memory = max_memory.max(component_memory);
     }
 
     Ok(max_memory)
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit049_no_recursion",
-    expect(
-      explicit049_no_recursion,
-      reason = "Each nested component enters max_component_memory_for_glyph with the same cycle-checked stack capped at GLYF_COMPOSITE_RECURSION_LIMIT"
-    )
-  )]
   fn memory_for_component(
     &self,
     glyph_id: GlyphId,
@@ -612,13 +602,6 @@ impl<'a> Outlines<'a> {
     }
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit049_no_recursion",
-    expect(
-      explicit049_no_recursion,
-      reason = "The component stack rejects cycles and stops at GLYF_COMPOSITE_RECURSION_LIMIT"
-    )
-  )]
   fn memory_for_unrelated_component(
     &self,
     component_gid: GlyphId,
@@ -693,13 +676,6 @@ impl<'a> Outlines<'a> {
     })
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit049_no_recursion",
-    expect(
-      explicit049_no_recursion,
-      reason = "Each descent pushes a glyph onto the cycle checked stack capped at GLYF_COMPOSITE_RECURSION_LIMIT"
-    )
-  )]
   fn draw_glyph(
     &self,
     GlyphPlacement {
@@ -730,7 +706,9 @@ impl<'a> Outlines<'a> {
     let mut component_coords_buffer = CoordVec::new();
     let mut child_scalar_cache: Option<ScalarCache> = None;
 
-    for component in glyph.components() {
+    let Ok(parsed_components_2) = glyph.components();
+
+    for component in parsed_components_2 {
       let component_2 = component?;
       self.draw_component(
         ComponentDraw {
@@ -772,13 +750,6 @@ impl<'a> Outlines<'a> {
     Ok(())
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit049_no_recursion",
-    expect(
-      explicit049_no_recursion,
-      reason = "Component glyphs reuse the ancestor stack whose depth draw_glyph checks against GLYF_COMPOSITE_RECURSION_LIMIT before pushing"
-    )
-  )]
   fn draw_component(
     &self,
     draw: ComponentDraw<'_, 'a>,
@@ -802,20 +773,13 @@ impl<'a> Outlines<'a> {
     self.draw_matched_component(draw, env)
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit049_no_recursion",
-    expect(
-      explicit049_no_recursion,
-      reason = "Component glyphs reuse the ancestor stack whose depth draw_glyph checks against GLYF_COMPOSITE_RECURSION_LIMIT before pushing"
-    )
-  )]
   fn draw_matched_component(
     &self,
     draw: ComponentDraw<'_, 'a>,
     env: ComponentDrawEnv<'_, 'a, '_>,
   ) -> Result<(), DrawError> {
-    let component_gid = draw.component.gid();
-    let flags = draw.component.flags();
+    let Ok(component_gid) = draw.component.gid();
+    let Ok(flags) = draw.component.flags();
     let Ok(coords_the_same) = coords_are_the_same(flags);
     let resolved_coords = self.resolved_component_coords(ResolvedCoords {
       component: draw.component,
@@ -888,7 +852,10 @@ impl<'a> Outlines<'a> {
   }
 
   fn component_matrix(&self, request: ComponentMatrix<'_, 'a>) -> Result<Affine, DrawError> {
-    let mut transform = *request.component.transform();
+    let mut transform = *{
+      let Ok(parsed) = request.component.transform();
+      parsed
+    };
     self.apply_transform_variations(
       TransformVariation {
         component: request.component,
@@ -903,19 +870,13 @@ impl<'a> Outlines<'a> {
     Ok(
       request.parent_matrix
         * ({
-          let Ok(explicit_value) = scale_matrix(transform.matrix(), scale);
+          let Ok(parsed_matrix) = transform.matrix();
+          let Ok(explicit_value) = scale_matrix(parsed_matrix, scale);
           explicit_value
         }),
     )
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit049_no_recursion",
-    expect(
-      explicit049_no_recursion,
-      reason = "Component glyphs reuse the ancestor stack whose depth draw_glyph checks against GLYF_COMPOSITE_RECURSION_LIMIT before pushing"
-    )
-  )]
   fn draw_resolved_component(
     &self,
     resolved: ResolvedComponent<'_>,
@@ -940,13 +901,6 @@ impl<'a> Outlines<'a> {
     }
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit049_no_recursion",
-    expect(
-      explicit049_no_recursion,
-      reason = "Component glyphs reuse the ancestor stack whose depth draw_glyph checks against GLYF_COMPOSITE_RECURSION_LIMIT before pushing"
-    )
-  )]
   fn draw_child_with_fresh_cache(
     &self,
     resolved: ResolvedComponent<'_>,
@@ -1042,7 +996,7 @@ impl<'a> Outlines<'a> {
   ) -> Result<(), DrawError> {
     let font_coords = ctx.font_coords;
     let store_regions = ctx.store_regions;
-    let flags = component.flags();
+    let Ok(flags) = component.flags();
     let Ok(contains) = flags.contains(VarcFlags::RESET_UNSPECIFIED_AXES);
 
     match contains {
@@ -1092,9 +1046,9 @@ impl<'a> Outlines<'a> {
       scratch,
     }: ConditionEval<'_>,
   ) -> Result<(), DrawError> {
-    let axis_indices_index = component
-      .axis_indices_index()
-      .ok_or(ReadError::MalformedData("Missing axisIndicesIndex"))?;
+    let Ok(parsed_axis_indices_index) = component.axis_indices_index();
+    let axis_indices_index =
+      parsed_axis_indices_index.ok_or(ReadError::MalformedData("Missing axisIndicesIndex"))?;
     let loaded_indices = self.axis_indices(
       {
         let Ok(migrated_value) =
@@ -1122,7 +1076,9 @@ impl<'a> Outlines<'a> {
     let packed = self.varc.axis_indices(nth)?;
     out.clear();
 
-    for value in packed.iter() {
+    let Ok(parsed_iter) = packed.iter();
+
+    for value in parsed_iter {
       out.push({
         let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u16>(value);
         migrated_value
@@ -1141,8 +1097,8 @@ impl<'a> Outlines<'a> {
     out: &mut AxisValueVec,
   ) -> Result<(), DrawError> {
     let packed = match component.axis_values() {
-      Some(packed) => packed,
-      None => {
+      Ok(Some(packed)) => packed,
+      Ok(None) => {
         out.clear();
         return Ok(());
       }
@@ -1159,10 +1115,17 @@ impl<'a> Outlines<'a> {
     let Ok(length) = console_core_number_conversion::index(count);
     out.resize(length.min(65_535), 0.0);
 
-    for (slot, value) in out.iter_mut().zip(packed.iter().by_ref().take({
-      let Ok(position) = console_core_number_conversion::index(count);
-      position
-    })) {
+    for (slot, value) in out.iter_mut().zip(
+      {
+        let Ok(parsed) = packed.iter();
+        parsed
+      }
+      .by_ref()
+      .take({
+        let Ok(position) = console_core_number_conversion::index(count);
+        position
+      }),
+    ) {
       *slot = {
         let Ok(_converted_number) = ::console_core_number_conversion::nearest_f32_from_i64(
           <i64 as ::core::convert::From<i32>>::from(value),
@@ -1188,7 +1151,7 @@ impl<'a> Outlines<'a> {
     }: ConditionEval<'_>,
   ) -> Result<(), DrawError> {
     match component.transform_var_index() {
-      Some(var_idx) => self.apply_present_transform_variations(
+      Ok(Some(var_idx)) => self.apply_present_transform_variations(
         TransformVariation {
           component,
           coords,
@@ -1201,7 +1164,7 @@ impl<'a> Outlines<'a> {
           scratch,
         },
       ),
-      None => Ok(()),
+      Ok(None) => Ok(()),
     }
   }
 
@@ -1219,7 +1182,7 @@ impl<'a> Outlines<'a> {
       scratch,
     }: ConditionEval<'_>,
   ) -> Result<(), DrawError> {
-    let flags = component.flags();
+    let Ok(flags) = component.flags();
     let Ok(field_count) = transform_field_count(flags);
 
     match Equality::from((field_count) == 0) {
@@ -1254,8 +1217,8 @@ impl<'a> Outlines<'a> {
     store_regions: Option<(&MultiItemVariationStore<'a>, &SparseVariationRegionList<'a>)>,
   ) -> Result<PatternMatch, DrawError> {
     let condition_index = match component.condition_index() {
-      Some(condition_index) => condition_index,
-      None => return Ok(PatternMatch::Matched),
+      Ok(Some(condition_index)) => condition_index,
+      Ok(None) => return Ok(PatternMatch::Matched),
     };
     self.finish_condition_index(coords, eval, store_regions, condition_index)
   }
@@ -1529,13 +1492,6 @@ impl ScalarCache {
     )
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "The cache stores a dimensionless region contribution for a variation location"
-    )
-  )]
   fn set(&mut self, index: u64, value: f32) -> Result<(), Never> {
     let slot = match self.values.font_record_mut(index) {
       Ok(entry) => entry,
@@ -1556,7 +1512,7 @@ fn apply_axis_value_deltas(
   }: ConditionEval<'_>,
 ) -> Result<(), DrawError> {
   match component.axis_values_var_index() {
-    Some(var_idx) => {
+    Ok(Some(var_idx)) => {
       let regions_pair = store_regions.ok_or(ReadError::NullOffset)?;
       let (store, regions) = regions_pair;
       let Ok(fixed_index) =
@@ -1580,7 +1536,7 @@ fn apply_axis_value_deltas(
 
       Ok(())
     }
-    None => Ok(()),
+    Ok(None) => Ok(()),
   }
 }
 
@@ -1657,13 +1613,6 @@ struct RegionDeltaApply<'a, 'b> {
   cache: &'a mut ScalarCache,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "RegionScalar stores the dimensionless weight of one variation region at the selected coordinates"
-  )
-)]
 struct RegionScalar(f32);
 
 fn cached_region_scalar(
@@ -1680,7 +1629,10 @@ fn cached_region_scalar(
     Minimum::Reached => {
       let Ok(regions_2) = regions.regions();
       let region = (regions_2.get(region_idx))?;
-      scalar = region.compute_scalar_f32(coords);
+      scalar = {
+        let Ok(parsed) = region.compute_scalar_f32(coords);
+        parsed
+      };
       let Ok(()) = cache.set(region_idx, scalar);
     }
     Minimum::NotReached => {}
@@ -1776,7 +1728,7 @@ fn decode_tuple_deltas(
   })?;
   let Ok(region_indices) = data.region_indices();
   let delta_set = data.delta_set(inner)?;
-  let mut deltas = delta_set.fetcher();
+  let Ok(mut deltas) = delta_set.fetcher();
   let mut skip = 0;
   let out_slice = out.as_mut_slice();
 
@@ -1813,13 +1765,6 @@ fn compute_tuple_deltas(
 
 #[inline(always)]
 #[must_use]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "The scalar is a ratio applied to both translation coefficients"
-  )
-)]
 fn scale_matrix(mut m: Affine, s: f32) -> Result<Affine, Never> {
   m.dx *= s;
   m.dy *= s;
@@ -1921,7 +1866,8 @@ fn apply_translate_x_delta(
   match contains {
     console_core_font_reading::Presence::Present => {
       let Ok(delta) = next_transform_delta(delta_iter);
-      transform.set_translate_x(transform.translate_x() + delta);
+      let Ok(translate_x) = transform.translate_x();
+      let Ok(()) = transform.set_translate_x(translate_x + delta);
     }
     console_core_font_reading::Presence::Absent => {}
   }
@@ -1939,7 +1885,8 @@ fn apply_translate_y_delta(
   match contains {
     console_core_font_reading::Presence::Present => {
       let Ok(delta) = next_transform_delta(delta_iter);
-      transform.set_translate_y(transform.translate_y() + delta);
+      let Ok(translate_y) = transform.translate_y();
+      let Ok(()) = transform.set_translate_y(translate_y + delta);
     }
     console_core_font_reading::Presence::Absent => {}
   }
@@ -1957,7 +1904,8 @@ fn apply_rotation_delta(
   match Equality::from(contains == console_core_font_reading::Presence::Present) {
     Equality::Equal => {
       let Ok(delta) = next_transform_delta(delta_iter);
-      transform.set_rotation(transform.rotation() + delta / 4096.0);
+      let Ok(rotation) = transform.rotation();
+      let Ok(()) = transform.set_rotation(rotation + delta / 4096.0);
     }
     Equality::Unequal => {}
   }
@@ -1975,7 +1923,8 @@ fn apply_scale_x_delta(
   match Equality::from(contains == console_core_font_reading::Presence::Present) {
     Equality::Equal => {
       let Ok(delta) = next_transform_delta(delta_iter);
-      transform.set_scale_x(transform.scale_x() + delta / 1024.0);
+      let Ok(scale_x) = transform.scale_x();
+      let Ok(()) = transform.set_scale_x(scale_x + delta / 1024.0);
     }
     Equality::Unequal => {}
   }
@@ -1993,7 +1942,8 @@ fn apply_scale_y_delta(
   match Equality::from(contains == console_core_font_reading::Presence::Present) {
     Equality::Equal => {
       let Ok(delta) = next_transform_delta(delta_iter);
-      transform.set_scale_y(transform.scale_y() + delta / 1024.0);
+      let Ok(scale_y) = transform.scale_y();
+      let Ok(()) = transform.set_scale_y(scale_y + delta / 1024.0);
     }
     Equality::Unequal => {}
   }
@@ -2032,7 +1982,8 @@ fn apply_skew_x_delta(
   match Equality::from(contains == console_core_font_reading::Presence::Present) {
     Equality::Equal => {
       let Ok(delta) = next_transform_delta(delta_iter);
-      transform.set_skew_x(transform.skew_x() + delta / 4096.0);
+      let Ok(skew_x) = transform.skew_x();
+      let Ok(()) = transform.set_skew_x(skew_x + delta / 4096.0);
     }
     Equality::Unequal => {}
   }
@@ -2050,7 +2001,8 @@ fn apply_skew_y_delta(
   match Equality::from(contains == console_core_font_reading::Presence::Present) {
     Equality::Equal => {
       let Ok(delta) = next_transform_delta(delta_iter);
-      transform.set_skew_y(transform.skew_y() + delta / 4096.0);
+      let Ok(skew_y) = transform.skew_y();
+      let Ok(()) = transform.set_skew_y(skew_y + delta / 4096.0);
     }
     Equality::Unequal => {}
   }
@@ -2068,7 +2020,8 @@ fn apply_center_x_delta(
   match Equality::from(contains == console_core_font_reading::Presence::Present) {
     Equality::Equal => {
       let Ok(delta) = next_transform_delta(delta_iter);
-      transform.set_center_x(transform.center_x() + delta);
+      let Ok(center_x) = transform.center_x();
+      let Ok(()) = transform.set_center_x(center_x + delta);
     }
     Equality::Unequal => {}
   }
@@ -2086,7 +2039,8 @@ fn apply_center_y_delta(
   match Equality::from(contains == console_core_font_reading::Presence::Present) {
     Equality::Equal => {
       let Ok(delta) = next_transform_delta(delta_iter);
-      transform.set_center_y(transform.center_y() + delta);
+      let Ok(center_y) = transform.center_y();
+      let Ok(()) = transform.set_center_y(center_y + delta);
     }
     Equality::Unequal => {}
   }
@@ -2127,7 +2081,8 @@ fn copy_scale_x_when_scale_y_absent(
 
   match Flag::from(contains == console_core_font_reading::Presence::Present) {
     Flag::Clear => {
-      transform.set_scale_y(transform.scale_x());
+      let Ok(scale_x) = transform.scale_x();
+      let Ok(()) = transform.set_scale_y(scale_x);
     }
     Flag::Set => {}
   }
@@ -2207,13 +2162,6 @@ mod tests {
   }
 
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "This test constructor converts a normalized fraction to a fixed point coordinate"
-    )
-  )]
   fn coord(value: f32) -> Result<F2Dot14, Never> {
     let Ok(value_2) = F2Dot14::from_f32(value);
 
@@ -2232,13 +2180,6 @@ mod tests {
     Ok(())
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "The test compares corresponding matrix coefficients with a common numerical tolerance"
-    )
-  )]
   struct AssertCloseArguments {
     actual: f32,
     expected: f32,
@@ -2544,7 +2485,8 @@ mod tests {
     }: ExerciseManualInnerArguments,
   ) -> Result<Flag, ReadError> {
     let delta_set = data_2.delta_set(inner)?;
-    let decoded = delta_set.iter().collect::<Vec<_>>();
+    let Ok(parsed_iter_2) = delta_set.iter();
+    let decoded = parsed_iter_2.collect::<Vec<_>>();
     let Ok(length) = console_core_number_conversion::fixed_index(decoded.len());
     let Ok(tuple_len) = tuple_len_from_decoded(self::TupleLenFromDecodedArguments {
       length,
@@ -2743,7 +2685,7 @@ mod tests {
     scalar_cache: &mut ScalarCache,
     deltas: &mut DeltaVec,
   ) -> Result<(), DrawError> {
-    let flags = request.component.flags();
+    let Ok(flags) = request.component.flags();
     let Ok(field_count) = counted_transform_fields(flags);
 
     match Equality::from((field_count) == 0) {
@@ -2776,8 +2718,10 @@ mod tests {
     deltas: &mut DeltaVec,
   ) -> Result<(), DrawError> {
     match request.component.transform_var_index() {
-      Some(var_idx) => apply_reference_transform_deltas(request, var_idx, scalar_cache, deltas),
-      None => Ok(()),
+      Ok(Some(var_idx)) => {
+        apply_reference_transform_deltas(request, var_idx, scalar_cache, deltas)
+      }
+      Ok(None) => Ok(()),
     }
   }
 
@@ -2812,7 +2756,7 @@ mod tests {
         console_core_number_conversion::wrapped::<_, u64>(region_idx_value);
       migrated_value
     })?;
-    let scalar = region.compute_scalar_f32(check.coords);
+    let Ok(scalar) = region.compute_scalar_f32(check.coords);
 
     match crate::explicit_answers::PatternMatch::from(::core::matches!(
       f32::classify(scalar),
@@ -2866,7 +2810,7 @@ mod tests {
     transform_new: &DecomposedTransform,
     transform_ref: &DecomposedTransform,
   ) -> Result<(), Never> {
-    for (actual, expected) in [
+    for (Ok(actual), Ok(expected)) in [
       (transform_new.translate_x(), transform_ref.translate_x()),
       (transform_new.translate_y(), transform_ref.translate_y()),
       (transform_new.rotation(), transform_ref.rotation()),
@@ -2931,7 +2875,9 @@ mod tests {
     env: ReferencePathEnv<'_>,
     component_2: &VarcComponent<'_>,
   ) -> Result<Flag, DrawError> {
-    match crate::explicit_answers::Presence::from(component_2.transform_var_index().is_some()) {
+    let Ok(parsed_transform_var_index) = component_2.transform_var_index();
+
+    match crate::explicit_answers::Presence::from(parsed_transform_var_index.is_some()) {
       crate::explicit_answers::Presence::Absent => Ok(Flag::Clear),
       crate::explicit_answers::Presence::Present => {
         compare_present_transformed_component(env, component_2)
@@ -2943,8 +2889,14 @@ mod tests {
     env: ReferencePathEnv<'_>,
     component_2: &VarcComponent<'_>,
   ) -> Result<Flag, DrawError> {
-    let mut transform_new = *component_2.transform();
-    let mut transform_ref = *component_2.transform();
+    let mut transform_new = *{
+      let Ok(parsed) = component_2.transform();
+      parsed
+    };
+    let mut transform_ref = *{
+      let Ok(parsed) = component_2.transform();
+      parsed
+    };
     let Ok(mut cache_new) = ScalarCache::new(env.region_count);
     let Ok(mut cache_ref) = ScalarCache::new(env.region_count);
     let mut deltas_ref = DeltaVec::new();
@@ -2984,7 +2936,9 @@ mod tests {
     glyph: &console_core_font_reading::tables::varc::VarcGlyph<'_>,
     tested: &mut u64,
   ) -> Result<(), DrawError> {
-    for component in glyph.components() {
+    let Ok(parsed_components_3) = glyph.components();
+
+    for component in parsed_components_3 {
       let component_2 = component?;
       let compared = compare_one_transformed_component(env, &component_2)?;
 
@@ -3013,7 +2967,9 @@ mod tests {
     coverage: &console_core_font_reading::tables::layout::CoverageTable<'_>,
     tested: &mut u64,
   ) -> Result<(), DrawError> {
-    for gid16 in coverage.iter() {
+    let Ok(parsed_iter_3) = coverage.iter();
+
+    for gid16 in parsed_iter_3 {
       let gid = GlyphId::from(gid16);
       compare_covered_glyph(env, coverage, gid, tested)?;
 
@@ -3041,9 +2997,8 @@ mod tests {
     coverage: &console_core_font_reading::tables::layout::CoverageTable<'_>,
     gid: GlyphId,
   ) -> Result<u64, DrawError> {
-    let index = coverage
-      .get(gid)
-      .ok_or(ReadError::MalformedData("missing fixture entry"))?;
+    let Ok(parsed_get_2) = coverage.get(gid);
+    let index = parsed_get_2.ok_or(ReadError::MalformedData("missing fixture entry"))?;
     let Ok(coverage_index) = console_core_number_conversion::wrapped::<_, u64>(index);
     Ok(coverage_index)
   }
@@ -3111,21 +3066,15 @@ mod tests {
     Ok(())
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit088_no_arriving_length",
-    expect(
-      explicit088_no_arriving_length,
-      reason = "The path snapshot uses the exact scratch requirement for one glyph in the embedded VARC fixture"
-    )
-  )]
   fn draw_cjk_6868_path(
     font: &FontRef<'_>,
     outlines: &Outlines<'_>,
   ) -> Result<Vec<PathElement>, DrawError> {
     let cmap = font.cmap()?;
-    let gid = cmap.map_codepoint(0x6868_u32).ok_or(
-      console_core_font_reading::ReadError::MalformedData("missing glyph fixture data"),
-    )?;
+    let Ok(parsed_map_codepoint) = cmap.map_codepoint(0x6868_u32);
+    let gid = parsed_map_codepoint.ok_or(console_core_font_reading::ReadError::MalformedData(
+      "missing glyph fixture data",
+    ))?;
     let outlines_outline = outlines.outline(gid)?;
     let outline = outlines_outline.ok_or(console_core_font_reading::ReadError::MalformedData(
       "fixture has no outline for the glyph",

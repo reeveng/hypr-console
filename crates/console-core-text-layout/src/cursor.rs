@@ -92,13 +92,6 @@ impl LayoutCursor {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "public scroll offsets preserve their signed fractional layout pixel representation"
-  )
-)]
 pub struct Scroll {
   pub line: u32,
 
@@ -108,13 +101,6 @@ pub struct Scroll {
 }
 
 impl Scroll {
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "the existing const constructor takes the vertical offset in fractional layout pixels"
-    )
-  )]
   pub const fn new(
     line: u32,
     vertical: f32,

@@ -44,9 +44,9 @@
 //! The host keeps running tasks across panel openings so their rows can still
 //! show progress and offer a way to stop them.
 
-use console_actor::{Actor, SendError};
-use console_concurrency::{LatestReceiver, LatestSender};
-use console_core_external_programs::PrivateLine;
+use console_core_concurrency_actors::{Actor, SendError};
+use console_operating_system_workers::{LatestReceiver, LatestSender};
+use console_device_external_programs::PrivateLine;
 use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_state_machine::process::{self, Process};
@@ -438,20 +438,6 @@ pub(super) enum RowChanges {
   Layout,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit044_no_ambient_value",
-  allow(
-    explicit044_no_ambient_value,
-    reason = "task progress crosses independently owned panel actors, so its process-wide revision is the value broadcast to every live drawing loop before each actor reads its own task state"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit068_no_global_mutable_state",
-  expect(
-    explicit068_no_global_mutable_state,
-    reason = "task wakeups can be coalesced across panel surfaces, while the task actor owns the authoritative state"
-  )
-)]
 static TASK_REVISION: AtomicU64 = AtomicU64::new(0);
 
 fn progress_changed() -> Result<(), Never> {
@@ -592,8 +578,8 @@ fn stopping(named: &WhileRunning) -> Result<Act, Never> {
   Ok(stop)
 }
 
-pub fn kept() -> Result<console_actor::Booted<Tasks>, console_actor::BootError> {
-  crate::background_work::PROCESS_JOBS.run(console_actor::boot::<Tasks, _>(()))
+pub fn kept() -> Result<console_core_concurrency_actors::Booted<Tasks>, console_core_concurrency_actors::BootError> {
+  crate::background_work::PROCESS_JOBS.run(console_core_concurrency_actors::boot::<Tasks, _>(()))
 }
 
 pub fn start_from(tasks: &Actor<Tasks>, task: Task, row: Option<&Command>) -> Result<(), Never> {
@@ -647,7 +633,7 @@ fn sent(tasks: &Actor<Tasks>, event: TaskEvent) -> Result<Vec<TaskEffect>, Never
   Ok(match tasks.send(event) {
     Ok(effects) => effects,
     Err(SendError::MachineDefect(effects)) => effects,
-    Err(SendError::Closed) => {
+    Err(SendError::Closed | SendError::Stopped(_) | SendError::TimedOut) => {
       console_core_logging::warn!(
         "console-panel: what is running is no longer kept, so a task was neither started nor heard"
       );
@@ -684,13 +670,6 @@ fn carry(
 }
 
 fn retained_reply(then: &Reply) -> Result<Reply, Never> {
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "a public task completion closure remains registered for later commands while this worker retains its own invocation"
-    )
-  )]
   let retained = then.clone();
   Ok(retained)
 }
@@ -882,7 +861,7 @@ mod tests {
 
   use std::process::Stdio;
 
-  use console_core_external_programs::Program;
+  use console_device_external_programs::{ExternalCommand as _, Program};
   use console_operating_system::program_lifetime::forked;
 
   use crate::page::Aside;

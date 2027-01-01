@@ -6,6 +6,9 @@ rust-version.workspace = true
 license.workspace = true
 description = "The fonts and tables the font reader, metrics and hinting crates are tested against."
 
+[package.metadata.console]
+freestanding = "alloc"
+
 [dependencies]
 console-core-iteration.workspace = true
 console-core-arithmetic.workspace = true

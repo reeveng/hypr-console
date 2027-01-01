@@ -46,7 +46,7 @@ fn layers() -> Result<BTreeSet<String>, Failure> {
     console_program_lifetime::capture_output(),
     {
       let Ok(prepared_command) =
-        console_core_external_programs::command_for(env!("CARGO_BIN_EXE_console-keyboard"));
+        console_device_external_programs::command_for(env!("CARGO_BIN_EXE_console-keyboard"));
       prepared_command
     }
     .arg("--list-layers"),

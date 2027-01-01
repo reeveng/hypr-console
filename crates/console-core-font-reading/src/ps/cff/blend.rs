@@ -90,7 +90,10 @@ impl<'a> BlendState<'a> {
         let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(value_4);
         migrated_value
       })?;
-      *scalar = region.compute_scalar(self.coords);
+      *scalar = {
+        let Ok(parsed) = region.compute_scalar(self.coords);
+        parsed
+      };
     }
 
     self.data = Some(data_2);
@@ -110,7 +113,8 @@ impl<'a> BlendState<'a> {
     })
     .map_err(Error::Read)?;
 
-    Ok(map_err.compute_scalar(self.coords))
+    let Ok(parsed_compute_scalar) = map_err.compute_scalar(self.coords);
+    Ok(parsed_compute_scalar)
   }
 }
 

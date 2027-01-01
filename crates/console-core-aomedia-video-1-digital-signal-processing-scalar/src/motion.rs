@@ -3,7 +3,6 @@
 //! for the separated passes. Forward-strided vector loads use the hull of
 //! eight rows. Negative strides collect row slices in interpolation order.
 
-use console_core_application_programming_interface_compatibility::NativeSize;
 use console_core_geometry::{Point, Size};
 use console_core_never::Never;
 use console_core_number_conversion::{index, indices};
@@ -16,15 +15,8 @@ use core::cmp::Ordering;
 use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout};
 
 const MAX_BLOCK: u64 = 128;
-pub const SCRATCH_COLUMNS: NativeSize = 128;
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  allow(
-    explicit051_no_machine_width,
-    reason = "the fixed row count is used as a Rust array length on every target"
-  )
-)]
-pub const SCRATCH_ROWS: NativeSize = 135;
+pub const SCRATCH_COLUMNS: usize = 128;
+pub const SCRATCH_ROWS: usize = 135;
 
 #[inline]
 pub fn horizontal_windows<Sample>(
@@ -153,7 +145,7 @@ impl<'a, Pixel> PlaneRef<'a, Pixel> {
     stride: i64,
   ) -> Result<Self, RowLayoutError> {
     let layout = RowLayout::new(size, first, stride)?;
-    layout.validate_len(data.len())?;
+    layout.validate_slice(data)?;
 
     Ok(Self {
       data,
@@ -183,7 +175,7 @@ impl<'a, Pixel> PlaneMut<'a, Pixel> {
     stride: i64,
   ) -> Result<Self, RowLayoutError> {
     let layout = RowLayout::new(size, first, stride)?;
-    layout.validate_len(data.len())?;
+    layout.validate_slice(data)?;
 
     Ok(Self { data, layout, size })
   }

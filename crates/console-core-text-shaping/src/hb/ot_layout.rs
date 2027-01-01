@@ -83,7 +83,9 @@ pub fn hb_ot_layout_has_kerning(
 
 fn kerning_presence(
   face: &Shaper,
-  matches_kind: impl Fn(&console_core_font_reading::tables::kern::Subtable<'_>) -> bool,
+  matches_kind: impl Fn(
+    &console_core_font_reading::tables::kern::Subtable<'_>,
+  ) -> Result<console_core_font_reading::Presence, Never>,
 ) -> Result<crate::explicit_answers::Presence, Never> {
   use crate::explicit_answers::Presence;
   let kern = match &face.aat_tables.kern {
@@ -91,15 +93,17 @@ fn kerning_presence(
     None => return Ok(Presence::Absent),
   };
 
-  for result in kern.0.subtables() {
+  let Ok(parsed_subtables) = kern.0.subtables();
+
+  for result in parsed_subtables {
     let subtable = match result {
       Ok(entry) => entry,
       Err(_malformed_subtable) => continue,
     };
 
-    match Presence::from(matches_kind(&subtable)) {
-      Presence::Present => return Ok(Presence::Present),
-      Presence::Absent => {}
+    match matches_kind(&subtable) {
+      Ok(console_core_font_reading::Presence::Present) => return Ok(Presence::Present),
+      Ok(console_core_font_reading::Presence::Absent) => {}
     }
   }
 
@@ -110,14 +114,20 @@ fn kerning_presence(
 pub fn hb_ot_layout_has_machine_kerning(
   face: &Shaper,
 ) -> Result<crate::explicit_answers::Presence, Never> {
-  kerning_presence(face, |subtable| subtable.is_state_machine())
+  kerning_presence(face, |subtable| subtable.state_machine_presence())
 }
 
 #[must_use]
 pub fn hb_ot_layout_has_cross_kerning(
   face: &Shaper,
 ) -> Result<crate::explicit_answers::Presence, Never> {
-  kerning_presence(face, |subtable| subtable.is_cross_stream())
+  kerning_presence(face, |subtable| {
+    use crate::explicit_answers::KerningAxis;
+    Ok(match subtable.kerning_axis() {
+      Ok(KerningAxis::Across) => console_core_font_reading::Presence::Present,
+      Ok(KerningAxis::Along) => console_core_font_reading::Presence::Absent,
+    })
+  })
 }
 
 pub fn _hb_ot_layout_set_glyph_props(

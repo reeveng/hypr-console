@@ -20,9 +20,9 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use console_core_atomic_writes::{Effect, Reader, Stored, filesystem};
+use console_operating_system_atomic_writes::{Effect, Reader, Stored, filesystem};
 use console_core_never::Never;
-use console_core_places::Base;
+use console_device_locations::Base;
 use console_core_search::{Catalogue, Match, Query, Term};
 
 pub const CATALOGUE: &str = "catalog";
@@ -84,7 +84,7 @@ pub struct CatalogueEntry {
 }
 
 pub fn books_folder(home: &Path) -> Result<PathBuf, Never> {
-  console_core_places::books_under(home)
+  console_device_locations::books_under(home)
 }
 
 #[must_use = "this effect does nothing until it is run"]
@@ -114,7 +114,7 @@ pub fn catalogue<Files: Reader>(
   at: &Path,
 ) -> impl Effect<BTreeMap<String, CatalogueEntry>, Never, Files> {
   move |files: &mut Files| {
-    let Ok(contents) = console_core_atomic_writes::read(at).run(files);
+    let Ok(contents) = console_operating_system_atomic_writes::read(at).run(files);
 
     match contents {
       Stored::Text(text) => read_catalogue(&text),

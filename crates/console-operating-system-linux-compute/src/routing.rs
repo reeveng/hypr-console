@@ -12,12 +12,12 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, VecDeque};
 use std::io;
 use std::num::NonZeroU64;
-use console_waiting::clock::Instant;
+use console_operating_system_waiting::clock::Instant;
 
 use console_core_never::Never;
 use console_core_state_machine::SingleEffectMachine;
 use console_core_time::{MonotonicClock, monotonic_time};
-use console_waiting::clock::SystemMonotonicClock;
+use console_operating_system_waiting::clock::SystemMonotonicClock;
 
 use super::{Target, Vulkan};
 

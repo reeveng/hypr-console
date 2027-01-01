@@ -7,7 +7,7 @@
 //! second Login cannot race the first. A refusal clears the pattern and keeps the cursor
 //! where it was, because the hand that drew it is about to draw it again.
 //!
-//! The bar over the ring is a machine of its own, `console_status_bar::lock_screen`,
+//! The bar over the ring is a machine of its own, `console_application_status_bar::lock_screen`,
 //! held beside the greeting and handed what is its: what the machine read, a tap
 //! that landed on it, and the pad while the pad is on it. Up from a dot with
 //! nothing above it is the pad going onto the bar, and a finger put down on the
@@ -24,7 +24,7 @@ use console_input_event_devices::presses::ButtonPress;
 use console_login_pattern::{Clicked, Direction, LOGIN_SIZE, Pattern, Target, Touch};
 use console_login_window::protocol::{FromGreeter, ToGreeter};
 use console_program_contract::Exit;
-use console_status_bar::lock_screen::{LockScreenBar, LockScreenBarEffect, LockScreenBarEvent};
+use console_application_status_bar::lock_screen::{LockScreenBar, LockScreenBarEffect, LockScreenBarEvent};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Status {
@@ -489,8 +489,8 @@ mod tests {
   use super::*;
   use console_core_state_machine::{run, run_from};
   use console_login_pattern::{DOTS, Target};
-  use console_status_bar::lock_screen::{Menu, Power};
-  use console_status_bar::showing::BarAction;
+  use console_application_status_bar::lock_screen::{Menu, Power};
+  use console_application_status_bar::showing::BarAction;
 
   fn press_events(presses: &[ButtonPress]) -> Result<Vec<GreeterEvent>, Never> {
     Ok(

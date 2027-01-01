@@ -16,7 +16,7 @@
 //! not private. A session with no runtime directory is a fault to say, not a
 //! reason to move the socket somewhere anybody can stand.
 //!
-//! `console-core-temporary-directories` is where a place to put something for
+//! `console-operating-system-temporary-directories` is where a place to put something for
 //! a while is asked for, and it is the one crate this rule does not ask: what
 //! it hands back should be made under the runtime directory, by a call that
 //! fails if the name was already there, with a mode only its owner passes.
@@ -37,7 +37,7 @@ use rustc_lint::{LateContext, LateLintPass};
 
 dylint_linting::declare_late_lint! {
     /// EXPLICIT085: no `std::env::temp_dir` and no literal under `/tmp`,
-    /// `/var/tmp` or `/dev/shm` outside `console-core-temporary-directories`.
+    /// `/var/tmp` or `/dev/shm` outside `console-operating-system-temporary-directories`.
     pub EXPLICIT085_NO_SHARED_TEMPORARY,
     Warn,
     "a name in a directory everybody can write to is a name somebody else can make first"
@@ -46,7 +46,7 @@ dylint_linting::declare_late_lint! {
 const SHARED: [&str; 3] = ["/tmp", "/var/tmp", "/dev/shm"];
 
 fn owns_the_question(cx: &LateContext<'_>) -> bool {
-    cx.tcx.crate_name(LOCAL_CRATE).as_str() == "console_core_temporary_directories"
+    cx.tcx.crate_name(LOCAL_CRATE).as_str() == "console_operating_system_temporary_directories"
 }
 
 fn is_shared(said: &str) -> bool {
@@ -96,7 +96,7 @@ impl<'tcx> LateLintPass<'tcx> for Explicit085NoSharedTemporary {
             expr.span,
             format!("`{named}` is a place every user of this machine can write to"),
             None,
-            "ask `console-core-temporary-directories` for somewhere to put it, which is made under \
+            "ask `console-operating-system-temporary-directories` for somewhere to put it, which is made under \
              the session's own runtime directory by a call that fails when the name is already \
              there. A session with no runtime directory is a fault to say rather than a reason to \
              stand somewhere shared. Where the path is only a value and nothing is ever made at it, \

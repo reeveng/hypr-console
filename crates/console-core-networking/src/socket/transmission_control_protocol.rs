@@ -610,13 +610,6 @@ pub enum CongestionControl {
 }
 
 #[derive(Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  allow(
-    explicit048_no_unreal_state,
-    reason = "The TCP state is explicit. Receive FIN, retransmission, peer SACK capability, Nagle and SYN acknowledgment policy are independent of each other and of the optional socket settings."
-  )
-)]
 pub struct Socket<'a> {
   state: State,
   timer: Timer,

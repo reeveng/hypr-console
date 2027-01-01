@@ -6,6 +6,9 @@ rust-version.workspace = true
 license.workspace = true
 description = "Read what the compositor says when no one asked."
 
+[package.metadata.console]
+freestanding = "alloc"
+
 [dependencies]
 console-core-never.workspace = true
 

@@ -1,0 +1,10 @@
+[package]
+name = "console-operating-system-relative-paths"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Check relative filesystem paths before joining them to a base directory"
+
+[lints]
+workspace = true

@@ -9,20 +9,6 @@ pub enum AngleUnit {
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit065_checked_constructors",
-  expect(
-    explicit065_checked_constructors,
-    reason = "Angle stores a value and its unit, and parsing can refuse text while programmatic values use the same public representation"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the public number is measured in the adjacent AngleUnit"
-  )
-)]
 pub struct Angle {
   pub number: f64,
   pub unit: AngleUnit,
@@ -30,13 +16,6 @@ pub struct Angle {
 
 impl Angle {
   #[inline]
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "the public number is measured in the adjacent AngleUnit"
-    )
-  )]
   pub fn new(
     number: f64,
     unit: AngleUnit,

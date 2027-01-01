@@ -1,0 +1,43 @@
+warning: caller-buffer operation creates a heap-backed `Vec`
+  --> $DIR/scratch.rs:10:14
+   |
+LL |     let _a = vec![0; dst.len()];
+   |              ^^^^^^^^^^^^^^^^^^
+   |
+   = help: work in place or expose the scratch size and accept caller storage. Report insufficient capacity before writing
+   = note: `#[warn(explicit144_hidden_scratch)]` on by default
+
+warning: caller-buffer operation creates a heap-backed `Vec`
+  --> $DIR/scratch.rs:11:22
+   |
+LL |     let _b: Vec<_> = dst.iter().copied().collect();
+   |                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: work in place or expose the scratch size and accept caller storage. Report insufficient capacity before writing
+
+warning: caller-buffer operation creates a heap-backed `Vec`
+  --> $DIR/scratch.rs:12:14
+   |
+LL |     let _c = dst.to_vec();
+   |              ^^^^^^^^^^^^
+   |
+   = help: work in place or expose the scratch size and accept caller storage. Report insufficient capacity before writing
+
+warning: caller-buffer operation creates a heap-backed `Vec`
+  --> $DIR/scratch.rs:13:14
+   |
+LL |     let _d = Vec::<u8>::with_capacity(2);
+   |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: work in place or expose the scratch size and accept caller storage. Report insufficient capacity before writing
+
+warning: caller-buffer operation creates a heap-backed `Vec`
+  --> $DIR/scratch.rs:18:22
+   |
+LL |         let _bytes = Vec::from(*dst);
+   |                      ^^^^^^^^^^^^^^^
+   |
+   = help: work in place or expose the scratch size and accept caller storage. Report insufficient capacity before writing
+
+warning: 5 warnings emitted
+

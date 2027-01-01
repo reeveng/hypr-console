@@ -30,16 +30,8 @@ impl<'a> Index<'a> {
     }
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Index::count` method returns `u32` directly in the existing parser interface"
-    )
-  )]
-  pub fn count(&self) -> u32 {
-    match self {
+  pub fn count(&self) -> Result<u32, console_core_never::Never> {
+    Ok(match self {
       Self::Empty => 0,
       Self::Format1(ix) => {
         let Ok(count) = ix.count();
@@ -51,35 +43,29 @@ impl<'a> Index<'a> {
 
         count
       }
-    }
+    })
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Index::subr_bias` method returns `i32` directly in the existing parser interface"
-    )
-  )]
-  pub fn subr_bias(&self) -> i32 {
-    let count = self.count();
+  pub fn subr_bias(&self) -> Result<i32, console_core_never::Never> {
+    let Ok(count) = self.count();
 
-    match ::core::cmp::Ord::cmp(
-      &::core::convert::identity(count),
-      &::core::convert::identity(1240),
-    ) {
-      ::core::cmp::Ordering::Less => 107,
-      ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
-        match ::core::cmp::Ord::cmp(
-          &::core::convert::identity(count),
-          &::core::convert::identity(33900),
-        ) {
-          ::core::cmp::Ordering::Less => 1131,
-          ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => 32768,
+    Ok(
+      match ::core::cmp::Ord::cmp(
+        &::core::convert::identity(count),
+        &::core::convert::identity(1240),
+      ) {
+        ::core::cmp::Ordering::Less => 107,
+        ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => {
+          match ::core::cmp::Ord::cmp(
+            &::core::convert::identity(count),
+            &::core::convert::identity(33900),
+          ) {
+            ::core::cmp::Ordering::Less => 1131,
+            ::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater => 32768,
+          }
         }
-      }
-    }
+      },
+    )
   }
 
   pub fn size_in_bytes(&self) -> Result<u64, ReadError> {
@@ -110,16 +96,8 @@ impl<'a> Index<'a> {
     }
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Index::off_size` method returns `u8` directly in the existing parser interface"
-    )
-  )]
-  pub fn off_size(&self) -> u8 {
-    match self {
+  pub fn off_size(&self) -> Result<u8, console_core_never::Never> {
+    Ok(match self {
       Self::Empty => 0,
       Self::Format1(ix) => {
         let Ok(off_size) = ix.off_size();
@@ -131,7 +109,7 @@ impl<'a> Index<'a> {
 
         off_size
       }
-    }
+    })
   }
 }
 
@@ -465,7 +443,7 @@ mod tests {
     let Ok(built_off_size) = test_built_off_size(&index);
     assert_eq!(built_off_size, offset_size);
     let expected_count = u32::try_from(count)?;
-    assert_eq!(index.count(), expected_count);
+    assert_eq!(index.count(), Ok(expected_count));
 
     test_ordinal(count, &index)
   }

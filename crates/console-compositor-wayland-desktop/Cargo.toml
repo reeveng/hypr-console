@@ -1,0 +1,58 @@
+[package]
+name = "console-compositor-wayland-desktop"
+version = "0.1.0"
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Wayland protocol dispatch, desktop state and scene presentation."
+
+[package.metadata.console]
+host-services = []
+test-host-services = ["Network"]
+
+[features]
+default = ["kms"]
+kms = ["dep:console-compositor-graphics", "console-operating-system/kms", "console-compositor-wayland-buffers/kms"]
+vulkan = ["kms", "console-compositor-graphics/vulkan"]
+
+[dependencies]
+console-compositor-commands.workspace = true
+console-compositor-configuration = { path = "../console-compositor-configuration" }
+console-compositor-core.workspace = true
+console-compositor-cursor.workspace = true
+console-compositor-graphics = { path = "../console-compositor-graphics", optional = true }
+console-compositor-layout.workspace = true
+console-compositor-wayland-buffers = { path = "../console-compositor-wayland-buffers", default-features = false }
+console-compositor-wayland-seat = { path = "../console-compositor-wayland-seat" }
+console-core-arithmetic.workspace = true
+console-core-color.workspace = true
+console-core-computer-concepts.workspace = true
+console-core-display-modes.workspace = true
+console-core-effect-hosted.workspace = true
+console-core-finite-numbers.workspace = true
+console-core-geometry.workspace = true
+console-core-iteration.workspace = true
+console-core-logging = { workspace = true, features = ["std"] }
+console-core-never.workspace = true
+console-core-number-conversion.workspace = true
+console-core-picture-scaling = { path = "../console-core-picture-scaling", default-features = false }
+console-core-pixel-buffers.workspace = true
+console-core-screen-orientation.workspace = true
+console-core-state-machine.workspace = true
+console-core-time.workspace = true
+console-device-locations.workspace = true
+console-device-palette.workspace = true
+console-device-preferences.workspace = true
+console-input-event-devices.workspace = true
+console-operating-system = { workspace = true, features = ["wayland-server", "wayland-surface"] }
+console-operating-system-atomic-writes.workspace = true
+console-operating-system-descriptors.workspace = true
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+console-operating-system-waiting.workspace = true
+criterion.workspace = true
+
+[lints]
+workspace = true

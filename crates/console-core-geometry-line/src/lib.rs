@@ -54,26 +54,12 @@ impl<T> LineSegment<T> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "crossings hold two dimensionless fractions along the corresponding lines"
-  )
-)]
 pub struct Crossing {
   pub first_fraction: f64,
   pub second_fraction: f64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "projection returns a dimensionless fraction and squared distance in the caller's arbitrary coordinate units"
-  )
-)]
 pub struct Projection {
   pub fraction: f64,
   pub distance_squared: f64,
@@ -91,13 +77,6 @@ impl LineSegment<f64> {
   }
 
   #[inline]
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "the interpolation fraction is a dimensionless multiple of the segment displacement"
-    )
-  )]
   pub const fn point_at(&self, fraction: f64) -> Result<Point<f64>, Never> {
     self.start.interpolate(self.end, fraction)
   }

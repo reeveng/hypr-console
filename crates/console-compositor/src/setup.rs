@@ -73,13 +73,6 @@ impl Question for SessionClients {
 pub struct Outputs;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the wrapped numeric field is a refresh frequency in hertz"
-  )
-)]
 pub struct RefreshHertz(pub f64);
 
 impl fmt::Display for RefreshHertz {
@@ -89,13 +82,6 @@ impl fmt::Display for RefreshHertz {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the wrapped field is a dimensionless ratio of physical to logical pixels"
-  )
-)]
 pub struct OutputScale(pub f64);
 
 impl fmt::Display for OutputScale {
@@ -122,6 +108,65 @@ impl From<bool> for TouchUpdate {
       true => Self::Rotate,
       false => Self::Preserve,
     }
+  }
+}
+
+impl TouchUpdate {
+  pub fn for_transform(connector: &str, previous: i64, next: i64) -> Result<Self, Never> {
+    Ok(match ConnectorKind::of(connector) {
+      Ok(ConnectorKind::EmbeddedDisplayPort) => Self::from(previous != next),
+      Ok(ConnectorKind::OtherPanel | ConnectorKind::External) | Err(InvalidConnector) => {
+        Self::Preserve
+      }
+    })
+  }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConnectorKind {
+  EmbeddedDisplayPort,
+  OtherPanel,
+  External,
+}
+
+impl ConnectorKind {
+  pub fn of(name: &str) -> Result<Self, InvalidConnector> {
+    let port = connector_port(name)?;
+    Ok(match port.split_once('-') {
+      Some(("eDP", _)) => Self::EmbeddedDisplayPort,
+      Some(("LVDS" | "DSI", _)) => Self::OtherPanel,
+      Some(_) | None => Self::External,
+    })
+  }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InvalidConnector;
+
+#[doc = "A connector is a single path component. Secondary DRM cards use the canonical card0: through card63: prefix."]
+pub fn check_connector(name: &str) -> Result<(), InvalidConnector> {
+  connector_port(name).map(|_| ())
+}
+
+fn connector_port(name: &str) -> Result<&str, InvalidConnector> {
+  let port = match name.split_once(':') {
+    None => name,
+    Some((prefix, port)) => {
+      let number = prefix.strip_prefix("card").ok_or(InvalidConnector)?;
+
+      match (number.as_bytes(), number.parse::<u8>()) {
+        ([b'0'] | [b'1'..=b'9', ..], Ok(0..=63)) => port,
+        _ => return Err(InvalidConnector),
+      }
+    }
+  };
+  let invalid = port
+    .bytes()
+    .find(|byte| !matches!(*byte, b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-'));
+
+  match (port, invalid) {
+    ("", _) | (_, Some(_)) => Err(InvalidConnector),
+    (_, None) => Ok(port),
   }
 }
 
@@ -685,6 +730,31 @@ pub fn configure_outputs(rules: &[OutputRule<'_>]) -> Result<Script, Never> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn only_a_secondary_card_can_qualify_a_connector() {
+    for name in ["DP-1", "card0:eDP-1", "card2:DP-1", "card63:HDMI-A-1"] {
+      assert_eq!(check_connector(name), Ok(()), "{name}");
+    }
+
+    for name in [
+      "",
+      "card:DP-1",
+      "card02:DP-1",
+      "card64:DP-1",
+      "card+1:DP-1",
+      "card2:",
+      "other:DP-1",
+      "card2:DP:1",
+      "card2:../DP-1",
+      "card2:DP/1",
+      r"card2:DP-1\x",
+      "card2:DP-1\n",
+    ] {
+      assert_eq!(check_connector(name), Err(InvalidConnector), "{name:?}");
+      assert_eq!(ConnectorKind::of(name), Err(InvalidConnector), "{name:?}");
+    }
+  }
 
   #[test]
   fn confirmation_tolerates_rounding_but_requires_mode_and_scale() {

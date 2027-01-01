@@ -39,7 +39,7 @@
 //! has an ink and a ground in hand, and a reader should not have to know which
 //! of the two functions cares.
 
-use crate::{Color, Rgba};
+use crate::{Color, Hue, Oklch, Rgba};
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use console_core_bytes::hex::{self, Case};
 use console_core_finite_numbers::FiniteF64;
@@ -97,13 +97,6 @@ impl From<bool> for TransferCurve {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the channel is a normalized linear RGB component passed to the sRGB transfer function"
-  )
-)]
 fn to_srgb(channel: f64) -> Result<f64, Never> {
   Ok(match TransferCurve::from(channel <= 0.0031308) {
     TransferCurve::Linear => 12.92 * channel,
@@ -111,13 +104,6 @@ fn to_srgb(channel: f64) -> Result<f64, Never> {
   })
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the channel is a normalized sRGB component passed to the inverse transfer function"
-  )
-)]
 pub fn to_linear(channel: f64) -> Result<f64, Never> {
   Ok(match TransferCurve::from(channel <= 0.04045) {
     TransferCurve::Linear => channel / 12.92,
@@ -125,44 +111,7 @@ pub fn to_linear(channel: f64) -> Result<f64, Never> {
   })
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the wrapped hue angle is measured in degrees"
-  )
-)]
-pub struct Hue(pub f64);
-
-impl fmt::Display for Hue {
-  fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-    self.0.fmt(out)
-  }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "lightness and chroma are dimensionless coordinates in the Oklch color space"
-  )
-)]
-pub struct Oklch {
-  pub lightness: f64,
-  pub chroma: f64,
-  pub hue: Hue,
-}
-
 #[derive(Debug, Clone, Copy)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "all three fields are dimensionless Cartesian coordinates in the Oklab color space"
-  )
-)]
 struct Oklab {
   lightness: f64,
   a: f64,
@@ -244,39 +193,14 @@ impl Oklab {
 }
 
 impl Oklch {
-  pub const BLACK: Self = Self {
-    lightness: 0.0,
-    chroma: 0.0,
-    hue: Hue(0.0),
-  };
-
-  pub const WHITE: Self = Self {
-    lightness: 1.0,
-    ..Self::BLACK
-  };
-
   pub fn of(color: Rgba) -> Result<Oklch, Never> {
     Color::from(color).oklch()
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "lightness is the dimensionless Oklch lightness coordinate"
-    )
-  )]
   pub fn at(self, lightness: f64) -> Result<Self, Never> {
     Ok(Oklch { lightness, ..self })
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "chroma is the dimensionless radial coordinate in the Oklch color space"
-    )
-  )]
   pub fn with(self, chroma: f64) -> Result<Self, Never> {
     Ok(Oklch { chroma, ..self })
   }
@@ -689,13 +613,6 @@ pub fn lightness_contrast(ink: Ansi<'_>, ground: Ground<'_>) -> Result<f64, Neve
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "both thresholds are dimensionless: a WCAG contrast ratio and an APCA lightness contrast score"
-  )
-)]
 pub struct Floor {
   pub ratio: f64,
   pub lightness_contrast: f64,
@@ -751,13 +668,6 @@ impl fmt::Display for Floor {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "alpha is the dimensionless fraction of foreground mixed into each channel"
-  )
-)]
 pub fn over(ink: Ansi<'_>, ground: Ground<'_>, alpha: f64) -> Result<String, Never> {
   let Ok(top) = bytes(ink.0);
   let Ok(bottom) = bytes(ground.0);
@@ -896,13 +806,6 @@ pub fn to_oklch(code: &str) -> Result<Oklch, Never> {
   Oklch::of(color)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "amount is an offset in the dimensionless Oklch lightness coordinate"
-  )
-)]
 pub fn lift(code: &str, amount: f64) -> Result<String, Never> {
   let Ok(color) = to_oklch(code);
   let Ok(lifted) = color.at((color.lightness + amount).min(1.0));

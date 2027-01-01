@@ -14,7 +14,7 @@ use console_core_arguments::{Command, Operands, Subcommand, ValidationError, rea
 use console_core_never::Never;
 use console_core_words::Words;
 use console_panel_user_interface::picker::{Again, Alone, alone, gone, mark_drawn};
-use console_waiting::clock::{Clock, LiveClock};
+use console_operating_system_waiting::clock::{Clock, LiveClock};
 
 const KEPT: console_core_time::Duration = console_core_time::Duration::from_secs(30);
 

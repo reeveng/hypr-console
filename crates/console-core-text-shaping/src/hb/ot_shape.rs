@@ -30,13 +30,6 @@ use crate::hb::unicode::hb_gc::{
 use crate::{Direction, Feature, Language, Script};
 use core::ptr;
 
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  expect(
-    explicit048_no_unreal_state,
-    reason = "Script and language are optional inputs independent of morx support, mark widths and fallback positioning"
-  )
-)]
 pub struct hb_ot_shape_planner_t<'a> {
   pub face: &'a Shaper<'a>,
   pub direction: Direction,
@@ -380,7 +373,7 @@ impl<'a> hb_ot_shape_planner_t<'a> {
       positioning,
       apply_morx,
       tracking: self.face.tracking,
-      user_features: <::std::vec::Vec<crate::hb::common::Feature> as ::core::convert::From<
+      user_features: <::alloc::vec::Vec<crate::hb::common::Feature> as ::core::convert::From<
         &[crate::hb::common::Feature],
       >>::from(features),
     };

@@ -8,7 +8,8 @@ use std::io;
 use std::process::Output;
 
 use console_core_arguments::{Operands, Reason, Subcommand, ValidationError};
-use console_core_external_programs::{LocalPrograms, Program, Programs};
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::{LocalPrograms, Program, Programs};
 use console_core_never::Never;
 use console_core_state_machine::{
   EffectDependencies, Service, SingleEffectMachine, SingleTransition,
@@ -201,7 +202,7 @@ fn nmcli(arguments: &[&str]) -> io::Result<String> {
 fn captured<Dependency: Programs>(
   program: Program,
   arguments: &[&str],
-) -> impl console_core_external_programs::Effect<String, io::Error, Dependency> {
+) -> impl console_device_external_programs::Effect<String, io::Error, Dependency> {
   move |programs: &mut Dependency| {
     let Ok(mut command) = program.command();
     let output = programs.capture(command.env("LC_ALL", "C").args(arguments))?;
@@ -438,7 +439,7 @@ fn connect(programs: &mut LocalPrograms, join: &Join) -> io::Result<()> {
 }
 
 fn connect_with_password(mut command: std::process::Command, name: &str) -> io::Result<()> {
-  let line = console_core_external_programs::PrivateLine::from_pipe()?;
+  let line = console_device_external_programs::PrivateLine::from_pipe()?;
   let Ok(connection) = wifi::joining_with_password(name);
   let status = line.run(command.args(&connection.arguments))?;
 

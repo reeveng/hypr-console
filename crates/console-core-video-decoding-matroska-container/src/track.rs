@@ -66,23 +66,9 @@ impl TrackKind {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "this is the representation of a luminance measured in nits, including fractional values read from mastering metadata"
-  )
-)]
 pub struct LuminanceNits(pub f64);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "this is the representation of an angle measured in degrees, including fractional angles read from projection metadata"
-  )
-)]
 pub struct Degrees(pub f64);
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -280,13 +266,6 @@ pub struct Sample {
 }
 
 #[derive(Clone, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  allow(
-    explicit048_no_unreal_state,
-    reason = "each flag is an element of its own in a TrackEntry -- FlagEnabled, FlagDefault, FlagForced, FlagHearingImpaired, FlagLacing -- that a muxer writes independently of the others, so every combination is one a file may hold, and the absences beside them are elements a file may leave out"
-  )
-)]
 pub struct Track {
   pub number: u64,
   pub uid: u64,

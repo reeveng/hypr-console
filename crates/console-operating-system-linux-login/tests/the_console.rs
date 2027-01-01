@@ -1,3 +1,5 @@
+#![cfg(target_os = "linux")]
+
 //! The console is opened without being taken.
 //!
 //! systemd starts the login window as the leader of a session with no
@@ -59,7 +61,7 @@ fn opened_in_a_session_of_its_own(how: &str) -> Result<Owned, io::Error> {
   let child = console_program_lifetime::Effect::run(
     console_program_lifetime::wait_for_exit(),
     {
-      let Ok(prepared_command) = console_core_external_programs::command_for(this_test);
+      let Ok(prepared_command) = console_device_external_programs::command_for(this_test);
       prepared_command
     }
     .args([
@@ -79,13 +81,6 @@ fn opened_in_a_session_of_its_own(how: &str) -> Result<Owned, io::Error> {
 }
 
 #[test]
-#[cfg_attr(
-  dylint_lib = "explicit026_env_read_once",
-  allow(
-    explicit026_env_read_once,
-    reason = "this test is its own child, and the environment it is started with is the only thing the parent can hand it"
-  )
-)]
 fn a_session_leader_that_opens_the_console() -> Result<(), Box<dyn Error>> {
   let how = match std::env::var(OPENING) {
     Ok(how) => how,

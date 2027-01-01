@@ -6,13 +6,6 @@ use crate::FontResolver;
 use crate::{ImageHrefResolver, ImageRendering, ShapeRendering, Size, TextRendering};
 
 #[derive(Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "The public dpi and font_size fields use dots per inch and CSS pixels respectively"
-  )
-)]
 pub struct Options<'a> {
   pub resources_dir: Option<std::path::PathBuf>,
 
@@ -38,40 +31,12 @@ pub struct Options<'a> {
   pub font_resolver: FontResolver<'a>,
 
   #[cfg(feature = "text")]
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "Nested SVG trees read the same immutable font database and fontdb_mut copies the database before editing it"
-    )
-  )]
-  pub console_core_font_database: Arc<console_core_font_database::Database>,
+  pub console_operating_system_font_database: Arc<console_operating_system_font_database::Database>,
 
   pub style_sheet: Option<String>,
 }
 
 impl Default for Options<'_> {
-  #[cfg_attr(
-    dylint_lib = "explicit049_no_recursion",
-    expect(
-      explicit049_no_recursion,
-      reason = "Default constructs deferred image resolvers. They enter the document depth limit when actually called"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit004_no_panic",
-    expect(
-      explicit004_no_panic,
-      reason = "Both constant viewport dimensions are finite and strictly positive"
-    )
-  )]
-  #[cfg_attr(
-    all(feature = "text", dylint_lib = "explicit081_no_shared_ownership"),
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "The frozen font catalogue can be reused by multiple nested document readers"
-    )
-  )]
   fn default() -> Options<'static> {
     Options {
       resources_dir: None,
@@ -92,8 +57,8 @@ impl Default for Options<'_> {
       #[cfg(feature = "text")]
       font_resolver: FontResolver::default(),
       #[cfg(feature = "text")]
-      console_core_font_database: Arc::new({
-        let Ok(explicit_value) = console_core_font_database::Database::new();
+      console_operating_system_font_database: Arc::new({
+        let Ok(explicit_value) = console_operating_system_font_database::Database::new();
         explicit_value
       }),
       style_sheet: None,
@@ -102,13 +67,6 @@ impl Default for Options<'_> {
 }
 
 impl Options<'_> {
-  #[cfg_attr(
-    dylint_lib = "explicit086_no_climbing_join",
-    expect(
-      explicit086_no_climbing_join,
-      reason = "resources_dir is the resolution base for SVG file references. Relative references are permitted to name a parent directory"
-    )
-  )]
   pub fn get_abs_path(
     &self,
     rel_path: &std::path::Path,
@@ -120,21 +78,7 @@ impl Options<'_> {
   }
 
   #[cfg(feature = "text")]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "The established public accessor lends a mutable font database directly"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "Copy-on-write keeps each nested parser’s shared immutable font database isolated from later edits"
-    )
-  )]
-  pub fn fontdb_mut(&mut self) -> &mut console_core_font_database::Database {
-    Arc::make_mut(&mut self.console_core_font_database)
+  pub fn fontdb_mut(&mut self) -> &mut console_operating_system_font_database::Database {
+    Arc::make_mut(&mut self.console_operating_system_font_database)
   }
 }

@@ -3,13 +3,13 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use console_awake::Inhibitor;
-use console_core_atomic_writes::{LocalFiles, filesystem::FileSystem};
-use console_core_directory_listing::LocalDirectories;
+use console_operating_system_sleep_inhibition::Inhibitor;
+use console_operating_system_atomic_writes::{LocalFiles, filesystem::FileSystem};
+use console_operating_system_directory_listing::LocalDirectories;
 use console_core_never::Never;
-use console_core_places::LocalPlaces;
+use console_device_locations::LocalPlaces;
 use console_core_randomness::{Randomness, SystemRandomness};
-use console_response_times::{LocalTiming, TimingSources, writing::Journal};
+use console_program_response_times::{LocalTiming, TimingSources, writing::Journal};
 
 use crate::bookmark::BookmarkStorage;
 use crate::library;

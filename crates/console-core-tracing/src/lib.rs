@@ -4,12 +4,13 @@
 //! and can name a parent ID. Timestamps are elapsed time since that clock
 //! started, so they remain comparable even if the system wall clock changes.
 
+#![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 
 use console_core_time::{Duration, DurationArithmetic};
 
 use console_core_never::Never;
-use console_waiting::clock::Clock;
+use console_core_waiting::clock::Clock;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SpanId(pub u64);
@@ -102,7 +103,7 @@ pub fn log(observation: Observation) -> Result<(), Never> {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use std::cell::Cell;
+  use core::cell::Cell;
 
   #[derive(Default)]
   struct TestClock(Cell<Duration>);

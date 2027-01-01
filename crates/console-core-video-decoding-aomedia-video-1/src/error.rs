@@ -17,13 +17,6 @@ const CANCELED_ERRNO: u8 = 125;
 #[derive(Clone, Copy, PartialEq, Eq, FromRepr, Debug)]
 #[repr(u8)]
 #[non_exhaustive]
-#[cfg_attr(
-  dylint_lib = "explicit070_spaced_discriminants",
-  expect(
-    explicit070_spaced_discriminants,
-    reason = "the public Rust discriminants preserve the existing errno mapping used at the dav1d boundary"
-  )
-)]
 pub enum Rav1dError {
   EGeneric = GENERIC_ERRNO,
 

@@ -61,7 +61,8 @@ impl<'a> ValueStack<'a> {
     let end = self
       .len
       .checked_add({
-        let Ok(length) = console_core_number_conversion::index(operands.len());
+        let Ok(parsed_len) = operands.len();
+        let Ok(length) = console_core_number_conversion::index(parsed_len);
 
         {
           let Ok(value) = console_core_number_conversion::fitted::<_, u64>(length);
@@ -77,7 +78,10 @@ impl<'a> ValueStack<'a> {
       })
       .ok_or(ValueStackOverflow)?;
 
-    for (target, value) in destination.iter_mut().zip(operands.values()) {
+    for (target, value) in destination.iter_mut().zip({
+      let Ok(parsed) = operands.values();
+      parsed
+    }) {
       *target = value;
     }
 
@@ -330,9 +334,12 @@ mod tests {
     let mut buffer = [0; 32];
     let Ok(mut stack) = ValueStack::new(&mut buffer, crate::Validation::Pedantic);
     let values = [-5, 2, 2845, 92, -26, 42, i16::MIN, i16::MAX];
-    let mock_args = MockInlineOperands::from_words(&values);
+    let Ok(mock_args) = MockInlineOperands::from_words(&values);
     stack
-      .push_inline_operands(&mock_args.operands())
+      .push_inline_operands(&{
+        let Ok(parsed) = mock_args.operands();
+        parsed
+      })
       .required()?;
     let mut popped = vec![];
 

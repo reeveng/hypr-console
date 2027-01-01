@@ -47,7 +47,7 @@ pub struct LocalPam;
 
 impl LocalPam {
   pub fn run<Value, Fault>(effect: impl Effect<Value, Fault, Self>) -> Result<Value, Fault> {
-    effect.provide_service(Self).run(&mut ())
+    effect.provide(Self).run(&mut ())
   }
 }
 
@@ -177,19 +177,8 @@ struct ConversationState {
 struct PamSecret(Vec<u8>);
 
 impl Drop for PamSecret {
-  #[cfg_attr(
-    dylint_lib = "explicit058_contain_unsafe",
-    expect(
-      explicit058_contain_unsafe,
-      reason = "volatile stores clear the owned secret bytes before release and require a live writable pointer"
-    )
-  )]
   fn drop(&mut self) {
-    for byte in &mut self.0 {
-      // SAFETY: a byte this struct owns, written through a pointer taken
-      // from a live `&mut`; volatile so the write is not optimised away.
-      unsafe { std::ptr::write_volatile(byte, 0) };
-    }
+    let Ok(()) = console_core_secret_erasure::erase(&mut self.0);
   }
 }
 
@@ -455,13 +444,6 @@ impl Session {
     move |_: &mut LocalPam| self.read_environment()
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit055_no_unbounded_loop",
-    expect(
-      explicit055_no_unbounded_loop,
-      reason = "PAM returns an array that ends in a null pointer and requires its caller to release every entry"
-    )
-  )]
   #[cfg_attr(
     dylint_lib = "explicit058_contain_unsafe",
     expect(

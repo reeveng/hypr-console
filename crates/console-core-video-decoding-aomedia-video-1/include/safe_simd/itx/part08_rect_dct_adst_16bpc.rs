@@ -63,10 +63,7 @@ struct RectangularRows {
 
 #[cfg(target_arch = "x86_64")]
 #[rite]
-fn transform_rectangular_16bpc<
-  const WIDTH: console_core_application_programming_interface_compatibility::NativeSize,
-  const HEIGHT: console_core_application_programming_interface_compatibility::NativeSize,
->(
+fn transform_rectangular_16bpc<const WIDTH: usize, const HEIGHT: usize>(
   token: Desktop64,
   dst: &mut [u16],
   byte_stride: u64,

@@ -51,13 +51,6 @@ pub use hb::ot_shape_plan::{ShapePlan, ShapePlanKey};
 #[doc = " Type alias for a normalized variation coordinate."]
 pub type NormalizedCoord = console_core_font_reading::types::F2Dot14;
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "bitflags generates the flag accessors and fixes their return types"
-  )
-)]
 mod buffer_flags {
   bitflags::bitflags! {
       #[doc = " Flags for buffers."]
@@ -166,13 +159,6 @@ impl Default for BufferClusterLevel {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "bitflags generates the flag accessors and fixes their return types"
-  )
-)]
 mod serialize_flags {
   bitflags::bitflags! {
       #[doc = " Flags used for serialization with a `BufferSerializer`."]

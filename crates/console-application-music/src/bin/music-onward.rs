@@ -50,7 +50,7 @@ fn chosen(words: &[String]) -> Result<Option<PathBuf>, ValidationError> {
 
   match uri {
     Some(text) => {
-      let Ok(path) = console_core_file_uniform_resource_locators::path(text);
+      let Ok(path) = console_operating_system_file_uniform_resource_locators::path(text);
 
       match path {
         Some(path_2) => Ok(Some(path_2)),

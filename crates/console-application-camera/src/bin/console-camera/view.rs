@@ -317,7 +317,7 @@ fn preview_picture(
   let picture = pixels.and_then(|frame| {
     let available = area.size;
     matches!((available.width, available.height), (1.., 1..)).then(|| {
-      let Ok(size) = console_pictures::fit_within(
+      let Ok(size) = console_media_pictures::fit_within(
         Size {
           width: frame.width,
           height: frame.height,

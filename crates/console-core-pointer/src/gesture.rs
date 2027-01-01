@@ -18,7 +18,9 @@ use console_core_time::DurationArithmetic;
 use core::cmp::Ordering;
 
 use super::PointerEvent;
-use console_core_state_machine::{Never, SingleEffectMachine, SingleTransition, effect_services};
+use console_core_state_machine::{
+  EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Swipe {
@@ -144,9 +146,11 @@ pub enum Gesture {
   Cancelled,
 }
 
-effect_services! {
-  Gesture {
-    Self::Tap { .. } | Self::Hold { .. } | Self::Released { .. } | Self::Cancelled => []
+impl EffectDependencies for Gesture {
+  fn services(&self) -> Result<&'static [Service], Never> {
+    Ok(match self {
+      Self::Tap { .. } | Self::Hold { .. } | Self::Released { .. } | Self::Cancelled => &[],
+    })
   }
 }
 

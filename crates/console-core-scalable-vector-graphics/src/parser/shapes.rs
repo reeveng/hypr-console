@@ -525,13 +525,6 @@ fn convert_ellipse(
 }
 
 #[derive(Clone, Copy)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "The axis radii are resolved lengths in SVG user space"
-  )
-)]
 struct Radii {
   x: f32,
   y: f32,
@@ -557,13 +550,6 @@ fn ellipse_to_path(center: Point, radius: Radii) -> Result<Option<Path>, Never> 
   builder.finish()
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit047_no_captured_permission",
-  expect(
-    explicit047_no_captured_permission,
-    reason = "Kurbo calls the cubic sink synchronously in order and never retains the mutable path builder"
-  )
-)]
 fn append_quarter_arc(builder: &mut PathBuilder, radius: Radii, end: Point) -> Result<(), Never> {
   let Ok(last_point) = builder.last_point();
   let start = match last_point {

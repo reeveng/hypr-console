@@ -1,16 +1,16 @@
-use console_core_atomic_writes::LocalFiles;
+use console_operating_system_atomic_writes::LocalFiles;
 use console_music_client::answers::{Reply, Song, metadata};
 use console_music_client::player::local;
 use std::error::Error;
 
 #[test]
 fn the_cover_the_player_names_is_the_file_the_panel_draws() -> Result<(), Box<dyn Error>> {
-  let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
-    console_core_temporary_directories::fresh("music-cover-address"),
+  let folder = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+    console_operating_system_temporary_directories::fresh("music-cover-address"),
   )?;
   let cover = folder.join("100%41 Beyonc\u{e9} [x9].jpg");
 
-  LocalFiles::run(console_core_atomic_writes::whole(&cover, b"a cover"))?;
+  LocalFiles::run(console_operating_system_atomic_writes::whole(&cover, b"a cover"))?;
 
   let Ok(said) = metadata(&Song {
     art: Some(cover.clone()),

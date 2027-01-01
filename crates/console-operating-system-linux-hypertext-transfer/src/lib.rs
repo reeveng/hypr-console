@@ -7,12 +7,13 @@
 
 use console_core_arithmetic::WithinLimitsAdd;
 use console_core_effect::portable::Effect;
-use console_core_external_programs::Program;
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::Program;
 use console_core_interprocess_communication::shared_memory::{SealedMemory, sealed_bytes};
 use console_core_never::Never;
-use console_core_processes::commands::{CaptureBudget, capture_stdout};
+use console_operating_system_processes::commands::{CaptureBudget, capture_stdout};
 use console_core_time::Duration;
-use console_hypertext_transfer_client::{Authorization, Method, Request, Response, Transport};
+use console_network_hypertext_transfer_client::{Authorization, Method, Request, Response, Transport};
 use console_operating_system_linux_interprocess_communication::shared_memory::LocalMemory;
 use std::io;
 use std::os::fd::{AsFd, AsRawFd};

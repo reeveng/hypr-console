@@ -10,13 +10,13 @@ description = "Linux camera capabilities and the frame stream they grant."
 host-services = ["FileSystem", "Network", "System"]
 
 [target.'cfg(target_os = "linux")'.dependencies]
-console-actor.workspace = true
-console-concurrency.workspace = true
-console-core-atomic-writes.workspace = true
+console-core-concurrency-actors.workspace = true
+console-operating-system-workers.workspace = true
+console-operating-system-atomic-writes.workspace = true
 console-core-filesystem-contract = { path = "../console-core-filesystem-contract" }
 console-operating-system-unix.workspace = true
 console-core-effect.workspace = true
-console-core-external-programs.workspace = true
+console-device-external-programs.workspace = true
 console-core-geometry.workspace = true
 console-core-iteration.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }
@@ -26,7 +26,7 @@ console-core-state-machine.workspace = true
 console-core-time.workspace = true
 console-operating-system-process-supervision-local.workspace = true
 console-program-lifetime.workspace = true
-console-waiting.workspace = true
+console-operating-system-waiting.workspace = true
 rustix.workspace = true
 
 [lints]

@@ -16,13 +16,14 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use console_core_atomic_writes::filesystem::{self, FileSystem};
-use console_core_atomic_writes::{Effect, LocalFiles, Writer, beside};
+use console_operating_system_atomic_writes::filesystem::{self, FileSystem};
+use console_operating_system_atomic_writes::{Effect, LocalFiles, Writer, beside};
 use console_core_bytes::hex::{self, Case};
 use console_core_checksums::sha256;
-use console_core_external_programs::Program;
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::Program;
 use console_core_never::Never;
-use console_core_places::Locations;
+use console_device_locations::Locations;
 use console_program_lifetime::capture_output;
 
 use crate::Unpainted;
@@ -37,7 +38,7 @@ pub enum NameRequestResult {
 #[must_use = "this effect does nothing until it is run"]
 pub fn cache_path<Dependency: Locations>() -> impl Effect<Option<PathBuf>, Never, Dependency> {
   |places: &mut Dependency| {
-    let ours = console_core_places::Base::Cache.ours().run(places)?;
+    let ours = console_device_locations::Base::Cache.ours().run(places)?;
 
     Ok(ours.map(|at| at.join("sky")))
   }
@@ -289,12 +290,12 @@ mod tests {
   const A_PICTURE: &str = "92b2fa58028958317e408bd84ecfa70f5ee35b121991dbc232c49d166353708b";
 
   fn scratch(name: &str, holding: &[u8]) -> Result<PathBuf, Box<dyn Error>> {
-    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh(&format!("wallpaper-{name}")),
+    let folder = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh(&format!("wallpaper-{name}")),
     )?;
     let at = folder.join("picture");
 
-    LocalFiles::run(console_core_atomic_writes::whole(&at, holding))?;
+    LocalFiles::run(console_operating_system_atomic_writes::whole(&at, holding))?;
 
     Ok(at)
   }
@@ -306,8 +307,8 @@ mod tests {
 
     assert_eq!(sum, A_PICTURE);
 
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::remove_file(&at),
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::remove_file(&at),
     )?;
 
     Ok(())
@@ -320,8 +321,8 @@ mod tests {
 
     assert_eq!(trusted, ChecksumStatus::Unspecified);
 
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::remove_file(&at),
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::remove_file(&at),
     )?;
 
     Ok(())
@@ -335,8 +336,8 @@ mod tests {
     let found = LocalFiles::run(checksum(&at))?;
     assert_eq!(the_one, ChecksumStatus::Differs { found });
 
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::remove_file(&at),
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::remove_file(&at),
     )?;
 
     Ok(())
@@ -355,8 +356,8 @@ mod tests {
 
     assert_eq!(got, NameRequestResult::Cached);
 
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::remove_file(&at),
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::remove_file(&at),
     )?;
 
     Ok(())
@@ -378,8 +379,8 @@ mod tests {
       "{got:?}"
     );
 
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::remove_file(&at),
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::remove_file(&at),
     )?;
 
     Ok(())

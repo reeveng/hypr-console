@@ -24,10 +24,10 @@
 
 use console_core_never::Never;
 
-pub use console_signals::{Stop, stop_state};
+pub use console_operating_system_signals::{Stop, stop_state};
 
 pub fn caught() -> Result<(), Never> {
-  match console_signals::catch_stops() {
+  match console_operating_system_signals::catch_stops() {
     Ok(()) => {}
     Err(fault) => {
       console_core_logging::warn!(
@@ -40,5 +40,5 @@ pub fn caught() -> Result<(), Never> {
 }
 
 pub fn no_longer() -> Result<(), Never> {
-  console_signals::reset_stop()
+  console_operating_system_signals::reset_stop()
 }

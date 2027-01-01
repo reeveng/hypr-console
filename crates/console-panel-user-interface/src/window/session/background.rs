@@ -2,33 +2,29 @@
 //! Actor revisions fence out-of-order callbacks. A coalesced successor can
 //! satisfy a pending preparation. Waits and disk I/O happen outside locks.
 
-use super::{Arguments, Effect, Launch, Sessions};
-use console_concurrency::{
-  HostWorkers, Latest, LatestReceiver, LatestSender, WorkerStopped, Workers,
-};
+mod publication;
+
+use super::{Arguments, Launch, Sessions};
+use console_core_effect::portable::Effect;
 use console_core_never::Never;
+use console_core_state_machine::SingleEffectMachine;
 use console_core_time::{ElapsedTime, MonotonicClock};
 use console_operating_system::program_lifetime::SystemMonotonicClock;
 use console_operating_system::recovery::{Listener, Outcome};
+use console_operating_system_waiting::clock::Instant;
+use console_operating_system_workers::{
+  HostWorkers, Latest, LatestReceiver, LatestSender, WorkerStopped, Workers,
+};
 use console_program_contract::recovery::Policy;
-use console_waiting::clock::Instant;
+use publication::{Published, Request, Work};
 use std::cmp::Ordering;
 use std::io;
 use std::sync::{Arc, Mutex, MutexGuard, Weak, mpsc};
 
+#[derive(Debug, PartialEq, Eq)]
 struct Capture<T> {
   revision: u64,
   value: Option<T>,
-}
-
-impl<T> Capture<T> {
-  fn confirmation(&self, ordering: Ordering, outcome: Outcome) -> Result<Outcome, Never> {
-    Ok(match (ordering, outcome) {
-      (Ordering::Less, _) => Outcome::AtRisk,
-      (Ordering::Equal, Outcome::Current) => Outcome::Committed(self.revision),
-      (Ordering::Equal | Ordering::Greater, _) => outcome,
-    })
-  }
 }
 
 struct Waiter {
@@ -36,66 +32,58 @@ struct Waiter {
   result: mpsc::SyncSender<Outcome>,
 }
 
-enum Published<T> {
-  Empty,
-  Fresh(Capture<T>, Outcome),
-  Checked(Capture<T>),
+#[must_use = "run the effect on the window's session provider"]
+fn persist<T, S: FnMut(&T) -> Result<Outcome, Never>>(
+  capture: Capture<T>,
+) -> impl Effect<Request<T>, Never, S> {
+  move |send: &mut S| {
+    let outcome = match &capture.value {
+      Some(view) => {
+        let Ok(saved) = send(view);
+        saved
+      }
+      None => Outcome::AtRisk,
+    };
+    Ok(Request::Saved(capture, outcome))
+  }
 }
 
 impl<T> Published<T> {
-  fn publish(
-    capture: &Capture<T>,
+  fn advance(
+    &mut self,
+    request: Request<T>,
     send: &mut impl FnMut(&T) -> Result<Outcome, Never>,
-  ) -> Result<Outcome, Never> {
-    match &capture.value {
-      Some(view) => send(view),
-      None => Ok(Outcome::AtRisk),
+  ) -> Result<Option<Work<T>>, Never> {
+    let Ok(work) = Self::apply_to(self, request);
+    match work {
+      Some(Work::Persist(view)) => {
+        let Ok(reply) = persist(view).run(send);
+        Self::apply_to(self, reply)
+      }
+      Some(Work::Reply(_)) | None => Ok(work),
     }
   }
 
   fn confirm(
-    self,
+    mut self,
     waiter: Waiter,
     send: &mut impl FnMut(&T) -> Result<Outcome, Never>,
   ) -> Result<Self, Never> {
-    match self {
-      Self::Empty => {
-        let initial = match waiter.revision {
-          0 => Outcome::Current,
-          _ => Outcome::AtRisk,
-        };
-        let _expired = waiter.result.try_send(initial);
-        Ok(self)
+    let Ok(work) = self.advance(Request::Prepare(waiter.revision), send);
+
+    let outcome = match work {
+      Some(Work::Reply(outcome)) => outcome,
+      Some(Work::Persist(_)) | None => return Ok(self),
+    };
+
+    match waiter.result.try_send(outcome) {
+      Ok(()) => {
+        let Ok(_settled) = Self::apply_to(&mut self, Request::Accepted(waiter.revision));
       }
-      Self::Fresh(capture, outcome) => Self::report(capture, outcome, waiter),
-      Self::Checked(ref capture) => {
-        let Ok(outcome) = Self::recheck(capture, waiter.revision, send);
-        let _expired = waiter.result.try_send(outcome);
-        Ok(self)
-      }
+      Err(_expired) => return Ok(self),
     }
-  }
 
-  fn recheck(
-    capture: &Capture<T>,
-    revision: u64,
-    send: &mut impl FnMut(&T) -> Result<Outcome, Never>,
-  ) -> Result<Outcome, Never> {
-    match capture.revision.cmp(&revision) {
-      Ordering::Less => Ok(Outcome::AtRisk),
-      Ordering::Equal | Ordering::Greater => Self::publish(capture, send),
-    }
-  }
-
-  fn report(capture: Capture<T>, outcome: Outcome, waiter: Waiter) -> Result<Self, Never> {
-    let ordering = capture.revision.cmp(&waiter.revision);
-    let Ok(confirmation) = capture.confirmation(ordering, outcome);
-
-    match (ordering, waiter.result.try_send(confirmation)) {
-      (Ordering::Equal, Ok(())) => Ok(Self::Checked(capture)),
-      (Ordering::Less | Ordering::Greater, Ok(())) => Ok(Self::Fresh(capture, outcome)),
-      (_, Err(_expired)) => Ok(Self::Fresh(capture, outcome)),
-    }
+    Ok(self)
   }
 }
 
@@ -112,8 +100,7 @@ impl<T> Publisher<T> {
 
     match view {
       Some(capture) => {
-        let Ok(outcome) = Published::publish(&capture, send);
-        self.published = Published::Fresh(capture, outcome);
+        let Ok(_saved) = self.published.advance(Request::Offer(capture), send);
       }
       None => {}
     }
@@ -181,25 +168,11 @@ impl<T> Queue<T> {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "The window owns and joins the writer. Callback handles can only borrow its serialized queue during a turn."
-  )
-)]
 pub struct Background<T> {
   queue: Arc<Mutex<Queue<T>>>,
 }
 
 #[derive(Clone)]
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "A page or checkpoint listener may outlive the window, so its submission address must not keep the worker alive."
-  )
-)]
 pub struct Submission<T>(Weak<Mutex<Queue<T>>>);
 
 impl<T: Send + 'static> Submission<T> {
@@ -210,38 +183,17 @@ impl<T: Send + 'static> Submission<T> {
 }
 
 impl<T> Background<T> {
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "The window creates the queue and issues non-owning submission addresses to its callbacks."
-    )
-  )]
   fn new(queue: Queue<T>) -> Result<Self, Never> {
     Ok(Self {
       queue: Arc::new(Mutex::new(queue)),
     })
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "A weak submission address cannot create a cycle between the writer and its queue."
-    )
-  )]
   pub fn submission(&self) -> Result<Submission<T>, Never> {
     Ok(Submission(Arc::downgrade(&self.queue)))
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit057_no_unbounded_wait",
-  expect(
-    explicit057_no_unbounded_wait,
-    reason = "only submission and progress updates hold these guards. Disk I/O, replies and joins run after release"
-  )
-)]
 fn locked<T>(slot: &Mutex<T>) -> Result<MutexGuard<'_, T>, Never> {
   Ok(console_core_synchronization::nonpoison::unpoison(
     slot.lock(),
@@ -360,7 +312,7 @@ impl<T: Send + 'static> Background<T> {
 
     match worker.drain().run(workers) {
       Ok(()) => {}
-      Err(console_concurrency::Failed) => {
+      Err(console_operating_system_workers::Failed) => {
         console_core_logging::warn!("the session writer failed")
       }
     }

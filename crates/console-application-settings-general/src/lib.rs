@@ -1,6 +1,7 @@
 pub mod about;
 mod contract;
 pub mod defaults;
+mod haptics;
 pub mod hours;
 mod linux;
 pub mod machine;

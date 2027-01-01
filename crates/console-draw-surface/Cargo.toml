@@ -23,12 +23,12 @@ console-core-time.workspace = true
 console-operating-system = { workspace = true, features = ["wayland-surface"] }
 console-core-arguments.workspace = true
 console-core-geometry.workspace = true
-console-screen.workspace = true
+console-device-screen.workspace = true
 console-core-never.workspace = true
 console-core-number-conversion.workspace = true
 
 [dev-dependencies]
-console-core-atomic-writes.workspace = true
+console-operating-system-atomic-writes.workspace = true
 
 [lints]
 workspace = true

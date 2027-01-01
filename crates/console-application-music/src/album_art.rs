@@ -1,9 +1,9 @@
 //! Album covers are cached locally. Online lookup is an explicit user action.
 
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
-use console_core_atomic_writes::filesystem::FileSystem;
-use console_core_atomic_writes::filesystem::TemporaryPath;
-use console_core_atomic_writes::{Effect, LocalFiles, Reader, Writer, filesystem};
+use console_operating_system_atomic_writes::filesystem::FileSystem;
+use console_operating_system_atomic_writes::filesystem::TemporaryPath;
+use console_operating_system_atomic_writes::{Effect, LocalFiles, Reader, Writer, filesystem};
 use console_core_iteration::reject::*;
 use console_core_time::Duration;
 use console_operating_system::processor_budget::{SystemProcessorBudget, cores};
@@ -15,10 +15,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::SystemTime;
 
-use console_core_external_programs::Program;
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::Program;
 use console_core_never::Never;
-use console_core_places::Base;
-use console_core_places::Locations;
+use console_device_locations::Base;
+use console_device_locations::Locations;
 use console_core_state_machine::portable::run_shared;
 use console_core_state_machine::{
   EffectDependencies, Service, SingleEffectMachine, SingleTransition,
@@ -42,14 +43,6 @@ const COVER_NAMES: [&str; 4] = ["cover.jpg", "cover.png", "folder.jpg", "front.j
 
 #[derive(Clone, Debug, Deserialize, Serialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
-#[allow(
-  unknown_lints,
-  reason = "Explicit Rust checks this type before cfg_attr is expanded"
-)]
-#[expect(
-  explicit064_no_unvalidated_input,
-  reason = "music-index decodes the argument with an explicit 128 KiB limit"
-)]
 pub struct Lookup {
   pub album: Key,
   pub artist: String,
@@ -78,13 +71,6 @@ fn location(key: &Key, places: &mut impl Locations) -> Result<Option<PathBuf>, N
       (sum ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3)
     });
 
-  #[cfg_attr(
-    dylint_lib = "explicit086_no_climbing_join",
-    expect(
-      explicit086_no_climbing_join,
-      reason = "the filename is a locally formatted 16-digit hash with a fixed extension"
-    )
-  )]
   let destination = cache.map(|root| {
     root
       .join("music")
@@ -114,7 +100,7 @@ pub fn cached<Places: Locations, Files: Reader>(
 }
 
 fn cached_cover(path: &Path, files: &mut impl Reader) -> Result<Option<()>, Never> {
-  match console_core_atomic_writes::read_prefix(path, 0).run(files) {
+  match console_operating_system_atomic_writes::read_prefix(path, 0).run(files) {
     Ok(_) => Ok(Some(())),
     Err(fault) => match fault.kind().cmp(&io::ErrorKind::NotFound) {
       Ordering::Equal => Ok(None),
@@ -199,7 +185,7 @@ fn store_thumbnail(
     Some(image_2) => image_2,
     None => return Ok(Cover::Unavailable),
   };
-  console_core_atomic_writes::whole_with_folders(destination, &thumbnail)
+  console_operating_system_atomic_writes::whole_with_folders(destination, &thumbnail)
     .run(files)
     .map_err(io::Error::other)?;
 
@@ -219,11 +205,11 @@ impl CoverThumbnails for LocalCoverThumbnails {
 }
 
 fn thumbnail(cache: &Path, bytes: &[u8]) -> io::Result<Option<Vec<u8>>> {
-  LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(
+  LocalFiles::run(console_operating_system_atomic_writes::filesystem::create_folders(
     cache,
   ))?;
-  let at = console_core_temporary_directories::LocalTemporaryDirectories::run(
-    console_core_temporary_directories::private_under(cache, "cover"),
+  let at = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+    console_operating_system_temporary_directories::private_under(cache, "cover"),
   )
   .map_err(io::Error::other)?;
   let Ok(staged) = TemporaryPath::directory(at, |_, fault| {
@@ -237,8 +223,8 @@ fn thumbnail(cache: &Path, bytes: &[u8]) -> io::Result<Option<Vec<u8>>> {
 
 fn staged_thumbnail(staged: &Path, bytes: &[u8]) -> io::Result<Option<Vec<u8>>> {
   let path = staged.join("image");
-  LocalFiles::run(console_core_atomic_writes::whole(&path, bytes)).map_err(io::Error::other)?;
-  let size = console_pictures::LocalPictureSources::run(console_pictures::measure(&path))
+  LocalFiles::run(console_operating_system_atomic_writes::whole(&path, bytes)).map_err(io::Error::other)?;
+  let size = console_media_pictures::LocalPictureSources::run(console_media_pictures::measure(&path))
     .map_err(io::Error::other)?;
 
   match size.reject(|size_2| size_2.width.max(size_2.height) > 8192) {
@@ -251,7 +237,7 @@ fn staged_thumbnail(staged: &Path, bytes: &[u8]) -> io::Result<Option<Vec<u8>>> 
 
 fn staged_thumbnail_with_path(path: &PathBuf) -> io::Result<Option<Vec<u8>>> {
   let Ok(cores) = SystemProcessorBudget::run(cores());
-  let decoded = console_pictures::LocalPictureSources::run(console_pictures::decoded(
+  let decoded = console_media_pictures::LocalPictureSources::run(console_media_pictures::decoded(
     cores,
     path,
     console_core_geometry::Size {
@@ -416,13 +402,6 @@ fn folder_image(
 
 fn sidecar(parent: &Path, files: &mut impl Reader) -> Result<Option<Vec<u8>>, Never> {
   for name in COVER_NAMES {
-    #[cfg_attr(
-      dylint_lib = "explicit086_no_climbing_join",
-      expect(
-        explicit086_no_climbing_join,
-        reason = "COVER_NAMES holds four literal file basenames"
-      )
-    )]
     let candidate = parent.join(name);
     let Ok(found) = read_sidecar(&candidate, files);
 
@@ -437,7 +416,7 @@ fn sidecar(parent: &Path, files: &mut impl Reader) -> Result<Option<Vec<u8>>, Ne
 
 fn read_sidecar(candidate: &Path, files: &mut impl Reader) -> Result<Option<Vec<u8>>, Never> {
   let bytes =
-    match console_core_atomic_writes::read_prefix(candidate, MAX_ART.within_limits_add(1))
+    match console_operating_system_atomic_writes::read_prefix(candidate, MAX_ART.within_limits_add(1))
       .run(files)
     {
       Ok(bytes) => bytes,
@@ -466,28 +445,12 @@ fn recognized_cover(bytes: Vec<u8>) -> Result<Option<Vec<u8>>, Never> {
 }
 
 #[derive(Deserialize)]
-#[allow(
-  unknown_lints,
-  reason = "Explicit Rust checks this type before cfg_attr is expanded"
-)]
-#[expect(
-  explicit064_no_unvalidated_input,
-  reason = "MusicBrainz includes response metadata outside the fields used here, and curl bounds the response body"
-)]
 struct Search {
   #[serde(rename = "release-groups")]
   groups: Vec<Group>,
 }
 
 #[derive(Deserialize)]
-#[allow(
-  unknown_lints,
-  reason = "Explicit Rust checks this type before cfg_attr is expanded"
-)]
-#[expect(
-  explicit064_no_unvalidated_input,
-  reason = "MusicBrainz adds unrelated release-group fields, and curl bounds the response body"
-)]
 struct Group {
   id: String,
   title: String,
@@ -496,14 +459,6 @@ struct Group {
 }
 
 #[derive(Deserialize)]
-#[allow(
-  unknown_lints,
-  reason = "Explicit Rust checks this type before cfg_attr is expanded"
-)]
-#[expect(
-  explicit064_no_unvalidated_input,
-  reason = "MusicBrainz includes artist metadata outside the credit text used here, and curl bounds the response body"
-)]
 struct Credit {
   name: String,
   #[serde(default)]
@@ -572,7 +527,7 @@ fn request_slot(
 ) -> io::Result<RequestSlot> {
   filesystem::create_folders(cache).run(files)?;
   let lock =
-    console_core_atomic_writes::open_lock_file(&cache.join("musicbrainz-rate")).run(files)?;
+    console_operating_system_atomic_writes::open_lock_file(&cache.join("musicbrainz-rate")).run(files)?;
 
   claim_slot(lock, cache, observed, files)
 }
@@ -610,7 +565,7 @@ fn reserve_slot(
     Some(Ordering::Equal | Ordering::Greater) | None => {}
   }
 
-  console_core_atomic_writes::publish(&stamp, b"1")
+  console_operating_system_atomic_writes::publish(&stamp, b"1")
     .run(files)
     .map_err(io::Error::other)?;
 
@@ -657,8 +612,8 @@ fn stamp_modified(stamp: &Path, files: &mut impl FileSystem) -> io::Result<Optio
 }
 
 fn last_request_legacy_time(lock: &std::fs::File) -> io::Result<Option<SystemTime>> {
-  let legacy = console_core_atomic_writes::run_shared(
-    console_core_atomic_writes::filesystem::file_metadata(),
+  let legacy = console_operating_system_atomic_writes::run_shared(
+    console_operating_system_atomic_writes::filesystem::file_metadata(),
     lock,
   )?;
   Ok(match legacy.len() {
@@ -837,27 +792,11 @@ fn search_group(
 }
 
 #[derive(Deserialize)]
-#[allow(
-  unknown_lints,
-  reason = "Explicit Rust checks this type before cfg_attr is expanded"
-)]
-#[expect(
-  explicit064_no_unvalidated_input,
-  reason = "Cover Art Archive includes release metadata outside the image list, and curl bounds the response body"
-)]
 struct Archive {
   images: Vec<Image>,
 }
 
 #[derive(Deserialize)]
-#[allow(
-  unknown_lints,
-  reason = "Explicit Rust checks this type before cfg_attr is expanded"
-)]
-#[expect(
-  explicit064_no_unvalidated_input,
-  reason = "Cover Art Archive includes image metadata outside these fields, and curl bounds the response body"
-)]
 struct Image {
   front: ImageSide,
   approved: Approval,
@@ -962,14 +901,6 @@ fn archive_image(
 }
 
 #[derive(Deserialize)]
-#[allow(
-  unknown_lints,
-  reason = "Explicit Rust checks this type before cfg_attr is expanded"
-)]
-#[expect(
-  explicit064_no_unvalidated_input,
-  reason = "yt-dlp returns extra video metadata, and fallback_cover bounds the reply before decoding"
-)]
 struct Video {
   id: String,
   title: String,

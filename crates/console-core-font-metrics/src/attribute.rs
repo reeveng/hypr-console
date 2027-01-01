@@ -132,13 +132,6 @@ impl Attributes {
 #[doc = ""]
 #[doc = " See <https://fonts.google.com/knowledge/glossary/width>"]
 #[derive(Copy, Clone, PartialEq, PartialOrd, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "Stretch stores a dimensionless ratio to normal glyph width"
-  )
-)]
 pub struct Stretch(f32);
 
 impl Stretch {
@@ -173,13 +166,6 @@ impl Stretch {
 impl Stretch {
   #[doc = " Creates a new stretch attribute with the given ratio."]
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "This constructor turns the dimensionless width ratio into Stretch"
-    )
-  )]
   pub const fn new(ratio: f32) -> core::result::Result<Self, console_core_never::Never> {
     Ok(Self(ratio))
   }
@@ -261,13 +247,6 @@ pub enum Style {
 #[doc = ""]
 #[doc = " See <https://fonts.google.com/knowledge/glossary/weight>"]
 #[derive(Copy, Clone, PartialEq, PartialOrd, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "The OpenType weight axis is a dimensionless class number"
-  )
-)]
 pub struct Weight(f32);
 
 impl Weight {
@@ -308,13 +287,6 @@ impl Weight {
 impl Weight {
   #[doc = " Creates a new weight attribute with the given value."]
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "This constructor turns a numeric weight class into Weight"
-    )
-  )]
   pub const fn new(weight: f32) -> core::result::Result<Self, console_core_never::Never> {
     Ok(Self(weight))
   }

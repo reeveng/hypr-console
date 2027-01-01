@@ -83,7 +83,7 @@ fn selection(
 fn run(request: Request) -> Result<ExitCode, Box<dyn std::error::Error>> {
   match request {
     Request::Preferred => {
-      let colors = LocalPalette::run(console_palette::preferred())?;
+      let colors = LocalPalette::run(console_device_palette::preferred())?;
 
       for (role, color) in colors {
         println!("{role}={color}");

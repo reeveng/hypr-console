@@ -89,7 +89,7 @@ Use a dedicated journal window for each workload. The store can include
 test records and older builds.
 
 ```sh
-cargo run --locked -p console-response-times -- --interactions --last 5000
+cargo run --locked -p console-program-response-times -- --interactions --last 5000
 console-response-times --raw --last 5000 > before.jsonl
 # Repeat the workload after the change and capture the same number of trials.
 console-response-times --raw --last 5000 > after.jsonl
@@ -232,6 +232,15 @@ A simultaneous management event, descriptor failure or timeout keeps the
 general turn. Seat revocation and stop still take precedence. Mode updates,
 lock handling, frame pacing and the final client flush remain in place.
 Nested input also flushes immediately when client requests arrive with it.
+
+On the native Vulkan path, the Wayland thread records the damaged areas
+and holds the client buffers. A worker owns the display queue and signals
+a descriptor when its single outstanding job finishes. This avoids periodic
+fence probes while a build competes for CPU time. A completion alone can
+queue the flip and return to polling after flushing releases and captures.
+When input and completion arrive together, the compositor flushes input
+first. The [native KMS protocol](../compositor-native-kms.md) describes how
+to measure runnable wait and presentation intervals under a real build.
 
 The session launcher still owns the native compositor and its seat. Moving
 a graphical login into another service could change device access and

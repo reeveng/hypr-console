@@ -11,7 +11,7 @@
 use console_application_settings::rows::tabs;
 use console_core_iteration::reject::*;
 use console_core_never::Never;
-use console_status_bar::state::ALONG;
+use console_application_status_bar::state::ALONG;
 
 fn tab_names() -> Result<Vec<String>, Never> {
   Ok(

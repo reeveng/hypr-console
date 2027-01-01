@@ -1,0 +1,25 @@
+[package]
+name = "console-core-waiting"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[package.metadata.console]
+portable = true
+freestanding = "alloc"
+
+[lib]
+name = "console_core_waiting"
+path = "src/lib.rs"
+
+[dependencies]
+console-core-arithmetic.workspace = true
+console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
+console-core-iteration = { path = "../console-core-iteration" }
+console-core-never = { path = "../console-core-never" }
+console-core-schedules.workspace = true
+console-core-time.workspace = true
+
+[lints]
+workspace = true

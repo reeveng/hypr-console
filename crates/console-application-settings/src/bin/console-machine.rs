@@ -32,9 +32,10 @@ use console_application_settings::languages::{self, LOCALE_CONF, LOCALE_GEN, SUP
 use console_application_settings::machine::MachineSetting;
 use console_application_settings::named::{self, Allowed};
 use console_core_arguments::{CommandLine, Operands, ValidationError, read_with};
-use console_core_atomic_writes::LocalFiles;
-use console_core_atomic_writes::Stored;
-use console_core_external_programs::{Effect, LocalPrograms, Program, Programs};
+use console_operating_system_atomic_writes::LocalFiles;
+use console_operating_system_atomic_writes::Stored;
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::{Effect, LocalPrograms, Program, Programs};
 
 use console_core_never::Never;
 
@@ -130,7 +131,7 @@ console_core_failures::failure! {
     NotAName(name: String) =>
       "{name} is not a name a network can look up: letters, digits and hyphens, not \
                  starting or ending with one",
-    Writing(fault: console_core_atomic_writes::Unwritten) => fault,
+    Writing(fault: console_operating_system_atomic_writes::Unwritten) => fault,
   }
 }
 
@@ -149,8 +150,8 @@ impl std::fmt::Display for CommandFailure {
 
 impl std::error::Error for Unset {}
 
-impl From<console_core_atomic_writes::Unwritten> for Unset {
-  fn from(fault: console_core_atomic_writes::Unwritten) -> Self {
+impl From<console_operating_system_atomic_writes::Unwritten> for Unset {
+  fn from(fault: console_operating_system_atomic_writes::Unwritten) -> Self {
     Unset::Writing(fault)
   }
 }
@@ -201,7 +202,7 @@ fn stderr_of(stderr: &[u8]) -> Result<String, Never> {
 }
 
 fn read_file(at: &Path) -> Result<String, Unset> {
-  let Ok(read) = LocalFiles::run(console_core_atomic_writes::read(at));
+  let Ok(read) = LocalFiles::run(console_operating_system_atomic_writes::read(at));
 
   match read {
     Stored::Text(said) => Ok(said),
@@ -247,8 +248,8 @@ fn language(locale: Locale<'_>) -> Result<(), Unset> {
 }
 
 fn require_supported(line: &str) -> Result<(), Unset> {
-  let listed = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_text(SUPPORTED),
+  let listed = console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_text(SUPPORTED),
   )
   .map_err(|fault| Unset::Read(SUPPORTED.to_string(), fault.to_string()))?;
   let Ok(supported) = languages::supported(&listed);
@@ -272,7 +273,7 @@ fn write_generation(name: &str, recipes: &Path, generation: Generation<'_>) -> R
 }
 
 fn generate(name: &str, recipes: &Path, generation: Generation<'_>) -> Result<(), Unset> {
-  LocalFiles::run(console_core_atomic_writes::whole(
+  LocalFiles::run(console_operating_system_atomic_writes::whole(
     recipes,
     generation.written.as_bytes(),
   ))?;
@@ -301,7 +302,7 @@ fn chosen_lang(locale: Locale<'_>) -> Result<String, Unset> {
 }
 
 fn write_conf(lang: &str) -> Result<(), Unset> {
-  LocalFiles::run(console_core_atomic_writes::whole(
+  LocalFiles::run(console_operating_system_atomic_writes::whole(
     Path::new(LOCALE_CONF),
     format!("LANG={lang}\n").as_bytes(),
   ))?;

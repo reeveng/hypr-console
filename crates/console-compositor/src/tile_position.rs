@@ -31,21 +31,11 @@ enum Focus {
 struct Unfocused {}
 
 #[derive(Deserialize)]
-#[allow(
-  unknown_lints,
-  explicit064_no_unvalidated_input,
-  reason = "Hyprland includes workspace names alongside the observed ID"
-)]
 struct WorkspaceId {
   id: i64,
 }
 
 #[derive(Deserialize)]
-#[allow(
-  unknown_lints,
-  explicit064_no_unvalidated_input,
-  reason = "Hyprland replies include fields beyond the required ID and layout, and the compositor read caps the entire reply"
-)]
 struct Workspace {
   id: i64,
   #[serde(rename = "tiledLayout")]
@@ -53,18 +43,6 @@ struct Workspace {
 }
 
 #[derive(Deserialize)]
-#[allow(
-  unknown_lints,
-  explicit064_no_unvalidated_input,
-  reason = "Hyprland publishes additional window fields, and the compositor read caps the aggregate addresses and group list"
-)]
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  expect(
-    explicit048_no_unreal_state,
-    reason = "mapped, hidden, and floating independently report the observed Hyprland window state"
-  )
-)]
 struct Tile {
   address: String,
   workspace: WorkspaceId,

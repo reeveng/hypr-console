@@ -26,11 +26,11 @@
 use std::io;
 use std::path::PathBuf;
 
-use console_concurrency::{Latest, WorkerStopped};
-use console_core_atomic_writes::{Reader, Stored, Writer, open_lock_file, publish};
-use console_core_internal_programs::InternalProgram;
+use console_operating_system_workers::{Latest, WorkerStopped};
+use console_operating_system_atomic_writes::{Reader, Stored, Writer, open_lock_file, publish};
+use console_device_internal_programs::InternalProgram;
 use console_core_never::Never;
-use console_core_places::Locations;
+use console_device_locations::Locations;
 use console_operating_system::program_runtime::commands::{Linux, Timing};
 use console_program_contract::{Command, Executable};
 use console_program_runtime::Effect;
@@ -82,7 +82,7 @@ struct LiveNote {
 
 impl LiveNote {
   fn find(places: &mut impl Locations) -> Result<Option<Self>, Never> {
-    let Ok(runtime) = console_core_places::application_runtime().run(places);
+    let Ok(runtime) = console_device_locations::application_runtime().run(places);
 
     Ok(runtime.map(|directory| Self {
       file: directory.join(LIVE_NOTE),
@@ -91,7 +91,7 @@ impl LiveNote {
   }
 
   fn read(&self, files: &mut impl Reader) -> Result<Option<String>, Never> {
-    let Ok(record) = console_core_atomic_writes::read(&self.file).run(files);
+    let Ok(record) = console_operating_system_atomic_writes::read(&self.file).run(files);
 
     Ok(match record {
       Stored::Text(said) => Some(said),
@@ -347,8 +347,8 @@ mod tests {
   #[test]
   fn a_slow_save_does_not_delay_dismissal_or_put_back_an_older_panel()
   -> Result<(), Box<dyn std::error::Error>> {
-    let here = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::private("left-open"),
+    let here = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::private("left-open"),
     )?;
 
     exercise_dismissal(&here)

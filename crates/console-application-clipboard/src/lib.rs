@@ -4,7 +4,7 @@ use std::sync::mpsc::{self, Receiver, SyncSender};
 use console_compositor::{ActiveWindow, DispatchResult, Layers};
 use console_core_arguments::{Command, Operands};
 use console_core_controls::switch::Switch;
-use console_core_internal_programs::{
+use console_device_internal_programs::{
   CLIPBOARD_COPY_PNG, CLIPBOARD_COPY_TEXT, CLIPBOARD_READ_TEXT, CLIPBOARD_WATCH,
 };
 use console_core_never::Never;
@@ -12,7 +12,7 @@ use console_panel_user_interface::card::{Card, Door};
 use console_panel_user_interface::page::{
   ActionOutcome, Aside, Handler, Page, Row, Rows, Subject,
 };
-use console_waiting::{Outcome, Ready, Schedule, until};
+use console_operating_system_waiting::{Outcome, Ready, Schedule, until};
 
 use console_clipboard_client::{Capture, Preview, Reply, Request};
 pub use console_clipboard_client::{ClipboardServices, Effect, LocalClipboard};
@@ -276,7 +276,7 @@ fn paste_after_close(queued: &Receiver<String>) -> Result<(), Never> {
 fn paste_after_close_closed() -> Result<Outcome, Never> {
   let Ok(patience) =
     Schedule::asking_every(Duration::from_millis(300), Duration::from_millis(10));
-  console_waiting::clock::LiveClock::run(until(patience, || {
+  console_operating_system_waiting::clock::LiveClock::run(until(patience, || {
     let layers = match console_compositor::LocalCompositor::run(console_compositor::ask(Layers)) {
       Ok(layers) => layers,
       Err(_the_compositor_is_unavailable) => return Ok(Ready::NotYet),

@@ -14,17 +14,17 @@
 //! opens a picture reads what is inside the file rather than the end of its
 //! name.
 //!
-//! Where they go is `console_core_places::Base` rather than the toolkit's own
+//! Where they go is `console_device_locations::Base` rather than the toolkit's own
 //! answer. glib is in the room for the bus, and `glib::user_cache_dir` would
 //! have been the shortest line here, but it answers something for a machine
 //! with no `HOME` and this desktop would rather write no picture than write one
 //! where no one asked for it.
 
-use console_core_atomic_writes::filesystem::{self, FileSystem};
-use console_core_atomic_writes::{Effect, Writer, whole};
+use console_operating_system_atomic_writes::filesystem::{self, FileSystem};
+use console_operating_system_atomic_writes::{Effect, Writer, whole};
 use console_core_audio_decoding::metadata::{Picture, PictureType};
 use console_core_never::Never;
-use console_core_places::{Base, Locations};
+use console_device_locations::{Base, Locations};
 use std::path::{Path, PathBuf};
 
 #[must_use = "this effect does nothing until it is run"]
@@ -190,8 +190,8 @@ fn sweep_one(at: PathBuf, keeping: &Path, files: &mut impl FileSystem) -> Result
 #[cfg(test)]
 mod tests {
   use super::*;
-  use console_content_types::MimeType;
-  use console_core_atomic_writes::LocalFiles;
+  use console_core_content_types::MimeType;
+  use console_operating_system_atomic_writes::LocalFiles;
   use console_core_audio_decoding::metadata::{PictureMime, Tag, TagType};
 
   #[test]
@@ -203,13 +203,13 @@ mod tests {
   }
 
   fn tagged_song_with_two_covers() -> Result<(PathBuf, PathBuf), Box<dyn std::error::Error>> {
-    let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("music-player-art"),
+    let folder = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("music-player-art"),
     )?;
     let song = folder.join("song.wav");
     let Ok(silence) = crate::tags::tests::a_second_of_silence();
 
-    LocalFiles::run(console_core_atomic_writes::whole(&song, &silence))?;
+    LocalFiles::run(console_operating_system_atomic_writes::whole(&song, &silence))?;
 
     let Ok(mut tag) = Tag::new(TagType::Id3v2);
 
@@ -226,7 +226,7 @@ mod tests {
 
     let tagged = console_core_audio_decoding::metadata::tagged_wave(&silence, &tag)?;
 
-    LocalFiles::run(console_core_atomic_writes::whole(&song, &tagged))?;
+    LocalFiles::run(console_operating_system_atomic_writes::whole(&song, &tagged))?;
 
     Ok((folder, song))
   }
@@ -259,14 +259,14 @@ mod tests {
     song: &Path,
     covers: &Path,
   ) -> Result<(), Box<dyn std::error::Error>> {
-    let first_bytes = LocalFiles::run(console_core_atomic_writes::read_bytes(first))?;
+    let first_bytes = LocalFiles::run(console_operating_system_atomic_writes::read_bytes(first))?;
 
     assert_eq!(first_bytes, b"the front");
     assert_eq!(
       publish(song, 3, covers, &mut LocalFiles),
       Ok(Some(next.to_path_buf()))
     );
-    let next_bytes = LocalFiles::run(console_core_atomic_writes::read_bytes(next))?;
+    let next_bytes = LocalFiles::run(console_operating_system_atomic_writes::read_bytes(next))?;
 
     assert_eq!(next_bytes, b"the front");
     assert!(matches!(

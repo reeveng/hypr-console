@@ -51,13 +51,6 @@ impl From<bool> for Membership {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BitMask<T>(pub T);
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "The same const mask operation is required for each fixed integer width. Const trait calls cannot express it generically."
-  )
-)]
 macro_rules! masks {
   ($($word:ty),+) => {$(
     impl BitMask<$word> {

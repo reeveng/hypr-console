@@ -19,7 +19,7 @@
 //! wastebasket rather than being unlinked, so a conversion someone regrets is
 //! an hour's walk back rather than a loss.
 
-use console_core_external_programs::Program;
+use console_device_external_programs::Program;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use std::ffi::OsString;

@@ -8,6 +8,9 @@ authors = ["The Servo Project Developers"]
 repository = "https://github.com/servo/unicode-bidi"
 description = "The Unicode Bidirectional Algorithm: the embedding level of every character, and the order a line is shown in"
 
+[package.metadata.console]
+freestanding = "alloc"
+
 [lib]
 name = "console_core_text_direction"
 path = "src/lib.rs"

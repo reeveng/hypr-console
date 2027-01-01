@@ -7,7 +7,7 @@ license.workspace = true
 description = "Worker budget from the Rust standard library on hosted targets."
 
 [target.'cfg(any(unix, windows))'.dependencies]
-console-concurrency.workspace = true
+console-operating-system-workers.workspace = true
 console-core-never.workspace = true
 console-operating-system-processor-budget.workspace = true
 

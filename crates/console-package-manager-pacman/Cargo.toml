@@ -10,16 +10,16 @@ host-services = ["FileSystem"]
 
 [dependencies]
 console-core-iteration.workspace = true
-console-waiting.workspace = true
-console-core-processes.workspace = true
+console-operating-system-waiting.workspace = true
+console-operating-system-processes.workspace = true
 console-core-time.workspace = true
 console-operating-system-wall-clock.workspace = true
 console-core-bounded-reads.workspace = true
 console-program-lifetime.workspace = true
-console-core-external-programs.workspace = true
+console-device-external-programs.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }
 console-core-never.workspace = true
-console-terminal-progress.workspace = true
+console-program-terminal-progress.workspace = true
 console-operating-system.workspace = true
 
 [lints]

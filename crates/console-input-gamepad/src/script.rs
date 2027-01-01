@@ -25,7 +25,7 @@ use console_core_geometry::Point;
 use console_core_never::Never;
 use console_core_number_conversion::{fitted, index, toward_zero_i32};
 use console_core_time::{Duration, WithinLimitsDuration};
-use console_waiting::clock::Clock;
+use console_operating_system_waiting::clock::Clock;
 
 const DRAG_STEPS: i32 = 8;
 

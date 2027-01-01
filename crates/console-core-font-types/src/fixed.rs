@@ -68,39 +68,18 @@ fn i64_in_f64(value: i64) -> Result<f64, Never> {
   value.float()
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the input is a count of fixed-point steps already scaled for storage, independent of the caller's unit"
-  )
-)]
 fn f32_toward_i16(value: f32) -> Result<i16, Never> {
   let Ok(wide) = toward_zero_i32(f64::from(value));
 
   fitted::<i32, i16>(wide)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "the input is a count of fixed-point steps already scaled for storage, independent of the caller's unit"
-  )
-)]
 fn f64_toward_i16(value: f64) -> Result<i16, Never> {
   let Ok(wide) = toward_zero_i32(value);
 
   fitted::<i32, i16>(wide)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "six fixed-point widths share their constants, bit operations and byte order, and one definition keeps the six from drifting apart"
-  )
-)]
 macro_rules! fixed_impl {
   ($name:ident, $bits:literal, $fract_bits:literal, $ty:ty) => {
     #[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
@@ -239,13 +218,6 @@ macro_rules! fixed_impl {
   };
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "nine pairings of a fixed-point width with a float share one rounding rule, and the five that print and serialize share one way of doing it"
-  )
-)]
 macro_rules! float_conv {
   ($name:ident, $to:ident, $from:ident, $ty:ty, $widen:path, $narrow:path) => {
     float_conv!($name, $to, $from, $ty, $widen, $narrow, no_fmt);
@@ -296,13 +268,6 @@ macro_rules! float_conv {
   };
   ($name:ident, $to:ident, $from:ident, $ty:ty, $widen:path, $narrow:path, no_fmt) => {
     impl $name {
-      #[cfg_attr(
-        dylint_lib = "explicit067_no_unit_less_quantity",
-        expect(
-          explicit067_no_unit_less_quantity,
-          reason = "this conversion changes the numeric representation of any quantity without assigning it a unit"
-        )
-      )]
       #[inline(always)]
       pub fn $from(x: $ty) -> Result<Self, Never> {
         let half_step: $ty = 0.5;

@@ -176,7 +176,10 @@ pub fn parse_glyph_outlines(source: &str) -> Result<Vec<GlyphOutline>, ReadError
       "tags" => {
         for value in values {
           let tag = number(value)?;
-          current.flags.push(PointFlags::from_bits(tag));
+          current.flags.push({
+            let Ok(parsed) = PointFlags::from_bits(tag);
+            parsed
+          });
         }
       }
       _ => {

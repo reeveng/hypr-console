@@ -1,12 +1,12 @@
 use console_core_state_machine::deadline::{Deadline, Request};
-use console_core_state_machine::{SingleEffectMachine, effect_services};
+use console_core_state_machine::{EffectDependencies, Service, SingleEffectMachine};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Read(u8);
 
-effect_services! {
-  Read {
-    Self(_) => [FileSystem],
+impl EffectDependencies for Read {
+  fn services(&self) -> Result<&'static [Service], console_core_state_machine::Never> {
+    Ok(&[Service::FileSystem])
   }
 }
 
@@ -59,18 +59,19 @@ fn a_replaced_deadline_survives_an_early_wake_and_fires_once() {
   let Ok(mut timer) = Timer::initialize(&(), None);
 
   for at in [5, 9] {
-    assert_eq!(
-      timer.state.observe(Request::Arm { at, work: Read(2) }),
-      Ok(None)
-    );
+    let Ok(armed) = timer.state.observe(Request::Arm { at, work: Read(2) });
+    assert_eq!(armed, None);
   }
 
   let Ok(restored) = Timer::initialize(&(), Some(timer.state));
   assert_eq!(restored.effect, None);
   let mut state = restored.state;
-  assert_eq!(state.observe(Request::Poll(5)), Ok(None));
+  let Ok(early) = state.observe(Request::Poll(5));
+  assert_eq!(early, None);
   assert_eq!(state.due(), Ok(Some(&9)));
-  assert_eq!(state.observe(Request::Poll(9)), Ok(Some(Read(2))));
+  let Ok(due) = state.observe(Request::Poll(9));
+  assert_eq!(due, Some(Read(2)));
   assert_eq!(state.due(), Ok(None));
-  assert_eq!(state.observe(Request::Poll(9)), Ok(None));
+  let Ok(repeated) = state.observe(Request::Poll(9));
+  assert_eq!(repeated, None);
 }

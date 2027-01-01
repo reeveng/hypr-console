@@ -1,0 +1,52 @@
+[package]
+name = "console-notifications-commands"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Run desktop notification and crash reporting commands"
+
+[package.metadata.console]
+host-services = ["Configuration"]
+test-host-services = ["FileSystem"]
+
+[[bin]]
+name = "console-say"
+path = "src/bin/console-say.rs"
+
+[[bin]]
+name = "console-report-crash"
+path = "src/bin/console-report-crash.rs"
+
+[[bin]]
+name = "console-updating"
+path = "src/bin/console-updating.rs"
+
+[[bin]]
+name = "console-do-not-disturb"
+path = "src/bin/console-do-not-disturb.rs"
+
+[dependencies]
+console-operating-system.workspace = true
+console-notifications-client.workspace = true
+console-core-words.workspace = true
+console-core-time.workspace = true
+console-device-locations.workspace = true
+console-core-never.workspace = true
+console-core-logging = { workspace = true, features = ["std"] }
+console-device-external-programs.workspace = true
+console-operating-system-atomic-writes.workspace = true
+console-core-arguments.workspace = true
+console-bus-freedesktop.workspace = true
+
+[dev-dependencies]
+console-operating-system-relative-paths.workspace = true
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+console-core-arithmetic.workspace = true
+console-core-number-conversion.workspace = true
+console-operating-system-temporary-directories.workspace = true
+console-program-lifetime.workspace = true
+
+[lints]
+workspace = true

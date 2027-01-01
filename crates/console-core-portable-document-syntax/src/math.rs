@@ -1,12 +1,5 @@
 #[cfg(feature = "images")]
 #[inline(always)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "Rounding changes the numeric value's precision while its caller supplies the unit"
-  )
-)]
 pub(crate) fn round_f32(x: f32) -> core::result::Result<f32, console_core_never::Never> {
   Ok({
     #[cfg(feature = "std")]
@@ -32,13 +25,6 @@ pub(crate) fn round_f32(x: f32) -> core::result::Result<f32, console_core_never:
 
 #[cfg(all(feature = "images", not(feature = "std")))]
 #[inline(always)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "This helper preserves the caller's units while finding an integral floating point value"
-  )
-)]
 fn floor_f32(x: f32) -> Result<f32, console_core_never::Never> {
   let Ok(integer) = console_core_number_conversion::toward_zero_i32(f64::from(x));
   let Ok(nearest) = console_core_number_conversion::nearest_f32_from_i64(i64::from(integer));
@@ -49,13 +35,6 @@ fn floor_f32(x: f32) -> Result<f32, console_core_never::Never> {
 }
 
 #[inline(always)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "The truncation applies equally to PDF numbers with or without units"
-  )
-)]
 pub(crate) fn trunc_f64(x: f64) -> core::result::Result<f64, console_core_never::Never> {
   Ok({
     #[cfg(feature = "std")]
@@ -75,13 +54,6 @@ pub(crate) fn trunc_f64(x: f64) -> core::result::Result<f64, console_core_never:
 }
 
 #[inline(always)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "Exponentiation here computes decimal powers for the PDF numeric parser"
-  )
-)]
 pub(crate) fn powi_f64(x: f64, n: u32) -> core::result::Result<f64, console_core_never::Never> {
   Ok({
     #[cfg(feature = "std")]

@@ -344,7 +344,7 @@ end)
 -- decision rather than filled by the next person to want a shortcut.
 --
 -- What a button does is decided in one table in the controller daemon --
--- crates/console-input-controller/src/actions.rs -- and a keyboard is in that
+-- crates/console-input-actions/src/actions.rs -- and a keyboard is in that
 -- table now beside the pad. A job carries a list of what it is bound to and
 -- each of those says which input it is on, so Super and I and the settings
 -- button are two lines of one job rather than a line here and a row over there

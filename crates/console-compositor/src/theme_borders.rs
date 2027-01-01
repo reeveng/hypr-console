@@ -3,7 +3,7 @@
 use console_core_color::palette::{PaletteError, WearingError};
 use console_core_never::Never;
 use console_operating_system_palette::LocalPalette;
-use console_palette::spent;
+use console_device_palette::spent;
 
 use crate::{DispatchResult, Request};
 

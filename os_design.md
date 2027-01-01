@@ -14,6 +14,10 @@ program can ask of any backend, including how paired computers share
 [work](os_contracts.md#work-that-outlives-the-requesting-computer).
 This note asks what the machine underneath must guarantee.
 
+For the tasks people need the machine to support, see the
+[feature catalog](os-design.md#find-a-task). It covers the operating
+system, browser, applications and communication with people and devices.
+
 **Application goal.** Implement a recurring decision once and let every
 interface that needs it use the same rule.
 [Shared application behaviour](#shared-application-behaviour) gives the
@@ -209,7 +213,7 @@ codecs. They negotiate HTTP and decide Bluetooth pairing. A malformed file
 should fail in its reader's budget and protection domain. A device grant
 permits only the specified transfers, regardless of the format of the bytes.
 
-The [architecture checks](crates/console-architecture/tests/dependency_ownership.rs)
+The [architecture checks](crates/console-development-architecture/tests/dependency_ownership.rs)
 review the kernel's transitive runtime packages and check the firmware's
 separate dependency graph. The [browser walkthrough](crates/console-browser-site-isolation/src/walkthrough.rs)
 runs on the host. The firmware preview presents the frame produced by the
@@ -621,7 +625,7 @@ offers each message directly to the program's bounded inbox. The first
 subscription starts the reader. A full inbox leaves one event with the reader
 until delivery succeeds or the owner stops it. A reconnect notification
 uses the same path and precedes replay. The
-[workspace watch](crates/console-events-client/src/ipc/watch.rs) scopes
+[workspace watch](crates/console-device-events-client/src/ipc/watch.rs) scopes
 its handshake and follow protocol to a single socket and waits for
 publication before reading another update.
 
@@ -641,7 +645,7 @@ them. A proposed transition commits after its kernel operation succeeds.
 A failed kill leaves the child running. A completed child can still have
 buffered packets, so the parent drains the channel before joining once.
 
-[Worker lifecycle and ownership](crates/console-concurrency/src/host/lifecycle.rs)
+[Worker lifecycle and ownership](crates/console-operating-system-workers/src/host/lifecycle.rs)
 share a boundary. The owner holds the only sender and the handles for every
 worker it started. Closing admission drops the sender before any join. A
 failed pool start takes the same path and joins every acquired worker, even
@@ -649,7 +653,7 @@ if a join fails. A successful picture pool transfers the sender to the
 decoder and detaches the workers. The bounded work queue can drain or
 explicitly discard queued work.
 
-The [actor mailbox](crates/console-actor/src/mailbox.rs) dispatches one
+The [actor mailbox](crates/console-core-concurrency-actors/src/mailbox.rs) dispatches one
 request at a time and saves at an idle boundary. Shutdown releases queued
 reply ports before the final save. The [panel service](crates/console-panel-service/src/connection/reservation.rs)
 keeps one Wayland connection attempt running and at most one replacement
@@ -658,7 +662,7 @@ Replacement and shutdown revoke the old reply port before accepting any
 further result. Shutdown limits the wait for a blocked display call.
 
 The browser and Files share an
-[observation](crates/console-core-state-machine/src/observation.rs). A
+[observation](crates/console-core-state-machine-observation/src/observation.rs). A
 successful empty list replaces old data. A failed read retains the last
 successful list and records the error. The browser can show the error beside
 old results. Files uses the retained list to avoid reporting a mount change
@@ -667,11 +671,11 @@ when the next read recovers.
 The browser can show a completed download scan while it requests
 a newer one. The bar must discard a superseded panel snapshot to avoid lighting
 a button for a panel that has closed. Both use the same
-[refresh machine](crates/console-core-state-machine/src/refresh.rs). Input
+[refresh machine](crates/console-core-state-machine-refresh/src/refresh.rs). Input
 edges and commands that must run individually keep their order.
 
 Books, Notes and the media viewer share a
-[checkpoint machine](crates/console-core-state-machine/src/checkpoint.rs).
+[checkpoint machine](crates/console-core-state-machine-checkpoint/src/checkpoint.rs).
 It holds exclusive access through a synchronous write. A failed write leaves
 the last confirmed position intact. The document apps compare exact launch
 arguments. The viewer also considers playback distance, speed and captions.
@@ -689,7 +693,7 @@ carry the operation identity and generation through the effect and its reply.
 Cancellation withdraws permission to apply a result. It does not by itself
 prove that a device has stopped accessing memory.
 
-Settings and Resume [confirm](crates/console-waiting/src/lib.rs) a display
+Settings and Resume [confirm](crates/console-core-waiting/src/lib.rs) a display
 change by repeating the observation until it agrees with the target. A
 pending observation can trigger another read. It never submits the change
 again. A disconnected target or changed topology can end verification early.
@@ -743,7 +747,7 @@ When a second search replaces the first, only the second can publish new
 rows, even if both searches used the same words. Each attempt can publish
 several updates and settle once.
 
-[Launcher](crates/console-launcher/src/search.rs) tracks each provider and
+[Launcher](crates/console-application-device-launcher/src/search.rs) tracks each provider and
 [Downloads](crates/console-application-downloads/src/standing.rs) tracks each
 tab. Both keep the pending request in a
 [`LatestOperation`](crates/console-core-operation-slots/src/lib.rs).
@@ -771,10 +775,10 @@ Repeat with a second tab or provider active. Its pending request must survive
 every step, even if the two owners issued the same local number.
 
 To verify the shared rule, follow both reply handlers to `LatestOperation::take`.
-The [Launcher tests](crates/console-launcher/src/search.rs) and
+The [Launcher tests](crates/console-application-device-launcher/src/search.rs) and
 [Downloads tests](crates/console-application-downloads/tests/the_async_searches.rs)
 replay the transitions without workers or sleeps. Run
-`cargo test -p console-core-operation-slots -p console-launcher -p console-application-downloads`.
+`cargo test -p console-core-operation-slots -p console-application-device-launcher -p console-application-downloads`.
 
 #### Showing progress during a search
 
@@ -792,7 +796,7 @@ for a redraw. Navigation, editing, mount changes and invalidation revoke
 the search. A worker can finish its current filesystem batch, but a stale
 reply cannot request a refresh. The reader joins the worker at teardown.
 
-[Launcher](crates/console-launcher/src/search/paths.rs) examines up to
+[Launcher](crates/console-application-device-launcher/src/search/paths.rs) examines up to
 2,048 index entries per turn. Its cursor carries the index revision and
 last path. A better match can displace an earlier one, so each preview
 replaces that provider's ranked sections. The two heaps retain at most
@@ -800,7 +804,7 @@ replaces that provider's ranked sections. The two heaps retain at most
 new revision requests a fresh attempt. A preview never settles the ticket
 or enters the completed cache.
 
-Run `cargo test -p console-core-effect-stream -p console-actor -p console-launcher -p console-application-files`
+Run `cargo test -p console-core-effect-stream -p console-operating-system-workers -p console-core-concurrency-actors -p console-application-device-launcher -p console-application-files`
 to exercise the driver, redraw, replacement and cancellation paths.
 
 #### Waiting for a busy worker
@@ -914,7 +918,7 @@ other and the scheduler resolves where to send it. If no suitable worker is
 available, the effect can stay queued until a handler becomes available.
 See the [peer connection reference](forks/console-core-peer-connections/UPSTREAM.md).
 
-The [direct connection experiment](crates/console-peer-connections/README.md)
+The [direct connection experiment](crates/console-network-peer-connections/README.md)
 checks two operator-confirmed device identities over an existing IP link.
 Each side chooses a connection check or a single bounded copy. It exercises
 authentication and a receipt before introducing service discovery, persistent

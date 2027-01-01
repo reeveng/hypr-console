@@ -35,7 +35,7 @@ use buttons::transport;
 use console_core_arithmetic::{
   WithinLimitsAdd, WithinLimitsDivide, WithinLimitsMultiply, WithinLimitsSubtract,
 };
-use console_core_atomic_writes::LocalFiles;
+use console_operating_system_atomic_writes::LocalFiles;
 use console_core_color::palette::{self, Wearing};
 use console_core_controls::Switch;
 use console_core_geometry::Size;
@@ -733,7 +733,7 @@ fn a_loading_frame_is_specific_to_empty_rows_and_its_visible_tabs() -> Result<()
 fn state_of(pages: Vec<Page>) -> Result<State, Failure> {
   let Ok(rows) = first_rows(&pages);
   let booted = crate::background_work::PROCESS_JOBS
-    .run(console_actor::boot::<crate::tasks::Tasks, _>(()))?;
+    .run(console_core_concurrency_actors::boot::<crate::tasks::Tasks, _>(()))?;
   let page_viewports = vec![super::PageViewport::default(); pages.len()];
 
   let mut state = State {
@@ -851,18 +851,11 @@ fn painted(state: &State, into: &std::path::Path) -> Result<(), Failure> {
     console_draw_painting::Frame { device, points },
     &panelled.shapes,
   )?;
-  console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::whole(into, &pixels))?;
+  console_operating_system_atomic_writes::LocalFiles::run(console_operating_system_atomic_writes::whole(into, &pixels))?;
 
   Ok(())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit026_env_read_once",
-  allow(
-    explicit026_env_read_once,
-    reason = "the picture is asked for by whoever runs this by hand, and nothing else reads the name"
-  )
-)]
 fn paint_single_page(rows: &[Row], into: &std::path::Path) -> Result<(), Failure> {
   let Ok(single) = Page::new("Downloads", Rows::Fixed(rows.to_vec()));
   let mut state = state_of(vec![single])?;
@@ -872,13 +865,6 @@ fn paint_single_page(rows: &[Row], into: &std::path::Path) -> Result<(), Failure
   painted(&state, &into.join("single.bgra"))
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit026_env_read_once",
-  expect(
-    explicit026_env_read_once,
-    reason = "This test alone owns CONSOLE_PANEL_PICTURE, the optional directory for exporting the panel fixtures"
-  )
-)]
 #[test]
 fn a_picture_of_a_panel_is_written_when_someone_asks_for_one() -> Result<(), Failure> {
   let into = match std::env::var("CONSOLE_PANEL_PICTURE") {
@@ -1048,7 +1034,7 @@ fn focused_report() -> Result<super::Reported, Never> {
 #[test]
 fn settings_accepts_keyboard_navigation_before_the_first_click() {
   use super::Keyboard;
-  use console_core_internal_programs::InternalProgram;
+  use console_device_internal_programs::InternalProgram;
 
   for (owner, requested, expected) in [
     (
@@ -1076,8 +1062,8 @@ fn settings_accepts_keyboard_navigation_before_the_first_click() {
 
 #[test]
 fn only_settings_publishes_the_tab_used_by_the_bar() {
-  let Ok(settings) = console_core_internal_programs::InternalProgram::SettingsPanel.name();
-  let Ok(launcher) = console_core_internal_programs::InternalProgram::Launcher.name();
+  let Ok(settings) = console_device_internal_programs::InternalProgram::SettingsPanel.name();
+  let Ok(launcher) = console_device_internal_programs::InternalProgram::Launcher.name();
 
   assert_eq!(
     super::settings_tab(settings, Some("Display")),

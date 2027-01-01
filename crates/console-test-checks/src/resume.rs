@@ -74,9 +74,9 @@
 //! and if the file never comes the check says the session was never written,
 //! which is a true sentence about the feature.
 
-use console_core_internal_programs::LocalInternalPrograms;
+use console_device_internal_programs::LocalInternalPrograms;
 use console_core_iteration::reject::*;
-use console_core_places::LocalPlaces;
+use console_device_locations::LocalPlaces;
 use console_core_time::Duration;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -86,11 +86,11 @@ use console_compositor::Window;
 use console_core_never::Never;
 use console_operating_system::program_lifetime::BoundToParent;
 use console_program_lifetime::Still;
-use console_resume::SAVE_EVERY;
+use console_session::SAVE_EVERY;
 use console_test_stages::checking::{Body, Check, CheckResult, cannot, failed, same};
 use console_test_stages::desktop::{Desktop, Installed};
 use console_test_stages::here::Here;
-use console_waiting::{Outcome, Ready, Schedule};
+use console_operating_system_waiting::{Outcome, Ready, Schedule};
 
 use crate::{Unchecked, after_removal};
 
@@ -143,8 +143,8 @@ pub const NOT_TWICE: Check = Check {
 };
 
 fn ours(name: &str) -> Result<PathBuf, Unchecked> {
-  console_core_temporary_directories::LocalTemporaryDirectories::run(
-    console_core_temporary_directories::fresh(&format!("resume-{name}")),
+  console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+    console_operating_system_temporary_directories::fresh(&format!("resume-{name}")),
   )
   .map_err(Unchecked::Temporary)
 }
@@ -172,21 +172,21 @@ fn after_file(there: &Path, then: &str) -> Result<String, Never> {
 }
 
 fn marked() -> Result<PathBuf, Unchecked> {
-  let Ok(runtime) = LocalPlaces::run(console_core_places::runtime());
+  let Ok(runtime) = LocalPlaces::run(console_device_locations::runtime());
 
   let runtime_3 = match runtime {
     Some(runtime_2) => runtime_2,
     None => return Err(Unchecked::NoRuntime),
   };
 
-  Ok(runtime_3.join(console_resume::APPLICATION))
+  Ok(runtime_3.join(console_session::APPLICATION))
 }
 
 fn marks() -> Result<BTreeSet<PathBuf>, Unchecked> {
   let at = marked()?;
 
-  let read = match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_directory(&at),
+  let read = match console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_directory(&at),
   ) {
     Ok(read) => read,
     Err(_nothing_has_been_put_back_here) => return Ok(BTreeSet::new()),
@@ -206,8 +206,8 @@ fn unmark(before: &BTreeSet<PathBuf>, checked: CheckResult) -> CheckResult {
     cleared = after_removal(
       cleared,
       at,
-      console_core_atomic_writes::LocalFiles::run(
-        console_core_atomic_writes::filesystem::remove_file(at),
+      console_operating_system_atomic_writes::LocalFiles::run(
+        console_operating_system_atomic_writes::filesystem::remove_file(at),
       ),
     );
   }
@@ -217,10 +217,10 @@ fn unmark(before: &BTreeSet<PathBuf>, checked: CheckResult) -> CheckResult {
 
 fn refused(_stage: &mut Here) -> CheckResult {
   let Ok(keeper) =
-    LocalInternalPrograms::run(console_core_internal_programs::beside_this_program(KEEPER));
+    LocalInternalPrograms::run(console_device_internal_programs::beside_this_program(KEEPER));
   let at = ours("refused")?;
 
-  let Ok(mut command) = console_core_external_programs::command_for(&keeper);
+  let Ok(mut command) = console_device_external_programs::command_for(&keeper);
 
   command
     .arg(UNKNOWN)
@@ -240,7 +240,7 @@ fn refused(_stage: &mut Here) -> CheckResult {
 
   let Ok(patience) = Schedule::asking_every(REFUSING, ASKING);
 
-  let Ok(waited) = console_waiting::clock::LiveClock::run(console_waiting::until_handed(
+  let Ok(waited) = console_operating_system_waiting::clock::LiveClock::run(console_operating_system_waiting::until_handed(
     patience,
     &mut running,
     |running_2| {
@@ -258,8 +258,8 @@ fn refused(_stage: &mut Here) -> CheckResult {
   after_removal(
     done,
     &at,
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::remove_folder_tree(&at),
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::remove_folder_tree(&at),
     ),
   )
 }
@@ -276,7 +276,7 @@ fn ended(mut running: BoundToParent, waited: Outcome) -> CheckResult {
 }
 
 fn ended_as(running: &mut BoundToParent) -> CheckResult {
-  let how = match console_waiting::clock::LiveClock::run(running.wait()) {
+  let how = match console_operating_system_waiting::clock::LiveClock::run(running.wait()) {
     Ok(how) => how,
     Err(cause) => return failed(format!("what {KEEPER} ended as: {cause}")),
   };
@@ -345,8 +345,8 @@ fn with_a_terminal(
   after_removal(
     cleared,
     &at,
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::remove_folder_tree(&at),
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::remove_folder_tree(&at),
     ),
   )
 }

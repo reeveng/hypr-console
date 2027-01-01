@@ -47,16 +47,8 @@ impl FontReadWithArgs<'_> for U16Or32 {
 
 impl U16Or32 {
   #[inline]
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `U16Or32::get` method returns `u32` directly in the existing parser interface"
-    )
-  )]
-  pub fn get(self) -> u32 {
-    self.0
+  pub fn get(self) -> Result<u32, console_core_never::Never> {
+    Ok(self.0)
   }
 }
 
@@ -109,18 +101,10 @@ impl<'a> Gvar<'a> {
     value_1.ok_or(ReadError::OutOfBounds)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Gvar::as_bytes` method returns a borrow tied to the source lifetime directly"
-    )
-  )]
-  pub fn as_bytes(&self) -> &[u8] {
+  pub fn as_bytes(&self) -> Result<&[u8], console_core_never::Never> {
     let Ok(value_2) = self.data.as_bytes();
 
-    value_2
+    Ok(value_2)
   }
 
   fn data_range_for_gid(&self, gid: GlyphId) -> Result<Range<u64>, ReadError> {
@@ -134,12 +118,12 @@ impl<'a> Gvar<'a> {
     let Ok(data_start) = self.glyph_variation_data_array_offset();
     let Ok(glyph_variation_data_offsets) = self.glyph_variation_data_offsets();
     let glyph_variation_data_offset = glyph_variation_data_offsets.get(start_idx)?;
-    let value_6 = glyph_variation_data_offset.get();
+    let Ok(value_6) = glyph_variation_data_offset.get();
 
     let start = data_start.checked_add(value_6);
     let Ok(own_glyph_variation_data_offsets) = self.glyph_variation_data_offsets();
     let own_glyph_variation_data_offset = own_glyph_variation_data_offsets.get(end_idx)?;
-    let value_9 = own_glyph_variation_data_offset.get();
+    let Ok(value_9) = own_glyph_variation_data_offset.get();
 
     let end = data_start.checked_add(value_9);
 
@@ -195,8 +179,12 @@ impl<'a> Gvar<'a> {
       }
     };
 
-    for (tuple, scalar) in var_data.active_tuples_at(coords) {
-      'deltas: for tuple_delta in tuple.deltas() {
+    let Ok(parsed_active_tuples_at) = var_data.active_tuples_at(coords);
+
+    for (tuple, scalar) in parsed_active_tuples_at {
+      let Ok(parsed_deltas) = tuple.deltas();
+
+      'deltas: for tuple_delta in parsed_deltas {
         let ix = {
           let Ok(migrated_value) =
             console_core_number_conversion::wrapped::<_, u64>(tuple_delta.position);
@@ -212,7 +200,10 @@ impl<'a> Gvar<'a> {
             let delta = phantom_deltas
               .get_mut(value_5)
               .ok_or(ReadError::OutOfBounds)?;
-            *delta += tuple_delta.apply_scalar(scalar);
+            *delta += {
+              let Ok(parsed) = tuple_delta.apply_scalar(scalar);
+              parsed
+            };
           }
           Err(_out_of_range) => continue 'deltas,
         }
@@ -238,7 +229,7 @@ impl<'a> GlyphVariationData<'a> {
     let (shared_point_numbers, serialized_data) =
       match Presence::from(count.shared_point_numbers()) {
         Presence::Present => {
-          let (packed, remaining) = PackedPointNumbers::split_off_front(data_2);
+          let Ok((packed, remaining)) = PackedPointNumbers::split_off_front(data_2);
           (Some(packed), remaining)
         }
         Presence::Absent => (None, data_2),
@@ -266,20 +257,15 @@ pub struct GlyphDelta {
 }
 
 impl GlyphDelta {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `GlyphDelta::apply_scalar` method returns `Point` directly in the existing parser interface"
-    )
-  )]
-  pub fn apply_scalar<D: PointCoord>(self, scalar: Fixed) -> Point<D> {
+  pub fn apply_scalar<D: PointCoord>(
+    self,
+    scalar: Fixed,
+  ) -> Result<Point<D>, console_core_never::Never> {
     let scalar_2 = D::from_fixed(scalar);
     let Ok(point) = Point::new(self.x_delta, self.y_delta);
     let Ok(value_4) = point.map(D::from_i32);
 
-    value_4 * scalar_2
+    Ok(value_4 * scalar_2)
   }
 }
 
@@ -310,7 +296,12 @@ fn find_glyph_and_point_count(
 
     let composite = match glyph {
       None => return Ok((glyph_id, 0)),
-      Some(Glyph::Simple(simple)) => return Ok((glyph_id, simple.num_points())),
+      Some(Glyph::Simple(simple)) => {
+        return Ok((glyph_id, {
+          let Ok(parsed) = simple.num_points();
+          parsed
+        }));
+      }
       Some(Glyph::Composite(composite)) => composite,
     };
     let mut point_count = 0u64;
@@ -333,7 +324,9 @@ fn find_depth(
 ) -> core::result::Result<Option<GlyphId16>, console_core_never::Never> {
   let mut metrics_source = None;
 
-  for (component, flags) in composite.component_glyphs_and_flags() {
+  let Ok(parsed_component_glyphs_and_flags) = composite.component_glyphs_and_flags();
+
+  for (component, flags) in parsed_component_glyphs_and_flags {
     let Ok(inherit_metrics) = flags.contains(CompositeGlyphFlags::USE_MY_METRICS);
     *point_count = point_count.wrapping_add(1);
 
@@ -456,7 +449,7 @@ mod tests {
     let Ok(serialized_data_offset) = header.serialized_data_offset();
     assert_eq!(serialized_data_offset, 36);
     let Ok(tuple_variation_count) = header.tuple_variation_count();
-    assert_eq!(tuple_variation_count.count(), 8);
+    assert_eq!(tuple_variation_count.count(), Ok(8));
     let shared_tuples = crate::test_support::fixture_value(
       SharedTuples::read(SKIA_GVAR_SHARED_TUPLES_DATA, 8, 2),
       "fixture value",
@@ -468,9 +461,11 @@ mod tests {
     )?;
     let Ok(tuple_count) = vardata.tuple_count();
     assert_eq!(tuple_count, 8);
+    let Ok(mut parsed_tuples) = vardata.tuples();
     let fixture_value =
-      crate::test_support::fixture_value(vardata.tuples().next(), "fixture value")?;
-    let deltas = fixture_value.deltas().collect::<Vec<_>>();
+      crate::test_support::fixture_value(parsed_tuples.next(), "fixture value")?;
+    let Ok(parsed_deltas_2) = fixture_value.deltas();
+    let deltas = parsed_deltas_2.collect::<Vec<_>>();
     assert_eq!(deltas.len(), 18);
     static EXPECTED: &[(i32, i32)] = &[
       (257, 0),
@@ -542,9 +537,10 @@ mod tests {
       "fixture value",
     )?;
     assert_eq!(a_glyph_var.axis_count, 1);
-    let mut tuples = a_glyph_var.tuples();
+    let Ok(mut tuples) = a_glyph_var.tuples();
     let tup1 = crate::test_support::fixture_value(tuples.next(), "fixture value")?;
-    let Ok(values) = tup1.peak().values();
+    let Ok(parsed_peak) = tup1.peak();
+    let Ok(values) = parsed_peak.values();
     assert_eq!(
       values,
       &[{
@@ -552,17 +548,21 @@ mod tests {
         value
       }]
     );
-    assert_eq!(tup1.deltas().count(), 18);
+    let Ok(first_deltas) = tup1.deltas();
+    let (first_x, first_y): (Vec<_>, Vec<_>) =
+      first_deltas.map(|d| (d.x_delta, d.y_delta)).unzip();
+    assert_eq!(first_x.len(), 18);
     let x_vals = &[
       -90, -134, 4, -6, -81, 18, -25, -33, -109, -121, -111, -111, -22, -22, 0, -113, 0, 0,
     ];
     let y_vals = &[
       83, 0, 0, 0, 0, 0, 83, 0, 0, 0, -50, 54, 54, -50, 0, 0, -21, 0,
     ];
-    assert_eq!(tup1.deltas().map(|d| d.x_delta).collect::<Vec<_>>(), x_vals);
-    assert_eq!(tup1.deltas().map(|d| d.y_delta).collect::<Vec<_>>(), y_vals);
+    assert_eq!(first_x, x_vals);
+    assert_eq!(first_y, y_vals);
     let tup2 = crate::test_support::fixture_value(tuples.next(), "fixture value")?;
-    let Ok(tup2_values) = tup2.peak().values();
+    let Ok(parsed_peak_2) = tup2.peak();
+    let Ok(tup2_values) = parsed_peak_2.values();
     assert_eq!(
       tup2_values,
       &[{
@@ -577,14 +577,11 @@ mod tests {
       -177, 0, 0, 0, 0, 0, -177, 0, 0, 0, 4, -109, -109, 4, 0, 0, 9, 0,
     ];
 
-    assert_eq!(
-      tup2.deltas().map(|d| d.x_delta).collect::<Vec<_>>(),
-      x_vals_2
-    );
-    assert_eq!(
-      tup2.deltas().map(|d| d.y_delta).collect::<Vec<_>>(),
-      y_vals_2
-    );
+    let Ok(second_deltas) = tup2.deltas();
+    let (second_x, second_y): (Vec<_>, Vec<_>) =
+      second_deltas.map(|d| (d.x_delta, d.y_delta)).unzip();
+    assert_eq!(second_x, x_vals_2);
+    assert_eq!(second_y, y_vals_2);
     assert!(tuples.next().is_none());
     ::core::result::Result::Ok(())
   }
@@ -617,19 +614,19 @@ mod tests {
       },
       "fixture value",
     )?;
-    let mut tuples = agrave_glyph_var.tuples();
+    let Ok(mut tuples) = agrave_glyph_var.tuples();
     let tup1 = crate::test_support::fixture_value(tuples.next(), "fixture value")?;
+    let Ok(first_deltas) = tup1.deltas();
     assert_eq!(
-      tup1
-        .deltas()
+      first_deltas
         .map(|d| (d.position, d.x_delta, d.y_delta))
         .collect::<Vec<_>>(),
       &[(1, -51, 8), (3, -113, 0)]
     );
     let tup2 = crate::test_support::fixture_value(tuples.next(), "fixture value")?;
+    let Ok(second_deltas) = tup2.deltas();
     assert_eq!(
-      tup2
-        .deltas()
+      second_deltas
         .map(|d| (d.position, d.x_delta, d.y_delta))
         .collect::<Vec<_>>(),
       &[(1, -54, -1), (3, 59, 0)]
@@ -665,13 +662,15 @@ mod tests {
       },
       "fixture value",
     )?;
-    let mut tuples = grave_glyph_var.tuples();
+    let Ok(mut tuples) = grave_glyph_var.tuples();
     let tup1 = crate::test_support::fixture_value(tuples.next(), "fixture value")?;
     let tup2 = crate::test_support::fixture_value(tuples.next(), "fixture value")?;
     assert!(tuples.next().is_none());
-    assert_eq!(tup1.deltas().count(), 8);
+    let Ok(first_deltas) = tup1.deltas();
+    let Ok(second_deltas) = tup2.deltas();
+    assert_eq!(first_deltas.count(), 8);
     assert_eq!(
-      tup2.deltas().map(|d| d.y_delta).collect::<Vec<_>>(),
+      second_deltas.map(|d| d.y_delta).collect::<Vec<_>>(),
       &[0, -20, -20, 0, 0, 0, 0, 0]
     );
     ::core::result::Result::Ok(())
@@ -816,8 +815,9 @@ mod tests {
 
     for index in 0..fixture_value {
       let Ok(glyph) = GlyphId16::new(index);
+      let Ok(parsed_glyph_name) = post.glyph_name(glyph);
       let name =
-        crate::test_support::fixture_value(post.glyph_name(glyph), "post fixture glyph name")?;
+        crate::test_support::fixture_value(parsed_glyph_name, "post fixture glyph name")?;
       gids.insert(name, glyph);
     }
 

@@ -71,13 +71,6 @@ pub(crate) fn dm_arc_try_new<T: Copy>(
   let Ok(threads) = index(parallelism.workers);
   let Ok(tiles) = index(parallelism.tiles);
   allocation.configure_parallelism(threads, tiles);
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "the external DisjointMutArcSlice ABI retains a frame buffer across its decoded reference slots after its unique initialization"
-    )
-  )]
   let shared = std::sync::Arc::new(allocation);
 
   Ok(DisjointMutArcSlice { inner: shared })

@@ -1,18 +1,23 @@
 use crate::Security;
 use console_application_settings_controls::Linux;
-use console_core_external_programs::{LocalPrograms, Program};
-use console_core_internal_programs::InternalProgram;
+use console_device_external_programs::{LocalPrograms, Program};
+use console_device_internal_programs::InternalProgram;
 use console_core_never::Never;
-use console_lock_screen::{LocalPreferences, idle};
-use console_lock_screen::{LockScreen, Method};
-use console_login_window::stored_pattern::{PatternStoreError, StoredPattern};
+use console_device_lock_configuration::{LocalPreferences, LockScreen, LockSettings, Method, idle};
+use console_login_window::stored_pattern::{self, PatternStoreError, StoredPattern};
 use console_panel_user_interface::page::Aside;
 use console_panel_user_interface::page::{Handler, Row, Showing};
 use console_program_contract::Command;
-use console_response_times::measuring;
-use console_response_times::measuring::Measuring;
+use console_program_response_times::measuring;
+use console_program_response_times::measuring::Measuring;
 
 impl crate::LockTiming for Linux {
+  fn lock_screen() -> Result<LockScreen, Never> {
+    let Ok(state) = LocalPreferences::run(stored_pattern::session_state());
+    let Ok(settings) = LocalPreferences::run(LockSettings::read(state));
+    Ok(settings.lock)
+  }
+
   fn apply_timing(showing: &dyn Showing) -> Result<(), Never> {
     apply_lock_timing(showing)
   }
@@ -20,26 +25,22 @@ impl crate::LockTiming for Linux {
 
 impl Security for Linux {
   fn pattern() -> Result<Result<StoredPattern, PatternStoreError>, Never> {
-    LocalPreferences::run(console_lock_screen::session_pattern())
+    LocalPreferences::run(stored_pattern::session_pattern())
   }
 
-  fn preferred() -> Result<Option<Method>, Never> {
-    LocalPreferences::run(console_lock_screen::preferred())
-  }
-
-  fn lock(
+  fn lock_settings(
     pattern: &Result<StoredPattern, PatternStoreError>,
-    preferred: Option<Method>,
-  ) -> Result<LockScreen, Never> {
-    LocalPreferences::run(console_lock_screen::for_method(pattern, preferred))
+  ) -> Result<LockSettings, Never> {
+    let Ok(state) = stored_pattern::state(pattern);
+    LocalPreferences::run(LockSettings::read(state))
   }
 
   fn choose_lock(lock: LockScreen) -> Result<(), Never> {
-    LocalPreferences::run(console_lock_screen::choose(lock))
+    LocalPreferences::run(console_device_lock_configuration::choose(lock))
   }
 
   fn prefer(method: Option<Method>) -> Result<(), Never> {
-    LocalPreferences::run(console_lock_screen::prefer(method))
+    LocalPreferences::run(console_device_lock_configuration::prefer(method))
   }
 
   fn measurements() -> Result<Measuring, Never> {
@@ -68,20 +69,20 @@ impl Security for Linux {
     let Ok(terminal) = Program::Alacritty.name();
 
     match (
-      LocalPrograms::run(console_core_external_programs::installed(name)),
-      LocalPrograms::run(console_core_external_programs::installed(terminal)),
+      LocalPrograms::run(console_device_external_programs::installed(name)),
+      LocalPrograms::run(console_device_external_programs::installed(terminal)),
     ) {
       (
-        Ok(console_core_external_programs::Installed::Yes),
-        Ok(console_core_external_programs::Installed::Yes),
+        Ok(console_device_external_programs::Installed::Yes),
+        Ok(console_device_external_programs::Installed::Yes),
       ) => {
         let Ok(run) = Handler::run(&[terminal, "--hold", "-e", name]);
         Row::new(LABEL, Aside(""), run)
       }
-      (Ok(console_core_external_programs::Installed::No), _) => {
+      (Ok(console_device_external_programs::Installed::No), _) => {
         Row::text(LABEL, Aside("Password tool unavailable"))
       }
-      (_, Ok(console_core_external_programs::Installed::No)) => {
+      (_, Ok(console_device_external_programs::Installed::No)) => {
         Row::text(LABEL, Aside("Terminal unavailable"))
       }
     }
@@ -90,11 +91,11 @@ impl Security for Linux {
   fn enroll() -> Result<Option<Command>, Never> {
     let Ok(name) = Program::FprintdEnroll.name();
 
-    match LocalPrograms::run(console_core_external_programs::installed(name)) {
-      Ok(console_core_external_programs::Installed::Yes) => {
+    match LocalPrograms::run(console_device_external_programs::installed(name)) {
+      Ok(console_device_external_programs::Installed::Yes) => {
         Command::external(Program::FprintdEnroll, &[]).map(Some)
       }
-      Ok(console_core_external_programs::Installed::No) => Ok(None),
+      Ok(console_device_external_programs::Installed::No) => Ok(None),
     }
   }
 }

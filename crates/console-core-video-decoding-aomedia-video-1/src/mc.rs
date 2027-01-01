@@ -39,13 +39,6 @@ use console_core_video_interpolation::{convolve8, round_shift};
 use std::cmp;
 use std::iter;
 
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "the compile-time intermediate row is a Rust array of exactly 128 samples"
-  )
-)]
 const MID_STRIDE: usize = 128;
 
 fn filter_8tap_mid<const WIDTH: usize>(
@@ -75,8 +68,7 @@ fn filter_8tap<BD: BitDepth>(
   let Ok(position) = console_core_number_conversion::index(column);
   let source_column = source + position;
   Ok(convolve8(coefficients, |tap| {
-    let Ok(ordinal) = console_core_number_conversion::fixed_index(tap);
-    let Ok(signed) = console_core_number_conversion::wrapped::<_, i64>(ordinal);
+    let signed = i64::from(tap);
     let Ok(offset) =
       console_core_number_conversion::wrapped_offset(signed.wrapping_sub(3).wrapping_mul(stride));
     (*(source_column + offset).index::<BD>()).as_::<i32>()
@@ -108,23 +100,9 @@ pub(super) fn fractional_filter(
 }
 
 #[cfg(target_arch = "aarch64")]
-#[cfg_attr(
-  dylint_lib = "explicit024_no_swappable_params",
-  expect(
-    explicit024_no_swappable_params,
-    reason = "the SIMD entry uses its established native phase and block-extent order before building a fixed-width filter extent"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "SIMD kernels retain native slice offsets at this adapter, which immediately converts them to fixed filter coordinates"
-  )
-)]
 pub(super) fn get_filter(
-  phase: console_core_application_programming_interface_compatibility::NativeSize,
-  samples: console_core_application_programming_interface_compatibility::NativeSize,
+  phase: usize,
+  samples: usize,
   filter_type: Rav1dFilterMode,
 ) -> Result<Option<&'static [i8; 8]>, Never> {
   let Ok(fixed_phase) = console_core_number_conversion::fitted::<_, u32>(phase);
@@ -981,13 +959,6 @@ impl ScaledFilter {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "both scaled interpolation paths use a fixed Rust array of 263 intermediate rows"
-  )
-)]
 const SCALED_INTERMEDIATE_ROWS: usize = 263;
 
 struct ScaledBlock {
@@ -1599,7 +1570,7 @@ impl<'a> BlockBlend<'a> {
       .validate_len(destination.data.pixel_len::<BD>())
       .map_err(|_| EINVAL)?;
     let input = RowLayout::new(active, 0, i64::from(extent.width)).map_err(|_| EINVAL)?;
-    input.validate_len(prediction.len()).map_err(|_| EINVAL)?;
+    input.validate_slice(prediction).map_err(|_| EINVAL)?;
 
     Ok(Some(Self {
       width: active.width,
@@ -1849,9 +1820,8 @@ fn compound_mask_plan<BD: BitDepth>(
   let extent = Size { width, height };
   let input =
     RowLayout::new(extent, 0, i64::from(dimensions.width)).map_err(|_input_layout| EINVAL)?;
-  let Ok(capacity) = console_core_number_conversion::index(MAX_COMPOUND_SAMPLES);
   input
-    .validate_len(capacity)
+    .validate_len(u64::from(MAX_COMPOUND_SAMPLES))
     .map_err(|_short_predictions| EINVAL)?;
   let Ok(start) = console_core_number_conversion::fixed_index(destination.offset);
   let Ok(native_stride) = destination.fixed_pixel_stride::<BD>();
@@ -2106,7 +2076,7 @@ fn emu_edge_rust<BD: BitDepth>(
   dst_stride: u32,
   reference: &Rav1dPictureDataComponent,
 ) -> Result<(), console_core_pixel_buffers::RowLayoutError> {
-  use console_core_number_conversion::{fixed_index, fixed_offset, index, indices};
+  use console_core_number_conversion::{fixed_index, fixed_offset, indices};
   use console_core_pixel_buffers::{RowLayoutError, copy_clamped_window};
 
   let width =
@@ -2133,18 +2103,13 @@ fn emu_edge_rust<BD: BitDepth>(
   let Ok(first_sample) = fixed_index(reference.with_offset::<BD>().offset);
   let reference_plane = RowLayout::new(Size { width, height }, first_sample, stride)?;
   reference_plane.validate_len(reference.pixel_len::<BD>())?;
-  let Ok(ref_width) = index(width);
-  let Ok(ref_height) = index(height);
   let origin = Point {
     x: i64::from(window.origin.x),
     y: i64::from(window.origin.y),
   };
 
   copy_clamped_window(
-    Size {
-      width: ref_width,
-      height: ref_height,
-    },
+    Size { width, height },
     origin,
     (&destination, dst),
     |row, columns| {
@@ -2153,11 +2118,9 @@ fn emu_edge_rust<BD: BitDepth>(
         Err(_outside_coordinate_range) => return None,
       };
       let displacement = row_number.checked_mul(stride)?;
-      let Ok(column) = fixed_index(columns.start);
-      let Ok(length) = fixed_index(columns.len());
       let checked_value = first_sample.checked_add_signed(displacement)?;
-      let start = checked_value.checked_add(column)?;
-      let end = start.checked_add(length)?;
+      let start = checked_value.checked_add(columns.start)?;
+      let end = checked_value.checked_add(columns.end)?;
       let Ok(source) = indices(start..end);
 
       Some(reference.slice::<BD, _>(source))
@@ -2265,7 +2228,7 @@ fn resize_rust<BD: BitDepth>(
     console_core_number_conversion::fixed_index(core::mem::size_of::<BD::Pixel>());
   let output_length = match destination.data {
     PicOrBuf::Pic(picture) => {
-      let Ok(samples) = console_core_number_conversion::fixed_index(picture.pixel_len::<BD>());
+      let samples = picture.pixel_len::<BD>();
       samples
     }
     PicOrBuf::Buf(buffer) => {
@@ -2273,8 +2236,7 @@ fn resize_rust<BD: BitDepth>(
       bytes.checked_div(pixel_bytes).ok_or(EINVAL)?
     }
   };
-  let Ok(output_samples) = console_core_number_conversion::index(output_length);
-  layout.validate_len(output_samples).map_err(|_| EINVAL)?;
+  layout.validate_len(output_length).map_err(|_| EINVAL)?;
   let Ok(input_columns) = console_core_number_conversion::index(source_width);
   let Ok(output_columns) = console_core_number_conversion::index(size.width);
   let Ok(source_stride) = console_core_number_conversion::wrapped_offset(source_pitch);

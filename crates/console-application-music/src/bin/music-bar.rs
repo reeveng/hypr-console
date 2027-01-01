@@ -27,12 +27,12 @@ use console_compositor::LocalCompositor;
 use console_core_arguments::{Command, Operands, ValidationError};
 use console_core_iteration::Step;
 use console_core_never::Never;
-use console_events_client::again::Worth;
-use console_events_client::subscription::{self, Delivery, Endpoint, Received};
+use console_device_events_client::again::Worth;
+use console_device_events_client::subscription::{self, Delivery, Endpoint, Received};
 use console_music_client::player;
 use console_panel_user_interface::door::{Up, is_open};
 use console_program_contract::EventGroup;
-use console_waiting::clock::{Clock, LiveClock};
+use console_operating_system_waiting::clock::{Clock, LiveClock};
 
 const EVERY: Duration = Duration::from_secs(10);
 
@@ -144,7 +144,7 @@ fn subscribe<Provider: subscription::CallbackService>(
   playback: player::Subscription,
 ) -> impl console_core_state_machine::portable::Effect<
   (
-    [console_events_client::subscription::Subscriptions; 2],
+    [console_device_events_client::subscription::Subscriptions; 2],
     std::sync::mpsc::Receiver<()>,
   ),
   Never,
@@ -153,7 +153,7 @@ fn subscribe<Provider: subscription::CallbackService>(
   move |service: &mut Provider| {
     let (say, heard) = sync_channel(1);
 
-    let Ok(layers) = console_events_client::again::layers(say.clone()).run(service);
+    let Ok(layers) = console_device_events_client::again::layers(say.clone()).run(service);
     let receive = move |event| {
       let Ok(worth) = match event {
         Received::Connected => playback.gap().map(|()| Worth::Querying),

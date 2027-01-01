@@ -72,7 +72,7 @@ mod tests {
     let shared =
       console_operating_system::wayland::memory::LocalSharedMemory::run(Shared::of(64))?;
     let Ok(held) = shared.descriptor();
-    use console_core_atomic_writes::{filesystem::set_file_length, run_shared};
+    use console_operating_system_atomic_writes::{filesystem::set_file_length, run_shared};
     let owned = held.try_clone_to_owned()?;
     let file = File::from(owned);
     let shrunk = run_shared(set_file_length(32), &file);

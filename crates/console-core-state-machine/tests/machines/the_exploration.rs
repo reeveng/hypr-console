@@ -4,14 +4,16 @@ use console_core_state_machine::exploration::{
   Counts, Exhausted, Limits, Model, Unknown, Verdict, explore, replay, sample,
 };
 use console_core_state_machine::refresh::{
-  Activity, Effect, Policy, Publish, Refresh, Request, State,
+  Activity, Effect, Policy, Publish, ReadId, Refresh, Request, State,
 };
-use console_core_state_machine::{MultiEffectMachine, Service};
+use console_core_state_machine::{Fit, MultiEffectMachine, Service};
+
+const READ: ReadId = ReadId(1);
 
 const ACTIONS: [Request<u8>; 4] = [
-  Request::Refresh,
-  Request::Completed(7),
-  Request::Rejected,
+  Request::Refresh(READ),
+  Request::Completed(READ, 7),
+  Request::Rejected(READ),
   Request::Stop,
 ];
 const LIMITS: Limits = Limits {
@@ -58,19 +60,36 @@ impl Model for Implementation {
     let Ok(mut next) = Refresh::transition(*before, action.clone());
     let Ok(activity) = next.state.activity();
 
-    match (self, previous, action) {
-      (Self::PublishAfterStop, Activity::Stopped, Request::Completed(value)) => {
-        next
+    match self {
+      Self::Production => {}
+      Self::PublishAfterStop => match (previous, action) {
+        (Activity::Stopped, Request::Completed(_, value)) => next
           .effects
-          .push(Effect::Publish(&[Service::Display], *value));
-      }
-      (Self::DuplicateRead, Activity::Idle, Request::Refresh) => {
-        next.effects.push(Effect::Read(&[Service::FileSystem]));
-      }
-      (Self::DropPublication, Activity::InFlight, Request::Completed(_)) => {
-        next.effects.clear();
-      }
-      _ => {}
+          .push(Effect::Publish(&[Service::Display], *value)),
+        (Activity::Stopped, Request::Refresh(_) | Request::Rejected(_) | Request::Stop)
+        | (
+          Activity::Idle | Activity::InFlight,
+          Request::Refresh(_) | Request::Completed(..) | Request::Rejected(_) | Request::Stop,
+        ) => {}
+      },
+      Self::DuplicateRead => match (previous, action) {
+        (Activity::Idle, Request::Refresh(id)) => {
+          next.effects.push(Effect::Read(*id, &[Service::FileSystem]))
+        }
+        (Activity::Idle, Request::Completed(..) | Request::Rejected(_) | Request::Stop)
+        | (
+          Activity::Stopped | Activity::InFlight,
+          Request::Refresh(_) | Request::Completed(..) | Request::Rejected(_) | Request::Stop,
+        ) => {}
+      },
+      Self::DropPublication => match (previous, action) {
+        (Activity::InFlight, Request::Completed(..)) => next.effects.clear(),
+        (Activity::InFlight, Request::Refresh(_) | Request::Rejected(_) | Request::Stop)
+        | (
+          Activity::Idle | Activity::Stopped,
+          Request::Refresh(_) | Request::Completed(..) | Request::Rejected(_) | Request::Stop,
+        ) => {}
+      },
     }
 
     check_effects(previous, action, activity, &next.effects)?;
@@ -85,35 +104,53 @@ fn check_effects(
   effects: &[Effect<u8>],
 ) -> Result<(), Violation> {
   match (previous, action) {
-    (Activity::Stopped, _) | (_, Request::Stop) => {
-      matches!((activity, effects), (Activity::Stopped, []))
-        .then_some(())
-        .ok_or(Violation::Shutdown)
-    }
-    (Activity::Idle, Request::Refresh) => matches!(
-      (activity, effects),
-      (Activity::InFlight, [Effect::Read([Service::FileSystem])])
+    (
+      Activity::Stopped,
+      Request::Refresh(_) | Request::Completed(..) | Request::Rejected(_) | Request::Stop,
     )
-    .then_some(())
-    .ok_or(Violation::UnexpectedRead),
-    (Activity::InFlight, Request::Completed(value)) => publication(*value, activity, effects),
-    (Activity::Idle, Request::Completed(_))
-    | (_, Request::Rejected)
-    | (Activity::InFlight, Request::Refresh) => effects
-      .is_empty()
-      .then_some(())
-      .ok_or(Violation::UnexpectedRead),
+    | (Activity::Idle | Activity::InFlight, Request::Stop) => require(
+      (activity, effects),
+      (Activity::Stopped, &[]),
+      Violation::Shutdown,
+    ),
+    (Activity::Idle, Request::Refresh(id)) => require(
+      (activity, effects),
+      (
+        Activity::InFlight,
+        &[Effect::Read(*id, &[Service::FileSystem])],
+      ),
+      Violation::UnexpectedRead,
+    ),
+    (Activity::InFlight, Request::Completed(_, value)) => publication(*value, activity, effects),
+    (Activity::Idle, Request::Completed(..))
+    | (Activity::Idle | Activity::InFlight, Request::Rejected(_))
+    | (Activity::InFlight, Request::Refresh(_)) => {
+      require(effects, &[], Violation::UnexpectedRead)
+    }
+  }
+}
+
+fn require<T: Eq, E>(actual: T, expected: T, fault: E) -> Result<(), E> {
+  let Ok(fit) = Fit::between(&actual, &expected);
+
+  match fit {
+    Fit::Same => Ok(()),
+    Fit::Different => Err(fault),
   }
 }
 
 fn publication(value: u8, activity: Activity, effects: &[Effect<u8>]) -> Result<(), Violation> {
   let published = Effect::Publish(&[Service::Display], value);
-  let valid = match activity {
-    Activity::InFlight => effects == [published, Effect::Read(&[Service::FileSystem])],
-    Activity::Idle => effects == [published],
-    Activity::Stopped => false,
-  };
-  valid.then_some(()).ok_or(Violation::WrongPublication)
+
+  match activity {
+    Activity::InFlight => require(
+      effects,
+      &[published, Effect::Read(READ, &[Service::FileSystem])],
+      Violation::WrongPublication,
+    ),
+    Activity::Idle => require(effects, &[published], Violation::WrongPublication),
+    Activity::Stopped => Err(Violation::WrongPublication),
+  }
 }
 
 #[test]
@@ -158,18 +195,18 @@ fn a_mutated_transition_has_a_shortest_replayable_counterexample() {
   let Ok(found) = explore(&model, &ACTIONS, LIMITS);
   assert!(
     matches!(&found, Verdict::Violated { trace, fault: Violation::Shutdown }
-    if matches!(trace.as_slice(), [Request::Stop, Request::Completed(7)]))
+    if matches!(trace.as_slice(), [Request::Stop, Request::Completed(READ, 7)]))
   );
   let noisy = [
-    Request::Refresh,
+    Request::Refresh(READ),
     Request::Stop,
-    Request::Rejected,
-    Request::Completed(7),
+    Request::Rejected(READ),
+    Request::Completed(READ, 7),
   ];
   let Ok(reduced) = sample(&model, [noisy.as_slice()], 12);
   assert_eq!(reduced, found);
   assert_eq!(
-    replay(&model, &[Request::Stop, Request::Completed(7)]),
+    replay(&model, &[Request::Stop, Request::Completed(READ, 7)]),
     Err(Violation::Shutdown)
   );
   let Ok(original) = sample(&model, [noisy.as_slice()], 0);
@@ -232,11 +269,15 @@ fn generated_histories_preserve_setup_and_bound_the_number_of_trials() {
     generate(&production, &[], &[], Cases { depth: 0, ..cases }),
     Ok(Verdict::Sampled(1))
   );
-  let setup = [Request::Rejected, Request::Stop];
+  let setup = [Request::Rejected(READ), Request::Stop];
   assert_eq!(
     generate(&Implementation::PublishAfterStop, &setup, &ACTIONS, cases),
     Ok(Verdict::Violated {
-      trace: vec![Request::Rejected, Request::Stop, Request::Completed(7)],
+      trace: vec![
+        Request::Rejected(READ),
+        Request::Stop,
+        Request::Completed(READ, 7)
+      ],
       fault: Violation::Shutdown,
     })
   );
@@ -247,8 +288,8 @@ fn shrinking_payloads_keeps_the_same_fault_and_shares_the_deletion_budget() {
   use console_core_state_machine::exploration::sample_with;
 
   let model = Implementation::PublishAfterStop;
-  let trace = [Request::Stop, Request::Completed(255)];
-  let smaller = |_: &Request<u8>| [Request::Rejected, Request::Completed(0)];
+  let trace = [Request::Stop, Request::Completed(READ, 255)];
+  let smaller = |_: &Request<u8>| [Request::Rejected(READ), Request::Completed(READ, 0)];
   let Ok(original) = sample_with(&model, [trace.as_slice()], 2, smaller);
   assert_eq!(
     original,
@@ -261,7 +302,7 @@ fn shrinking_payloads_keeps_the_same_fault_and_shares_the_deletion_budget() {
   assert_eq!(
     reduced,
     Verdict::Violated {
-      trace: vec![Request::Stop, Request::Completed(0)],
+      trace: vec![Request::Stop, Request::Completed(READ, 0)],
       fault: Violation::Shutdown
     }
   );
@@ -280,27 +321,33 @@ fn reductions_preserve_the_first_failure_when_a_different_one_follows() {
     },
     check: |turn: Observation<'_, Refresh<u8>>| match turn {
       Observation::Handled {
-        request: Request::Refresh,
+        request: Request::Refresh(_),
         ..
       } => Err(Violation::UnexpectedRead),
       Observation::Handled {
-        request: Request::Completed(_),
+        request: Request::Completed(..),
         ..
       } => Err(Violation::WrongPublication),
       Observation::Initialized { .. }
       | Observation::Handled {
-        request: Request::Stop | Request::Rejected,
+        request: Request::Stop | Request::Rejected(_),
         ..
       } => Ok(()),
     },
   };
-  let trace = [Request::Completed(7), Request::Refresh];
-  let smaller = |_: &Request<u8>| [Request::Stop, Request::Refresh, Request::Completed(0)];
+  let trace = [Request::Completed(READ, 7), Request::Refresh(READ)];
+  let smaller = |_: &Request<u8>| {
+    [
+      Request::Stop,
+      Request::Refresh(READ),
+      Request::Completed(READ, 0),
+    ]
+  };
   let Ok(found) = sample_with(&model, [trace.as_slice()], 6, smaller);
   assert_eq!(
     found,
     Verdict::Violated {
-      trace: vec![Request::Completed(0)],
+      trace: vec![Request::Completed(READ, 0)],
       fault: Violation::WrongPublication,
     }
   );
@@ -324,12 +371,12 @@ fn detect(mutation: Implementation, expected: Violation) -> Result<(), Detection
       return Err(DetectionError::Incomplete);
     }
   };
-  (fault == expected)
-    .then_some(())
-    .ok_or(DetectionError::WrongFault)?;
-  (replay(&mutation, &trace) == Err(expected))
-    .then_some(())
-    .ok_or(DetectionError::ReplayMismatch)?;
+  require(&fault, &expected, DetectionError::WrongFault)?;
+  require(
+    replay(&mutation, &trace),
+    Err(expected),
+    DetectionError::ReplayMismatch,
+  )?;
   replay(&Implementation::Production, &trace)
     .map(|_| ())
     .map_err(DetectionError::ProductionFailed)

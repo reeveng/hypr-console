@@ -7,14 +7,14 @@
 use std::os::fd::AsFd;
 use std::path::{Path, PathBuf};
 
-use console_core_atomic_writes::{LocalFiles, filesystem};
+use console_operating_system_atomic_writes::{LocalFiles, filesystem};
 use console_core_time::Duration;
 
-use console_events_service::{serving, sources};
+use console_device_events_service::{serving, sources};
 use console_operating_system::latch;
 use console_panel_user_interface::{arrivals, frames};
 use console_program_lifetime::threads::{Cause, Exit, Fiber, LocalThreads};
-use console_waiting::{Outcome, Ready, Schedule, clock::LiveClock, until};
+use console_operating_system_waiting::{Outcome, Ready, Schedule, clock::LiveClock, until};
 
 const BEFORE_LONG: Duration = Duration::from_secs(5);
 
@@ -23,8 +23,8 @@ type Failure = Box<dyn std::error::Error>;
 #[test]
 fn a_song_landing_in_a_kept_folder_asks_the_open_card_for_its_rows_again() -> Result<(), Failure>
 {
-  let socket = console_core_temporary_directories::LocalTemporaryDirectories::run(
-    console_core_temporary_directories::fresh("panel-arrivals-socket"),
+  let socket = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+    console_operating_system_temporary_directories::fresh("panel-arrivals-socket"),
   )?;
   let observed = observe_arrival(&socket);
   let cleanup = LocalFiles::run(filesystem::remove_folder_tree(&socket));
@@ -41,8 +41,8 @@ fn a_song_landing_in_a_kept_folder_asks_the_open_card_for_its_rows_again() -> Re
 
 fn observe_arrival(socket: &Path) -> Result<Outcome, Failure> {
   let at = socket.join("panel-arrivals.sock");
-  let music = console_core_temporary_directories::LocalTemporaryDirectories::run(
-    console_core_temporary_directories::fresh("panel-arrivals"),
+  let music = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+    console_operating_system_temporary_directories::fresh("panel-arrivals"),
   )?;
 
   let observed = with_relay(at, &music);
@@ -61,7 +61,7 @@ fn with_relay(at: PathBuf, music: &PathBuf) -> Result<Outcome, Failure> {
   }
 }
 
-type Relay = Fiber<std::fs::File, (), console_events_service::Unserved>;
+type Relay = Fiber<std::fs::File, (), console_device_events_service::Unserved>;
 
 fn start_relay(relay_socket: PathBuf) -> std::io::Result<Relay> {
   let stop = latch::LocalWakeups::run(latch::pipe())?;
@@ -71,7 +71,7 @@ fn start_relay(relay_socket: PathBuf) -> std::io::Result<Relay> {
     match serving::LocalRelay::run(serving::serve_until(
       &relay_socket,
       |group, say| sources::LocalSources::run(sources::hold(group, say)),
-      console_events_client::ipc::Trace::Disabled,
+      console_device_events_client::ipc::Trace::Disabled,
       &clock,
       stop.waiting.as_fd(),
     )) {
@@ -105,7 +105,7 @@ fn song_arrival(at: &Path, music: &PathBuf) -> Result<Outcome, Failure> {
   let Ok(_subscription) = arrivals::follow_at(at, std::slice::from_ref(music));
 
   let song = music.join("Africa [x].opus");
-  let observed = LiveClock::run(console_waiting::until_some_handed_result(
+  let observed = LiveClock::run(console_operating_system_waiting::until_some_handed_result(
     patience,
     &mut waking,
     |receiver| write_song(&song, receiver),
@@ -118,7 +118,7 @@ fn song_arrival(at: &Path, music: &PathBuf) -> Result<Outcome, Failure> {
 }
 
 fn write_song(song: &Path, waking: &frames::WakeReceiver) -> Result<Option<Outcome>, Failure> {
-  LocalFiles::run(console_core_atomic_writes::whole(song, b""))?;
+  LocalFiles::run(console_operating_system_atomic_writes::whole(song, b""))?;
   let Ok(heard) = waking.state();
 
   Ok(match heard.rows {

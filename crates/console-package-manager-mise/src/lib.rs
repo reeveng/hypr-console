@@ -9,7 +9,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use console_core_external_programs::{Effect, LocalPrograms, Program, Programs};
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::{Effect, LocalPrograms, Program, Programs};
 
 pub enum Operation<'a> {
   Status,
@@ -58,7 +59,7 @@ impl ToolService for LocalTools {
   }
 
   fn home(&mut self) -> io::Result<PathBuf> {
-    let Ok(home) = console_core_places::LocalPlaces::run(console_core_places::home());
+    let Ok(home) = console_device_locations::LocalPlaces::run(console_device_locations::home());
 
     home.ok_or_else(|| io::Error::other("Home directory is unavailable"))
   }

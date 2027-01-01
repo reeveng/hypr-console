@@ -3,7 +3,7 @@ use std::fmt;
 
 use console_core_localization::{LocalLocale, text};
 use console_core_never::Never;
-use console_default_applications::keyboard::AutomaticAction;
+use console_device_default_applications::keyboard::AutomaticAction;
 use console_input_alphabets::Alphabet;
 
 use console_panel_user_interface::page::{Aside, Handler, NOW, Row, Showing};

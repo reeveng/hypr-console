@@ -14,11 +14,6 @@ pub mod scoped_reference {
   pub use console_core_effect_scoped_reference::*;
 }
 
-#[cfg(feature = "host")]
-pub mod synchronized_reference {
-  pub use console_core_effect_synchronized_reference::*;
-}
-
 pub mod reference_counted_map {
   pub use console_core_effect_reference_counted_map::*;
 }
@@ -33,16 +28,6 @@ pub mod layer_map {
 
 pub mod layer_reference {
   pub use console_core_effect_layer_reference::*;
-}
-
-#[cfg(feature = "host")]
-pub mod layer_memoization {
-  pub use console_core_effect_layer_memoization::*;
-}
-
-#[cfg(feature = "host")]
-pub mod pool {
-  pub use console_core_effect_pool::*;
 }
 
 pub mod semaphore {

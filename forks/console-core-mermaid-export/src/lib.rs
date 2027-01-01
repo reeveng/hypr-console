@@ -3456,7 +3456,7 @@ fn configure_usvg_options_for_raster(
     } else {
         let fonts = font_environment::ExportFontEnvironment::from_svg(svg)?;
         let plan = fonts.plan;
-        opt.console_core_font_database = fonts.fontdb;
+        opt.console_operating_system_font_database = fonts.fontdb;
         opt.font_family = fonts.default_family;
         opt.font_resolver = fonts.resolver;
         plan
@@ -3466,7 +3466,7 @@ fn configure_usvg_options_for_raster(
         let _ = (options, control);
         let fonts = font_environment::ExportFontEnvironment::from_svg(svg)?;
         let plan = fonts.plan;
-        opt.console_core_font_database = fonts.fontdb;
+        opt.console_operating_system_font_database = fonts.fontdb;
         opt.font_family = fonts.default_family;
         opt.font_resolver = fonts.resolver;
         plan
@@ -3500,7 +3500,7 @@ fn configure_usvg_options_for_pdf(
     } else {
         let fonts = font_environment::ExportFontEnvironment::from_svg(svg)?;
         let plan = fonts.plan;
-        opt.console_core_font_database = fonts.fontdb;
+        opt.console_operating_system_font_database = fonts.fontdb;
         opt.font_family = fonts.default_family;
         opt.font_resolver = fonts.resolver;
         plan
@@ -3510,7 +3510,7 @@ fn configure_usvg_options_for_pdf(
         let _ = (options, control);
         let fonts = font_environment::ExportFontEnvironment::from_svg(svg)?;
         let plan = fonts.plan;
-        opt.console_core_font_database = fonts.fontdb;
+        opt.console_operating_system_font_database = fonts.fontdb;
         opt.font_family = fonts.default_family;
         opt.font_resolver = fonts.resolver;
         plan
@@ -3677,7 +3677,7 @@ mod font_resolver_tests {
             include_bytes!("../tests/fonts/MermanSymbolicTest.ttf").as_slice(),
             include_bytes!("../tests/fonts/MermanPictorialTest.ttf").as_slice(),
         ] {
-            let mut database = usvg::console_core_font_database::Database::new();
+            let mut database = usvg::console_operating_system_font_database::Database::new();
             database.load_font_data(fixture.to_vec());
             let symbol = face_family_name(database.faces().next().unwrap()).unwrap();
             database.load_font_data(
@@ -3709,8 +3709,8 @@ mod font_resolver_tests {
     }
 
     fn controlled_fontdb() -> (
-        Arc<usvg::console_core_font_database::Database>,
-        usvg::console_core_font_database::ID,
+        Arc<usvg::console_operating_system_font_database::Database>,
+        usvg::console_operating_system_font_database::ID,
     ) {
         let source_face = shared_system_fontdb()
             .faces()
@@ -3718,24 +3718,24 @@ mod font_resolver_tests {
             .cloned()
             .expect("native export tests require one valid system font face");
 
-        let mut fontdb = usvg::console_core_font_database::Database::new();
+        let mut fontdb = usvg::console_operating_system_font_database::Database::new();
         let mut fallback = source_face.clone();
         fallback.families = vec![(
             "Merman Fallback Serif".to_string(),
-            usvg::console_core_font_database::Language::English_UnitedStates,
+            usvg::console_operating_system_font_database::Language::English_UnitedStates,
         )];
-        fallback.weight = usvg::console_core_font_database::Weight::NORMAL;
-        fallback.stretch = usvg::console_core_font_database::Stretch::Normal;
-        fallback.style = usvg::console_core_font_database::Style::Normal;
+        fallback.weight = usvg::console_operating_system_font_database::Weight::NORMAL;
+        fallback.stretch = usvg::console_operating_system_font_database::Stretch::Normal;
+        fallback.style = usvg::console_operating_system_font_database::Style::Normal;
 
         let mut target = source_face;
         target.families = vec![(
             "Maße Test Sans".to_string(),
-            usvg::console_core_font_database::Language::English_UnitedStates,
+            usvg::console_operating_system_font_database::Language::English_UnitedStates,
         )];
-        target.weight = usvg::console_core_font_database::Weight::NORMAL;
-        target.stretch = usvg::console_core_font_database::Stretch::Normal;
-        target.style = usvg::console_core_font_database::Style::Normal;
+        target.weight = usvg::console_operating_system_font_database::Weight::NORMAL;
+        target.stretch = usvg::console_operating_system_font_database::Stretch::Normal;
+        target.style = usvg::console_operating_system_font_database::Style::Normal;
 
         fontdb.set_serif_family("Merman Fallback Serif");
         fontdb.set_sans_serif_family("Merman Fallback Serif");
@@ -3746,16 +3746,16 @@ mod font_resolver_tests {
     }
 
     fn selected_font_id(
-        fontdb: Arc<usvg::console_core_font_database::Database>,
+        fontdb: Arc<usvg::console_operating_system_font_database::Database>,
         font_family: &str,
-    ) -> usvg::console_core_font_database::ID {
+    ) -> usvg::console_operating_system_font_database::ID {
         let selected = Arc::new(Mutex::new(Vec::new()));
         let selected_for_resolver = Arc::clone(&selected);
         let resolver =
             browser_like_font_resolver(Arc::new(FontSelectionPolicy::from_database(&fontdb)));
         let select_font = resolver.select_font;
         let options = usvg::Options {
-            console_core_font_database: fontdb,
+            console_operating_system_font_database: fontdb,
             font_resolver: usvg::FontResolver {
                 select_font: Box::new(move |font, fontdb| {
                     let id = select_font(font, fontdb);

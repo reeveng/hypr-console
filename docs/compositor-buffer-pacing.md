@@ -124,7 +124,7 @@ medians does not establish a memory regression.
 
 ## What changed
 
-The [nested compositor](../crates/console-compositor-wayland-service/src/desktop/window.rs)
+The [nested compositor](../crates/console-compositor-wayland-desktop/src/desktop/window.rs)
 keeps the most recent full update for each mapped window until drawing or
 capture needs its pixels. Replacing a pending update releases the old buffer.
 Repeated use of the same buffer keeps one pending release. A partial update

@@ -14,7 +14,7 @@ console-core-iteration.workspace = true
 console-core-time.workspace = true
 console-core-never.workspace = true
 console-core-synchronization.workspace = true
-console-waiting = { path = "../console-waiting" }
+console-operating-system-waiting = { path = "../console-operating-system-waiting" }
 
 [lints]
 workspace = true

@@ -72,24 +72,10 @@ pub(crate) fn smulwb_low(
   smulwb(wide, low_2)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit024_no_swappable_params",
-  allow(
-    explicit024_no_swappable_params,
-    reason = "a product is commutative, so its two factors taken in either order are the same call"
-  )
-)]
 pub(crate) fn smulww(a: i32, b: i32) -> Result<i32, Never> {
   low32(i64::from(a).wrapping_mul(i64::from(b)).wrapping_shr(16))
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit024_no_swappable_params",
-  allow(
-    explicit024_no_swappable_params,
-    reason = "a product is commutative, so its two factors taken in either order are the same call"
-  )
-)]
 pub(crate) fn smmul(a: i32, b: i32) -> Result<i32, Never> {
   low32(i64::from(a).wrapping_mul(i64::from(b)).wrapping_shr(32))
 }

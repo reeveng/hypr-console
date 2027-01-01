@@ -29,8 +29,8 @@
 //! says what sort of thing a device is: a keyboard is given a PIN to type, a
 //! pair of headphones has one printed in its manual.
 
-use console_bus::messages::{Message, Truth, Value, Whom};
-use console_bus::properties::{self, InterfaceName, ObjectPath, PropertyName, Setting};
+use console_bus_freedesktop::messages::{Message, Truth, Value, Whom};
+use console_bus_freedesktop::properties::{self, InterfaceName, ObjectPath, PropertyName, Setting};
 use console_core_media_access_control_addresses::{Address, Separator};
 use console_core_never::Never;
 
@@ -271,7 +271,7 @@ pub fn trust(path: ObjectPath<'_>) -> Result<Message, Never> {
 mod tests {
   use super::*;
 
-  use console_bus::properties::PropertyName;
+  use console_bus_freedesktop::properties::PropertyName;
 
   use crate::objects::written::{heard, managed, object, said, set};
 

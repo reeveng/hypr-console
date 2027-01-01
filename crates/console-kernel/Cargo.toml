@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [package.metadata.console]
+freestanding = "alloc"
 host-services = ["Configuration"]
 test-host-services = ["Scheduler"]
 
@@ -17,7 +18,6 @@ path = "src/lib.rs"
 paravirtual-devices = ["dep:console-kernel-paravirtual-devices"]
 
 [dependencies]
-console-core-application-programming-interface-compatibility.workspace = true
 console-core-universally-unique-identifiers.workspace = true
 console-core-iteration.workspace = true
 console-core-arithmetic.workspace = true
@@ -34,7 +34,7 @@ console-kernel-handles.workspace = true
 console-core-computer-concepts.workspace = true
 
 [dev-dependencies]
-console-core-external-programs.workspace = true
+console-device-external-programs.workspace = true
 console-program-lifetime.workspace = true
 
 [lints]

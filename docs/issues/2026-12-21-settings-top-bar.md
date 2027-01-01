@@ -49,7 +49,7 @@ The installed build and the input events for this interval are unconfirmed.
 
 The [touch handler](../../crates/console-core-pointer/src/fingers.rs)
 could keep treating new presses as part of a pinch after a missed release.
-The [regression test](../../crates/console-wayland/src/surface/fingers.rs)
+The [regression test](../../crates/console-operating-system-linux-wayland/src/surface/fingers.rs)
 reproduces this with a reused contact ID. A reused ID now starts a fresh
 press. Hiding Home also clears contacts before the next surface appears.
 This failure alone would affect workspace taps on the same bar too.
@@ -66,7 +66,7 @@ its pixels. The seal affects every duplicate of the file descriptor.
 [Hyprland's shared-memory pool](https://github.com/hyprwm/Hyprland/blob/v0.57.2/src/protocols/core/Shm.cpp)
 requests a shared, writable mapping. On Linux this failed with `EPERM`
 when the seal was set and succeeded with just the size seals.
-The [client](../../crates/console-wayland/src/buffer.rs) now retains
+The [client](../../crates/console-operating-system-linux-wayland/src/buffer.rs) now retains
 the size seals and keeps cached frames out of the writable buffer pool.
 This also applies to the prepared frames used by Overview and Control Center.
 
@@ -89,9 +89,9 @@ the panel timing log for both requests. On an empty workspace, try a Home
 tile and a horizontal swipe between populated pages. Repeat after switching
 away from Home with a finger down and lifting it on another workspace.
 
-Trace [pointer down and panel dispatch](../../crates/console-status-bar/src/bin/console-bar.rs)
-through [hit testing](../../crates/console-status-bar/src/showing.rs) and
-[panel selection](../../crates/console-status-bar/src/panels.rs). Compare
+Trace [pointer down and panel dispatch](../../crates/console-application-status-bar/src/bin/console-bar.rs)
+through [hit testing](../../crates/console-application-status-bar/src/showing.rs) and
+[panel selection](../../crates/console-application-status-bar/src/panels.rs). Compare
 the painted icon bounds, selected action, requested tab and visible layer.
 Verify that each tap opens its matching tab once and that the panel accepts
 input until intentionally dismissed. Check the original and updated builds

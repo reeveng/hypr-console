@@ -12,7 +12,6 @@ use core::ops::{Mul, Range};
 use crate::MAX_EXTREMA;
 use crate::decision::Location;
 use crate::{Line, QuadSpline, Vec2};
-use console_core_application_programming_interface_compatibility::NativeSize;
 use console_core_fixed_capacity_vectors::FixedVec;
 use console_core_never::Never;
 
@@ -61,27 +60,6 @@ pub enum CuspType {
   DoubleInflection,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  allow(
-    explicit002_infallible_result,
-    reason = "CubicBez preserves its signature because Kurbo clients use its return values directly"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit007_no_bool_return",
-  allow(
-    explicit007_no_bool_return,
-    reason = "CubicBez preserves its signature because Kurbo callers use these predicates directly in iterator adapters and geometric tests"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  allow(
-    explicit067_no_unit_less_quantity,
-    reason = "Kurbo clients supply CubicBez coordinates and curve parameters as f64"
-  )
-)]
 impl CubicBez {
   #[inline(always)]
   #[must_use]
@@ -895,26 +873,12 @@ impl Iterator for ToQuads {
     Some((t0, t1, result))
   }
 
-  fn size_hint(&self) -> (NativeSize, Option<NativeSize>) {
+  fn size_hint(&self) -> (usize, Option<usize>) {
     let Ok(remaining) = console_core_number_conversion::index(self.n.wrapping_sub(self.i));
     (remaining, Some(remaining))
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  allow(
-    explicit002_infallible_result,
-    reason = "cubics_to_quadratic_splines preserves its signature because Kurbo clients use its return values directly"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  allow(
-    explicit067_no_unit_less_quantity,
-    reason = "Kurbo clients supply cubics_to_quadratic_splines coordinates and curve parameters as f64"
-  )
-)]
 #[must_use]
 pub fn cubics_to_quadratic_splines(
   curves: &[CubicBez],

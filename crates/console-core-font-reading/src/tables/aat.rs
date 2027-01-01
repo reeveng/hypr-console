@@ -676,13 +676,6 @@ where
     self.class_table.value(glyph_id_2)
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "the published `ExtendedStateTable::entry` method retains the positional argument order for `state`, `class`"
-    )
-  )]
   pub fn entry(&self, state: u16, class: u16) -> Result<StateEntry<T>, ReadError> {
     let cell = state_cell(self.state_array, self.n_classes, state, ClassColumn(class))?;
     let Ok(index) = cell.get();

@@ -4,7 +4,7 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
-use console_core_font_database::Family;
+use console_operating_system_font_database::Family;
 use console_core_iteration::reject::*;
 use console_core_writing_scripts::Script;
 use core::{mem, ops::Range};
@@ -180,13 +180,6 @@ impl Fallback for PlatformFallback {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "missing glyph diagnostics preserve lazy formatting and choose severity at compile time"
-  )
-)]
 macro_rules! missing_warn {
   ($($arguments:tt)*) => {{
     #[cfg(not(feature = "warn_on_missing_glyphs"))]
@@ -201,7 +194,7 @@ pub struct MonospaceFallbackInfo {
   font_weight_diff: Option<u16>,
   codepoint_non_matches: Option<u32>,
   font_weight: u16,
-  id: console_core_font_database::ID,
+  id: console_operating_system_font_database::ID,
 }
 
 #[derive(Debug)]
@@ -222,7 +215,7 @@ pub struct FontFallbackIter<'a> {
   common_i: u32,
   other_i: u32,
   search: Search,
-  ideal_weight: console_core_font_database::Weight,
+  ideal_weight: console_operating_system_font_database::Weight,
 }
 
 #[derive(Debug)]
@@ -232,7 +225,7 @@ pub struct FontFallbackRequest<'a> {
   pub default_families: &'a [&'a Family<'a>],
   pub scripts: &'a [Script],
   pub word: &'a str,
-  pub ideal_weight: console_core_font_database::Weight,
+  pub ideal_weight: console_operating_system_font_database::Weight,
 }
 
 impl<'a> FontFallbackIter<'a> {
@@ -335,7 +328,7 @@ impl<'a> FontFallbackIter<'a> {
 
   pub fn face_name(
     &self,
-    id: console_core_font_database::ID,
+    id: console_operating_system_font_database::ID,
   ) -> Result<&str, console_core_never::Never> {
     {
       let Ok(db) = self.font_system.db();
@@ -356,7 +349,7 @@ impl<'a> FontFallbackIter<'a> {
 
   fn face_contains_family(
     &self,
-    id: console_core_font_database::ID,
+    id: console_operating_system_font_database::ID,
     family_name: &str,
   ) -> Result<crate::Presence, console_core_never::Never> {
     {
@@ -587,8 +580,8 @@ impl<'a> FontFallbackIter<'a> {
   fn consider_monospace_key(
     &mut self,
     key: FontMatchKey,
-    default_id: Option<console_core_font_database::ID>,
-    scripts: &[console_core_font_database::ID],
+    default_id: Option<console_operating_system_font_database::ID>,
+    scripts: &[console_operating_system_font_database::ID],
     word_size: u32,
   ) -> Result<(), console_core_never::Never> {
     match Equality::from(Some(key.id) == default_id) {
@@ -600,7 +593,7 @@ impl<'a> FontFallbackIter<'a> {
   fn consider_monospaced_key(
     &mut self,
     key: FontMatchKey,
-    scripts: &[console_core_font_database::ID],
+    scripts: &[console_operating_system_font_database::ID],
     word_size: u32,
   ) -> Result<(), console_core_never::Never> {
     let Ok(spacing) = monospace_spacing(self.font_system, scripts, key.id);
@@ -647,7 +640,7 @@ impl<'a> FontFallbackIter<'a> {
 
   fn script_monospace_ids(
     &self,
-  ) -> Result<Vec<console_core_font_database::ID>, console_core_never::Never> {
+  ) -> Result<Vec<console_operating_system_font_database::ID>, console_core_never::Never> {
     let scripts = self.scripts.iter().flat_map(|script| {
       let Ok(short_name) = script.short_name();
       let lower = short_name.to_lowercase();
@@ -823,7 +816,7 @@ fn monospace_info(
   system: &mut FontSystem,
   key: FontMatchKey,
   word: &str,
-  weight: console_core_font_database::Weight,
+  weight: console_operating_system_font_database::Weight,
   word_size: u32,
 ) -> Result<Option<MonospaceFallbackInfo>, console_core_never::Never> {
   let Ok(supported) = system.get_font_supported_codepoints_in_word(key.id, weight, word);
@@ -866,8 +859,8 @@ fn queue_monospace(
 
 fn monospace_spacing(
   system: &FontSystem,
-  scripts: &[console_core_font_database::ID],
-  id: console_core_font_database::ID,
+  scripts: &[console_operating_system_font_database::ID],
+  id: console_operating_system_font_database::ID,
 ) -> Result<crate::Spacing, console_core_never::Never> {
   match scripts {
     [] => system.is_monospace(id),
@@ -879,13 +872,6 @@ fn monospace_spacing(
 }
 
 impl Iterator for FontFallbackIter<'_> {
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "each fallback result borrows the immutable cached shaper while the iterator continues mutating the font system"
-    )
-  )]
   type Item = Arc<Font>;
 
   fn next(&mut self) -> Option<Self::Item> {

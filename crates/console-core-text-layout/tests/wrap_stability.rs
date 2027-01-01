@@ -1,7 +1,7 @@
 use console_core_iteration::reject::*;
 use console_core_text_layout::{
   Align, Attrs, AttrsList, BidiParagraphs, Buffer, Family, FontSize, FontSystem, Hinting,
-  Metrics, ShapeLine, Shaping, Weight, Wrap, console_core_font_database,
+  Metrics, ShapeLine, Shaping, Weight, Wrap, console_operating_system_font_database,
 };
 
 #[test]
@@ -13,7 +13,7 @@ fn stable_wrap() -> Result<(), Box<dyn std::error::Error>> {
   let Ok(weight) = family.weight(Weight::MEDIUM);
   let Ok(attrs) = AttrsList::new(&weight);
   let Ok(mut font_system) = FontSystem::new_with_locale_and_db(String::from("en-US"), {
-    let Ok(adapted) = console_core_font_database::Database::new();
+    let Ok(adapted) = console_operating_system_font_database::Database::new();
     adapted
   });
   load_fixture_font(&mut font_system)?;
@@ -43,7 +43,7 @@ fn load_fixture_font(font_system: &mut FontSystem) -> Result<(), Box<dyn std::er
 }
 
 fn fixture_bytes(path: &str) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
-  match console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::filesystem::read(
+  match console_operating_system_atomic_writes::LocalFiles::run(console_operating_system_atomic_writes::filesystem::read(
     path,
   )) {
     Ok(value) => Ok(value),
@@ -52,8 +52,8 @@ fn fixture_bytes(path: &str) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
 }
 
 fn fixture_text(path: &str) -> Result<String, Box<dyn std::error::Error>> {
-  match console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read_text(path),
+  match console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read_text(path),
   ) {
     Ok(value) => Ok(value),
     Err(error) => Err(Box::new(error)),

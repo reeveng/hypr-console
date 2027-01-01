@@ -8,161 +8,74 @@ use std::ops::SubAssign;
 #[derive(Clone, Copy)]
 pub struct WithOffset<T> {
   pub data: T,
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "the public PicOffset view stores its established Rust slice position at native width"
-    )
-  )]
   pub offset: usize,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "the public picture offset operator retains its native unsigned index operand"
-  )
-)]
 impl<T> AddAssign<usize> for WithOffset<T> {
   #[cfg_attr(debug_assertions, track_caller)]
-  fn add_assign(
-    &mut self,
-    rhs: ::console_core_application_programming_interface_compatibility::NativeSize,
-  ) {
+  fn add_assign(&mut self, rhs: usize) {
     let ::core::result::Result::Ok(()) =
       ::console_core_number_conversion::wrapping_add_index(rhs, &mut self.offset);
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "the public picture offset operator retains its native unsigned index operand"
-  )
-)]
 impl<T> SubAssign<usize> for WithOffset<T> {
   #[cfg_attr(debug_assertions, track_caller)]
-  fn sub_assign(
-    &mut self,
-    rhs: ::console_core_application_programming_interface_compatibility::NativeSize,
-  ) {
+  fn sub_assign(&mut self, rhs: usize) {
     let ::core::result::Result::Ok(()) =
       ::console_core_number_conversion::wrapping_sub_index(rhs, &mut self.offset);
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "the public picture offset operator retains its native signed displacement operand"
-  )
-)]
 impl<T> AddAssign<isize> for WithOffset<T> {
   #[cfg_attr(debug_assertions, track_caller)]
-  fn add_assign(
-    &mut self,
-    rhs: ::console_core_application_programming_interface_compatibility::NativeOffset,
-  ) {
+  fn add_assign(&mut self, rhs: isize) {
     self.offset = self.offset.wrapping_add_signed(rhs);
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "the public picture offset operator retains its native signed displacement operand"
-  )
-)]
 impl<T> SubAssign<isize> for WithOffset<T> {
   #[cfg_attr(debug_assertions, track_caller)]
-  fn sub_assign(
-    &mut self,
-    rhs: ::console_core_application_programming_interface_compatibility::NativeOffset,
-  ) {
+  fn sub_assign(&mut self, rhs: isize) {
     self.offset = self.offset.wrapping_add_signed((rhs).wrapping_neg());
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "the public picture offset operator retains its native unsigned index operand"
-  )
-)]
 impl<T> Add<usize> for WithOffset<T> {
   type Output = Self;
 
   #[cfg_attr(debug_assertions, track_caller)]
-  fn add(
-    mut self,
-    rhs: ::console_core_application_programming_interface_compatibility::NativeSize,
-  ) -> Self::Output {
+  fn add(mut self, rhs: usize) -> Self::Output {
     self += rhs;
     self
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "the public picture offset operator retains its native unsigned index operand"
-  )
-)]
 impl<T> Sub<usize> for WithOffset<T> {
   type Output = Self;
 
   #[cfg_attr(debug_assertions, track_caller)]
-  fn sub(
-    mut self,
-    rhs: ::console_core_application_programming_interface_compatibility::NativeSize,
-  ) -> Self::Output {
+  fn sub(mut self, rhs: usize) -> Self::Output {
     self -= rhs;
     self
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "the public picture offset operator retains its native signed displacement operand"
-  )
-)]
 impl<T> Add<isize> for WithOffset<T> {
   type Output = Self;
 
   #[cfg_attr(debug_assertions, track_caller)]
-  fn add(
-    mut self,
-    rhs: ::console_core_application_programming_interface_compatibility::NativeOffset,
-  ) -> Self::Output {
+  fn add(mut self, rhs: isize) -> Self::Output {
     self += rhs;
     self
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "the public picture offset operator retains its native signed displacement operand"
-  )
-)]
 impl<T> Sub<isize> for WithOffset<T> {
   type Output = Self;
 
   #[cfg_attr(debug_assertions, track_caller)]
-  fn sub(
-    mut self,
-    rhs: ::console_core_application_programming_interface_compatibility::NativeOffset,
-  ) -> Self::Output {
+  fn sub(mut self, rhs: isize) -> Self::Output {
     self -= rhs;
     self
   }

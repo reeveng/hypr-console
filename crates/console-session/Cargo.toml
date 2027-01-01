@@ -20,30 +20,32 @@ path = "src/bin/session-start.rs"
 plasma = ["dep:console-session-plasma"]
 
 [dependencies]
-console-resume.workspace = true
-console-defaults.workspace = true
+console-package-manager = { workspace = true, features = ["catalogue"] }
+console-core-schema.workspace = true
+console-session-restore.workspace = true
+console-device-preferences.workspace = true
 console-session-contract.workspace = true
 console-session-plasma = { workspace = true, optional = true }
 console-core-state-machine.workspace = true
-console-waiting.workspace = true
+console-operating-system-waiting.workspace = true
 console-core-logging = { workspace = true, features = ["std"] }
 console-bluetooth-client.workspace = true
-console-bus.workspace = true
+console-bus-freedesktop.workspace = true
 console-compositor.workspace = true
-console-core-atomic-writes.workspace = true
-console-core-external-programs.workspace = true
-console-core-places.workspace = true
+console-operating-system-atomic-writes.workspace = true
+console-device-external-programs.workspace = true
+console-device-locations.workspace = true
 console-core-iteration.workspace = true
 console-core-never.workspace = true
-console-core-internal-programs.workspace = true
-console-core-temporary-directories.workspace = true
+console-device-internal-programs.workspace = true
+console-operating-system-temporary-directories.workspace = true
 console-core-time.workspace = true
 console-core-words.workspace = true
 console-operating-system.workspace = true
 console-operating-system-palette.workspace = true
 console-program-lifetime.workspace = true
-console-response-times.workspace = true
-console-signals = { path = "../console-signals" }
+console-program-response-times.workspace = true
+console-operating-system-signals = { path = "../console-operating-system-signals" }
 
 [lints]
 workspace = true

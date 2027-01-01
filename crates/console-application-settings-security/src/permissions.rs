@@ -2,7 +2,7 @@
 //! application, folder and access mode the owner saw when it opened.
 
 use console_core_computer_concepts::Equality;
-use console_core_internal_programs::InternalProgram;
+use console_device_internal_programs::InternalProgram;
 use console_core_never::Never;
 use console_operating_system::{
   Effect,

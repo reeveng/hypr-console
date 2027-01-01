@@ -14,7 +14,7 @@ clippy_utils = { workspace = true }
 dylint_linting = { workspace = true }
 
 [dev-dependencies]
-console-core-atomic-writes = { path = "../../../crates/console-core-atomic-writes" }
+console-operating-system-atomic-writes = { path = "../../../crates/console-operating-system-atomic-writes" }
 console-core-state-machine = { path = "../../../crates/console-core-state-machine" }
 dylint_testing = { workspace = true }
 

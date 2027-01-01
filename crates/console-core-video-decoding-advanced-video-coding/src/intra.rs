@@ -21,13 +21,6 @@ impl From<bool> for NeighborAvailability {
 }
 
 #[derive(Clone, Copy, Debug, Default)]
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  expect(
-    explicit048_no_unreal_state,
-    reason = "The four neighboring positions are checked independently for frame edges, slice boundaries, and constrained intra prediction"
-  )
-)]
 pub struct Avail {
   pub left: bool,
   pub top: bool,

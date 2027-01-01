@@ -80,13 +80,6 @@ fn answer_with_asked(status: &str, asked: &mut TcpStream, ready: Ready) -> io::R
   asked.write_all(PICTURE)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit057_no_unbounded_wait",
-  expect(
-    explicit057_no_unbounded_wait,
-    reason = "the fixture switches the socket to nonblocking mode before reading the client's bounded request"
-  )
-)]
 fn requested(asked: &mut TcpStream) -> std::io::Result<()> {
   let mut request = [0_u8; 2048];
 
@@ -95,9 +88,9 @@ fn requested(asked: &mut TcpStream) -> std::io::Result<()> {
   Ok(())
 }
 
-fn into(named: &str) -> Result<PathBuf, console_core_temporary_directories::Unmade> {
-  let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
-    console_core_temporary_directories::fresh(named),
+fn into(named: &str) -> Result<PathBuf, console_operating_system_temporary_directories::Unmade> {
+  let folder = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+    console_operating_system_temporary_directories::fresh(named),
   )?;
 
   Ok(folder.join("cover.part"))
@@ -122,7 +115,7 @@ fn a_refusal_that_comes_with_a_picture_leaves_no_picture() -> Result<(), Box<dyn
 
   assert_eq!(fetched, Ok(Fetched::Failed));
 
-  match console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::filesystem::read(
+  match console_operating_system_atomic_writes::LocalFiles::run(console_operating_system_atomic_writes::filesystem::read(
     &into,
   )) {
     Ok(_) => {
@@ -145,8 +138,8 @@ fn a_picture_the_server_sends_is_kept() -> Result<(), Box<dyn Error>> {
 
   finished(serving)?;
 
-  let kept = console_core_atomic_writes::LocalFiles::run(
-    console_core_atomic_writes::filesystem::read(&into),
+  let kept = console_operating_system_atomic_writes::LocalFiles::run(
+    console_operating_system_atomic_writes::filesystem::read(&into),
   )?;
 
   assert_eq!(fetched, Ok(Fetched::Arrived));

@@ -38,10 +38,10 @@
 use console_core_time::Duration;
 use std::{io, path::PathBuf};
 
-use console_core_atomic_writes::{Effect, filesystem};
-use console_core_external_programs::Program;
+use console_operating_system_atomic_writes::{Effect, filesystem};
+use console_device_external_programs::Program;
 use console_core_never::Never;
-use console_core_places::Base;
+use console_device_locations::Base;
 use console_operating_system::program_runtime::commands::Linux;
 use console_program_contract::{Command, ExitStatus};
 use console_program_runtime::commands::{self, Platform, Streams};
@@ -254,9 +254,9 @@ fn write_note(
 fn save_note(
   path: &std::path::Path,
   said: &[u8],
-  files: &mut impl console_core_atomic_writes::Writer,
+  files: &mut impl console_operating_system_atomic_writes::Writer,
 ) -> Result<(), Never> {
-  match console_core_atomic_writes::whole_with_folders(path, said).run(files) {
+  match console_operating_system_atomic_writes::whole_with_folders(path, said).run(files) {
     Ok(()) => {}
     Err(fault) => console_core_logging::warn!(
       "console: {}: keeping what a tab last said: {fault}",

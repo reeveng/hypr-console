@@ -5,7 +5,7 @@ use std::cmp::Ordering;
 use std::convert::Infallible;
 
 use console_core_color::palette::Wearing;
-use console_core_external_programs::Installed;
+use console_device_external_programs::Installed;
 use console_core_geometry::Size;
 use console_core_number_conversion::fitted;
 use console_panel_user_interface::storefront::{

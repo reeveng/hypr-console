@@ -26,16 +26,8 @@ pub struct FontInstance {
 }
 
 impl FontInstance {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `FontInstance::builder` method returns `FontInstanceBuilder` directly in the existing parser interface"
-    )
-  )]
-  pub fn builder(font: &Font) -> FontInstanceBuilder {
-    FontInstanceBuilder {
+  pub fn builder(font: &Font) -> Result<FontInstanceBuilder, console_core_never::Never> {
+    Ok(FontInstanceBuilder {
       instance: Self {
         font: font.clone(),
         size: None,
@@ -45,62 +37,30 @@ impl FontInstance {
           explicit_value
         }),
       },
-    }
+    })
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `FontInstance::font` method returns a borrow tied to the source lifetime directly"
-    )
-  )]
-  pub fn font(&self) -> &Font {
-    &self.font
+  pub fn font(&self) -> Result<&Font, console_core_never::Never> {
+    Ok(&self.font)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `FontInstance::size` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn size(&self) -> Option<f32> {
-    self.size
+  pub fn size(&self) -> Result<Option<f32>, console_core_never::Never> {
+    Ok(self.size)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `FontInstance::normalized_coords` method returns a borrow tied to the source lifetime directly"
-    )
-  )]
-  pub fn normalized_coords(&self) -> &[NormalizedCoord] {
+  pub fn normalized_coords(&self) -> Result<&[NormalizedCoord], console_core_never::Never> {
     let Ok(slice) = self.coords.as_slice();
 
-    slice
+    Ok(slice)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `FontInstance::feature_variations` method returns `FontFeatureVariations` directly in the existing parser interface"
-    )
-  )]
-  pub fn feature_variations(&self) -> FontFeatureVariations {
+  pub fn feature_variations(&self) -> Result<FontFeatureVariations, console_core_never::Never> {
     let Ok(load) = self.feature_vars.load(&self.font, {
       let Ok(explicit_value) = self.coords.as_slice();
       explicit_value
     });
 
-    load
+    Ok(load)
   }
 }
 
@@ -108,7 +68,8 @@ impl core::ops::Deref for FontInstance {
   type Target = Font;
 
   fn deref(&self) -> &Font {
-    self.font()
+    let Ok(parsed_font) = self.font();
+    parsed_font
   }
 }
 
@@ -117,89 +78,48 @@ pub struct FontInstanceBuilder {
 }
 
 impl FontInstanceBuilder {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `FontInstanceBuilder::size` method supports direct construction or chaining with its existing Self return"
-    )
-  )]
-  pub fn size(mut self, size: Option<f32>) -> Self {
+  pub fn size(mut self, size: Option<f32>) -> Result<Self, console_core_never::Never> {
     self.instance.size = size;
-    self
+    Ok(self)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `FontInstanceBuilder::variations` method supports direct construction or chaining with its existing Self return"
-    )
-  )]
-  pub fn variations<V>(mut self, variations: V) -> Self
+  pub fn variations<V>(mut self, variations: V) -> Result<Self, console_core_never::Never>
   where
     V: IntoIterator,
     V::Item: Into<FontVariation>,
   {
     let Ok(()) = self.set_variations(variations);
-    self
+    Ok(self)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `FontInstanceBuilder::normalized_coords` method supports direct construction or chaining with its existing Self return"
-    )
-  )]
-  pub fn normalized_coords(mut self, coords: impl IntoIterator<Item = NormalizedCoord>) -> Self {
+  pub fn normalized_coords(
+    mut self,
+    coords: impl IntoIterator<Item = NormalizedCoord>,
+  ) -> Result<Self, console_core_never::Never> {
     let Ok(()) = self.set_coords(coords);
-    self
+    Ok(self)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `FontInstanceBuilder::named_instance` method supports direct construction or chaining with its existing Self return"
-    )
-  )]
-  pub fn named_instance(mut self, index: u64) -> Self {
+  pub fn named_instance(mut self, index: u64) -> Result<Self, console_core_never::Never> {
     let Ok(()) = self.set_named_instance(index);
-    self
+    Ok(self)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `FontInstanceBuilder::named_instance_with_overrides` method supports direct construction or chaining with its existing Self return"
-    )
-  )]
-  pub fn named_instance_with_overrides<V>(mut self, index: u64, overrides: V) -> Self
+  pub fn named_instance_with_overrides<V>(
+    mut self,
+    index: u64,
+    overrides: V,
+  ) -> Result<Self, console_core_never::Never>
   where
     V: IntoIterator,
     V::Item: Into<FontVariation>,
   {
     let Ok(()) = self.set_named_instance_with_overrides(index, overrides);
-    self
+    Ok(self)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `FontInstanceBuilder::build` method returns `FontInstance` directly in the existing parser interface"
-    )
-  )]
-  pub fn build(self) -> FontInstance {
-    self.instance
+  pub fn build(self) -> Result<FontInstance, console_core_never::Never> {
+    Ok(self.instance)
   }
 }
 
@@ -213,7 +133,7 @@ impl FontInstanceBuilder {
     V::Item: Into<FontVariation>,
   {
     {
-      let tables = self.instance.font.tables();
+      let Ok(tables) = self.instance.font.tables();
 
       match tables.fvar() {
         Ok(fvar) => {
@@ -240,7 +160,9 @@ impl FontInstanceBuilder {
     &mut self,
     coords: impl IntoIterator<Item = NormalizedCoord>,
   ) -> core::result::Result<(), console_core_never::Never> {
-    match self.instance.font.tables().fvar() {
+    let Ok(parsed_tables) = self.instance.font.tables();
+
+    match parsed_tables.fvar() {
       Ok(fvar) => {
         let Ok(axis_count) = fvar.axis_count();
         let Ok(()) = self.instance.coords.resize(axis_count);
@@ -267,7 +189,7 @@ impl FontInstanceBuilder {
     index: u64,
   ) -> core::result::Result<(), console_core_never::Never> {
     {
-      let tables = self.instance.font.tables();
+      let Ok(tables) = self.instance.font.tables();
 
       match tables.fvar() {
         Ok(fvar) => {
@@ -303,7 +225,7 @@ impl FontInstanceBuilder {
     V::Item: Into<FontVariation>,
   {
     {
-      let tables = self.instance.font.tables();
+      let Ok(tables) = self.instance.font.tables();
 
       match tables.fvar() {
         Ok(fvar) => {
@@ -358,7 +280,8 @@ fn named_instance_variations<'a>(
           .to_f32();
           let Ok(tag) = axis.axis_tag();
 
-          FontVariation::new(tag, value_3)
+          let Ok(parsed_new) = FontVariation::new(tag, value_3);
+          parsed_new
         })
       })
     })
@@ -380,7 +303,7 @@ where
   {
     let Ok(axis_count) = fvar.axis_count();
     let Ok(()) = coords.resize(axis_count);
-    fvar.user_to_normalized(
+    let Ok(()) = fvar.user_to_normalized(
       avar.as_ref(),
       variations.into_iter().map(Into::into).map(|var| {
         let Ok(value_2) = Fixed::from_f64(f64::from(var.value));
@@ -401,36 +324,14 @@ where
 pub type NormalizedCoord = console_core_font_types::F2Dot14;
 
 #[derive(Copy, Clone, PartialEq, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "FontVariation exposes the design axis value as f32 for caller-provided struct literals"
-  )
-)]
 pub struct FontVariation {
   pub tag: Tag,
   pub value: f32,
 }
 
 impl FontVariation {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `FontVariation::new` method supports direct construction or chaining with its existing Self return"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "the public variation constructor accepts an f32 design-space coordinate"
-    )
-  )]
-  pub fn new(tag: Tag, value: f32) -> Self {
-    Self { tag, value }
+  pub fn new(tag: Tag, value: f32) -> Result<Self, console_core_never::Never> {
+    Ok(Self { tag, value })
   }
 }
 
@@ -442,37 +343,45 @@ impl From<&'_ FontVariation> for FontVariation {
 
 impl From<(Tag, f32)> for FontVariation {
   fn from(value: (Tag, f32)) -> Self {
-    Self::new(value.0, value.1)
+    let Ok(parsed_new_2) = Self::new(value.0, value.1);
+    parsed_new_2
   }
 }
 
 impl From<&(Tag, f32)> for FontVariation {
   fn from(value: &(Tag, f32)) -> Self {
-    Self::new(value.0, value.1)
+    let Ok(parsed_new_3) = Self::new(value.0, value.1);
+    parsed_new_3
   }
 }
 
 impl From<(&str, f32)> for FontVariation {
   fn from(value: (&str, f32)) -> Self {
-    Self::new(
-      match Tag::from_str(value.0) {
-        Ok(value_2) => value_2,
-        Err(_invalid_variation_tag) => Default::default(),
-      },
-      value.1,
-    )
+    {
+      let Ok(parsed) = Self::new(
+        match Tag::from_str(value.0) {
+          Ok(value_2) => value_2,
+          Err(_invalid_variation_tag) => Default::default(),
+        },
+        value.1,
+      );
+      parsed
+    }
   }
 }
 
 impl From<&(&str, f32)> for FontVariation {
   fn from(value: &(&str, f32)) -> Self {
-    Self::new(
-      match Tag::from_str(value.0) {
-        Ok(value_2) => value_2,
-        Err(_invalid_variation_tag) => Default::default(),
-      },
-      value.1,
-    )
+    {
+      let Ok(parsed) = Self::new(
+        match Tag::from_str(value.0) {
+          Ok(value_2) => value_2,
+          Err(_invalid_variation_tag) => Default::default(),
+        },
+        value.1,
+      );
+      parsed
+    }
   }
 }
 
@@ -613,28 +522,12 @@ pub struct FontFeatureVariations {
 }
 
 impl FontFeatureVariations {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `FontFeatureVariations::gsub` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn gsub(&self) -> Option<u32> {
-    self.gsub
+  pub fn gsub(&self) -> Result<Option<u32>, console_core_never::Never> {
+    Ok(self.gsub)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `FontFeatureVariations::gpos` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn gpos(&self) -> Option<u32> {
-    self.gpos
+  pub fn gpos(&self) -> Result<Option<u32>, console_core_never::Never> {
+    Ok(self.gpos)
   }
 }
 
@@ -695,7 +588,7 @@ impl FeatureVarsStorage {
     font: &Font,
     coords: &[NormalizedCoord],
   ) -> core::result::Result<u32, console_core_never::Never> {
-    let tables = font.tables();
+    let Ok(tables) = font.tables();
     let Ok(substitution) = gsub_feature_variations(tables);
     let Ok(positioning) = gpos_feature_variations(tables);
     let mut status = 0u32;
@@ -936,10 +829,24 @@ mod tests {
     let cases = [(0, 100.0), (1, 300.0), (2, 400.0), (3, 700.0), (4, 800.0)];
 
     for (index, weight) in cases {
-      let named_instance = FontInstance::builder(&font).named_instance(index).build();
-      let var_instance = FontInstance::builder(&font)
-        .variations([("wght", weight)])
-        .build();
+      let Ok(named_instance) = {
+        let Ok(parsed) = {
+          let Ok(parsed) = FontInstance::builder(&font);
+          parsed
+        }
+        .named_instance(index);
+        parsed
+      }
+      .build();
+      let Ok(var_instance) = {
+        let Ok(parsed) = {
+          let Ok(parsed) = FontInstance::builder(&font);
+          parsed
+        }
+        .variations([("wght", weight)]);
+        parsed
+      }
+      .build();
       assert_eq!(
         named_instance.normalized_coords(),
         var_instance.normalized_coords(),
@@ -947,9 +854,21 @@ mod tests {
       );
     }
 
-    let invalid_instance = FontInstance::builder(&font).named_instance(5).build();
+    let Ok(invalid_instance) = {
+      let Ok(parsed) = {
+        let Ok(parsed) = FontInstance::builder(&font);
+        parsed
+      }
+      .named_instance(5);
+      parsed
+    }
+    .build();
     assert!(
-      invalid_instance.normalized_coords().is_empty(),
+      {
+        let Ok(parsed) = invalid_instance.normalized_coords();
+        parsed
+      }
+      .is_empty(),
       "out of bounds index should give default instance"
     );
     ::core::result::Result::Ok(())
@@ -959,17 +878,29 @@ mod tests {
   fn named_instance_with_overrides_override_named_value()
   -> ::core::result::Result<(), crate::read::ReadError> {
     let font = Font::new(console_core_font_fixtures::MATERIAL_SYMBOLS_SUBSET, 0)?;
-    let actual = FontInstance::builder(&font)
-      .named_instance_with_overrides(3, [("FILL", 1.0)])
-      .build();
-    let expected = FontInstance::builder(&font)
+    let Ok(actual) = {
+      let Ok(parsed) = {
+        let Ok(parsed) = FontInstance::builder(&font);
+        parsed
+      }
+      .named_instance_with_overrides(3, [("FILL", 1.0)]);
+      parsed
+    }
+    .build();
+    let Ok(expected) = {
+      let Ok(parsed) = {
+        let Ok(parsed) = FontInstance::builder(&font);
+        parsed
+      }
       .variations([
         ("FILL", 1.0),
         ("GRAD", 0.0),
         ("opsz", 24.0),
         ("wght", 400.0),
-      ])
-      .build();
+      ]);
+      parsed
+    }
+    .build();
     assert_eq!(actual.normalized_coords(), expected.normalized_coords());
     ::core::result::Result::Ok(())
   }
@@ -978,14 +909,33 @@ mod tests {
   fn named_instance_with_overrides_invalid_index_uses_overrides_only()
   -> ::core::result::Result<(), crate::read::ReadError> {
     let font = Font::new(console_core_font_fixtures::MATERIAL_SYMBOLS_SUBSET, 0)?;
-    let actual = FontInstance::builder(&font)
-      .named_instance_with_overrides(999, [("FILL", 1.0), ("ZZZZ", 123.0)])
-      .build();
-    let expected = FontInstance::builder(&font)
-      .variations([("FILL", 1.0), ("ZZZZ", 123.0)])
-      .build();
+    let Ok(actual) = {
+      let Ok(parsed) = {
+        let Ok(parsed) = FontInstance::builder(&font);
+        parsed
+      }
+      .named_instance_with_overrides(999, [("FILL", 1.0), ("ZZZZ", 123.0)]);
+      parsed
+    }
+    .build();
+    let Ok(expected) = {
+      let Ok(parsed) = {
+        let Ok(parsed) = FontInstance::builder(&font);
+        parsed
+      }
+      .variations([("FILL", 1.0), ("ZZZZ", 123.0)]);
+      parsed
+    }
+    .build();
     assert_eq!(actual.normalized_coords(), expected.normalized_coords());
-    assert_eq!(actual.normalized_coords().len(), 4);
+    assert_eq!(
+      {
+        let Ok(parsed) = actual.normalized_coords();
+        parsed
+      }
+      .len(),
+      4
+    );
     ::core::result::Result::Ok(())
   }
 
@@ -993,18 +943,33 @@ mod tests {
   fn named_instance_with_overrides_overwrites_previous_settings()
   -> ::core::result::Result<(), crate::read::ReadError> {
     let font = Font::new(console_core_font_fixtures::MATERIAL_SYMBOLS_SUBSET, 0)?;
-    let actual = FontInstance::builder(&font)
-      .variations([("FILL", 0.0), ("wght", 100.0)])
-      .named_instance_with_overrides(5, [("GRAD", -25.0)])
-      .build();
-    let expected = FontInstance::builder(&font)
+    let Ok(actual) = {
+      let Ok(parsed) = {
+        let Ok(parsed) = {
+          let Ok(parsed) = FontInstance::builder(&font);
+          parsed
+        }
+        .variations([("FILL", 0.0), ("wght", 100.0)]);
+        parsed
+      }
+      .named_instance_with_overrides(5, [("GRAD", -25.0)]);
+      parsed
+    }
+    .build();
+    let Ok(expected) = {
+      let Ok(parsed) = {
+        let Ok(parsed) = FontInstance::builder(&font);
+        parsed
+      }
       .variations([
         ("FILL", 0.0),
         ("GRAD", -25.0),
         ("opsz", 24.0),
         ("wght", 600.0),
-      ])
-      .build();
+      ]);
+      parsed
+    }
+    .build();
     assert_eq!(actual.normalized_coords(), expected.normalized_coords());
     ::core::result::Result::Ok(())
   }
@@ -1024,11 +989,26 @@ mod tests {
       (1.0, [Some(0), None]),
     ];
     for (fill, [gsub, gpos]) in cases {
-      let instance = FontInstance::builder(&font)
-        .variations([("FILL", fill)])
-        .build();
-      let feature_vars = instance.feature_variations();
-      let actual = [feature_vars.gsub(), feature_vars.gpos()];
+      let Ok(instance) = {
+        let Ok(parsed) = {
+          let Ok(parsed) = FontInstance::builder(&font);
+          parsed
+        }
+        .variations([("FILL", fill)]);
+        parsed
+      }
+      .build();
+      let Ok(feature_vars) = instance.feature_variations();
+      let actual = [
+        {
+          let Ok(parsed) = feature_vars.gsub();
+          parsed
+        },
+        {
+          let Ok(parsed) = feature_vars.gpos();
+          parsed
+        },
+      ];
       assert_eq!(actual, [gsub, gpos], "fill={fill}");
     }
 
@@ -1039,13 +1019,19 @@ mod tests {
   fn feature_variation_cache_marks_both_absent()
   -> ::core::result::Result<(), crate::read::ReadError> {
     let font = Font::new(console_core_font_fixtures::MATERIAL_SYMBOLS_SUBSET, 0)?;
-    let instance = FontInstance::builder(&font)
-      .variations([("FILL", 0.5)])
-      .build();
+    let Ok(instance) = {
+      let Ok(parsed) = {
+        let Ok(parsed) = FontInstance::builder(&font);
+        parsed
+      }
+      .variations([("FILL", 0.5)]);
+      parsed
+    }
+    .build();
     assert_eq!(instance.feature_vars.status.load(Ordering::SeqCst), 0);
     assert_eq!(
       instance.feature_variations(),
-      FontFeatureVariations::default()
+      Ok(FontFeatureVariations::default())
     );
     assert_eq!(
       instance.feature_vars.status.load(Ordering::SeqCst),
@@ -1058,21 +1044,20 @@ mod tests {
   fn feature_variation_cache_is_thread_safe_and_stable()
   -> ::core::result::Result<(), crate::read::ReadError> {
     let font = Font::new(console_core_font_fixtures::MATERIAL_SYMBOLS_SUBSET, 0)?;
-    let instance = FontInstance::builder(&font)
-      .variations([("FILL", 1.0)])
-      .build();
+    let Ok(instance) = {
+      let Ok(parsed) = {
+        let Ok(parsed) = FontInstance::builder(&font);
+        parsed
+      }
+      .variations([("FILL", 1.0)]);
+      parsed
+    }
+    .build();
     std::thread::scope(|scope| {
       for _ in 0..8 {
-        #[cfg_attr(
-          dylint_lib = "explicit103_no_thread_per_item",
-          expect(
-            explicit103_no_thread_per_item,
-            reason = "this race test starts a fixed set of contenders and each one repeatedly reads the same immutable font instance"
-          )
-        )]
         scope.spawn(|| {
           for _ in 0..64 {
-            let vars = instance.feature_variations();
+            let Ok(vars) = instance.feature_variations();
             assert_eq!(
               vars,
               FontFeatureVariations {
@@ -1098,19 +1083,37 @@ mod tests {
   fn variations_last_value_wins_and_unknown_axis_ignored()
   -> ::core::result::Result<(), crate::read::ReadError> {
     let font = Font::new(console_core_font_fixtures::CANTARELL_VF_TRIMMED, 0)?;
-    let expected = FontInstance::builder(&font)
-      .variations([("wght", 700.0)])
-      .build();
-    let repeated_axis = FontInstance::builder(&font)
-      .variations([("wght", 100.0), ("wght", 700.0)])
-      .build();
+    let Ok(expected) = {
+      let Ok(parsed) = {
+        let Ok(parsed) = FontInstance::builder(&font);
+        parsed
+      }
+      .variations([("wght", 700.0)]);
+      parsed
+    }
+    .build();
+    let Ok(repeated_axis) = {
+      let Ok(parsed) = {
+        let Ok(parsed) = FontInstance::builder(&font);
+        parsed
+      }
+      .variations([("wght", 100.0), ("wght", 700.0)]);
+      parsed
+    }
+    .build();
     assert_eq!(
       repeated_axis.normalized_coords(),
       expected.normalized_coords()
     );
-    let unknown_axis = FontInstance::builder(&font)
-      .variations([("wght", 700.0), ("ZZZZ", 123.0)])
-      .build();
+    let Ok(unknown_axis) = {
+      let Ok(parsed) = {
+        let Ok(parsed) = FontInstance::builder(&font);
+        parsed
+      }
+      .variations([("wght", 700.0), ("ZZZZ", 123.0)]);
+      parsed
+    }
+    .build();
     assert_eq!(
       unknown_axis.normalized_coords(),
       expected.normalized_coords()
@@ -1122,13 +1125,28 @@ mod tests {
   fn later_variation_call_overwrites_previous()
   -> ::core::result::Result<(), crate::read::ReadError> {
     let font = Font::new(console_core_font_fixtures::CANTARELL_VF_TRIMMED, 0)?;
-    let overwritten = FontInstance::builder(&font)
-      .variations([("wght", 700.0)])
-      .variations([("wght", 100.0)])
-      .build();
-    let expected = FontInstance::builder(&font)
-      .variations([("wght", 100.0)])
-      .build();
+    let Ok(overwritten) = {
+      let Ok(parsed) = {
+        let Ok(parsed) = {
+          let Ok(parsed) = FontInstance::builder(&font);
+          parsed
+        }
+        .variations([("wght", 700.0)]);
+        parsed
+      }
+      .variations([("wght", 100.0)]);
+      parsed
+    }
+    .build();
+    let Ok(expected) = {
+      let Ok(parsed) = {
+        let Ok(parsed) = FontInstance::builder(&font);
+        parsed
+      }
+      .variations([("wght", 100.0)]);
+      parsed
+    }
+    .build();
     assert_eq!(
       overwritten.normalized_coords(),
       expected.normalized_coords()
@@ -1140,8 +1158,22 @@ mod tests {
   fn normalized_coords_empty_resets_to_default_instance()
   -> ::core::result::Result<(), crate::read::ReadError> {
     let font = Font::new(console_core_font_fixtures::MATERIAL_SYMBOLS_SUBSET, 0)?;
-    let instance = FontInstance::builder(&font).normalized_coords([]).build();
-    assert!(instance.normalized_coords().is_empty());
+    let Ok(instance) = {
+      let Ok(parsed) = {
+        let Ok(parsed) = FontInstance::builder(&font);
+        parsed
+      }
+      .normalized_coords([]);
+      parsed
+    }
+    .build();
+    assert!(
+      {
+        let Ok(parsed) = instance.normalized_coords();
+        parsed
+      }
+      .is_empty()
+    );
     ::core::result::Result::Ok(())
   }
 
@@ -1150,7 +1182,9 @@ mod tests {
   {
     let font = Font::new(console_core_font_fixtures::MATERIAL_SYMBOLS_SUBSET, 0)?;
     let axis_count = {
-      let Ok(font_axis_count) = match font.tables().fvar() {
+      let Ok(parsed_tables_2) = font.tables();
+
+      let Ok(font_axis_count) = match parsed_tables_2.fvar() {
         ::core::result::Result::Ok(read_value) => read_value,
         ::core::result::Result::Err(read_error) => {
           return ::core::result::Result::Err(read_error);
@@ -1164,10 +1198,16 @@ mod tests {
       let Ok(value) = NormalizedCoord::from_f32(coordinate);
       value
     });
-    let instance = FontInstance::builder(&font)
-      .normalized_coords(values)
-      .build();
-    let coords = instance.normalized_coords();
+    let Ok(instance) = {
+      let Ok(parsed) = {
+        let Ok(parsed) = FontInstance::builder(&font);
+        parsed
+      }
+      .normalized_coords(values);
+      parsed
+    }
+    .build();
+    let Ok(coords) = instance.normalized_coords();
     assert_eq!(
       coords.len(),
       ({

@@ -17,8 +17,8 @@ name = "language-switch"
 path = "src/bin/language-switch.rs"
 
 [dependencies]
-console-core-atomic-writes.workspace = true
-console-defaults.workspace = true
+console-operating-system-atomic-writes.workspace = true
+console-device-preferences.workspace = true
 console-core-arguments.workspace = true
 console-input-alphabets.workspace = true
 console-compositor.workspace = true
@@ -26,7 +26,7 @@ console-core-never.workspace = true
 console-core-logging.workspace = true
 console-core-number-conversion.workspace = true
 console-core-walking.workspace = true
-console-core-places.workspace = true
+console-device-locations.workspace = true
 
 [lints]
 workspace = true

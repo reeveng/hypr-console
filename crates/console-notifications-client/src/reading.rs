@@ -181,8 +181,8 @@ impl Waiting {
   }
 }
 
-impl From<console_events_client::bus::InboxSummary> for Waiting {
-  fn from(summary: console_events_client::bus::InboxSummary) -> Self {
+impl From<console_device_events_client::bus::InboxSummary> for Waiting {
+  fn from(summary: console_device_events_client::bus::InboxSummary) -> Self {
     Self {
       many: summary.waiting,
       wrong: Error::from(summary.critical),
@@ -273,7 +273,7 @@ pub fn read(said: &str) -> Result<Vec<Notification>, Never> {
 fn read_stored<T: DeserializeOwned>(said: &str) -> Result<Option<T>, Never> {
   let Ok(bytes) = console_core_number_conversion::fitted::<_, u64>(said.len());
 
-  match bytes.cmp(&u64::from(console_core_atomic_writes::MAX_TEXT_BYTES)) {
+  match bytes.cmp(&u64::from(console_operating_system_atomic_writes::MAX_TEXT_BYTES)) {
     std::cmp::Ordering::Less | std::cmp::Ordering::Equal => {}
     std::cmp::Ordering::Greater => return Ok(None),
   }

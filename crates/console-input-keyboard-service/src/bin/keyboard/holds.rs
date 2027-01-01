@@ -3,9 +3,11 @@
 //! and returns its mode before the next input. Hiding can stop a hold during
 //! activation, in which case the returning mode has nothing to update.
 
-use console_waiting::clock::Instant;
+use console_operating_system_waiting::clock::Instant;
 
-use console_core_state_machine::{Never, SingleEffectMachine, SingleTransition, effect_services};
+use console_core_state_machine::{
+  EffectDependencies, Never, Service, SingleEffectMachine, SingleTransition,
+};
 use console_core_time::Duration;
 use console_input_keyboard_service::gamepad::{Change, Element, KeyboardCommand};
 use console_input_keyboard_service::key_repeat::{KeyRepeat, Press, RepeatMode, TYPING};
@@ -49,10 +51,17 @@ pub(super) enum Work {
   Key(u32),
 }
 
-effect_services! {
-  Work {
-    Self::Command(_) => [Input, Clock, Memory, Display],
-    Self::Key(_) => [Input, Clock, Memory],
+impl EffectDependencies for Work {
+  fn services(&self) -> Result<&'static [Service], Never> {
+    Ok(match self {
+      Self::Command(_) => &[
+        Service::Input,
+        Service::Clock,
+        Service::Memory,
+        Service::Display,
+      ],
+      Self::Key(_) => &[Service::Input, Service::Clock, Service::Memory],
+    })
   }
 }
 
@@ -177,7 +186,7 @@ mod tests {
   const RIGHT: Element = Element::Button("dpad-right");
 
   fn now() -> Result<Instant, Never> {
-    console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time())
+    console_operating_system_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time())
   }
 
   fn move_right(at: Instant) -> Result<Request, Never> {

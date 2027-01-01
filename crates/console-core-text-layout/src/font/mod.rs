@@ -11,8 +11,8 @@ use core::fmt;
 
 use alloc::sync::Arc;
 #[cfg(feature = "monospace_fallback")]
-use console_core_font_database::Pitch;
-use console_core_font_database::Style;
+use console_operating_system_font_database::Pitch;
+use console_operating_system_font_database::Style;
 
 pub mod fallback;
 pub use fallback::{Fallback, PlatformFallback};
@@ -20,37 +20,23 @@ pub use fallback::{Fallback, PlatformFallback};
 pub use self::system::*;
 mod system;
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "these immutable bytes come from the font database and must remain mapped while the borrowed shaper is alive"
-  )
-)]
 enum FontBytes {
   Owned(Bytes),
   Shared(Arc<dyn AsRef<[u8]> + Send + Sync>),
 }
 
 impl FontBytes {
-  #[cfg_attr(
-    dylint_lib = "explicit081_no_shared_ownership",
-    expect(
-      explicit081_no_shared_ownership,
-      reason = "a shaper keeps the database's existing immutable shared backing alive across database eviction and shutdown"
-    )
-  )]
   fn open(
-    source: &console_core_font_database::Source,
+    source: &console_operating_system_font_database::Source,
   ) -> Result<Option<Self>, console_core_never::Never> {
     Ok(match source {
-      console_core_font_database::Source::Binary(bytes)
-      | console_core_font_database::Source::SharedFile(_, bytes) => {
+      console_operating_system_font_database::Source::Binary(bytes)
+      | console_operating_system_font_database::Source::SharedFile(_, bytes) => {
         Some(Self::Shared(Arc::clone(bytes)))
       }
-      console_core_font_database::Source::File(path) => {
-        match console_core_atomic_writes::LocalFiles::run(
-          console_core_atomic_writes::filesystem::read(path),
+      console_operating_system_font_database::Source::File(path) => {
+        match console_operating_system_atomic_writes::LocalFiles::run(
+          console_operating_system_atomic_writes::filesystem::read(path),
         ) {
           Ok(bytes) => Some(Self::Owned(Bytes::from(bytes))),
           Err(fault) => {
@@ -79,13 +65,6 @@ struct OwnedFaceData {
 }
 
 mod owned {
-  #![cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    allow(
-      explicit002_infallible_result,
-      reason = "self_cell generates owner accessors whose signatures are fixed by its self-referential storage contract"
-    )
-  )]
 
   use super::{OwnedFaceData, Shaper};
 
@@ -132,17 +111,10 @@ struct FontMonospaceFallback {
   unicode_codepoints: Vec<u32>,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  allow(
-    explicit048_no_unreal_state,
-    reason = "Italic styling and optional monospace fallback metadata answer independent font properties; either style can have or lack that metadata."
-  )
-)]
 pub struct Font {
   index: u32,
   harfrust: OwnedFace,
-  id: console_core_font_database::ID,
+  id: console_operating_system_font_database::ID,
   monospace_fallback: Option<FontMonospaceFallback>,
   pub(crate) italic_or_oblique: bool,
 }
@@ -156,7 +128,7 @@ impl fmt::Debug for Font {
 }
 
 impl Font {
-  pub const fn id(&self) -> Result<console_core_font_database::ID, console_core_never::Never> {
+  pub const fn id(&self) -> Result<console_operating_system_font_database::ID, console_core_never::Never> {
     Ok(self.id)
   }
 
@@ -269,9 +241,9 @@ pub(crate) fn advances_per_em<'a>(
 
 impl Font {
   pub fn new(
-    db: &console_core_font_database::Database,
-    id: console_core_font_database::ID,
-    weight: console_core_font_database::Weight,
+    db: &console_operating_system_font_database::Database,
+    id: console_operating_system_font_database::ID,
+    weight: console_operating_system_font_database::Weight,
   ) -> Result<Option<Self>, console_core_never::Never> {
     let Ok(source) = open_font_bytes(db, id);
     let opened = match source {
@@ -344,17 +316,17 @@ fn finish_font(
 }
 
 struct OpenedFont {
-  id: console_core_font_database::ID,
+  id: console_operating_system_font_database::ID,
   index: u32,
   #[cfg(feature = "monospace_fallback")]
-  pitch: console_core_font_database::Pitch,
+  pitch: console_operating_system_font_database::Pitch,
   style: Style,
   data: FontBytes,
 }
 
 fn open_font_bytes(
-  db: &console_core_font_database::Database,
-  id: console_core_font_database::ID,
+  db: &console_operating_system_font_database::Database,
+  id: console_operating_system_font_database::ID,
 ) -> Result<Option<OpenedFont>, console_core_never::Never> {
   let Ok(face) = db.face(id);
   let info = match face {
@@ -476,11 +448,11 @@ mod test {
   #[test]
   fn font_bytes_survive_database_drop() -> Result<(), std::io::Error> {
     let mut database = {
-      let Ok(adapted) = console_core_font_database::Database::new();
+      let Ok(adapted) = console_operating_system_font_database::Database::new();
       adapted
     };
 
-    console_core_font_database::LocalFontSources::run(database.load_font_file(concat!(
+    console_operating_system_font_database::LocalFontSources::run(database.load_font_file(concat!(
       env!("CARGO_MANIFEST_DIR"),
       "/fonts/Inter-Regular.ttf"
     )))?;
@@ -494,7 +466,7 @@ mod test {
     let Ok(font) = super::Font::new(
       &database,
       face.id,
-      console_core_font_database::Weight::NORMAL,
+      console_operating_system_font_database::Weight::NORMAL,
     );
     let loaded = font.ok_or_else(|| std::io::Error::other("fixture cannot be shaped"))?;
 

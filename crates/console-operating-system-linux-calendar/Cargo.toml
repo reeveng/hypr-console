@@ -11,14 +11,16 @@ host-services = ["Clock", "FileSystem"]
 
 [target.'cfg(target_os = "linux")'.dependencies]
 console-operating-system-calendar.workspace = true
-console-core-atomic-writes.workspace = true
-console-core-external-programs.workspace = true
-console-core-places.workspace = true
+console-operating-system-atomic-writes.workspace = true
+console-device-external-programs.workspace = true
+console-device-locations.workspace = true
 console-core-never.workspace = true
-console-core-processes.workspace = true
+console-operating-system-processes.workspace = true
 console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
 console-core-time.workspace = true
-rustix.workspace = true
+console-operating-system-descriptors.workspace = true
+console-operating-system-wall-clock.workspace = true
+console-operating-system-wall-clock-local.workspace = true
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 console-core-number-conversion.workspace = true

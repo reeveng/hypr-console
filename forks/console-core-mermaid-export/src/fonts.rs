@@ -185,7 +185,7 @@ pub struct NativeFontContext(Arc<FontContextInner>);
 #[derive(Clone)]
 pub(crate) struct NativeExportFontObserver {
     admitted_faces:
-        Arc<Mutex<BTreeMap<usvg::console_core_font_database::ID, NativeExportFontSource>>>,
+        Arc<Mutex<BTreeMap<usvg::console_operating_system_font_database::ID, NativeExportFontSource>>>,
     family_fallback: Arc<AtomicBool>,
     glyph_fallback: Arc<AtomicBool>,
     unresolved_font: Arc<AtomicBool>,
@@ -200,8 +200,8 @@ pub(crate) enum NativeExportFontSource {
 
 impl NativeExportFontObserver {
     fn new(
-        database: &usvg::console_core_font_database::Database,
-        initial_system_faces: &BTreeSet<usvg::console_core_font_database::ID>,
+        database: &usvg::console_operating_system_font_database::Database,
+        initial_system_faces: &BTreeSet<usvg::console_operating_system_font_database::ID>,
     ) -> Self {
         Self {
             admitted_faces: Arc::new(Mutex::new(
@@ -228,7 +228,7 @@ impl NativeExportFontObserver {
 
     pub(crate) fn admit(
         &self,
-        id: usvg::console_core_font_database::ID,
+        id: usvg::console_operating_system_font_database::ID,
         source: NativeExportFontSource,
     ) {
         if let Ok(mut faces) = self.admitted_faces.lock() {
@@ -241,7 +241,7 @@ impl NativeExportFontObserver {
     ) -> Option<
         std::sync::MutexGuard<
             '_,
-            BTreeMap<usvg::console_core_font_database::ID, NativeExportFontSource>,
+            BTreeMap<usvg::console_operating_system_font_database::ID, NativeExportFontSource>,
         >,
     > {
         self.admitted_faces.lock().ok()
@@ -295,9 +295,9 @@ impl fmt::Debug for NativeFontContext {
 }
 
 struct FontContextInner {
-    database: Arc<usvg::console_core_font_database::Database>,
+    database: Arc<usvg::console_operating_system_font_database::Database>,
     selection: Arc<FontSelectionPolicy>,
-    initial_system_faces: BTreeSet<usvg::console_core_font_database::ID>,
+    initial_system_faces: BTreeSet<usvg::console_operating_system_font_database::ID>,
     #[cfg(all(feature = "system-fonts", not(target_family = "wasm")))]
     discovery: Option<resolver::DiscoveryProvider>,
     #[cfg(all(feature = "system-fonts", not(target_family = "wasm")))]
@@ -423,7 +423,7 @@ impl NativeFontContext {
         options: &mut usvg::Options<'_>,
         control: &OperationControl,
     ) {
-        options.console_core_font_database = Arc::clone(&self.0.database);
+        options.console_operating_system_font_database = Arc::clone(&self.0.database);
         options.font_family.clone_from(&self.0.default_family);
         options.font_resolver = super::browser_like_font_resolver(Arc::clone(&self.0.selection));
         #[cfg(all(feature = "system-fonts", not(target_family = "wasm")))]
@@ -441,7 +441,7 @@ impl NativeFontContext {
     ) -> NativeExportFontObserver {
         let observer =
             NativeExportFontObserver::new(&self.0.database, &self.0.initial_system_faces);
-        options.console_core_font_database = Arc::clone(&self.0.database);
+        options.console_operating_system_font_database = Arc::clone(&self.0.database);
         options.font_family.clone_from(&self.0.default_family);
         options.font_resolver =
             native_export_font_resolver(observer.clone(), Arc::clone(&self.0.selection));
@@ -455,7 +455,7 @@ impl NativeFontContext {
         observer
     }
 
-    pub(crate) fn fontdb_for_export(&self) -> Arc<usvg::console_core_font_database::Database> {
+    pub(crate) fn fontdb_for_export(&self) -> Arc<usvg::console_operating_system_font_database::Database> {
         Arc::clone(&self.0.database)
     }
 
@@ -579,7 +579,7 @@ fn native_export_font_resolver(
 }
 
 struct FontLoader {
-    database: usvg::console_core_font_database::Database,
+    database: usvg::console_operating_system_font_database::Database,
     selection: FontSelectionPolicy,
     limits: NativeFontLimits,
     control: OperationControl,
@@ -722,7 +722,7 @@ impl FontLoader {
 
     fn new(limits: NativeFontLimits, control: OperationControl) -> Self {
         Self {
-            database: usvg::console_core_font_database::Database::new(),
+            database: usvg::console_operating_system_font_database::Database::new(),
             selection: FontSelectionPolicy::default(),
             limits,
             control,
@@ -859,9 +859,9 @@ impl FontLoader {
                 source_error(path, format!("invalid OpenType face {index}: {error:?}"))
             })?;
         }
-        let mut candidate = usvg::console_core_font_database::Database::new();
+        let mut candidate = usvg::console_operating_system_font_database::Database::new();
         let bytes = Arc::new(bytes);
-        candidate.load_font_source(usvg::console_core_font_database::Source::Binary(
+        candidate.load_font_source(usvg::console_operating_system_font_database::Source::Binary(
             bytes.clone(),
         ));
         self.checkpoint()?;
@@ -881,7 +881,7 @@ impl FontLoader {
     }
 }
 
-fn face_descriptor(face: &usvg::console_core_font_database::FaceInfo) -> String {
+fn face_descriptor(face: &usvg::console_operating_system_font_database::FaceInfo) -> String {
     let mut families: Vec<_> = face
         .families
         .iter()
@@ -907,12 +907,12 @@ fn is_font_path(path: &Path) -> bool {
 }
 
 #[cfg(any(not(all(feature = "system-fonts", not(target_family = "wasm"))), test))]
-fn binary_bytes(database: &usvg::console_core_font_database::Database) -> usize {
+fn binary_bytes(database: &usvg::console_operating_system_font_database::Database) -> usize {
     let mut sources = BTreeSet::new();
     database
         .faces()
         .flat_map(|face| match &face.source {
-            usvg::console_core_font_database::Source::Binary(data) => {
+            usvg::console_operating_system_font_database::Source::Binary(data) => {
                 let key = Arc::as_ptr(data) as *const () as usize;
                 sources.insert(key).then(|| data.as_ref().as_ref().len())
             }
@@ -1311,7 +1311,7 @@ impl NativeFontContext {
             .iter()
             .flat_map(|span| &span.positioned_glyphs)
         {
-            if let Some(face) = tree.console_core_font_database().face(glyph.font) {
+            if let Some(face) = tree.console_operating_system_font_database().face(glyph.font) {
                 state
                     .selected_faces
                     .insert(format!("{}#{}", face.post_script_name, face.index));
@@ -1436,7 +1436,7 @@ mod tests {
                     .collect();
                 assert!(!glyphs.is_empty());
                 assert!(glyphs.iter().all(|glyph| {
-                    tree.console_core_font_database()
+                    tree.console_operating_system_font_database()
                         .face(glyph.font)
                         .unwrap()
                         .post_script_name
@@ -1485,7 +1485,7 @@ mod tests {
             ..Default::default()
         };
         let context = NativeFontContext(Arc::new(FontContextInner {
-            database: Arc::new(usvg::console_core_font_database::Database::new()),
+            database: Arc::new(usvg::console_operating_system_font_database::Database::new()),
             selection: Arc::new(FontSelectionPolicy::default()),
             initial_system_faces: BTreeSet::new(),
             #[cfg(all(feature = "system-fonts", not(target_family = "wasm")))]

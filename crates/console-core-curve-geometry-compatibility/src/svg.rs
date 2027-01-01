@@ -21,20 +21,6 @@ use crate::{Arc, BezPath, ParamCurve, PathEl, PathSeg, Point, Vec2};
 )]
 use crate::common::FloatFuncs;
 
-#[cfg_attr(
-  dylint_lib = "explicit048_no_unreal_state",
-  allow(
-    explicit048_no_unreal_state,
-    reason = "SvgArc preserves its signature because the two SVG arc flags are independent and all four combinations select distinct arcs"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  allow(
-    explicit067_no_unit_less_quantity,
-    reason = "Kurbo clients supply SvgArc coordinates and curve parameters as f64"
-  )
-)]
 #[derive(Clone, Copy, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct SvgArc {
@@ -46,13 +32,6 @@ pub struct SvgArc {
   pub sweep: bool,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  allow(
-    explicit002_infallible_result,
-    reason = "BezPath preserves its signature because Kurbo clients use its return values directly"
-  )
-)]
 impl BezPath {
   #[must_use]
   pub fn from_path_segments(segments: impl Iterator<Item = PathSeg>) -> BezPath {
@@ -459,20 +438,6 @@ impl Parser<'_> {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  allow(
-    explicit002_infallible_result,
-    reason = "SvgArc preserves its signature because Kurbo clients use its return values directly"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit007_no_bool_return",
-  allow(
-    explicit007_no_bool_return,
-    reason = "SvgArc preserves its signature because Kurbo callers use these predicates directly in iterator adapters and geometric tests"
-  )
-)]
 impl SvgArc {
   fn sweep_from(&self, [start, end]: [f64; 2]) -> Result<f64, Never> {
     let angle = (end - start) % (2.0 * PI);
@@ -539,13 +504,6 @@ impl SvgArc {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  allow(
-    explicit002_infallible_result,
-    reason = "Arc preserves its signature because Kurbo clients use its return values directly"
-  )
-)]
 impl Arc {
   #[must_use]
   pub fn from_svg_arc(arc: &SvgArc) -> Option<Arc> {

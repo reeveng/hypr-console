@@ -36,9 +36,9 @@ use crate::units::UnixSeconds;
 use console_core_arguments::{Command, Flag, Operands, Presence, Takes};
 use console_core_never::Never;
 use console_core_state_machine::{
-  EffectCollector, MultiEffectMachine, SingleEffectMachine, effect_services, message_groups,
+  EffectCollector, EffectDependencies, MultiEffectMachine, Service, SingleEffectMachine,
 };
-use console_location::Coordinates;
+use console_device_geolocation::Coordinates;
 use console_program_contract::{
   Answer, Change, Effect, Elapsed, Event, EventGroup, Exit, JobId, Subscription, Timer,
 };
@@ -186,22 +186,80 @@ pub struct Observation {
   pub scene: Option<PathBuf>,
 }
 
-message_groups! {
-  #[derive(Debug, Clone, PartialEq)]
-  pub enum WallpaperEvent => enum Update {
-    Desktop {
-      Reconnected,
-      Observed(observed: Observation),
-    },
-    Conditions {
-      WeatherLocation(at: Coordinates),
-      Weather(weather: Option<Weather>),
-    },
-    Display {
-      Looked { elapsed: Elapsed, covered: Covered, chosen: Option<Chosen> },
-      Rendered { at: PathBuf, went: Rendered },
-      SceneChanged { id: JobId, outcome: SceneOutcome },
-    },
+#[derive(Debug, Clone, PartialEq)]
+pub enum WallpaperEvent {
+  Reconnected,
+  Observed(Observation),
+  WeatherLocation(Coordinates),
+  Weather(Option<Weather>),
+  Looked {
+    elapsed: Elapsed,
+    covered: Covered,
+    chosen: Option<Chosen>,
+  },
+  Rendered {
+    at: PathBuf,
+    went: Rendered,
+  },
+  SceneChanged {
+    id: JobId,
+    outcome: SceneOutcome,
+  },
+}
+
+enum Update {
+  Desktop(Desktop),
+  Conditions(Conditions),
+  Display(Display),
+}
+
+enum Desktop {
+  Reconnected,
+  Observed(Observation),
+}
+
+enum Conditions {
+  WeatherLocation(Coordinates),
+  Weather(Option<Weather>),
+}
+
+enum Display {
+  Looked {
+    elapsed: Elapsed,
+    covered: Covered,
+    chosen: Option<Chosen>,
+  },
+  Rendered {
+    at: PathBuf,
+    went: Rendered,
+  },
+  SceneChanged {
+    id: JobId,
+    outcome: SceneOutcome,
+  },
+}
+
+impl From<WallpaperEvent> for Update {
+  fn from(message: WallpaperEvent) -> Self {
+    match message {
+      WallpaperEvent::Reconnected => Self::Desktop(Desktop::Reconnected),
+      WallpaperEvent::Observed(observed) => Self::Desktop(Desktop::Observed(observed)),
+      WallpaperEvent::WeatherLocation(at) => Self::Conditions(Conditions::WeatherLocation(at)),
+      WallpaperEvent::Weather(weather) => Self::Conditions(Conditions::Weather(weather)),
+      WallpaperEvent::Looked {
+        elapsed,
+        covered,
+        chosen,
+      } => Self::Display(Display::Looked {
+        elapsed,
+        covered,
+        chosen,
+      }),
+      WallpaperEvent::Rendered { at, went } => Self::Display(Display::Rendered { at, went }),
+      WallpaperEvent::SceneChanged { id, outcome } => {
+        Self::Display(Display::SceneChanged { id, outcome })
+      }
+    }
   }
 }
 
@@ -211,38 +269,107 @@ pub struct Chosen {
   pub still: Option<PathBuf>,
 }
 
-message_groups! {
-  #[derive(Debug, Clone, PartialEq, Eq)]
-  pub enum WallpaperEffect => pub enum WallpaperTask<'a> {
-    PictureTask<'a> {
-      Observe,
-      Resolve { name: String, elapsed: Elapsed, covered: Covered },
-      Paint(picture: PathBuf),
-      Freeze(picture: PathBuf),
-    },
-    WeatherTask<'a> {
-      WeatherLocation,
-      ReadWeather(answer: Answer),
-      PublishWeather(weather: Weather),
-    },
-    SceneTask<'a> {
-      ChangeScene { id: JobId, action: SceneAction },
-      CheckCoverage(previous: Covered),
-      PublishLight(light: Light),
-    },
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WallpaperEffect {
+  Observe,
+  Resolve {
+    name: String,
+    elapsed: Elapsed,
+    covered: Covered,
+  },
+  Paint(PathBuf),
+  Freeze(PathBuf),
+  WeatherLocation,
+  ReadWeather(Answer),
+  PublishWeather(Weather),
+  ChangeScene {
+    id: JobId,
+    action: SceneAction,
+  },
+  CheckCoverage(Covered),
+  PublishLight(Light),
+}
+
+pub enum WallpaperTask<'a> {
+  PictureTask(PictureTask<'a>),
+  WeatherTask(WeatherTask<'a>),
+  SceneTask(SceneTask<'a>),
+}
+
+pub enum PictureTask<'a> {
+  Observe,
+  Resolve {
+    name: &'a String,
+    elapsed: &'a Elapsed,
+    covered: &'a Covered,
+  },
+  Paint(&'a PathBuf),
+  Freeze(&'a PathBuf),
+}
+
+pub enum WeatherTask<'a> {
+  WeatherLocation,
+  ReadWeather(&'a Answer),
+  PublishWeather(&'a Weather),
+}
+
+pub enum SceneTask<'a> {
+  ChangeScene {
+    id: &'a JobId,
+    action: &'a SceneAction,
+  },
+  CheckCoverage(&'a Covered),
+  PublishLight(&'a Light),
+}
+
+impl<'a> From<&'a WallpaperEffect> for WallpaperTask<'a> {
+  fn from(message: &'a WallpaperEffect) -> Self {
+    match message {
+      WallpaperEffect::Observe => Self::PictureTask(PictureTask::Observe),
+      WallpaperEffect::Resolve {
+        name,
+        elapsed,
+        covered,
+      } => Self::PictureTask(PictureTask::Resolve {
+        name,
+        elapsed,
+        covered,
+      }),
+      WallpaperEffect::Paint(picture) => Self::PictureTask(PictureTask::Paint(picture)),
+      WallpaperEffect::Freeze(picture) => Self::PictureTask(PictureTask::Freeze(picture)),
+      WallpaperEffect::WeatherLocation => Self::WeatherTask(WeatherTask::WeatherLocation),
+      WallpaperEffect::ReadWeather(answer) => Self::WeatherTask(WeatherTask::ReadWeather(answer)),
+      WallpaperEffect::PublishWeather(weather) => {
+        Self::WeatherTask(WeatherTask::PublishWeather(weather))
+      }
+      WallpaperEffect::ChangeScene { id, action } => {
+        Self::SceneTask(SceneTask::ChangeScene { id, action })
+      }
+      WallpaperEffect::CheckCoverage(previous) => {
+        Self::SceneTask(SceneTask::CheckCoverage(previous))
+      }
+      WallpaperEffect::PublishLight(light) => Self::SceneTask(SceneTask::PublishLight(light)),
+    }
   }
 }
 
-effect_services! {
-  WallpaperEffect {
-    Self::Observe => [Clock, Compositor, Configuration, FileSystem],
-    Self::Resolve { .. } | Self::PublishWeather(_) => [FileSystem],
-    Self::WeatherLocation => [Clock, Configuration],
-    Self::ReadWeather(_) => [],
-    Self::Paint(_) | Self::Freeze(_) => [FileSystem, Display],
-    Self::ChangeScene { .. } => [Process],
-    Self::CheckCoverage(_) => [Compositor],
-    Self::PublishLight(_) => [FileSystem],
+impl EffectDependencies for WallpaperEffect {
+  fn services(&self) -> Result<&'static [Service], Never> {
+    Ok(match self {
+      Self::Observe => &[
+        Service::Clock,
+        Service::Compositor,
+        Service::Configuration,
+        Service::FileSystem,
+      ],
+      Self::Resolve { .. } | Self::PublishWeather(_) => &[Service::FileSystem],
+      Self::WeatherLocation => &[Service::Clock, Service::Configuration],
+      Self::ReadWeather(_) => &[],
+      Self::Paint(_) | Self::Freeze(_) => &[Service::FileSystem, Service::Display],
+      Self::ChangeScene { .. } => &[Service::Process],
+      Self::CheckCoverage(_) => &[Service::Compositor],
+      Self::PublishLight(_) => &[Service::FileSystem],
+    })
   }
 }
 
@@ -486,7 +613,8 @@ fn modified(
       event_group: EventGroup::Path(folder),
       text,
     } => {
-      let Ok(change_2) = configuration_changed(state.rule_directory, &folder, Path::new(&text));
+      let Ok(directory) = console_operating_system::files::file_paths::decode(&folder);
+      let Ok(change_2) = configuration_changed(state.rule_directory, directory, Path::new(&text));
 
       offer_if_waking(change_2, effects)
     }
@@ -559,11 +687,10 @@ fn rendered(
 }
 
 fn configuration_watch(directory: Option<&Path>) -> Result<Option<Subscription>, Never> {
-  Ok(
-    directory
-      .and_then(Path::parent)
-      .map(|folder| Subscription::EventGroup(EventGroup::Path(folder.to_path_buf()))),
-  )
+  Ok(directory.and_then(Path::parent).map(|folder| {
+    let Ok(path) = console_operating_system::files::file_paths::encode(folder);
+    Subscription::EventGroup(EventGroup::Path(path))
+  }))
 }
 
 fn configuration_changed(

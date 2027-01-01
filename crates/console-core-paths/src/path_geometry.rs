@@ -88,39 +88,18 @@ pub fn chop_quad_at(
   Ok(())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "The coefficients share a scale factor which cancels when solving for the dimensionless curve parameter"
-  )
-)]
 pub(crate) struct QuadraticPolynomial {
   pub quadratic: f32,
   pub linear: f32,
   pub constant: f32,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit024_no_swappable_params",
-  expect(
-    explicit024_no_swappable_params,
-    reason = "The public solver takes the quadratic, linear, and constant coefficients in polynomial order"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "The coefficient scale cancels when solving for the dimensionless curve parameter"
-  )
-)]
 pub fn find_unit_quad_roots(
   a: f32,
   b: f32,
   c: f32,
   roots: &mut [NormalizedF32Exclusive; 3],
-) -> Result<console_core_application_programming_interface_compatibility::NativeSize, Never> {
+) -> Result<u64, Never> {
   let Ok(count) = quadratic_roots(
     QuadraticPolynomial {
       quadratic: a,
@@ -130,7 +109,7 @@ pub fn find_unit_quad_roots(
     roots,
   );
 
-  index(u64::from(count))
+  Ok(u64::from(count))
 }
 
 pub(crate) fn quadratic_roots(
@@ -264,32 +243,11 @@ pub(crate) fn find_quad_extrema(
   })
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "The numerator and denominator share units which cancel in the dimensionless quotient"
-  )
-)]
 struct Quotient {
   numerator: f32,
   denominator: f32,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit024_no_swappable_params",
-  expect(
-    explicit024_no_swappable_params,
-    reason = "The public quotient takes its numerator before its denominator"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "The numerator and denominator share units which cancel in the dimensionless quotient"
-  )
-)]
 pub fn valid_unit_divide(
   numerator: f32,
   denominator: f32,

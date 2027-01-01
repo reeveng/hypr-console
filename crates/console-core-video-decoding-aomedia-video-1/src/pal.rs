@@ -98,7 +98,7 @@ impl PaletteLayouts {
     match output {
       PaletteOutput::Separate(packed) => self
         .packed
-        .validate_len(packed.len())
+        .validate_slice(packed)
         .map_err(|_short_output| EINVAL),
       PaletteOutput::InPlace => Ok(()),
     }
@@ -119,7 +119,7 @@ impl pal_idx_finish::Fn {
   ) -> Rav1dResult {
     layouts
       .source
-      .validate_len(staging.len())
+      .validate_slice(staging)
       .map_err(|_source_is_short| EINVAL)?;
 
     match output {
@@ -132,7 +132,7 @@ impl pal_idx_finish::Fn {
 fn finish_separate(output: &mut [u8], source: &[u8], layouts: &PaletteLayouts) -> Rav1dResult {
   layouts
     .packed
-    .validate_len(output.len())
+    .validate_slice(output)
     .map_err(|_packed_is_short| EINVAL)?;
 
   #[cfg(target_arch = "x86_64")]

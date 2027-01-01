@@ -1,7 +1,7 @@
 //! Discovery supplies candidates; one resolver admits and validates their binary faces.
 
 use super::*;
-use usvg::console_core_font_database::{Database, FaceInfo, ID};
+use usvg::console_operating_system_font_database::{Database, FaceInfo, ID};
 
 pub(super) struct FontSelection {
     pub(super) candidate: FontCandidate,

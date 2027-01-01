@@ -275,7 +275,8 @@ impl WouldApply for LigatureSubstFormat1<'_> {
       }
       .and_then(|coverage| {
         let first = ctx.glyphs.first()?;
-        coverage.get(*first)
+        let Ok(parsed_get) = coverage.get(*first);
+        parsed_get
       })
       .and_then(|index| {
         let Ok(ligature_sets) = self.ligature_sets();
@@ -319,7 +320,8 @@ impl Apply for LigatureSubstFormat1<'_> {
               Ok(value_) => Some(value_),
               Err(_unreadable_font_data) => None,
             }?;
-            coverage.get(gid)
+            let Ok(parsed_get_2) = coverage.get(gid);
+            parsed_get_2
           },
           glyph,
           &cache.coverage,
@@ -501,6 +503,7 @@ fn collect_seconds(
 #[cfg(test)]
 mod tests {
   use super::*;
+  use alloc::vec;
   use console_core_font_reading::{FontData, FontRead};
 
   fn assert_full_digest(digest: hb_set_digest_t) -> Result<(), ::console_core_never::Never> {

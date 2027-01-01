@@ -13,7 +13,7 @@ fn the_workers_preserve_picture_order_and_samples_through_flush()
     .ok_or_else(|| Error::from(ErrorKind::UnexpectedEof))?;
   let Ok(mut serial) = Decoder::new();
   let grant = std::num::NonZeroU32::new(4).ok_or_else(|| Error::from(ErrorKind::InvalidInput))?;
-  let Ok(workers) = console_concurrency::Cores::limited(grant);
+  let Ok(workers) = console_operating_system_workers::Cores::limited(grant);
   let Ok(mut parallel) = Decoder::with_workers(&workers);
   assert_eq!(parallel.threads(), Ok(4));
   let mut expected = Vec::new();

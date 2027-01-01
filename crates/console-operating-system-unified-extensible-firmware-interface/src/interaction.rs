@@ -117,24 +117,10 @@ fn paint_indicator(screen: &mut Screen<'_>, active: RowActive) -> Result<(), Nev
   )
 }
 
-#[cfg_attr(
-  all(target_os = "uefi", dylint_lib = "explicit066_no_heap_after_init"),
-  expect(
-    explicit066_no_heap_after_init,
-    reason = "The preview reserves two fixed-size software frames during trial setup before admitting any input."
-  )
-)]
 fn buffer() -> Result<Vec<u32>, Failure> {
   const PIXELS: u32 = ROWS * ROW_PIXELS;
   let Ok(count) = index(PIXELS);
   let mut pixels = Vec::new();
-  #[cfg_attr(
-    dylint_lib = "explicit088_no_arriving_length",
-    expect(
-      explicit088_no_arriving_length,
-      reason = "The size is the constant product of the fixed workload dimensions."
-    )
-  )]
   pixels
     .try_reserve_exact(count)
     .map_err(|_| Failure::Capacity)?;
@@ -194,13 +180,6 @@ impl Trial {
       let Ok(range) = indices(start..start.within_limits_add(ROW_PIXELS));
       let source = self.client.get(range.clone()).ok_or(Failure::Drawing)?;
       let destination = self.host.get_mut(range).ok_or(Failure::Drawing)?;
-      #[cfg_attr(
-        dylint_lib = "explicit056_no_hidden_panic_api",
-        expect(
-          explicit056_no_hidden_panic_api,
-          reason = "The source and destination were both sliced with the same checked row range."
-        )
-      )]
       destination.copy_from_slice(source);
     }
 

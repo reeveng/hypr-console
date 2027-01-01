@@ -7,9 +7,9 @@ license.workspace = true
 
 [dependencies]
 console-core-iteration.workspace = true
-console-core-external-programs.workspace = true
+console-device-external-programs.workspace = true
 console-core-never.workspace = true
-console-core-places.workspace = true
+console-device-locations.workspace = true
 console-operating-system-files-local.workspace = true
 
 [lints]

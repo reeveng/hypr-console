@@ -2,12 +2,12 @@
 
 use std::io;
 
-use console_waiting::clock::Instant;
+use console_operating_system_waiting::clock::Instant;
 
-use console_concurrency::{WorkerStopped, Workers};
-use console_core_atomic_writes::Effect;
+use console_operating_system_workers::{WorkerStopped, Workers};
+use console_operating_system_atomic_writes::Effect;
 use console_core_never::Never;
-use console_core_places::session::Sessions;
+use console_device_locations::session::Sessions;
 use console_core_schema::{Equivalence, Identity, Schema};
 use console_core_time::MonotonicClock;
 use console_operating_system::recovery;
@@ -269,8 +269,8 @@ mod tests {
   use std::path::PathBuf;
   use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, sync_channel};
 
-  use console_core_atomic_writes::Unwritten;
-  use console_waiting::clock::SystemMonotonicClock;
+  use console_operating_system_atomic_writes::Unwritten;
+  use console_operating_system_waiting::clock::SystemMonotonicClock;
 
   use super::*;
 
@@ -458,7 +458,7 @@ mod tests {
         written,
         held: None,
       },
-      &mut console_concurrency::HostWorkers::default(),
+      &mut console_operating_system_workers::HostWorkers::default(),
     )?;
     offer_while_busy(&mut writer, active)?;
     confirm_latest(writer, resume)?;
@@ -495,7 +495,7 @@ mod tests {
     assert_eq!(confirmed, recovery::Outcome::Committed(3));
     let Ok(current) = SessionWriter::prepare(until, &SystemMonotonicClock).run(&mut writer);
     assert_eq!(current, recovery::Outcome::Current);
-    let Ok(()) = console_concurrency::HostWorkers::run(writer.close());
+    let Ok(()) = console_operating_system_workers::HostWorkers::run(writer.close());
     Ok(())
   }
 
@@ -518,7 +518,7 @@ mod tests {
         written,
         held: None,
       },
-      &mut console_concurrency::HostWorkers::default(),
+      &mut console_operating_system_workers::HostWorkers::default(),
     )?;
     writer
       .offer(Checkpoint {
@@ -534,7 +534,7 @@ mod tests {
     assert_eq!(retry, recovery::Outcome::Ephemeral);
     let arguments = records.try_recv()?;
     assert_eq!(arguments, ["--private"]);
-    let Ok(()) = console_concurrency::HostWorkers::run(writer.close());
+    let Ok(()) = console_operating_system_workers::HostWorkers::run(writer.close());
     Ok(())
   }
 
@@ -549,7 +549,7 @@ mod tests {
         written,
         held: None,
       },
-      &mut console_concurrency::HostWorkers::default(),
+      &mut console_operating_system_workers::HostWorkers::default(),
     )?;
     let checkpoint = Checkpoint {
       default_engine: Renderer::Chromium,
@@ -565,7 +565,7 @@ mod tests {
     };
     let bound = Duration::from_secs(2);
     retry_after_failure(&mut writer, checkpoint, bound)?;
-    let Ok(()) = console_concurrency::HostWorkers::run(writer.close());
+    let Ok(()) = console_operating_system_workers::HostWorkers::run(writer.close());
 
     let arguments = records.recv_timeout(bound)?;
     verify_saved(&arguments)

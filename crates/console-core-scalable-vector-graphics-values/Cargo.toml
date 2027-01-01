@@ -39,6 +39,9 @@ categories = ["parser-implementations"]
 license = "AGPL-3.0-or-later"
 repository = "https://github.com/linebender/svgtypes"
 
+[package.metadata.console]
+freestanding = "alloc"
+
 [features]
 default = ["std"]
 libm = ["kurbo/libm"]

@@ -13,7 +13,7 @@
 //! is two conditions that used to be one `||` inside a callback.
 //!
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
-use console_core_internal_programs::InternalProgram;
+use console_device_internal_programs::InternalProgram;
 use std::cmp::Ordering;
 use std::path::PathBuf;
 
@@ -62,51 +62,127 @@ impl Default for Standing {
   }
 }
 
-console_core_state_machine::message_groups! {
-  #[derive(Debug, Clone, PartialEq, Eq)]
-  pub enum MusicEvent => enum Input<'a> {
-    Typing<'a> {
-      Typed(word: String),
-      Back,
-    },
-    Navigation<'a> {
-      Arrived { unread: u32 },
-      Along { by: i32, of: u32 },
-    },
-    Transport<'a> {
-      Shuffling(order: Order),
-      Repeating(over: Over),
-    },
-    LibraryAction<'a> {
-      Chose { path: PathBuf, kind: Kind },
-      Shown(path: PathBuf),
-      Queue(edit: Edit),
-      Manage(request: management::Request),
-    },
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MusicEvent {
+  Typed(String),
+  Back,
+  Arrived { unread: u32 },
+  Along { by: i32, of: u32 },
+  Shuffling(Order),
+  Repeating(Over),
+  Chose { path: PathBuf, kind: Kind },
+  Shown(PathBuf),
+  Queue(Edit),
+  Manage(management::Request),
+}
+
+enum Input<'a> {
+  Typing(Typing<'a>),
+  Navigation(Navigation<'a>),
+  Transport(Transport<'a>),
+  LibraryAction(LibraryAction<'a>),
+}
+
+enum Typing<'a> {
+  Typed(&'a String),
+  Back,
+}
+
+enum Navigation<'a> {
+  Arrived { unread: &'a u32 },
+  Along { by: &'a i32, of: &'a u32 },
+}
+
+enum Transport<'a> {
+  Shuffling(&'a Order),
+  Repeating(&'a Over),
+}
+
+enum LibraryAction<'a> {
+  Chose { path: &'a PathBuf, kind: &'a Kind },
+  Shown(&'a PathBuf),
+  Queue(&'a Edit),
+  Manage(&'a management::Request),
+}
+
+impl<'a> From<&'a MusicEvent> for Input<'a> {
+  fn from(message: &'a MusicEvent) -> Self {
+    match message {
+      MusicEvent::Typed(word) => Self::Typing(Typing::Typed(word)),
+      MusicEvent::Back => Self::Typing(Typing::Back),
+      MusicEvent::Arrived { unread } => Self::Navigation(Navigation::Arrived { unread }),
+      MusicEvent::Along { by, of } => Self::Navigation(Navigation::Along { by, of }),
+      MusicEvent::Shuffling(order) => Self::Transport(Transport::Shuffling(order)),
+      MusicEvent::Repeating(over) => Self::Transport(Transport::Repeating(over)),
+      MusicEvent::Chose { path, kind } => {
+        Self::LibraryAction(LibraryAction::Chose { path, kind })
+      }
+      MusicEvent::Shown(path) => Self::LibraryAction(LibraryAction::Shown(path)),
+      MusicEvent::Queue(edit) => Self::LibraryAction(LibraryAction::Queue(edit)),
+      MusicEvent::Manage(request) => Self::LibraryAction(LibraryAction::Manage(request)),
+    }
   }
 }
 
-console_core_state_machine::message_groups! {
-  #[derive(Debug, Clone, PartialEq, Eq)]
-  pub enum MusicEffect => pub(crate) enum Output<'a> {
-    PanelUpdate<'a> {
-      Replace(row: u32),
-      Notify(said: String),
-      ForgetTyping,
-    },
-    ApplicationCommand<'a> {
-      Index(command: Command),
-      ShowInFiles(command: Command),
-    },
-    PlayerSetting<'a> {
-      Shuffle(order: Order),
-      Repeat(over: Over),
-    },
-    LibraryCommand<'a> {
-      Manage(work: Work),
-      Play(path: PathBuf),
-      Queue(edit: Edit),
-    },
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MusicEffect {
+  Replace(u32),
+  Notify(String),
+  ForgetTyping,
+  Index(Command),
+  ShowInFiles(Command),
+  Shuffle(Order),
+  Repeat(Over),
+  Manage(Work),
+  Play(PathBuf),
+  Queue(Edit),
+}
+
+pub(crate) enum Output<'a> {
+  PanelUpdate(PanelUpdate<'a>),
+  ApplicationCommand(ApplicationCommand<'a>),
+  PlayerSetting(PlayerSetting<'a>),
+  LibraryCommand(LibraryCommand<'a>),
+}
+
+pub(crate) enum PanelUpdate<'a> {
+  Replace(&'a u32),
+  Notify(&'a String),
+  ForgetTyping,
+}
+
+pub(crate) enum ApplicationCommand<'a> {
+  Index(&'a Command),
+  ShowInFiles(&'a Command),
+}
+
+pub(crate) enum PlayerSetting<'a> {
+  Shuffle(&'a Order),
+  Repeat(&'a Over),
+}
+
+pub(crate) enum LibraryCommand<'a> {
+  Manage(&'a Work),
+  Play(&'a PathBuf),
+  Queue(&'a Edit),
+}
+
+impl<'a> From<&'a MusicEffect> for Output<'a> {
+  fn from(message: &'a MusicEffect) -> Self {
+    match message {
+      MusicEffect::Replace(row) => Self::PanelUpdate(PanelUpdate::Replace(row)),
+      MusicEffect::Notify(said) => Self::PanelUpdate(PanelUpdate::Notify(said)),
+      MusicEffect::ForgetTyping => Self::PanelUpdate(PanelUpdate::ForgetTyping),
+      MusicEffect::Index(command) => Self::ApplicationCommand(ApplicationCommand::Index(command)),
+      MusicEffect::ShowInFiles(command) => {
+        Self::ApplicationCommand(ApplicationCommand::ShowInFiles(command))
+      }
+      MusicEffect::Shuffle(order) => Self::PlayerSetting(PlayerSetting::Shuffle(order)),
+      MusicEffect::Repeat(over) => Self::PlayerSetting(PlayerSetting::Repeat(over)),
+      MusicEffect::Manage(work) => Self::LibraryCommand(LibraryCommand::Manage(work)),
+      MusicEffect::Play(path) => Self::LibraryCommand(LibraryCommand::Play(path)),
+      MusicEffect::Queue(edit) => Self::LibraryCommand(LibraryCommand::Queue(edit)),
+    }
   }
 }
 

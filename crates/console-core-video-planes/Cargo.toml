@@ -6,6 +6,9 @@ rust-version.workspace = true
 license.workspace = true
 description = "Owned eight-bit and high-bit-depth video sample planes."
 
+[package.metadata.console]
+freestanding = "alloc"
+
 [dependencies]
 console-core-iteration.workspace = true
 console-core-never.workspace = true

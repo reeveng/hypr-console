@@ -99,3 +99,23 @@ fn validation_preserves_the_value_and_respects_the_bounds() {
   assert_eq!(checked_in(-1, 0..), Err(OutsideRange(-1)));
   assert!(matches!(checked_in(f64::NAN, 0.0..=1.0), Err(_rejected)));
 }
+
+#[test]
+fn an_excluded_start_and_an_exhausted_end_reject_equality() {
+  use core::ops::Bound::{Excluded, Unbounded};
+
+  let bounds = (Excluded(3), Unbounded);
+  assert_eq!(checked_in(3, bounds), Err(OutsideRange(3)));
+  assert_eq!(checked_in(4, bounds), Ok(4));
+
+  let mut last = 4..=4;
+  assert_eq!(last.next(), Some(4));
+  assert_eq!(checked_in(4, last), Err(OutsideRange(4)));
+}
+
+#[test]
+fn an_unordered_endpoint_fails_even_when_the_other_end_is_unbounded() {
+  assert_eq!(checked_in(1.0, ..f64::NAN), Err(OutsideRange(1.0)));
+  assert_eq!(checked_in(1.0, f64::NAN..), Err(OutsideRange(1.0)));
+  assert_eq!(checked_in(1.0, ..), Ok(1.0));
+}

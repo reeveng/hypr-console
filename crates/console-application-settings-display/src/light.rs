@@ -33,9 +33,9 @@ use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use console_core_atomic_writes::Effect;
-use console_core_atomic_writes::filesystem::{self, FileSystem};
 use console_core_never::Never;
+use console_operating_system_atomic_writes::Effect;
+use console_operating_system_atomic_writes::filesystem::{self, FileSystem};
 
 use crate::screen::whole;
 
@@ -66,7 +66,10 @@ impl Sensor {
       };
       let Ok(reading) = whole(&said);
 
-      Ok(reading.map(Lit))
+      Ok(match reading {
+        Some(raw @ 0..) => Some(Lit(raw)),
+        Some(..=-1) | None => None,
+      })
     }
   }
 }

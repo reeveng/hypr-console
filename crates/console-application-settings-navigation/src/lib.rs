@@ -3,11 +3,12 @@
 pub mod choosing;
 pub mod wifi;
 
-use console_actor::Actor;
 use console_compositor::quick_workspace::Assignment;
+use console_core_concurrency_actors::{Actor, project, send};
+use console_core_effect::portable::Effect;
 use console_core_never::Never;
 use console_core_state_machine::Queued;
-use console_home_screen::shape::Shape;
+use console_application_home_screen::shape::Shape;
 use console_panel_user_interface::page::{ActionOutcome, Handler, Page, Showing};
 
 use console_application_settings_controls::rows::Chosen;
@@ -22,8 +23,9 @@ pub struct Navigation {
 }
 
 pub fn looking_at(held: &Navigation) -> Result<Destination, Never> {
-  Ok(match held.address.get() {
-    Ok(state) => state.destination,
+  let destination = project::<Queued<Settings>, _>(|state| Ok(state.destination.clone()));
+  Ok(match destination.provide(&held.address).run(&mut ()) {
+    Ok(current) => current,
     Err(_the_actor_has_gone) => Destination::Settings,
   })
 }
@@ -64,7 +66,7 @@ fn press_effect(
   held: &Navigation,
   heard: SettingsEvent,
 ) -> Result<Option<SettingsEffect>, Never> {
-  Ok(match held.address.send(heard) {
+  Ok(match send(heard).provide(&held.address).run(&mut ()) {
     Ok(mut effects) => effects.pop(),
     Err(_the_actor_has_gone) => {
       console_core_logging::warn!(

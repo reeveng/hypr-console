@@ -53,7 +53,9 @@ fn runs_as_root(cx: &LateContext<'_>) -> bool {
     let named = cx.tcx.crate_name(LOCAL_CRATE);
     let named = named.as_str();
 
-    named.starts_with("console_manifest_engine") || named.starts_with("console_login")
+    named.starts_with("console_manifest_engine")
+        || named == "console_manifest_records"
+        || named.starts_with("console_login")
 }
 
 struct Started<'a, 'tcx> {

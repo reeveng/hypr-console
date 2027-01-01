@@ -5,6 +5,10 @@ its own memory manager, interrupt handlers, user-mode entry, framebuffer,
 xHCI keyboard and VirtIO block queue. No Linux kernel, shell, libc, rustix,
 display server or init system runs in the guest.
 
+For a stopped installation, see [backup and recovery on another
+disk](../../docs/document-recovery.md#native-consoleos). Run
+`just consoleos-recovery-check` for the two-account replacement test.
+
 ## Native graphical launcher
 
 ![ConsoleOS home screen captured at 1280 × 800 in QEMU](../../docs/consoleos-launcher.png)
@@ -47,7 +51,7 @@ in a burst cannot postpone the first scheduled check.
 The setting affects the first frame request after a key press or tap.
 It leaves the input transport, key release timing and 1 ms limit unchanged.
 The viewer reads `consoleos-input-delay-ms` from
-[Console defaults](../console-defaults/README.md). Session startup imports the old
+[Console defaults](../console-device-preferences/README.md). Session startup imports the old
 single-value file when the key is missing. The viewer can still read it
 before migration. QEMU's own GTK, SDL and Cocoa windows manage their own
 refresh timing.
@@ -451,14 +455,26 @@ cover lost replies, backpressure and expired grants.
 The [document transfer contract](../console-program-contract/src/services/document_transfer.rs)
 requires explicit consent and a matching reopened revision and payload.
 The QEMU adapter offers one eight-byte echo to its local gateway on a
-subsequent boot. Denial skips network startup. Approval retires storage
-before reusing the two private address spaces for the protocol service and
-link driver. These tasks run on demand with bounded turns. The experiment
-does not establish independent progress during device stalls or physical
-DMA isolation. See [the isolation design notes](isolation.md).
+subsequent boot. Denial skips network startup. Once the source is confirmed,
+a separate prompt offers to save a local copy during the echo. The connected
+installer reserves sectors 10 and 11 for that immutable copy. The source
+stays at 8 and 9. Use a fresh marked scratch disk for this experiment.
 
-Run `just kernel-session` for the offline cases. To test initial publication,
-approved transfer and refusal on Linux with QEMU and OVMF, run these
+The [connected session](../console-operating-system-unified-extensible-firmware-interface/src/userspace/scheduled/session/connected.rs)
+keeps the filesystem, block driver, protocol and link driver in four private
+address spaces. Each has a job and a process-local endpoint. While both
+paths are active, each gets a turn before the other takes a second turn.
+Each path yields before every user trap and between network polls. Each service
+call allows 64 traps. A driver can spend up to 1,024 traps reaching a call,
+with 1,024 total for the link and 4,096 per block request. Progress assumes
+timer delivery and responsive virtual hardware. The supervisor still owns
+device registers and DMA buffers. Physical DMA isolation remains unverified.
+
+Run `just kernel-session` for the offline cases. The
+[connected test](../console-operating-system-unified-extensible-firmware-interface/tests/the_connected_session.rs)
+checks both refusals and stalls each driver in user code. The other operation
+must finish after timer preemption and before the stalled driver expires.
+A later boot must reopen the saved copy. On Linux with QEMU and OVMF, run these
 commands in order. Other firmware builds can replace the same EFI file.
 
 ```sh
@@ -529,16 +545,43 @@ physical sleep power or whole-session hibernation.
 `just consoleos-checkpoint` saves the suspended VM, waits for QEMU to exit
 and restores the guest in a new QEMU process. It checks the lock, the
 waiting child, workspace placement, both edits, the focused HTML field
-and a new network response. The temporary memory image contains private
+and a new network response. The network check expects a first F6 exchange
+on generation 49152. No exchange may retire before the correct account
+unlocks, even after a refused key. Unlock runs one DHCP and DNS check on
+generation 49153. The next F6 downloads the changed file on generation
+49154. The temporary memory image contains private
 guest state. This test uses disposable credentials and host-managed
 memory capture. Kernel-managed hibernation currently covers one task.
 
 The network fixture uses QEMU user networking for DHCP and one local
 [DNS and TFTP peer](../console-development-tasks/examples/kernel-usb/resolver.rs)
-over a Unix socket pair. It has no upstream resolver. The guest accepts
+over two anonymous pipes. QEMU mirrors outgoing frames to the peer and
+injects replies in the opposite direction. It has no upstream resolver. The guest accepts
 only an exact, pinned answer with TTL zero. The peer serves three fixed
-test files. A separate resolver and file server timed out during development.
-General networking, authenticated transfers and Wi-Fi remain open.
+test files. The [DNS codec](../console-network-service/src/dns.rs) can also
+encode recursive A and AAAA questions for ASCII hostnames. It checks the
+resolver endpoint, transaction, echoed question and all direct answers
+before returning the first address. It accepts up to eight records in a
+512-byte UDP reply. Aliases, referrals, extra sections and truncated replies
+are unsupported. The isolated guest has no upstream DNS or Internet route.
+
+After a successful network operation, sleep arms one reachability check
+for the same account. It never replays a file request. A timeout leaves the
+desktop usable and F6 can start a new exchange after clean device reset.
+The Network panel reports per-session byte counts for Files, the panel,
+F6 diagnostics and reconnects when you activate Test Ethernet. Sign-out
+clears the counts. See [network accounting](../../docs/architecture/network-activity.md#native-consoleos).
+
+Run `just kernel-network-driver` for the separate [Linux Wi-Fi driver
+prototype](../../docs/architecture/linux-network-driver.md). It boots two
+isolated VMs and tests WPA2 association, DNS, authenticated HTTPS and
+a fresh fetch after reassociation. The installed desktop still uses the
+VirtIO Ethernet fixture. Physical Wi-Fi and general Internet access remain open.
+
+Run `cargo test -p console-network-service reconnect` without QEMU to
+cancel a lookup and exercise a new lease, ARP, DNS and download through
+the Ethernet stack. The replacement socket receives the previous DNS
+transaction first. Only the current answer can start the file transfer.
 
 The device check attaches a portrait VGA panel and a 2560×1600 Bochs
 display behind a single PCIe root port. The guest handles removal through
@@ -573,8 +616,8 @@ and [PCI removal](https://raw.githubusercontent.com/qemu/qemu/master/hw/acpi/pci
 - `just consoleos-acceptance --long` records all installed-image runs in
   `target/consoleos/acceptance/<sha256>/<run>/results.json`. Omitting
   `--long` leaves the duration check blocked. Use `--require-all` to make
-  any blocked or unsupported case fail the command. QEMU needs access to
-  Unix socket pairs. A sandbox that denies socket options can block it.
+  any blocked or unsupported case fail the command. The isolated LAN uses
+  QEMU network filters and inherited pipe descriptors under `/dev/fd`.
 - `just kernel-session` checks two client channels, one-time permissions,
   queued revocation, storage replacement, late replies, progress pipes and
   parent accounting across nine guests.

@@ -72,13 +72,6 @@ pub const USER_CONTEXT_OFFSET: u64 =
   layout_offset(offset_of!(TrapStack, continuation.user_context).to_le_bytes());
 
 #[must_use]
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  expect(
-    explicit002_infallible_result,
-    reason = "assembly operands require integer constants and the compiler supplies each offset"
-  )
-)]
 const fn layout_offset<const BYTES: usize>(offset: [u8; BYTES]) -> u64 {
   let Ok(bytes) = resize_unsigned_le_bytes(offset);
   u64::from_le_bytes(bytes)

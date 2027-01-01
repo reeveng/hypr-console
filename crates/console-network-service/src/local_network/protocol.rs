@@ -16,6 +16,7 @@ pub enum Attempt {
   Stall,
   Replace,
   Fetch(u16, Resource),
+  Reconnect(u16),
 }
 
 impl Attempt {
@@ -23,7 +24,7 @@ impl Attempt {
     Ok(match self {
       Self::Stall => *b"NET1",
       Self::Replace => *b"NET2",
-      Self::Fetch(port, _) => u32::from(port).to_be_bytes(),
+      Self::Fetch(port, _) | Self::Reconnect(port) => u32::from(port).to_be_bytes(),
     })
   }
 }
@@ -37,15 +38,22 @@ pub enum Resource {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Response {
+  Reachable,
   Value([u8; 4]),
   Part([u8; 40]),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Goal {
+  Reconnect,
+  Download(Resource),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Phase {
   Waiting(Attempt),
-  Leasing(u16, Resource),
-  Resolving(u16, Resource),
+  Leasing(u16, Goal),
+  Resolving(u16, Goal),
   Fetching(Resource),
   Answer(Response),
 }
@@ -140,7 +148,10 @@ impl Reply {
         Phase::Resolving(port, resource),
         Some(Command::Resolve(port)),
       ),
-      (Phase::Resolving(_, resource), Self::Resolution) => {
+      (Phase::Resolving(_, Goal::Reconnect), Self::Resolution) => {
+        (Phase::Answer(Response::Reachable), None)
+      }
+      (Phase::Resolving(_, Goal::Download(resource)), Self::Resolution) => {
         (Phase::Fetching(resource), Some(Command::Fetch(resource)))
       }
       (Phase::Fetching(_), Self::Block(port, answer)) => {
@@ -164,10 +175,14 @@ impl Reply {
         (Ok(Phase::Answer(Response::Value(address))), None)
       }
       (Attempt::Fetch(port, resource), CLIENT) => (
-        Ok(Phase::Leasing(port, resource)),
+        Ok(Phase::Leasing(port, Goal::Download(resource))),
         Some(Command::Lease(port)),
       ),
-      (Attempt::Fetch(..), _) => (Err(Error::Socket), None),
+      (Attempt::Reconnect(port), CLIENT) => (
+        Ok(Phase::Leasing(port, Goal::Reconnect)),
+        Some(Command::Lease(port)),
+      ),
+      (Attempt::Fetch(..) | Attempt::Reconnect(_), _) => (Err(Error::Socket), None),
     };
 
     Ok(SingleTransition { state, effect })
@@ -183,17 +198,11 @@ impl Datagram<'_> {
     match (phase, self.address, self.port) {
       (Phase::Waiting(attempt), GATEWAY, 67) => self.offer(attempt),
       (Phase::Leasing(port, _), GATEWAY, 67) => self.lease(port),
-      (Phase::Resolving(port, _), resolver::SERVER, 53) => self.resolution(port),
+      (Phase::Resolving(port, _), _, _) => self.resolution(port),
       (Phase::Fetching(resource), resolver::SERVER, _) => self.block(resource),
-      (
-        Phase::Waiting(_)
-        | Phase::Leasing(..)
-        | Phase::Resolving(..)
-        | Phase::Fetching(_)
-        | Phase::Answer(_),
-        _,
-        _,
-      ) => Ok(Reply::Unrelated),
+      (Phase::Waiting(_) | Phase::Leasing(..) | Phase::Fetching(_) | Phase::Answer(_), _, _) => {
+        Ok(Reply::Unrelated)
+      }
     }
   }
 
@@ -217,7 +226,10 @@ impl Datagram<'_> {
   }
 
   fn resolution(self, port: u16) -> Result<Reply, Error> {
-    let Ok(resolved) = resolver::resolve(port, self.bytes);
+    use console_core_networking::wire::{InternetAddress, InternetEndpoint};
+    let Ok(address) = InternetAddress::v4(self.address);
+    let Ok(source) = InternetEndpoint::new(address, self.port);
+    let resolved = resolver::resolve(port, source, self.bytes)?;
 
     Ok(match resolved {
       Some(resolver::SERVER) => Reply::Resolution,
@@ -227,6 +239,7 @@ impl Datagram<'_> {
 
   fn block(self, resource: Resource) -> Result<Reply, Error> {
     let body = match (self.port, self.bytes) {
+      (53, _) => return Ok(Reply::Unrelated),
       (1.., [0, 3, 0, 1, body @ ..]) => body,
       (0, _) | (1.., _) => return Err(Error::Frame),
     };

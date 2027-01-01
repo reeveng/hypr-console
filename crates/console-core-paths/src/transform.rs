@@ -10,13 +10,6 @@ use crate::scalar::{SCALAR_NEARLY_ZERO, Scalar};
 use crate::NoStdFloat;
 
 #[derive(Copy, Clone, PartialEq, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "The public affine matrix exposes its original coefficients directly. Its linear entries are ratios and translations are in path units"
-  )
-)]
 pub struct Transform {
   pub sx: f32,
   pub kx: f32,
@@ -28,13 +21,6 @@ pub struct Transform {
 
 #[doc = "Independent, dimensionless scale factors along the two path axes."]
 #[derive(Copy, Clone, PartialEq, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "axis scale factors are dimensionless ratios"
-  )
-)]
 pub struct ScaleFactors {
   pub x: f32,
   pub y: f32,
@@ -74,33 +60,12 @@ impl Transform {
     })
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "The public skew parameters are dimensionless coefficients"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "The public skew constructor accepts the x and y coefficients in that order"
-    )
-  )]
   pub fn from_skew(kx: f32, ky: f32) -> Result<Self, Never> {
     let Ok(transform) = Transform::from_row(1.0, ky, kx, 1.0, 0.0, 0.0);
 
     Ok(transform)
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "The public rotation angle is expressed in degrees"
-    )
-  )]
   pub fn from_rotate(angle: f32) -> Result<Self, Never> {
     let v = angle.to_radians();
     let a = v.cos();
@@ -112,20 +77,6 @@ impl Transform {
     Ok(transform)
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "The angle is in degrees and the pivot is in path coordinates"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "The public rotation accepts degrees, then the pivot x and y"
-    )
-  )]
   pub fn from_rotate_at(angle: f32, tx: f32, ty: f32) -> Result<Self, Never> {
     let mut ts = Self::default();
     let Ok(pre_translate) = ts.pre_translate_by(Point { x: tx, y: ty });
@@ -312,13 +263,6 @@ impl Transform {
   }
 
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "The public rotation angle is expressed in degrees"
-    )
-  )]
   pub fn pre_rotate(&self, angle: f32) -> Result<Self, Never> {
     let Ok(transform) = Transform::from_rotate(angle);
     let Ok(pre_concat) = self.pre_concat(transform);
@@ -327,13 +271,6 @@ impl Transform {
   }
 
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "The public rotation angle is expressed in degrees"
-    )
-  )]
   pub fn post_rotate(&self, angle: f32) -> Result<Self, Never> {
     let Ok(transform) = Transform::from_rotate(angle);
     let Ok(post_concat) = self.post_concat(transform);
@@ -342,20 +279,6 @@ impl Transform {
   }
 
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "The angle is in degrees and the pivot is in path coordinates"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "The public rotation accepts degrees, then the pivot x and y"
-    )
-  )]
   pub fn pre_rotate_at(&self, angle: f32, tx: f32, ty: f32) -> Result<Self, Never> {
     let Ok(transform) = Transform::from_rotate_at(angle, tx, ty);
     let Ok(pre_concat) = self.pre_concat(transform);
@@ -364,20 +287,6 @@ impl Transform {
   }
 
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "The angle is in degrees and the pivot is in path coordinates"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "The public rotation accepts degrees, then the pivot x and y"
-    )
-  )]
   pub fn post_rotate_at(&self, angle: f32, tx: f32, ty: f32) -> Result<Self, Never> {
     let Ok(transform) = Transform::from_rotate_at(angle, tx, ty);
     let Ok(post_concat) = self.post_concat(transform);
@@ -541,13 +450,6 @@ enum PointMapping {
   Affine,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "The inverse determinant is the reciprocal of the matrix's dimensionless linear determinant"
-  )
-)]
 struct InverseDeterminant(f64);
 
 fn inv_determinant(transform: &Transform) -> Result<Option<InverseDeterminant>, Never> {

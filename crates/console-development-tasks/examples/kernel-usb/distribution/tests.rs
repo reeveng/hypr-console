@@ -8,7 +8,7 @@ fn checksum_reads_until_eof_across_partial_blocks() -> Result<()> {
 
   for capacity in [1, 63, 64, 65, 256] {
     let mut reader = io::BufReader::with_capacity(capacity, input.as_slice());
-    let hash = console_core_atomic_writes::Effect::run(hash_contents(), &mut reader)?;
+    let hash = console_operating_system_atomic_writes::Effect::run(hash_contents(), &mut reader)?;
     let Ok(actual) = hash.finalize();
     assert_eq!(actual, expected);
     assert!(reader.get_ref().is_empty());
@@ -154,7 +154,7 @@ fn interrupted_provisioning_preserves_the_original_keys() -> Result<()> {
       let pending = dir.join("initial-keys");
       let keys = dir.join("keys.txt");
       let original = b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n";
-      LocalFiles::run(console_core_atomic_writes::create_private(
+      LocalFiles::run(console_operating_system_atomic_writes::create_private(
         &pending, original,
       ))?;
       let owner = disk::verifiers(original)?;
@@ -367,7 +367,7 @@ fn timed_evidence_needs_ten_ordered_receipts_and_elapsed_time() -> Result<()> {
 
 #[test]
 fn acceptance_status_uses_all_required_suites() {
-  assert_eq!(acceptance::CASES.len(), 18);
+  assert_eq!(acceptance::CASES.len(), 19);
 
   for status in [json!("pending"), Value::Null, json!(""), json!(1)] {
     let Ok(result) =
@@ -375,7 +375,7 @@ fn acceptance_status_uses_all_required_suites() {
     assert_eq!(result["status"], "fail");
   }
 
-  for scenario in 0..3_u32.pow(8) {
+  for scenario in 0..3_u32.pow(9) {
     let Ok(suites) = suite_statuses(scenario);
 
     for &(_, needed, gap) in acceptance::CASES {
@@ -548,6 +548,52 @@ fn checkpoint_reuses_the_mounted_disk_and_protects_the_gaps() -> Result<()> {
     let matched =
       disk::matches_transition(&fresh, &mounted, disk::Transition::DisposableRebuild)?;
     assert_eq!(matched, Equality::Unequal);
+    Ok(())
+  })
+}
+
+#[test]
+fn recovery_refuses_a_damaged_backup_a_busy_or_occupied_disk_and_another_seat() -> Result<()> {
+  scratch(|work| {
+    let image = template(work)?;
+    let owner =
+      disk::verifiers(b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n")?;
+    let swapped =
+      disk::verifiers(b"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n")?;
+    let original = work.join("original");
+    let new = work.join("fresh");
+    let archive = work.join("generation");
+    fs::create_dir(&original)?;
+    disk::provision(&original, &image, &owner, None)?;
+    let disk_path = original.join(SESSION);
+    let mut old = disk::read(&disk_path)?;
+    put(&mut old, 11 * 512, &checks::draft(1, b"keep me")?)?;
+    disk::publish(&disk_path, &old, &|_| {})?;
+    let guard = lock(&original.join("session.lock"))?;
+    assert!(disk::recovery::run("backup", &original, &archive).is_err());
+    drop(guard);
+    disk::recovery::run("backup", &original, &archive)?;
+    assert!(disk::recovery::run("backup", &original, &archive).is_err());
+    assert!(disk::recovery::run("restore", &original, &archive).is_err());
+    assert_eq!(disk::read(&disk_path)?, old);
+    fs::remove_dir_all(&original)?;
+    fs::create_dir(&new)?;
+    disk::provision(&new, &image, &swapped, None)?;
+    let fresh = new.join(SESSION);
+    let other = disk::read(&fresh)?;
+    assert!(disk::recovery::run("restore", &new, &archive).is_err());
+    assert_eq!(disk::read(&fresh)?, other);
+    fs::remove_dir_all(&new)?;
+    fs::create_dir(&new)?;
+    disk::provision(&new, &image, &owner, None)?;
+    let clean = disk::read(&fresh)?;
+    let complete = fs::read(&archive)?;
+    fs::write(&archive, &complete[..512])?;
+    assert!(disk::recovery::run("restore", &new, &archive).is_err());
+    assert_eq!(disk::read(&fresh)?, clean);
+    fs::write(&archive, &complete)?;
+    disk::recovery::run("restore", &new, &archive)?;
+    assert_eq!(disk::read(&fresh)?, old);
     Ok(())
   })
 }

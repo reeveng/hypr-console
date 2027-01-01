@@ -8,13 +8,6 @@ use std::hint::black_box;
 
 use kurbo::{CubicBez, ParamCurveNearest, Point, QuadBez};
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  allow(
-    explicit002_infallible_result,
-    reason = "bench_nearest_quadratic preserves its signature because Criterion invokes this benchmark callback for its side effects and requires a unit return type"
-  )
-)]
 fn bench_nearest_quadratic(cc: &mut Criterion) {
   let q = QuadBez {
     p0: <::kurbo::Point as ::core::convert::From<(f64, f64)>>::from((-1.0, -1.0)),
@@ -34,13 +27,6 @@ fn bench_nearest_quadratic(cc: &mut Criterion) {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  allow(
-    explicit002_infallible_result,
-    reason = "bench_nearest_cubic preserves its signature because Criterion invokes this benchmark callback for its side effects and requires a unit return type"
-  )
-)]
 fn bench_nearest_cubic(cc: &mut Criterion) {
   let c = CubicBez {
     p0: <::kurbo::Point as ::core::convert::From<(f64, f64)>>::from((-1.0, -1.0)),

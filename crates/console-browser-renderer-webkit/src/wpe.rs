@@ -61,13 +61,6 @@ const _: () = {
   assert!(core::mem::offset_of!(GError, message) == 8);
 };
 
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "GLib defines GType, gsize and the GBytes output length with the platform's native width"
-  )
-)]
 unsafe extern "C" {
   fn g_object_new(ty: usize, property: *const c_char, ...) -> Handle;
 
@@ -1275,13 +1268,6 @@ fn open_view() -> io::Result<OpenedView> {
   expect(
     explicit058_contain_unsafe,
     reason = "each typed C callback is installed through the documented signature of its WPE or WebKit signal"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit011_no_as_cast",
-  expect(
-    explicit011_no_as_cast,
-    reason = "these C function pointers are erased for GLib signal registration, with their signatures restored by the signal API"
   )
 )]
 unsafe fn connect_handlers(

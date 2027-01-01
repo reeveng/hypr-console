@@ -73,7 +73,7 @@
 //! to say it. The card sends `carry` on its way out, so the card being gone is
 //! a moment before the square is in the hand, and a d-pad press in that gap
 //! walks the highlight and then lifts whatever it landed on -- the wrong icon
-//! moves, and the check goes red for a race. `console_onscreen::carrying` is
+//! moves, and the check goes red for a race. `console_input_home_screen::carrying` is
 //! that moment written down, the way being awake already was, and asking for
 //! it costs one question rather than a screenshot.
 //!
@@ -93,7 +93,7 @@ use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
 use console_core_never::Never;
-use console_home_screen::{Holding, HomeScreen, Spot};
+use console_application_home_screen::{Holding, HomeScreen, Spot};
 use console_test_stages::checking::{
   Body, Check, CheckResult, Why, empty, expect_ready, failed, happened, happened_handed,
   less_than, same,
@@ -181,7 +181,7 @@ fn awake_press(stage: &mut Here) -> CheckResult {
   let Ok(walked) = stage.pad_inputs();
   let () = same(
     &walked,
-    &[console_onscreen::PadInput::Right].as_slice(),
+    &[console_input_home_screen::PadInput::Right].as_slice(),
     || format!("the d-pad said {walked:?} to the home screen"),
   )?;
   let Ok(()) = stage.fresh();
@@ -190,7 +190,7 @@ fn awake_press(stage: &mut Here) -> CheckResult {
   let Ok(awake) = stage.pad_inputs();
   let () = same(
     &awake,
-    &[console_onscreen::PadInput::Pressed].as_slice(),
+    &[console_input_home_screen::PadInput::Pressed].as_slice(),
     || format!("A on an awake home screen said {awake:?}"),
   )?;
   let Ok(written) = stage.written();
@@ -265,7 +265,7 @@ fn bar_press(stage: &mut Device) -> Result<(u32, u32), Why> {
 }
 
 fn launcher_at(stage: &mut Device) -> Result<(u32, u32), Why> {
-  let Ok(bar) = stage.layer(console_onscreen::BAR);
+  let Ok(bar) = stage.layer(console_device_visibility::BAR);
 
   Ok(match bar {
     Some((left, top, _taken_2, tall)) => (
@@ -357,7 +357,7 @@ struct LaidOut {
   before: HomeScreen,
   one: String,
   far: Spot,
-  shape: console_home_screen::Shape,
+  shape: console_application_home_screen::Shape,
   panes: u32,
 }
 
@@ -447,17 +447,17 @@ fn carry_home(stage: &mut Device, laid: &LaidOut, back: &[(&str, u32)]) -> Check
   Ok(())
 }
 
-fn shaped(stage: &mut Device) -> Result<console_home_screen::Shape, Never> {
+fn shaped(stage: &mut Device) -> Result<console_application_home_screen::Shape, Never> {
   let Ok(home) = stage.home();
   let Ok(standing) = stage.standing();
-  let Ok(at) = console_home_screen::shape::at(std::path::Path::new(&home), standing);
+  let Ok(at) = console_application_home_screen::shape::at(std::path::Path::new(&home), standing);
   let Ok(said) = stage.user(&format!("cat {} 2>/dev/null", at.display()));
 
-  console_home_screen::Shape::read(&said, standing)
+  console_application_home_screen::Shape::read(&said, standing)
 }
 
 fn first_corner(
-  shape: console_home_screen::Shape,
+  shape: console_application_home_screen::Shape,
   panes: u32,
 ) -> Result<Vec<(&'static str, u32)>, Never> {
   let Ok(across) = crossing(shape, panes);
@@ -467,7 +467,7 @@ fn first_corner(
 }
 
 fn far_corner(
-  shape: console_home_screen::Shape,
+  shape: console_application_home_screen::Shape,
   panes: u32,
 ) -> Result<Vec<(&'static str, u32)>, Never> {
   let Ok(across) = crossing(shape, panes);
@@ -476,7 +476,7 @@ fn far_corner(
   Ok(vec![("dpad-right", across), ("dpad-down", rows)])
 }
 
-fn crossing(shape: console_home_screen::Shape, panes: u32) -> Result<u32, Never> {
+fn crossing(shape: console_application_home_screen::Shape, panes: u32) -> Result<u32, Never> {
   let Ok(columns) = console_core_number_conversion::fitted::<_, u32>(shape.columns);
 
   Ok(columns.within_limits_multiply(panes.within_limits_add(1)))
@@ -547,7 +547,7 @@ fn carry_square(stage: &mut Device, ways: &[(&str, u32)]) -> CheckResult {
 fn home_layout(stage: &mut Device) -> Result<HomeScreen, Never> {
   let home = stage.home()?;
   let standing = stage.standing()?;
-  let at = console_home_screen::file(std::path::Path::new(&home), standing)?;
+  let at = console_application_home_screen::file(std::path::Path::new(&home), standing)?;
   let said = stage.user(&format!("cat {} 2>/dev/null", at.display()))?;
 
   HomeScreen::read(&said)

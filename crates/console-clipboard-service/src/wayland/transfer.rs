@@ -162,7 +162,7 @@ mod tests {
   #[test]
   fn a_late_ready_event_cannot_restart_a_completed_transfer() {
     let Ok(now) =
-      console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
+      console_operating_system_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
     let mut reading = State::Reading {
       until: now,
       room: 12,
@@ -176,7 +176,7 @@ mod tests {
   #[test]
   fn no_io_after_expiry_or_overflow() {
     let Ok(now) =
-      console_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
+      console_operating_system_waiting::clock::SystemMonotonicClock::run(console_core_time::monotonic_time());
     let mut reading = State::Reading {
       until: now,
       room: 1,

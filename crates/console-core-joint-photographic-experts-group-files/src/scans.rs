@@ -210,13 +210,6 @@ pub(crate) fn image(
     match frame.process {
       Process::Sequential => {}
       Process::Progressive => {
-        #[cfg_attr(
-          dylint_lib = "explicit088_no_arriving_length",
-          expect(
-            explicit088_no_arriving_length,
-            reason = "frame::affordable includes the coefficient storage of every progressive block in the total before this allocation"
-          )
-        )]
         let coefficients = vec![[0i16; 64]; blocks];
 
         gathered.push(coefficients);
@@ -270,13 +263,6 @@ fn planes(image: &mut Image, holding: Holding) -> Result<(), Never> {
 
     let Ok(area) = index(u64::from(plane.width).within_limits_multiply(u64::from(rows)));
 
-    #[cfg_attr(
-      dylint_lib = "explicit088_no_arriving_length",
-      expect(
-        explicit088_no_arriving_length,
-        reason = "frame::affordable includes the full size of every color plane; rows can be the checked full height or a shorter rolling window"
-      )
-    )]
     let samples = vec![UNGREYED; area];
 
     image.planes.push(Plane {
@@ -355,13 +341,6 @@ fn slid(image: &mut Image, ready: &[u32]) -> Result<(), JpegError> {
 
     match plane.rows.cmp(&rows) {
       Ordering::Less => {
-        #[cfg_attr(
-          dylint_lib = "explicit088_no_arriving_length",
-          expect(
-            explicit088_no_arriving_length,
-            reason = "rows is limited to the plane height and frame::affordable checked the byte count of the full plane before decoding began"
-          )
-        )]
         plane.samples.resize(room, UNGREYED);
         plane.rows = rows;
       }
@@ -851,13 +830,6 @@ fn walked(walking: &mut Walking<'_, '_, '_>, rows: &mut Vec<Row>) -> Result<(), 
 
       read.values.clear();
       read.marks.clear();
-      #[cfg_attr(
-        dylint_lib = "explicit088_no_arriving_length",
-        expect(
-          explicit088_no_arriving_length,
-          reason = "one MCU row has a width derived from the validated 16-bit frame dimensions and sampling factors; count is limited to the 64 coefficients in a block"
-        )
-      )]
       read.values.resize(blocks.within_limits_multiply(count), 0);
     }
 

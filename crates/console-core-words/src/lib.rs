@@ -71,13 +71,6 @@ use quote::{ToTokens, format_ident, quote};
 use syn::punctuated::Punctuated;
 use syn::{Data, DeriveInput, Error, Fields, Ident, LitStr, MetaNameValue, Token, Variant};
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  allow(
-    explicit002_infallible_result,
-    reason = "a derive answers the compiler in token streams, and a `Result` does not cross that boundary any more than it crosses an `extern` one"
-  )
-)]
 #[proc_macro_derive(Words, attributes(words, schema))]
 pub fn words(asked: TokenStream) -> TokenStream {
   let read = syn::parse::<DeriveInput>(asked);

@@ -15,7 +15,7 @@
 //! The answer is a number somebody wrote. A fixed handful of workers reading
 //! one queue -- a `sync_channel`, which is EXPLICIT097's bound doing the
 //! other half of the job -- does the same work with a ceiling on it, and
-//! what does not fit waits where it can be seen. `console-actor` is the
+//! what does not fit waits where it can be seen. `console_core_concurrency_actors` is the
 //! shape for one of them. A scope is fine where the list is this program's
 //! own: `std::thread::scope` over a table typed out in the source cannot
 //! grow.

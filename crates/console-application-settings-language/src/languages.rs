@@ -312,11 +312,11 @@ impl Names {
   }
 
   pub fn here() -> Result<Self, Never> {
-    let languages = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(LANGUAGES),
+    let languages = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read_text(LANGUAGES),
     );
-    let places = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(PLACES),
+    let places = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read_text(PLACES),
     );
 
     match (languages, places) {

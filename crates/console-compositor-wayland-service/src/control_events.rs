@@ -7,15 +7,15 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 
 use console_compositor_core::session::Protection;
-use console_core_atomic_writes::filesystem::FileSystem;
 use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_operating_system::unix_stream::{self, Listeners, Mode};
 use console_operating_system::{Effect, run_shared};
+use console_operating_system_atomic_writes::filesystem::FileSystem;
 
-use crate::desktop::{Desktop, LayerSnapshot, WorkspaceSnapshot};
 use crate::host::BoundPath;
+use console_compositor_wayland_desktop::desktop::{Desktop, LayerSnapshot, WorkspaceSnapshot};
 
 const CLIENT_LIMIT: u32 = 32;
 const ACCEPT_LIMIT: u8 = 8;
@@ -25,7 +25,7 @@ const SHELL_CHANGED_V1: &[u8] = &[1];
 struct ShellState {
   workspaces: Vec<WorkspaceSnapshot>,
   layers: Vec<LayerSnapshot>,
-  outputs: Vec<crate::desktop::output::OutputSnapshot>,
+  outputs: Vec<console_compositor_wayland_desktop::desktop::output::OutputSnapshot>,
   properties: u64,
   protection: Protection,
 }
@@ -199,9 +199,10 @@ impl ShellState {
     let Ok(protection) = desktop.session_protection();
 
     let Ok(outputs) = desktop.output_snapshots();
+    let Ok(properties) = desktop.property_revision();
     Ok(Self {
       outputs,
-      properties: desktop.property_revision,
+      properties,
       workspaces,
       layers,
       protection,

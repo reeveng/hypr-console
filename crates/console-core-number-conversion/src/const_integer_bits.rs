@@ -7,13 +7,6 @@
 use console_core_never::Never;
 
 #[doc = "Convert integers in const expressions while retaining their low destination bits."]
-#[cfg_attr(
-  dylint_lib = "explicit080_macro_budget",
-  expect(
-    explicit080_macro_budget,
-    reason = "one call names the two primitive types and lets their arrays infer both byte lengths, replacing two endian conversions and an infallible result extraction at each const call site"
-  )
-)]
 #[macro_export]
 macro_rules! const_wrapped_integer {
     (unsigned ::core::primitive::u8 => ::core::primitive::u16, $value:expr) => {
@@ -61,26 +54,39 @@ pub const fn resize_signed_le_bytes<const FROM: usize, const TO: usize>(
 }
 
 #[inline]
-#[cfg_attr(
-  dylint_lib = "explicit056_no_hidden_panic_api",
-  expect(
-    explicit056_no_hidden_panic_api,
-    reason = "each checked split uses the length of the other array, so the two slices passed to the copy have equal lengths"
-  )
-)]
 const fn resize_le_bytes<const FROM: usize, const TO: usize>(
   source: [u8; FROM],
   padding: u8,
 ) -> Result<[u8; TO], Never> {
   let mut destination = [padding; TO];
 
-  match destination.split_at_mut_checked(FROM) {
-    Some((low_bytes, _)) => low_bytes.copy_from_slice(&source),
-    None => match source.split_at_checked(TO) {
-      Some((low_bytes, _)) => destination.copy_from_slice(low_bytes),
+  match destination.first_chunk_mut::<FROM>() {
+    Some(low_bytes) => *low_bytes = source,
+    None => match source.first_chunk::<TO>() {
+      Some(low_bytes) => destination = *low_bytes,
       None => {}
     },
   }
 
   Ok(destination)
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn constant_resizing_keeps_low_bytes_and_extends_the_source_sign() {
+    const NEGATIVE: Result<[u8; 3], Never> = resize_signed_le_bytes([0x12, 0x80]);
+    const POSITIVE: Result<[u8; 3], Never> = resize_signed_le_bytes([0x80, 0x7f]);
+    const UNSIGNED: Result<[u8; 3], Never> = resize_unsigned_le_bytes([0x12, 0x80]);
+
+    assert_eq!(NEGATIVE, Ok([0x12, 0x80, 0xff]));
+    assert_eq!(POSITIVE, Ok([0x80, 0x7f, 0]));
+    assert_eq!(UNSIGNED, Ok([0x12, 0x80, 0]));
+    assert_eq!(resize_signed_le_bytes([0x12, 0x80]), Ok([0x12]));
+    assert_eq!(resize_unsigned_le_bytes([1, 2]), Ok([1, 2]));
+    assert_eq!(resize_signed_le_bytes([]), Ok([0, 0]));
+    assert_eq!(resize_unsigned_le_bytes([1]), Ok([]));
+  }
 }

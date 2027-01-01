@@ -6,6 +6,7 @@
 //! sides follow [`f64::max`] and [`f64::min`] for NaN handling.
 
 #![no_std]
+#![forbid(unsafe_code)]
 
 use console_core_never::Never;
 

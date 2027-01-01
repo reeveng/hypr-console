@@ -4367,10 +4367,6 @@ impl<'a> SomeTable<'a> for ChainedSequenceContext<'a> {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[repr(u16)]
-#[cfg_attr(
-    dylint_lib = "explicit070_spaced_discriminants",
-    expect(explicit070_spaced_discriminants, reason = "the OpenType device delta format and variation index have these wire codes")
-)]
 pub enum DeltaFormat {
     #[default]
     Local2BitDeltas = 0x0001,

@@ -72,97 +72,31 @@ impl TupleIndex {
     })
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `TupleIndex::bits` method returns `u16` directly in the existing parser interface"
-    )
-  )]
-  pub fn bits(self) -> u16 {
-    self.0
+  pub fn bits(self) -> Result<u16, console_core_never::Never> {
+    Ok(self.0)
+  }
+
+  pub fn from_bits(bits: u16) -> Result<Self, console_core_never::Never> {
+    Ok(TupleIndex(bits))
   }
 
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `TupleIndex::from_bits` method supports direct construction or chaining with its existing Self return"
-    )
-  )]
-  pub fn from_bits(bits: u16) -> Self {
-    TupleIndex(bits)
-  }
-
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `TupleIndex::embedded_peak_tuple` method returns `bool` directly in the existing parser interface"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit007_no_bool_return",
-    expect(
-      explicit007_no_bool_return,
-      reason = "the published `TupleIndex::embedded_peak_tuple` method retains the Boolean result used by existing predicate callers and implementations"
-    )
-  )]
   pub fn embedded_peak_tuple(self) -> bool {
     (self.0 & Self::EMBEDDED_PEAK_TUPLE) != 0
   }
 
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `TupleIndex::intermediate_region` method returns `bool` directly in the existing parser interface"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit007_no_bool_return",
-    expect(
-      explicit007_no_bool_return,
-      reason = "the published `TupleIndex::intermediate_region` method retains the Boolean result used by existing predicate callers and implementations"
-    )
-  )]
   pub fn intermediate_region(self) -> bool {
     (self.0 & Self::INTERMEDIATE_REGION) != 0
   }
 
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `TupleIndex::private_point_numbers` method returns `bool` directly in the existing parser interface"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit007_no_bool_return",
-    expect(
-      explicit007_no_bool_return,
-      reason = "the published `TupleIndex::private_point_numbers` method retains the Boolean result used by existing predicate callers and implementations"
-    )
-  )]
   pub fn private_point_numbers(self) -> bool {
     (self.0 & Self::PRIVATE_POINT_NUMBERS) != 0
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `TupleIndex::tuple_records_index` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn tuple_records_index(self) -> Option<u16> {
-    (!self.embedded_peak_tuple()).then_some(self.0 & Self::TUPLE_INDEX_MASK)
+  pub fn tuple_records_index(self) -> Result<Option<u16>, console_core_never::Never> {
+    Ok((!self.embedded_peak_tuple()).then_some(self.0 & Self::TUPLE_INDEX_MASK))
   }
 }
 
@@ -192,59 +126,21 @@ impl TupleVariationCount {
 
   pub const COUNT_MASK: u16 = 0x0FFF;
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `TupleVariationCount::bits` method returns `u16` directly in the existing parser interface"
-    )
-  )]
-  pub fn bits(self) -> u16 {
-    self.0
+  pub fn bits(self) -> Result<u16, console_core_never::Never> {
+    Ok(self.0)
+  }
+
+  pub fn from_bits(bits: u16) -> Result<Self, console_core_never::Never> {
+    Ok(Self(bits))
   }
 
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `TupleVariationCount::from_bits` method supports direct construction or chaining with its existing Self return"
-    )
-  )]
-  pub fn from_bits(bits: u16) -> Self {
-    Self(bits)
-  }
-
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `TupleVariationCount::shared_point_numbers` method returns `bool` directly in the existing parser interface"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit007_no_bool_return",
-    expect(
-      explicit007_no_bool_return,
-      reason = "the published `TupleVariationCount::shared_point_numbers` method retains the Boolean result used by existing predicate callers and implementations"
-    )
-  )]
   pub fn shared_point_numbers(self) -> bool {
     (self.0 & Self::SHARED_POINT_NUMBERS) != 0
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `TupleVariationCount::count` method returns `u16` directly in the existing parser interface"
-    )
-  )]
-  pub fn count(self) -> u16 {
-    self.0 & Self::COUNT_MASK
+  pub fn count(self) -> Result<u16, console_core_never::Never> {
+    Ok(self.0 & Self::COUNT_MASK)
   }
 }
 
@@ -279,18 +175,10 @@ impl<'a> TupleVariationHeader<'a> {
   }
 
   #[inline(always)]
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `TupleVariationHeader::peak_tuple` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn peak_tuple(&self) -> Option<Tuple<'a>> {
+  pub fn peak_tuple(&self) -> Result<Option<Tuple<'a>>, console_core_never::Never> {
     let Ok(tuple_index) = self.tuple_index();
 
-    match Presence::from(tuple_index.embedded_peak_tuple()) {
+    Ok(match Presence::from(tuple_index.embedded_peak_tuple()) {
       Presence::Present => {
         let Ok(range) = self.peak_tuple_byte_range();
 
@@ -299,22 +187,14 @@ impl<'a> TupleVariationHeader<'a> {
         tuple_in
       }
       Presence::Absent => None,
-    }
+    })
   }
 
   #[inline(always)]
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `TupleVariationHeader::intermediate_start_tuple` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn intermediate_start_tuple(&self) -> Option<Tuple<'a>> {
+  pub fn intermediate_start_tuple(&self) -> Result<Option<Tuple<'a>>, console_core_never::Never> {
     let Ok(tuple_index) = self.tuple_index();
 
-    match Presence::from(tuple_index.intermediate_region()) {
+    Ok(match Presence::from(tuple_index.intermediate_region()) {
       Presence::Present => {
         let Ok(range) = self.intermediate_start_tuple_byte_range();
 
@@ -323,22 +203,14 @@ impl<'a> TupleVariationHeader<'a> {
         tuple_in
       }
       Presence::Absent => None,
-    }
+    })
   }
 
   #[inline(always)]
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `TupleVariationHeader::intermediate_end_tuple` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn intermediate_end_tuple(&self) -> Option<Tuple<'a>> {
+  pub fn intermediate_end_tuple(&self) -> Result<Option<Tuple<'a>>, console_core_never::Never> {
     let Ok(tuple_index) = self.tuple_index();
 
-    match Presence::from(tuple_index.intermediate_region()) {
+    Ok(match Presence::from(tuple_index.intermediate_region()) {
       Presence::Present => {
         let Ok(range) = self.intermediate_end_tuple_byte_range();
 
@@ -347,23 +219,23 @@ impl<'a> TupleVariationHeader<'a> {
         tuple_in
       }
       Presence::Absent => None,
-    }
+    })
   }
 
   #[inline(always)]
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `TupleVariationHeader::intermediate_tuples` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn intermediate_tuples(&self) -> Option<(Tuple<'a>, Tuple<'a>)> {
-    let start = self.intermediate_start_tuple()?;
-    let end = self.intermediate_end_tuple()?;
+  pub fn intermediate_tuples(
+    &self,
+  ) -> Result<Option<(Tuple<'a>, Tuple<'a>)>, console_core_never::Never> {
+    let start = match self.intermediate_start_tuple() {
+      Ok(Some(present)) => present,
+      Ok(None) => return Ok(None),
+    };
+    let end = match self.intermediate_end_tuple() {
+      Ok(Some(present)) => present,
+      Ok(None) => return Ok(None),
+    };
 
-    Some((start, end))
+    Ok(Some((start, end)))
   }
 
   #[must_use]
@@ -404,57 +276,23 @@ impl<'a> TupleVariationHeader<'a> {
 }
 
 impl Tuple<'_> {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Tuple::len` method returns `u64` directly in the existing parser interface"
-    )
-  )]
-  pub fn len(&self) -> u64 {
-    let Ok(values) = self.values();
-    let Ok(value_44) = console_core_number_conversion::fitted::<_, u64>(values.len());
-
-    value_44
+  pub fn axis_count(&self) -> Result<u64, console_core_never::Never> {
+    console_core_number_conversion::fitted(self.values.len())
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Tuple::is_empty` method returns `bool` directly in the existing parser interface"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit007_no_bool_return",
-    expect(
-      explicit007_no_bool_return,
-      reason = "the published `Tuple::is_empty` method retains the Boolean result used by existing predicate callers and implementations"
-    )
-  )]
-  pub fn is_empty(&self) -> bool {
-    self.values.is_empty()
+  pub fn is_empty(&self) -> Result<crate::Emptiness, console_core_never::Never> {
+    crate::Emptiness::of_slice(self.values)
   }
 
   #[inline(always)]
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Tuple::get` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn get(&self, idx: u64) -> Option<F2Dot14> {
+  pub fn get(&self, idx: u64) -> Result<Option<F2Dot14>, console_core_never::Never> {
     let Ok(value_47) = console_core_number_conversion::index(idx);
 
-    self.values.get(value_47).map(|argument| {
+    Ok(self.values.get(value_47).map(|argument| {
       let Ok(value_46) = BigEndian::get(argument);
 
       value_46
-    })
+    }))
   }
 }
 
@@ -464,15 +302,9 @@ pub struct PackedPointNumbers<'a> {
 }
 
 impl<'a> PackedPointNumbers<'a> {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `PackedPointNumbers::split_off_front` method returns its tuple directly for existing callers to destructure"
-    )
-  )]
-  pub fn split_off_front(data: FontData<'a>) -> (Self, FontData<'a>) {
+  pub fn split_off_front(
+    data: FontData<'a>,
+  ) -> Result<(Self, FontData<'a>), console_core_never::Never> {
     let this = PackedPointNumbers { data };
     let Ok(total_len) = this.total_len();
     let Ok(value_88) = data.split_off(total_len);
@@ -481,21 +313,13 @@ impl<'a> PackedPointNumbers<'a> {
       Some(remaining_data) => remaining_data,
       None => FontData::default(),
     };
-    (this, remainder)
+    Ok((this, remainder))
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `PackedPointNumbers::count` method returns `u16` directly in the existing parser interface"
-    )
-  )]
-  pub fn count(&self) -> u16 {
+  pub fn count(&self) -> Result<u16, console_core_never::Never> {
     let Ok(count_and_count_bytes) = self.count_and_count_bytes();
 
-    count_and_count_bytes.0
+    Ok(count_and_count_bytes.0)
   }
 
   #[must_use]
@@ -570,21 +394,13 @@ impl<'a> PackedPointNumbers<'a> {
     })
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `PackedPointNumbers::iter` method returns `PackedPointNumbersIter` directly in the existing parser interface"
-    )
-  )]
-  pub fn iter(&self) -> PackedPointNumbersIter<'a> {
+  pub fn iter(&self) -> Result<PackedPointNumbersIter<'a>, console_core_never::Never> {
     let Ok((count, n_bytes)) = self.count_and_count_bytes();
     let Ok(mut cursor) = self.data.cursor();
     let ::core::result::Result::Ok(()) = cursor.advance_by(n_bytes);
     let Ok(packed_point_numbers_iter) = PackedPointNumbersIter::new(count, cursor);
 
-    packed_point_numbers_iter
+    Ok(packed_point_numbers_iter)
   }
 }
 
@@ -699,12 +515,7 @@ impl Iterator for PackedPointNumbersIter<'_> {
     Some(self.last_val)
   }
 
-  fn size_hint(
-    &self,
-  ) -> (
-    ::console_core_application_programming_interface_compatibility::NativeSize,
-    Option<::console_core_application_programming_interface_compatibility::NativeSize>,
-  ) {
+  fn size_hint(&self) -> (usize, Option<usize>) {
     let Ok(value_51) = console_core_number_conversion::index({
       let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(self.count);
       migrated_value
@@ -740,83 +551,44 @@ impl<'a> PackedDeltas<'a> {
   }
 
   #[doc(hidden)]
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published packed delta constructor accepts a FontData view and returns the reader directly"
-    )
-  )]
-  pub fn consume_all(data: FontData<'a>) -> Self {
-    Self { data, count: None }
+  pub fn consume_all(data: FontData<'a>) -> Result<Self, console_core_never::Never> {
+    Ok(Self { data, count: None })
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `PackedDeltas::count` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn count(&self) -> Option<u64> {
-    self.count
+  pub fn count(&self) -> Result<Option<u64>, console_core_never::Never> {
+    Ok(self.count)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `PackedDeltas::count_or_compute` method returns `u64` directly in the existing parser interface"
-    )
-  )]
-  pub fn count_or_compute(&self) -> u64 {
-    match self.count {
+  pub fn count_or_compute(&self) -> Result<u64, console_core_never::Never> {
+    Ok(match self.count {
       Some(count) => count,
       None => {
         let Ok(count) = count_all_deltas(self.data);
         count
       }
-    }
+    })
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `PackedDeltas::iter` method returns `DeltaRunIter` directly in the existing parser interface"
-    )
-  )]
-  pub fn iter(&self) -> DeltaRunIter<'a> {
+  pub fn iter(&self) -> Result<DeltaRunIter<'a>, console_core_never::Never> {
     let Ok(value_6) = self.data.cursor();
 
     let Ok(delta_run_iter) = DeltaRunIter::new(value_6, self.count);
 
-    delta_run_iter
+    Ok(delta_run_iter)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `PackedDeltas::fetcher` method returns `PackedDeltaFetcher` directly in the existing parser interface"
-    )
-  )]
-  pub fn fetcher(&self) -> PackedDeltaFetcher<'a> {
+  pub fn fetcher(&self) -> Result<PackedDeltaFetcher<'a>, console_core_never::Never> {
     let Ok(value_7) = self.data.as_bytes();
 
     let Ok(packed_delta_fetcher) = PackedDeltaFetcher::new(value_7, self.count);
 
-    packed_delta_fetcher
+    Ok(packed_delta_fetcher)
   }
 
   #[must_use]
   fn x_deltas(&self) -> core::result::Result<DeltaRunIter<'a>, console_core_never::Never> {
-    let count = ::core::primitive::u64::wrapping_div(self.count_or_compute(), 2);
+    let Ok(parsed_count_or_compute) = self.count_or_compute();
+    let count = ::core::primitive::u64::wrapping_div(parsed_count_or_compute, 2);
     let Ok(value_8) = self.data.cursor();
 
     let Ok(delta_run_iter) = DeltaRunIter::new(value_8, Some(count));
@@ -826,12 +598,14 @@ impl<'a> PackedDeltas<'a> {
 
   #[must_use]
   fn y_deltas(&self) -> core::result::Result<DeltaRunIter<'a>, console_core_never::Never> {
-    let count = self.count_or_compute();
+    let Ok(count) = self.count_or_compute();
     let Ok(value_9) = self.data.cursor();
 
     let Ok(delta_run_iter) = DeltaRunIter::new(value_9, Some(count));
 
-    Ok(delta_run_iter.skip_fast(::core::primitive::u64::wrapping_div(count, 2)))
+    let Ok(parsed_skip_fast) =
+      delta_run_iter.skip_fast(::core::primitive::u64::wrapping_div(count, 2));
+    Ok(parsed_skip_fast)
   }
 }
 
@@ -840,13 +614,6 @@ const DELTAS_ARE_WORDS: u8 = 0x40;
 const DELTA_RUN_COUNT_MASK: u8 = 0x3F;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-#[cfg_attr(
-  dylint_lib = "explicit070_spaced_discriminants",
-  expect(
-    explicit070_spaced_discriminants,
-    reason = "the public packed delta run type retains the established numeric sample-width values"
-  )
-)]
 pub enum DeltaRunType {
   Zero = 0,
   I8 = 1,
@@ -864,21 +631,13 @@ impl DeltaRunType {
     })
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `DeltaRunType::new` method supports direct construction or chaining with its existing Self return"
-    )
-  )]
-  pub fn new(control: u8) -> Self {
-    match control & (DELTAS_ARE_ZERO | DELTAS_ARE_WORDS) {
+  pub fn new(control: u8) -> Result<Self, console_core_never::Never> {
+    Ok(match control & (DELTAS_ARE_ZERO | DELTAS_ARE_WORDS) {
       0 => Self::I8,
       DELTAS_ARE_WORDS => Self::I16,
       DELTAS_ARE_ZERO => Self::Zero,
       _both_flags => Self::I32,
-    }
+    })
   }
 }
 
@@ -944,7 +703,10 @@ impl<'a> PackedDeltaFetcher<'a> {
       },
       1,
     );
-    self.value_type = DeltaRunType::new(control);
+    self.value_type = {
+      let Ok(parsed) = DeltaRunType::new(control);
+      parsed
+    };
     let Ok(width) = self.value_type.byte_width();
     let needed = ::core::primitive::u64::wrapping_mul(self.run_count, width);
 
@@ -1039,13 +801,6 @@ impl<'a> PackedDeltaFetcher<'a> {
     Ok(())
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "the public delta fetcher applies a binary32 ratio to the caller binary32 destination"
-    )
-  )]
   pub fn add_to_f32_scaled(&mut self, out: &mut [f32], scale: f32) -> Result<(), ReadError> {
     let Ok(value_55) = console_core_number_conversion::fitted::<_, u64>(out.len());
 
@@ -1241,7 +996,8 @@ fn count_all_deltas(data: FontData) -> core::result::Result<u64, console_core_ne
       Ok(control) => control,
       Err(_end_of_deltas) => break,
     };
-    let Ok(width) = DeltaRunType::new(control).byte_width();
+    let Ok(parsed_new) = DeltaRunType::new(control);
+    let Ok(width) = parsed_new.byte_width();
     let run_count = ::core::primitive::u64::wrapping_add(
       {
         let Ok(migrated_value) =
@@ -1295,7 +1051,13 @@ impl<'a> DeltaRunIter<'a> {
   pub(crate) fn end(mut self) -> core::result::Result<Cursor<'a>, console_core_never::Never> {
     match self.limit {
       Some(limit) => {
-        return Ok(self.skip_fast(limit).cursor);
+        return Ok(
+          {
+            let Ok(parsed) = self.skip_fast(limit);
+            parsed
+          }
+          .cursor,
+        );
       }
       None => {}
     }
@@ -1365,15 +1127,7 @@ impl<'a> DeltaRunIter<'a> {
   }
 
   #[inline(always)]
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `DeltaRunIter::skip_fast` method supports direct construction or chaining with its existing Self return"
-    )
-  )]
-  pub fn skip_fast(mut self, n: u64) -> Self {
+  pub fn skip_fast(mut self, n: u64) -> Result<Self, console_core_never::Never> {
     let mut wanted = n;
     let mut remaining = {
       let Ok(migrated_value) =
@@ -1456,7 +1210,7 @@ impl<'a> DeltaRunIter<'a> {
       break;
     }
 
-    self
+    Ok(self)
   }
 
   #[inline(always)]
@@ -1469,7 +1223,10 @@ impl<'a> DeltaRunIter<'a> {
       Some(explicit_value) => explicit_value,
       None => return Ok(None),
     };
-    self.value_type = DeltaRunType::new(control);
+    self.value_type = {
+      let Ok(parsed) = DeltaRunType::new(control);
+      parsed
+    };
     self.remaining_in_run =
       ::core::primitive::u8::wrapping_add(control & DELTA_RUN_COUNT_MASK, 1);
 
@@ -1617,24 +1374,17 @@ impl<'a, T> TupleVariationData<'a, T>
 where
   T: TupleDelta,
 {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `TupleVariationData::tuples` method returns `TupleVariationIter` directly in the existing parser interface"
-    )
-  )]
-  pub fn tuples(&self) -> TupleVariationIter<'a, T> {
-    TupleVariationIter {
+  pub fn tuples(&self) -> Result<TupleVariationIter<'a, T>, console_core_never::Never> {
+    Ok(TupleVariationIter {
       current: 0,
       parent: self.clone(),
       header_iter: ({
         let Ok(explicit_value) = TupleVariationHeaderIter::new(
           self.header_data,
           {
+            let Ok(parsed_count) = self.tuple_count.count();
             let Ok(migrated_value) =
-              console_core_number_conversion::wrapped::<_, u64>(self.tuple_count.count());
+              console_core_number_conversion::wrapped::<_, u64>(parsed_count);
             migrated_value
           },
           self.axis_count,
@@ -1643,30 +1393,27 @@ where
       }),
       serialized_data: self.serialized_data,
       _marker: core::marker::PhantomData,
-    }
+    })
   }
 
   #[must_use = "iterators are lazy and must be consumed"]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `TupleVariationData::active_tuples_at` method returns its iterator or trait value directly for existing callers to compose"
-    )
-  )]
   pub fn active_tuples_at(
     &self,
     coords: &'a [F2Dot14],
-  ) -> impl Iterator<Item = (TupleVariation<'a, T>, Fixed)> + 'a + use<'a, T> {
-    ActiveTupleVariationIter {
+  ) -> Result<
+    impl Iterator<Item = (TupleVariation<'a, T>, Fixed)> + 'a + use<'a, T>,
+    console_core_never::Never,
+  > {
+    Ok(ActiveTupleVariationIter {
       coords,
       parent: self.clone(),
       header_iter: ({
         let Ok(explicit_value) = TupleVariationHeaderIter::new(
           self.header_data,
           {
+            let Ok(parsed_count_2) = self.tuple_count.count();
             let Ok(migrated_value) =
-              console_core_number_conversion::wrapped::<_, u64>(self.tuple_count.count());
+              console_core_number_conversion::wrapped::<_, u64>(parsed_count_2);
             migrated_value
           },
           self.axis_count,
@@ -1676,14 +1423,14 @@ where
       serialized_data: self.serialized_data,
       data_offset: 0,
       _marker: core::marker::PhantomData,
-    }
+    })
   }
 
   #[must_use]
   pub(crate) fn tuple_count(&self) -> core::result::Result<u64, console_core_never::Never> {
     Ok({
-      let Ok(migrated_value) =
-        console_core_number_conversion::wrapped::<_, u64>(self.tuple_count.count());
+      let Ok(parsed_count_3) = self.tuple_count.count();
+      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(parsed_count_3);
       migrated_value
     })
   }
@@ -1833,64 +1580,37 @@ where
   T: TupleDelta,
 {
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `TupleVariation::has_deltas_for_all_points` method returns `bool` directly in the existing parser interface"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit007_no_bool_return",
-    expect(
-      explicit007_no_bool_return,
-      reason = "the published `TupleVariation::has_deltas_for_all_points` method retains the Boolean result used by existing predicate callers and implementations"
-    )
-  )]
   pub fn has_deltas_for_all_points(&self) -> bool {
     let Ok(tuple_index) = self.header.tuple_index();
 
     match Presence::from(tuple_index.private_point_numbers()) {
       Presence::Present => {
-        PackedPointNumbers {
+        let Ok(count) = PackedPointNumbers {
           data: self.serialized_data,
         }
-        .count()
-          == 0
+        .count();
+        count == 0
       }
       Presence::Absent => match &self.shared_point_numbers {
-        Some(shared) => shared.count() == 0,
+        Some(shared) => {
+          let Ok(count) = shared.count();
+          count == 0
+        }
         None => false,
       },
     }
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `TupleVariation::point_numbers` method returns `PackedPointNumbersIter` directly in the existing parser interface"
-    )
-  )]
-  pub fn point_numbers(&self) -> PackedPointNumbersIter<'a> {
+  pub fn point_numbers(&self) -> Result<PackedPointNumbersIter<'a>, console_core_never::Never> {
     let Ok((point_numbers, _)) = self.point_numbers_and_packed_deltas();
     point_numbers.iter()
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `TupleVariation::peak` method returns `Tuple` directly in the existing parser interface"
-    )
-  )]
-  pub fn peak(&self) -> Tuple<'a> {
+  pub fn peak(&self) -> Result<Tuple<'a>, console_core_never::Never> {
     let Ok(tuple_index) = self.header.tuple_index();
 
-    let peak = tuple_index
-      .tuple_records_index()
+    let Ok(parsed_tuple_records_index) = tuple_index.tuple_records_index();
+    let peak = parsed_tuple_records_index
       .and_then(|idx| {
         let shared_tuples = self.shared_tuples.as_ref()?;
 
@@ -1902,48 +1622,30 @@ where
           ::core::result::Result::Err(_unreadable_font_data) => ::core::option::Option::None,
         }
       })
-      .or_else(|| self.header.peak_tuple());
+      .or_else(|| {
+        let Ok(parsed) = self.header.peak_tuple();
+        parsed
+      });
 
-    match peak {
+    Ok(match peak {
       Some(tuple) => tuple,
       None => Tuple::default(),
-    }
+    })
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `TupleVariation::intermediate_start` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn intermediate_start(&self) -> Option<Tuple<'a>> {
+  pub fn intermediate_start(&self) -> Result<Option<Tuple<'a>>, console_core_never::Never> {
     self.header.intermediate_start_tuple()
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `TupleVariation::intermediate_end` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn intermediate_end(&self) -> Option<Tuple<'a>> {
+  pub fn intermediate_end(&self) -> Result<Option<Tuple<'a>>, console_core_never::Never> {
     self.header.intermediate_end_tuple()
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `TupleVariation::compute_scalar` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn compute_scalar(&self, coords: &[F2Dot14]) -> Option<Fixed> {
-    {
+  pub fn compute_scalar(
+    &self,
+    coords: &[F2Dot14],
+  ) -> Result<Option<Fixed>, console_core_never::Never> {
+    Ok({
       let Ok(explicit_value) = compute_scalar(
         &self.header,
         {
@@ -1955,25 +1657,22 @@ where
         coords,
       );
       explicit_value
-    }
+    })
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `TupleVariation::compute_scalar_f32` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn compute_scalar_f32(&self, coords: &[F2Dot14]) -> Option<f32> {
+  pub fn compute_scalar_f32(
+    &self,
+    coords: &[F2Dot14],
+  ) -> Result<Option<f32>, console_core_never::Never> {
     let mut scalar = 1.0;
-    let peak = self.peak();
-    let inter_start = self.header.intermediate_start_tuple();
-    let inter_end = self.header.intermediate_end_tuple();
+    let Ok(peak) = self.peak();
+    let Ok(inter_start) = self.header.intermediate_start_tuple();
+    let Ok(inter_end) = self.header.intermediate_end_tuple();
+
+    let Ok(parsed_len) = peak.axis_count();
 
     match ::core::cmp::PartialOrd::partial_cmp(
-      &(peak.len()),
+      &parsed_len,
       &({
         let Ok(migrated_value) =
           console_core_number_conversion::wrapped::<_, u64>(self.axis_count);
@@ -1981,7 +1680,7 @@ where
       }),
     ) {
       Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater) | None => {
-        return None;
+        return Ok(None);
       }
       Some(::core::cmp::Ordering::Equal) => {}
     }
@@ -2017,7 +1716,7 @@ where
 
       match coord {
         0 => {
-          return None;
+          return Ok(None);
         }
         _ => {}
       }
@@ -2039,7 +1738,7 @@ where
           }
 
           match checked_in(coord, start..=end) {
-            Err(OutsideRange(_)) => return None,
+            Err(OutsideRange(_)) => return Ok(None),
             Ok(_) => {}
           }
 
@@ -2064,7 +1763,7 @@ where
         (::core::option::Option::None, _) | (_, ::core::option::Option::None) => {
           match checked_in(coord, peak_2.min(0)..=peak_2.max(0)) {
             Err(OutsideRange(_)) => {
-              return None;
+              return Ok(None);
             }
             Ok(_) => {}
           }
@@ -2088,7 +1787,7 @@ where
       }
     }
 
-    Some(scalar)
+    Ok(Some(scalar))
   }
 
   fn compute_scalar_f32_coordinate(
@@ -2108,8 +1807,8 @@ where
     i_2: u64,
   ) -> core::result::Result<F2Dot14, Never> {
     Ok(match peak.get(i_2) {
-      Some(coordinate) => coordinate,
-      None => F2Dot14::ZERO,
+      Ok(Some(coordinate)) => coordinate,
+      Ok(None) => F2Dot14::ZERO,
     })
   }
 
@@ -2119,8 +1818,8 @@ where
     inter_end_2: &Tuple<'_>,
   ) -> core::result::Result<(i32, F2Dot14), Never> {
     let coordinate_12 = match inter_start_2.get(i_2) {
-      Some(coordinate) => coordinate,
-      None => F2Dot14::ZERO,
+      Ok(Some(coordinate)) => coordinate,
+      Ok(None) => F2Dot14::ZERO,
     };
     let Ok(value_12) = coordinate_12.to_bits();
 
@@ -2129,29 +1828,24 @@ where
       migrated_value
     };
     let coordinate_13 = match inter_end_2.get(i_2) {
-      Some(coordinate) => coordinate,
-      None => F2Dot14::ZERO,
+      Ok(Some(coordinate)) => coordinate,
+      Ok(None) => F2Dot14::ZERO,
     };
     Ok((start, coordinate_13))
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `TupleVariation::deltas` method returns `TupleDeltaIter` directly in the existing parser interface"
-    )
-  )]
-  pub fn deltas(&self) -> TupleDeltaIter<'a, T> {
+  pub fn deltas(&self) -> Result<TupleDeltaIter<'a, T>, console_core_never::Never> {
     let Ok((point_numbers, packed_deltas)) = self.point_numbers_and_packed_deltas();
     let count = {
-      let Ok(migrated_value) =
-        console_core_number_conversion::wrapped::<_, u64>(point_numbers.count());
+      let Ok(parsed_count_4) = point_numbers.count();
+      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(parsed_count_4);
       migrated_value
     };
     let packed_deltas_2 = match count {
-      0 => PackedDeltas::consume_all(packed_deltas),
+      0 => {
+        let Ok(parsed) = PackedDeltas::consume_all(packed_deltas);
+        parsed
+      }
       _ => {
         let Ok(explicit_value) = PackedDeltas::new(
           packed_deltas,
@@ -2165,7 +1859,7 @@ where
     };
     let Ok(tuple_delta_iter) = TupleDeltaIter::new(&point_numbers, packed_deltas_2);
 
-    tuple_delta_iter
+    Ok(tuple_delta_iter)
   }
 
   #[must_use]
@@ -2175,7 +1869,10 @@ where
     let Ok(tuple_index) = self.header.tuple_index();
 
     Ok(match Presence::from(tuple_index.private_point_numbers()) {
-      Presence::Present => PackedPointNumbers::split_off_front(self.serialized_data),
+      Presence::Present => {
+        let Ok(parsed) = PackedPointNumbers::split_off_front(self.serialized_data);
+        parsed
+      }
       Presence::Absent => (
         match &self.shared_point_numbers {
           Some(points) => points.clone(),
@@ -2239,8 +1936,8 @@ impl TupleVariation<'_, GlyphDelta> {
     let Ok((point_numbers, packed_deltas)) = self.point_numbers_and_packed_deltas();
     let Ok(mut cursor) = packed_deltas.cursor();
     let count = {
-      let Ok(migrated_value) =
-        console_core_number_conversion::wrapped::<_, u64>(point_numbers.count());
+      let Ok(parsed_count_5) = point_numbers.count();
+      let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(parsed_count_5);
       migrated_value
     };
 
@@ -2258,7 +1955,7 @@ impl TupleVariation<'_, GlyphDelta> {
             match points.get_mut(value_67).zip(markers.get_mut(value_68)) {
               Some((delta, flag)) => {
                 delta.x += D::from_i32(new_delta);
-                flag.set_marker(PointMarker::HAS_DELTA);
+                let Ok(()) = flag.set_marker(PointMarker::HAS_DELTA);
               }
               ::core::option::Option::None => {}
             }
@@ -2296,7 +1993,7 @@ impl TupleVariation<'_, GlyphDelta> {
                 let Ok(value_16) = Fixed::from_i32(new_delta);
 
                 delta.x += D::from_fixed(value_16 * scalar);
-                flag.set_marker(PointMarker::HAS_DELTA);
+                let Ok(()) = flag.set_marker(PointMarker::HAS_DELTA);
               }
               ::core::option::Option::None => {}
             }
@@ -2342,7 +2039,7 @@ fn read_dense_deltas<T>(
     }
 
     let control: u8 = cursor.read()?;
-    let value_type = DeltaRunType::new(control);
+    let Ok(value_type) = DeltaRunType::new(control);
     let run_count = {
       let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(
         ::core::primitive::u8::wrapping_add(control & DELTA_RUN_COUNT_MASK, 1),
@@ -2403,7 +2100,8 @@ fn read_sparse_deltas<Output: ?Sized>(
   mut f: impl FnMut(&mut Output, u64, i32),
 ) -> Result<(), ReadError> {
   let mut cur = 0;
-  let mut points_iter = point_numbers.iter().map(|ix| {
+  let Ok(parsed_iter) = point_numbers.iter();
+  let mut points_iter = parsed_iter.map(|ix| {
     let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(ix);
     migrated_value
   });
@@ -2415,7 +2113,7 @@ fn read_sparse_deltas<Output: ?Sized>(
     }
 
     let control: u8 = cursor.read()?;
-    let value_type = DeltaRunType::new(control);
+    let Ok(value_type) = DeltaRunType::new(control);
     let run_count = {
       let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(
         ::core::primitive::u8::wrapping_add(control & DELTA_RUN_COUNT_MASK, 1),
@@ -2487,7 +2185,7 @@ fn compute_scalar<'a>(
   let mut scalar = Fixed::ONE;
   let Ok(tuple_idx) = header.tuple_index();
   let peak = match tuple_idx.tuple_records_index() {
-    Some(shared_index) => match {
+    Ok(Some(shared_index)) => match {
       match shared_tuples.as_ref() {
         Some(explicit_value) => explicit_value,
         None => return Ok(None),
@@ -2500,20 +2198,22 @@ fn compute_scalar<'a>(
       ::core::result::Result::Ok(value__) => value__,
       ::core::result::Result::Err(_unreadable_font_data) => return Ok(None),
     },
-    None => match header.peak_tuple() {
-      Some(explicit_value) => explicit_value,
-      None => return Ok(None),
+    Ok(None) => match header.peak_tuple() {
+      Ok(Some(explicit_value)) => explicit_value,
+      Ok(None) => return Ok(None),
     },
   };
 
-  match ::core::cmp::PartialOrd::partial_cmp(&(peak.len()), &(axis_count)) {
+  let Ok(parsed_len_2) = peak.axis_count();
+
+  match ::core::cmp::PartialOrd::partial_cmp(&parsed_len_2, &(axis_count)) {
     Some(::core::cmp::Ordering::Less | ::core::cmp::Ordering::Greater) | None => {
       return Ok(None);
     }
     Some(::core::cmp::Ordering::Equal) => {}
   }
 
-  let intermediate = header.intermediate_tuples();
+  let Ok(intermediate) = header.intermediate_tuples();
 
   for (i, peak_3) in peak.values.iter().enumerate() {
     let Ok(peak_4) = peak_3.get();
@@ -2621,8 +2321,8 @@ fn compute_scalar_on_inter_end(
   value_75: u64,
 ) -> core::result::Result<F2Dot14, Never> {
   Ok(match inter_start.get(value_75) {
-    Some(coordinate) => coordinate,
-    None => F2Dot14::ZERO,
+    Ok(Some(coordinate)) => coordinate,
+    Ok(None) => F2Dot14::ZERO,
   })
 }
 
@@ -2632,8 +2332,8 @@ fn compute_scalar_for_inter_end(
   value_76: u64,
 ) -> core::result::Result<F2Dot14, Never> {
   Ok(match inter_end.get(value_76) {
-    Some(coordinate) => coordinate,
-    None => F2Dot14::ZERO,
+    Ok(Some(coordinate)) => coordinate,
+    Ok(None) => F2Dot14::ZERO,
   })
 }
 
@@ -2662,7 +2362,7 @@ where
     points: &PackedPointNumbers<'a>,
     deltas: PackedDeltas<'a>,
   ) -> core::result::Result<TupleDeltaIter<'a, T>, console_core_never::Never> {
-    let mut points_2 = points.iter();
+    let Ok(mut points_2) = points.iter();
     let next_point = points_2.next();
     let values = match Presence::from(T::is_point()) {
       Presence::Present => {
@@ -2671,7 +2371,10 @@ where
 
         TupleDeltaValues::Points(x_deltas, y_deltas)
       }
-      Presence::Absent => TupleDeltaValues::Scalars(deltas.iter()),
+      Presence::Absent => TupleDeltaValues::Scalars({
+        let Ok(parsed) = deltas.iter();
+        parsed
+      }),
     };
 
     Ok(TupleDeltaIter {
@@ -2692,13 +2395,6 @@ where
 }
 
 pub trait TupleDelta: Sized + Copy + 'static {
-  #[cfg_attr(
-    dylint_lib = "explicit007_no_bool_return",
-    expect(
-      explicit007_no_bool_return,
-      reason = "the published `TupleDelta::is_point` trait method retains the Boolean result used by existing predicate callers and implementations"
-    )
-  )]
   fn is_point() -> bool;
 
   fn new(position: u16, x: i32, y: i32) -> Self;
@@ -2773,37 +2469,24 @@ where
 }
 
 impl EntryFormat {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `EntryFormat::entry_size` method returns `u8` directly in the existing parser interface"
-    )
-  )]
-  pub fn entry_size(self) -> u8 {
+  pub fn entry_size(self) -> Result<u8, console_core_never::Never> {
     let Ok(bits) = self.bits();
     let Ok(map_entry_size_mask_bits) = Self::MAP_ENTRY_SIZE_MASK.bits();
 
-    ::core::primitive::u8::wrapping_add(
+    Ok(::core::primitive::u8::wrapping_add(
       ::core::primitive::u8::wrapping_shr(bits & map_entry_size_mask_bits, 4_u32),
       1,
-    )
+    ))
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `EntryFormat::bit_count` method returns `u8` directly in the existing parser interface"
-    )
-  )]
-  pub fn bit_count(self) -> u8 {
+  pub fn bit_count(self) -> Result<u8, console_core_never::Never> {
     let Ok(bits) = self.bits();
     let Ok(inner_index_bit_count_mask_bits) = Self::INNER_INDEX_BIT_COUNT_MASK.bits();
 
-    ::core::primitive::u8::wrapping_add(bits & inner_index_bit_count_mask_bits, 1)
+    Ok(::core::primitive::u8::wrapping_add(
+      bits & inner_index_bit_count_mask_bits,
+      1,
+    ))
   }
 
   #[must_use]
@@ -2813,8 +2496,9 @@ impl EntryFormat {
   ) -> core::result::Result<u64, console_core_never::Never> {
     Ok(::core::primitive::u64::wrapping_mul(
       {
+        let Ok(parsed_entry_size) = self.entry_size();
         let Ok(migrated_value) =
-          console_core_number_conversion::wrapped::<_, u64>(self.entry_size());
+          console_core_number_conversion::wrapped::<_, u64>(parsed_entry_size);
         migrated_value
       },
       {
@@ -2853,7 +2537,7 @@ impl DeltaSetIndexMap<'_> {
       _ => {}
     }
 
-    let entry_size = entry_format.entry_size();
+    let Ok(entry_size) = entry_format.entry_size();
     let Ok(data_2) = FontData::new(data);
 
     let index_2 = index.min(map_count.within_limits_subtract(1));
@@ -2892,7 +2576,7 @@ impl DeltaSetIndexMap<'_> {
         ));
       }
     };
-    let bit_count = entry_format.bit_count();
+    let Ok(bit_count) = entry_format.bit_count();
     Ok(DeltaSetIndex {
       outer: ({
         let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u16>(
@@ -2969,7 +2653,9 @@ impl ItemVariationStore<'_> {
 
     let mut accum = 0i64;
 
-    for (i, region_delta) in data_3.delta_set(index.inner).enumerate() {
+    let Ok(parsed_delta_set) = data_3.delta_set(index.inner);
+
+    for (i, region_delta) in parsed_delta_set.enumerate() {
       let region_indice = region_indices.get(i).ok_or(ReadError::MalformedData(
         "invalid delta sets in ItemVariationStore",
       ))?;
@@ -2980,7 +2666,7 @@ impl ItemVariationStore<'_> {
         migrated_value
       };
       let region = regions.get(region_index)?;
-      let scalar = region.compute_scalar(coords);
+      let Ok(scalar) = region.compute_scalar(coords);
       let Ok(value_25) = scalar.to_bits();
 
       {
@@ -3053,7 +2739,9 @@ impl ItemVariationStore<'_> {
 
     let mut accum = 0f64;
 
-    for (i, region_delta) in data_3.delta_set(index.inner).enumerate() {
+    let Ok(parsed_delta_set_2) = data_3.delta_set(index.inner);
+
+    for (i, region_delta) in parsed_delta_set_2.enumerate() {
       let region_indice = region_indices.get(i).ok_or(ReadError::MalformedData(
         "invalid delta sets in ItemVariationStore",
       ))?;
@@ -3064,7 +2752,7 @@ impl ItemVariationStore<'_> {
         migrated_value
       };
       let region = regions.get(region_index)?;
-      let scalar = region.compute_scalar_f32(coords);
+      let Ok(scalar) = region.compute_scalar_f32(coords);
       accum += f64::from(region_delta) * f64::from(scalar);
     }
 
@@ -3073,13 +2761,6 @@ impl ItemVariationStore<'_> {
 }
 
 #[derive(Copy, Clone, Default, Debug)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "this typed item delta stores the binary64 value used by the variation application contract"
-  )
-)]
 pub struct FloatItemDelta(f64);
 
 impl FloatItemDelta {
@@ -3088,34 +2769,12 @@ impl FloatItemDelta {
 
   pub const ZERO: Self = Self(0.0);
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `FloatItemDelta::to_f64` method returns `f64` directly in the existing parser interface"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "the item delta accessor returns the stored binary64 variation amplitude"
-    )
-  )]
-  pub fn to_f64(self) -> f64 {
-    self.0
+  pub fn to_f64(self) -> Result<f64, console_core_never::Never> {
+    Ok(self.0)
   }
 }
 
 pub trait FloatItemDeltaTarget {
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "external implementations return their binary32 variation-adjusted coordinate through this trait"
-    )
-  )]
   fn apply_float_delta(&self, delta: FloatItemDelta) -> f32;
 }
 
@@ -3166,15 +2825,7 @@ impl FloatItemDeltaTarget for F2Dot14 {
 }
 
 impl<'a> VariationRegion<'a> {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `VariationRegion::compute_scalar` method returns `Fixed` directly in the existing parser interface"
-    )
-  )]
-  pub fn compute_scalar(&self, coords: &[F2Dot14]) -> Fixed {
+  pub fn compute_scalar(&self, coords: &[F2Dot14]) -> Result<Fixed, console_core_never::Never> {
     const ZERO: Fixed = Fixed::ZERO;
     let mut scalar = Fixed::ONE;
 
@@ -3206,7 +2857,7 @@ impl<'a> VariationRegion<'a> {
       };
 
       match checked_in(coord, start..=end) {
-        Err(OutsideRange(_)) => return ZERO,
+        Err(OutsideRange(_)) => return Ok(ZERO),
         Ok(_) => {}
       }
 
@@ -3219,25 +2870,10 @@ impl<'a> VariationRegion<'a> {
       scalar = weighted;
     }
 
-    scalar
+    Ok(scalar)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `VariationRegion::compute_scalar_f32` method returns `f32` directly in the existing parser interface"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "the region API returns its dimensionless interpolation weight with binary32 rounding"
-    )
-  )]
-  pub fn compute_scalar_f32(&self, coords: &[F2Dot14]) -> f32 {
+  pub fn compute_scalar_f32(&self, coords: &[F2Dot14]) -> Result<f32, console_core_never::Never> {
     let mut scalar = 1.0;
 
     let Ok(active_region_axes) = self.active_region_axes();
@@ -3268,7 +2904,7 @@ impl<'a> VariationRegion<'a> {
       };
 
       match checked_in(coord, start..=end) {
-        Err(OutsideRange(_)) => return 0.0,
+        Err(OutsideRange(_)) => return Ok(0.0),
         Ok(_) => {}
       }
 
@@ -3281,7 +2917,7 @@ impl<'a> VariationRegion<'a> {
       }
     }
 
-    scalar
+    Ok(scalar)
   }
 
   #[must_use = "iterators are lazy and must be consumed"]
@@ -3312,17 +2948,13 @@ impl<'a> VariationRegion<'a> {
 
 impl<'a> ItemVariationData<'a> {
   #[must_use = "iterators are lazy and must be consumed"]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `ItemVariationData::delta_set` method returns its iterator or trait value directly for existing callers to compose"
-    )
-  )]
-  pub fn delta_set(&self, inner_index: u16) -> impl Iterator<Item = i32> + 'a + Clone + use<'a> {
+  pub fn delta_set(
+    &self,
+    inner_index: u16,
+  ) -> Result<impl Iterator<Item = i32> + 'a + Clone + use<'a>, console_core_never::Never> {
     let Ok(word_delta_count) = self.word_delta_count();
     let Ok(region_count) = self.region_index_count();
-    let bytes_per_row = Self::delta_row_len(word_delta_count, region_count);
+    let Ok(bytes_per_row) = Self::delta_row_len(word_delta_count, region_count);
     let Ok((width, words)) = DeltaWordWidth::decode(word_delta_count);
 
     let offset = ::core::primitive::u64::wrapping_mul(bytes_per_row, {
@@ -3340,46 +2972,26 @@ impl<'a> ItemVariationData<'a> {
     };
     let Ok(cursor) = row.cursor();
 
-    ItemDeltas {
+    Ok(ItemDeltas {
       cursor,
       word_delta_count: words,
       width,
       len: region_count,
       pos: 0,
-    }
+    })
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `ItemVariationData::get_delta_row_len` method returns `u64` directly in the existing parser interface"
-    )
-  )]
-  pub fn get_delta_row_len(&self) -> u64 {
+  pub fn get_delta_row_len(&self) -> Result<u64, console_core_never::Never> {
     let Ok(word_delta_count) = self.word_delta_count();
     let Ok(region_count) = self.region_index_count();
 
     Self::delta_row_len(word_delta_count, region_count)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `ItemVariationData::delta_row_len` method returns `u64` directly in the existing parser interface"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "the published `ItemVariationData::delta_row_len` method retains the positional argument order for `word_delta_count`, `region_index_count`"
-    )
-  )]
-  pub fn delta_row_len(word_delta_count: u16, region_index_count: u16) -> u64 {
+  pub fn delta_row_len(
+    word_delta_count: u16,
+    region_index_count: u16,
+  ) -> Result<u64, console_core_never::Never> {
     let region_count = {
       let Ok(migrated_value) =
         console_core_number_conversion::wrapped::<_, u64>(region_index_count);
@@ -3392,33 +3004,22 @@ impl<'a> ItemVariationData<'a> {
     };
     let long_delta_count = u64::from(words);
     let short_delta_count = region_count.within_limits_subtract(long_delta_count);
-    ::core::primitive::u64::wrapping_add(
+    Ok(::core::primitive::u64::wrapping_add(
       ::core::primitive::u64::wrapping_mul(long_delta_count, word_size),
       ::core::primitive::u64::wrapping_mul(short_delta_count, small_size),
-    )
+    ))
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `ItemVariationData::delta_sets_len` method returns `u64` directly in the existing parser interface"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "the published `ItemVariationData::delta_sets_len` method retains the positional argument order for `item_count`, `word_delta_count`, `region_index_count`"
-    )
-  )]
-  pub fn delta_sets_len(item_count: u16, word_delta_count: u16, region_index_count: u16) -> u64 {
-    let bytes_per_row = Self::delta_row_len(word_delta_count, region_index_count);
-    ::core::primitive::u64::wrapping_mul(bytes_per_row, {
+  pub fn delta_sets_len(
+    item_count: u16,
+    word_delta_count: u16,
+    region_index_count: u16,
+  ) -> Result<u64, console_core_never::Never> {
+    let Ok(bytes_per_row) = Self::delta_row_len(word_delta_count, region_index_count);
+    Ok(::core::primitive::u64::wrapping_mul(bytes_per_row, {
       let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(item_count);
       migrated_value
-    })
+    }))
   }
 }
 
@@ -3621,8 +3222,14 @@ mod tests {
       let packed = PackedPointNumbers { data };
 
       Ok(match packed.count() {
-        0 => None,
-        _ => Some(packed.iter().collect()),
+        Ok(0) => None,
+        Ok(_) => Some(
+          {
+            let Ok(parsed) = packed.iter();
+            parsed
+          }
+          .collect(),
+        ),
       })
     }
 
@@ -3735,19 +3342,29 @@ mod tests {
       explicit_value
     };
 
-    let deltas = PackedDeltas::consume_all(INPUT);
-    assert_eq!(deltas.count_or_compute(), 7);
+    let Ok(deltas) = PackedDeltas::consume_all(INPUT);
+    assert_eq!(deltas.count_or_compute(), Ok(7));
     assert_eq!(
-      deltas.iter().collect::<Vec<_>>(),
+      {
+        let Ok(parsed) = deltas.iter();
+        parsed
+      }
+      .collect::<Vec<_>>(),
       &[0, 0, 0, 0, 258, -127, -128]
     );
 
     assert_eq!(
-      PackedDeltas::consume_all({
-        let Ok(explicit_value) = FontData::new(&[0x81]);
-        explicit_value
-      })
-      .iter()
+      {
+        let Ok(parsed) = {
+          let Ok(parsed) = PackedDeltas::consume_all({
+            let Ok(explicit_value) = FontData::new(&[0x81]);
+            explicit_value
+          });
+          parsed
+        }
+        .iter();
+        parsed
+      }
       .collect::<Vec<_>>(),
       &[0, 0,]
     );
@@ -3763,15 +3380,19 @@ mod tests {
     };
     static EXPECTED: &[i32] = &[10, -105, 0, -58, 0, 0, 0, 0, 0, 0, 0, 0, 4130, -1228];
 
-    let deltas = PackedDeltas::consume_all(INPUT);
+    let Ok(deltas) = PackedDeltas::consume_all(INPUT);
     assert_eq!(
       deltas.count_or_compute(),
-      ({
-        let Ok(explicit_index) = console_core_number_conversion::fitted::<_, u64>(EXPECTED.len());
-        explicit_index
-      })
+      console_core_number_conversion::fitted::<_, u64>(EXPECTED.len())
     );
-    assert_eq!(deltas.iter().collect::<Vec<_>>(), EXPECTED);
+    assert_eq!(
+      {
+        let Ok(parsed) = deltas.iter();
+        parsed
+      }
+      .collect::<Vec<_>>(),
+      EXPECTED
+    );
   }
 
   #[test]
@@ -3783,14 +3404,15 @@ mod tests {
       ]);
       explicit_value
     };
-    let deltas = PackedDeltas::consume_all(INPUT);
-    let expected = deltas.iter().collect::<Vec<_>>();
+    let Ok(deltas) = PackedDeltas::consume_all(INPUT);
+    let Ok(parsed_iter_2) = deltas.iter();
+    let expected = parsed_iter_2.collect::<Vec<_>>();
 
     for (skip, suffix) in (0..=expected.len())
       .flat_map(|start| expected.get(start..))
       .enumerate()
     {
-      let mut fetcher = deltas.fetcher();
+      let Ok(mut fetcher) = deltas.fetcher();
 
       match fetcher.skip({
         let Ok(explicit_index) = console_core_number_conversion::fitted::<_, u64>(skip);
@@ -3829,7 +3451,7 @@ mod tests {
       );
     }
 
-    let mut fetcher = deltas.fetcher();
+    let Ok(mut fetcher) = deltas.fetcher();
     assert!(matches!(
       fetcher.skip({
         let Ok(explicit_index) =
@@ -3852,7 +3474,7 @@ mod tests {
     };
 
     let Ok(deltas) = PackedDeltas::new(INPUT, 4);
-    let mut fetcher = deltas.fetcher();
+    let Ok(mut fetcher) = deltas.fetcher();
     let mut out = [1.0f32; 4];
     fetcher.add_to_f32_scaled(&mut out, 0.5)?;
     assert_eq!(out, [6.0, -51.5, 1.0, -28.0]);
@@ -3874,7 +3496,7 @@ mod tests {
     };
 
     let Ok(deltas) = PackedDeltas::new(INPUT, 7);
-    let mut fetcher = deltas.fetcher();
+    let Ok(mut fetcher) = deltas.fetcher();
     fetcher.skip(3)?;
     let mut out = [0.0f32; 4];
     fetcher.add_to_f32_scaled(&mut out, 1.0)?;
@@ -3888,8 +3510,9 @@ mod tests {
       let Ok(explicit_value) = FontData::new(&[0x83, 0x40, 0x01, 0x02, 0x01, 0x81, 0x80]);
       explicit_value
     };
-    let deltas = PackedDeltas::consume_all(INPUT);
-    let Ok(end) = deltas.iter().end();
+    let Ok(deltas) = PackedDeltas::consume_all(INPUT);
+    let Ok(parsed_iter_3) = deltas.iter();
+    let Ok(end) = parsed_iter_3.end();
     assert_eq!(
       ({
         let Ok(value) = end.remaining_bytes();
@@ -3907,7 +3530,8 @@ mod tests {
     };
 
     let Ok(deltas) = PackedDeltas::new(INPUT, 4);
-    let Ok(end) = deltas.iter().end();
+    let Ok(parsed_iter_4) = deltas.iter();
+    let Ok(end) = parsed_iter_4.end();
     assert_eq!(
       ({
         let Ok(value) = end.remaining_bytes();
@@ -3922,7 +3546,15 @@ mod tests {
       )
     );
 
-    let end_via_skip = deltas.iter().skip_fast(4).cursor;
+    let end_via_skip = {
+      let Ok(parsed) = {
+        let Ok(parsed) = deltas.iter();
+        parsed
+      }
+      .skip_fast(4);
+      parsed
+    }
+    .cursor;
     assert_eq!(
       ({
         let Ok(value) = end_via_skip.remaining_bytes();
@@ -3948,11 +3580,21 @@ mod tests {
     };
     let Ok(deltas) = PackedDeltas::new(INPUT, 6);
 
-    let iter_collected = deltas.iter().collect::<Vec<_>>();
+    let Ok(parsed_iter_5) = deltas.iter();
+    let iter_collected = parsed_iter_5.collect::<Vec<_>>();
     assert_eq!(iter_collected.len(), 6);
 
-    let Ok(end) = deltas.iter().end();
-    let end_via_skip = deltas.iter().skip_fast(6).cursor;
+    let Ok(parsed_iter_6) = deltas.iter();
+    let Ok(end) = parsed_iter_6.end();
+    let end_via_skip = {
+      let Ok(parsed) = {
+        let Ok(parsed) = deltas.iter();
+        parsed
+      }
+      .skip_fast(6);
+      parsed
+    }
+    .cursor;
     assert_eq!(
       ({
         let Ok(value) = end.remaining_bytes();
@@ -4037,17 +3679,21 @@ mod tests {
     for seed in 1..=64 {
       let Ok((bytes, expected)) = generated_delta_stream(seed);
       let Ok(data) = FontData::new(&bytes);
-      let deltas = PackedDeltas::consume_all(data);
+      let Ok(deltas) = PackedDeltas::consume_all(data);
       assert_eq!(
         deltas.count_or_compute(),
-        ({
-          let Ok(explicit_index) =
-            console_core_number_conversion::fitted::<_, u64>(expected.len());
-          explicit_index
-        }),
+        console_core_number_conversion::fitted::<_, u64>(expected.len()),
         "seed={seed}"
       );
-      assert_eq!(deltas.iter().collect::<Vec<_>>(), expected, "seed={seed}");
+      assert_eq!(
+        {
+          let Ok(parsed) = deltas.iter();
+          parsed
+        }
+        .collect::<Vec<_>>(),
+        expected,
+        "seed={seed}"
+      );
     }
   }
 
@@ -4064,7 +3710,7 @@ mod tests {
         let Ok(value) = console_core_number_conversion::fitted::<_, u64>(expected.len());
         value
       });
-      let mut fetcher = deltas.fetcher();
+      let Ok(mut fetcher) = deltas.fetcher();
       let Ok(length) = console_core_number_conversion::fitted::<_, u64>(expected.len());
       let cycle = length.within_limits_add(1);
       let skip = u64::from(seed).wrapping_mul(7).wrapping_rem(cycle);
@@ -4123,9 +3769,16 @@ mod tests {
         FontData::new(&[2, 1, 1, 2, 1, 205, 143, 1, 8, 0, 1, 202, 59, 1, 255, 0]);
       explicit_value
     };
-    let (points, data) = PackedPointNumbers::split_off_front(INPUT);
-    assert_eq!(points.count(), 2);
-    assert_eq!(points.iter().collect::<Vec<_>>(), &[1, 3]);
+    let Ok((points, data)) = PackedPointNumbers::split_off_front(INPUT);
+    assert_eq!(points.count(), Ok(2));
+    assert_eq!(
+      {
+        let Ok(parsed) = points.iter();
+        parsed
+      }
+      .collect::<Vec<_>>(),
+      &[1, 3]
+    );
     let Ok(total_len) = points.total_len();
     assert_eq!(total_len, 4);
     assert_eq!(
@@ -4149,10 +3802,14 @@ mod tests {
       let Ok(explicit_value) = FontData::new(&[0]);
       explicit_value
     };
-    let (all_points, _) = PackedPointNumbers::split_off_front(ALL_POINTS);
+    let Ok((all_points, _)) = PackedPointNumbers::split_off_front(ALL_POINTS);
 
     assert_eq!(
-      all_points.iter().count(),
+      {
+        let Ok(parsed) = all_points.iter();
+        parsed
+      }
+      .count(),
       ({
         let Ok(explicit_index) = console_core_number_conversion::index({
           let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(u16::MAX);
@@ -4170,8 +3827,8 @@ mod tests {
         FontData::new(&[5, 0, 1, 2, 3, 4, 5, 1 | DELTAS_ARE_WORDS, 0, 6, 0, 7]);
       explicit_value
     };
-    let deltas = PackedDeltas::consume_all(INPUT);
-    assert_eq!(deltas.count_or_compute(), 8);
+    let Ok(deltas) = PackedDeltas::consume_all(INPUT);
+    assert_eq!(deltas.count_or_compute(), Ok(8));
     let Ok(deltas_x_deltas) = deltas.x_deltas();
     let x_deltas = deltas_x_deltas.collect::<Vec<_>>();
     let Ok(deltas_y_deltas) = deltas.y_deltas();
@@ -4325,14 +3982,16 @@ mod tests {
   ) -> ::core::result::Result<(), crate::test_support::Failure> {
     let mut count = 0u64;
 
-    for tuple in gvar_data.tuples() {
+    let Ok(parsed_tuples) = gvar_data.tuples();
+
+    for tuple in parsed_tuples {
       match Presence::from(tuple.has_deltas_for_all_points()) {
         Presence::Absent => continue,
         Presence::Present => {}
       }
 
-      let iter_deltas = tuple
-        .deltas()
+      let Ok(parsed_deltas) = tuple.deltas();
+      let iter_deltas = parsed_deltas
         .map(|delta| (delta.x_delta, delta.y_delta))
         .collect::<Vec<_>>();
 
@@ -4392,13 +4051,16 @@ mod tests {
     )?;
     let mut count = 0u64;
 
-    for tuple in gvar_data.tuples() {
+    let Ok(parsed_tuples_2) = gvar_data.tuples();
+
+    for tuple in parsed_tuples_2 {
       match Presence::from(tuple.has_deltas_for_all_points()) {
         Presence::Present => continue,
         Presence::Absent => {}
       }
 
-      let iter_deltas = tuple.deltas().collect::<Vec<_>>();
+      let Ok(parsed_deltas_2) = tuple.deltas();
+      let iter_deltas = parsed_deltas_2.collect::<Vec<_>>();
       let max_modified_point = {
         let fixture_value = crate::test_support::fixture_value(
           iter_deltas.iter().max_by_key(|delta| delta.position),
@@ -4425,7 +4087,7 @@ mod tests {
 
       for (i, (delta, flag)) in delta_buf.iter().zip(flags).enumerate() {
         match flag.marker_presence(PointMarker::HAS_DELTA) {
-          crate::Presence::Present => {
+          Ok(crate::Presence::Present) => {
             accum_deltas.push(GlyphDelta::new(
               {
                 let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u16>(i);
@@ -4441,7 +4103,7 @@ mod tests {
               },
             ));
           }
-          crate::Presence::Absent => {}
+          Ok(crate::Presence::Absent) => {}
         }
       }
 

@@ -13,7 +13,7 @@ decoders = [
   "dep:console-core-iteration",
   "dep:console-core-never",
   "dep:console-core-number-conversion",
-  "dep:console-core-parallel-execution",
+  "dep:console-core-concurrency",
   "dep:console-core-video-decoding-advanced-video-coding",
   "dep:console-core-video-decoding-aomedia-video-1",
   "dep:console-core-video-decoding-high-efficiency-video-coding",
@@ -27,7 +27,7 @@ console-core-geometry = { workspace = true, optional = true }
 console-core-iteration = { workspace = true, optional = true }
 console-core-never = { workspace = true, optional = true }
 console-core-number-conversion = { workspace = true, optional = true }
-console-core-parallel-execution = { workspace = true, optional = true }
+console-core-concurrency = { workspace = true, optional = true }
 console-core-video-decoding-advanced-video-coding = { workspace = true, optional = true }
 console-core-video-decoding-aomedia-video-1 = { workspace = true, optional = true }
 console-core-video-decoding-high-efficiency-video-coding = { workspace = true, optional = true }
@@ -35,7 +35,7 @@ console-core-video-decoding-vp9.workspace = true
 console-core-video-planes = { workspace = true, optional = true }
 
 [dev-dependencies]
-console-concurrency.workspace = true
+console-operating-system-workers.workspace = true
 console-core-pixel-buffers.workspace = true
 
 [lints]

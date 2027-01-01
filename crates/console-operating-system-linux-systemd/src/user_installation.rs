@@ -5,11 +5,11 @@ use std::path::Path;
 use std::{fmt, io};
 
 use console_core_effect::{Cause, Exit, acquire_release};
-use console_core_external_programs::Program;
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::Program;
 use console_program_runtime::{Effect, installation};
-use rustix::fs::{FlockOperation, flock};
 
-use console_core_processes::commands::command_status;
+use console_operating_system_processes::commands::command_status;
 
 pub trait InstallationServices {
   type Lock;
@@ -25,10 +25,10 @@ impl InstallationServices for UserSystemd {
   type Lock = OwnedFd;
 
   fn lock(&mut self, at: &Path) -> io::Result<OwnedFd> {
-    let file = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::open_user_lock_file(at),
+    let file = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::open_user_lock_file(at),
     )?;
-    flock(&file, FlockOperation::NonBlockingLockExclusive).map_err(io::Error::from)?;
+    console_operating_system_atomic_writes::filesystem::try_lock().run(&mut &file)?;
 
     Ok(OwnedFd::from(file))
   }

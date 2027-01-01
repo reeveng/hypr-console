@@ -1,0 +1,43 @@
+[package]
+name = "console-session-restore-service"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license = "GPL-3.0"
+authors = ["Josh Andrews"]
+
+[package.metadata.console]
+host-services = ["Configuration", "FileSystem", "Process"]
+test-host-services = ["Scheduler"]
+
+[[bin]]
+name = "console-resume"
+path = "src/main.rs"
+
+[dependencies]
+console-compositor.workspace = true
+console-core-arguments.workspace = true
+console-core-arithmetic.workspace = true
+console-core-iteration.workspace = true
+console-core-logging = { workspace = true, features = ["std"] }
+console-core-never.workspace = true
+console-core-state-machine.workspace = true
+console-core-time.workspace = true
+console-core-words.workspace = true
+console-device-applications.workspace = true
+console-device-external-programs.workspace = true
+console-device-locations.workspace = true
+console-operating-system.workspace = true
+console-operating-system-atomic-writes.workspace = true
+console-operating-system-sleep.workspace = true
+console-session-restore.workspace = true
+
+[dev-dependencies]
+console-device-preferences.workspace = true
+console-operating-system-temporary-directories.workspace = true
+console-operating-system-waiting.workspace = true
+console-program-lifetime.workspace = true
+serde_json = "1"
+
+[lints]
+workspace = true

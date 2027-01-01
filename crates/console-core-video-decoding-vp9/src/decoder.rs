@@ -20,10 +20,10 @@ use crate::tables::*;
 use crate::tile::{FrameShared, ProbabilityCounts, RefUse, TileBand, TileDecoder};
 use crate::{ColorInfo, DecodeQuality, Picture, Plane};
 use console_core_arithmetic::WithinLimitsSubtract;
+use console_core_concurrency::{Serial, Workers};
 use console_core_geometry::Size;
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index, wrapped};
-use console_core_parallel_execution::{Serial, Workers};
 use std::collections::VecDeque;
 use std::ops::Range;
 use std::sync::Arc;
@@ -74,22 +74,8 @@ impl From<bool> for Drain {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "ordered post jobs publish each reference band once; decoder slots and pending displays need to retain those immutable bands past the job that produced them"
-  )
-)]
 type FrameRef = Arc<Frame>;
 
-#[cfg_attr(
-  dylint_lib = "explicit081_no_shared_ownership",
-  expect(
-    explicit081_no_shared_ownership,
-    reason = "the post job reads this frame's completed mode grid for loop filtering while the decoder can read the same grid for the next frame's motion prediction"
-  )
-)]
 type GridRef = Arc<MiGrid>;
 
 enum Pending {
@@ -116,7 +102,7 @@ pub struct Decoder {
   #[cfg(all(feature = "threads", not(target_arch = "wasm32")))]
   jobs: VecDeque<std::sync::mpsc::Receiver<()>>,
   #[cfg(all(feature = "threads", not(target_arch = "wasm32")))]
-  post_workers: Option<console_concurrency::WorkQueue<PostWork>>,
+  post_workers: Option<console_operating_system_workers::WorkQueue<PostWork>>,
   #[cfg(all(feature = "threads", not(target_arch = "wasm32")))]
   tile_threads: u32,
 }
@@ -364,14 +350,9 @@ impl Decoder {
     Ok(self.stats.clone())
   }
 
-  pub fn threads(
-    &self,
-  ) -> core::result::Result<
-    ::console_core_application_programming_interface_compatibility::NativeSize,
-    console_core_never::Never,
-  > {
+  pub fn threads(&self) -> core::result::Result<u64, console_core_never::Never> {
     #[cfg(all(feature = "threads", not(target_arch = "wasm32")))]
-    return index(self.threads);
+    return Ok(self.threads);
 
     #[cfg(not(all(feature = "threads", not(target_arch = "wasm32"))))]
     Ok(1)
@@ -738,8 +719,11 @@ impl Decoder {
     #[cfg(all(feature = "threads", not(target_arch = "wasm32")))]
     match (self.tile_threads, columns.len()) {
       (width @ 2.., 2..) => {
+        let Ok(budget) = console_operating_system_workers::Cores::for_batch(width);
         return Ok(
-          match console_concurrency::map_with_threads(width, columns, decode) {
+          match budget.run(console_operating_system_workers::map_with_threads(
+            columns, decode,
+          )) {
             Ok(decoded) => decoded,
             Err(panic) => std::panic::resume_unwind(panic),
           },
@@ -1139,10 +1123,10 @@ impl Decoder {
   pub fn close(self, executor: &impl Workers) -> std::result::Result<(), Never> {
     #[cfg(all(feature = "threads", not(target_arch = "wasm32")))]
     if let Some(workers) = self.post_workers {
-      use console_concurrency::Effect;
+      use console_operating_system_workers::Effect;
       let mut executor = executor;
 
-      if let Err(console_concurrency::Failed) = workers.drain().run(&mut executor) {
+      if let Err(console_operating_system_workers::Failed) = workers.drain().run(&mut executor) {
         console_core_logging::error!("a VP9 post worker failed before it could be joined");
       }
     }
@@ -1154,12 +1138,12 @@ impl Decoder {
 }
 
 #[cfg(all(feature = "threads", not(target_arch = "wasm32")))]
-type PostPool = Option<console_concurrency::WorkQueue<PostWork>>;
+type PostPool = Option<console_operating_system_workers::WorkQueue<PostWork>>;
 
 #[cfg(all(feature = "threads", not(target_arch = "wasm32")))]
 fn post_pool(mut workers: &impl Workers) -> std::result::Result<(PostPool, u64, u32), Never> {
-  use console_concurrency::{Effect, WorkQueue};
-  use console_core_parallel_execution::ScopedThreads;
+  use console_core_concurrency::ScopedThreads;
+  use console_operating_system_workers::{Effect, WorkQueue};
 
   let Ok(limit) = workers.parallelism();
   let total = limit.get();
@@ -1240,13 +1224,6 @@ fn post_worker(work: PostWork) -> std::result::Result<(), Never> {
 
 #[cfg(all(feature = "threads", not(target_arch = "wasm32")))]
 fn wait_for_post(done: std::sync::mpsc::Receiver<()>) -> std::result::Result<(), Never> {
-  #[cfg_attr(
-    dylint_lib = "explicit057_no_unbounded_wait",
-    expect(
-      explicit057_no_unbounded_wait,
-      reason = "the finite post job closes its completion channel after publishing its bands"
-    )
-  )]
   let _finished = done.recv();
 
   Ok(())
@@ -1266,13 +1243,6 @@ fn receive_picture(
 ) -> std::result::Result<PictureDelivery, Never> {
   Ok(match mode {
     Drain::All => {
-      #[cfg_attr(
-        dylint_lib = "explicit057_no_unbounded_wait",
-        expect(
-          explicit057_no_unbounded_wait,
-          reason = "the finite post worker owns the only sender; its completion or unwind closes the channel, and its reference rows come only from already-submitted frames"
-        )
-      )]
       let received = receive.recv();
 
       match received {
@@ -1683,8 +1653,8 @@ impl PictureBuilder {
     let [y, u, v] = self.planes;
     let Ok(chroma_width) = wrapped::<_, u32>(self.chroma.width);
     let Ok(chroma_height) = wrapped::<_, u32>(self.chroma.height);
-    let Ok(y_stride) = index(info.size.width);
-    let Ok(uv_stride) = index(self.chroma.width);
+    let y_stride = u64::from(info.size.width);
+    let uv_stride = u64::from(self.chroma.width);
     Ok(Picture {
       width: info.size.width,
       height: info.size.height,

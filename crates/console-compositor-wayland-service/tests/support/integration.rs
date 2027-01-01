@@ -867,6 +867,82 @@ fn exact_window_rule_and_typed_launch_reach_the_matching_window() -> Result<()> 
   server.stop()
 }
 
+#[cfg(target_os = "linux")]
+fn pool_descriptors(server: &Server, pool: &std::fs::Metadata) -> Result<u64> {
+  use console_core_schema::{Equivalence, Identity, Schema};
+  use std::os::unix::fs::MetadataExt;
+
+  let Ok(pid) = server.process.id();
+  let key = (pool.dev(), pool.ino());
+  let mut entries = LocalFiles::run(filesystem::read_directory(format!("/proc/{pid}/fd")))?;
+
+  entries.try_fold(0_u64, |count, entry| {
+    let descriptor = entry?;
+    let file = LocalFiles::run(filesystem::metadata(descriptor.path()))?;
+    let Ok(identity) = Identity::<(u64, u64)>::SCHEMA.equivalent(&key, &(file.dev(), file.ino()));
+
+    Ok(match identity {
+      Equivalence::Equal => count.within_limits_add(1),
+      Equivalence::Different => count,
+    })
+  })
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn shared_buffers_keep_one_descriptor_until_the_last_buffer_is_destroyed() -> Result<()> {
+  let mut server = Server::start()?;
+  let mut client = Client::connect(&server)?;
+  let fd = console_operating_system_descriptors::memory::fixed_size("console-shared-pool", 8192)?;
+  let pixels = File::from(fd);
+  check_shared_buffers(&server, &mut client, &pixels)?;
+  server.stop()
+}
+
+#[cfg(target_os = "linux")]
+fn check_shared_buffers(server: &Server, client: &mut Client, pixels: &File) -> Result<()> {
+  let handle = client.queue.handle();
+  let pool = client.shared.create_pool(pixels.as_fd(), 8192, &handle, ());
+  let last = pool.create_buffer(0, 1, 1, 4, wl_shm::Format::Xrgb8888, &handle, ());
+  let buffers: Vec<_> = (4_i32..8192)
+    .step_by(4)
+    .map(|offset| pool.create_buffer(offset, 1, 1, 4, wl_shm::Format::Xrgb8888, &handle, ()))
+    .collect();
+  check_pool_count(server, client, pixels, 1)?;
+  pool.destroy();
+  check_pool_count(server, client, pixels, 1)?;
+
+  for buffer in buffers {
+    buffer.destroy();
+  }
+
+  check_pool_count(server, client, pixels, 1)?;
+  last.destroy();
+  check_pool_count(server, client, pixels, 0)
+}
+
+#[cfg(target_os = "linux")]
+fn check_pool_count(
+  server: &Server,
+  client: &mut Client,
+  pixels: &File,
+  expected: u64,
+) -> Result<()> {
+  use console_core_schema::{Equivalence, Identity, Schema};
+
+  client.roundtrip()?;
+  let pool = run_shared(filesystem::file_metadata(), pixels)?;
+  let count = pool_descriptors(server, &pool)?;
+  let Ok(identity) = Identity::<u64>::SCHEMA.equivalent(&count, &expected);
+
+  match identity {
+    Equivalence::Equal => Ok(()),
+    Equivalence::Different => Err(Failure::from(format!(
+      "expected {expected} descriptors for the shared pool, found {count}"
+    ))),
+  }
+}
+
 use console_operating_system::wayland::client::protocol::wl_output::WlOutput;
 use console_operating_system::wayland::protocols::wp::color_management::v1::client::{
   wp_color_management_output_v1::WpColorManagementOutputV1,
@@ -957,7 +1033,7 @@ use x11rb::rust_connection::{DefaultStream, RustConnection};
 fn x11_connection(display: &str, authority: &Path) -> Result<RustConnection> {
   let peer = x11_connection_peer(display)?;
   let (stream, _) = DefaultStream::from_unix_stream(peer)?;
-  let bytes = LocalFiles::run(console_core_atomic_writes::read_bounded_bytes(
+  let bytes = LocalFiles::run(console_operating_system_atomic_writes::read_bounded_bytes(
     authority, 4096,
   ))?;
   let secret = bytes

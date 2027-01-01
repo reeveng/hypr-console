@@ -3,12 +3,12 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use console_core_atomic_writes::{LocalFiles, Stored, filesystem};
+use console_operating_system_atomic_writes::{LocalFiles, Stored, filesystem};
 use console_core_color::palette::{ThemeSettings, WearingError};
-use console_core_internal_programs::{InternalPrograms, LocalInternalPrograms};
+use console_device_internal_programs::{InternalPrograms, LocalInternalPrograms};
 use console_core_never::Never;
-use console_core_places::{Base, LocalPlaces};
-use console_palette::Installation;
+use console_device_locations::{Base, LocalPlaces};
+use console_device_palette::Installation;
 
 const BIN: &str = "usr/local/bin";
 pub const SPENT: &str = "usr/local/lib/console/palette.sh";
@@ -35,7 +35,7 @@ pub(super) fn configured() -> Result<Option<ThemeSettings>, Never> {
     Ok(Some(at)) => at,
     Ok(None) => return Ok(None),
   };
-  let Ok(stored) = LocalFiles::run(console_core_atomic_writes::read(&at));
+  let Ok(stored) = LocalFiles::run(console_operating_system_atomic_writes::read(&at));
 
   match stored {
     Stored::Text(written) => ThemeSettings::read(&written).map(Some),
@@ -53,7 +53,7 @@ pub(super) fn save(settings: &ThemeSettings) -> io::Result<()> {
     .ok_or_else(|| io::Error::other("Console's configuration directory is unavailable"))?;
   let Ok(written) = settings.serialize();
 
-  LocalFiles::run(console_core_atomic_writes::whole_with_folders(
+  LocalFiles::run(console_operating_system_atomic_writes::whole_with_folders(
     &at,
     written.as_bytes(),
   ))

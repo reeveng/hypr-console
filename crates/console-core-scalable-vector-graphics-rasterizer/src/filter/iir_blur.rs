@@ -82,13 +82,6 @@ impl Channel {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "The Gaussian deviation is measured in output pixels"
-  )
-)]
 struct PixelDeviation(f64);
 
 #[derive(Clone, Copy)]
@@ -192,13 +185,6 @@ fn filter_axis(
 }
 
 #[derive(Clone, Copy)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "The IIR feedback is a dimensionless coefficient for the adjacent sample"
-  )
-)]
 struct Feedback(f64);
 
 struct FilterLine<'a> {

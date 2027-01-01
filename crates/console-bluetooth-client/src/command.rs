@@ -30,7 +30,7 @@ use crate::agent::PinCode;
 use console_core_arguments::{
   Command, CommandLine, Flag, Operands, Reason, Subcommand, Takes, ValidationError, read_with,
 };
-use console_core_internal_programs::InternalProgram;
+use console_device_internal_programs::InternalProgram;
 use console_core_media_access_control_addresses::Address;
 use console_core_never::Never;
 use console_core_words::Words;

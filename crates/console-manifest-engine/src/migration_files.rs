@@ -6,11 +6,12 @@ use std::cmp::Ordering;
 use std::io;
 use std::path::Path;
 
-use console_core_atomic_writes::filesystem::{self, FileSystem, ReadDir};
-use console_core_atomic_writes::{Effect, Writer, rename_without_overwriting};
-use console_core_external_programs::Program;
-use console_core_places::Locations;
-use console_repository::RelativePath;
+use console_operating_system_atomic_writes::filesystem::{self, FileSystem, ReadDir};
+use console_operating_system_atomic_writes::{Effect, Writer, rename_without_overwriting};
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::Program;
+use console_device_locations::Locations;
+use console_operating_system_relative_paths::RelativePath;
 
 use crate::machine::Commands;
 
@@ -46,7 +47,7 @@ fn move_home_with(
 ) -> io::Result<Move> {
   let old_path = checked_relative(Path::new(old))?;
   let new_path = checked_relative(Path::new(new))?;
-  let Ok(home) = console_core_places::home().run(places);
+  let Ok(home) = console_device_locations::home().run(places);
   let home_2 = home.ok_or_else(|| io::Error::other("HOME is missing"))?;
   let before = home_2.join(old_path);
   let after = home_2.join(new_path);
@@ -322,22 +323,22 @@ fn checked_source(from: &Path, files: &mut impl FileSystem) -> io::Result<Move> 
 mod tests {
   use super::*;
   use crate::machine::LocalCommands;
-  use console_core_atomic_writes::LocalFiles;
-  use console_core_atomic_writes::whole;
+  use console_operating_system_atomic_writes::LocalFiles;
+  use console_operating_system_atomic_writes::whole;
 
   #[test]
   fn sweep_matches_literally_and_leaves_existing_destinations_alone()
   -> Result<(), Box<dyn std::error::Error>> {
-    let root = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::private("migration-sweep"),
+    let root = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::private("migration-sweep"),
     )?;
     let source = root.join("source");
     let attic = root.join("attic");
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::create_directory(&source),
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::create_directory(&source),
     )?;
-    console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::create_directory(&attic),
+    console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::create_directory(&attic),
     )?;
     LocalFiles::run(whole(&source.join("legion-original.desktop"), b"original"))?;
     check_sweep(&source, &attic)?;
@@ -371,23 +372,23 @@ mod tests {
     source: &std::path::PathBuf,
     attic: &std::path::PathBuf,
   ) -> Result<(), Box<dyn std::error::Error>> {
-    let backup = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read(attic.join("legion-original.desktop")),
+    let backup = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read(attic.join("legion-original.desktop")),
     )?;
-    let original = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read(source.join("legion-original.desktop")),
+    let original = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read(source.join("legion-original.desktop")),
     )?;
-    let moved = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read(attic.join("legion-Bob's notes.desktop")),
+    let moved = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read(attic.join("legion-Bob's notes.desktop")),
     )?;
-    let unrelated = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read(source.join("legion-unrelated.txt")),
+    let unrelated = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read(source.join("legion-unrelated.txt")),
     )?;
     assert_eq!(backup, b"prior backup");
     assert_eq!(original, b"original");
     assert_eq!(moved, b"move");
     assert_eq!(unrelated, b"leave");
-    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+    LocalFiles::run(console_operating_system_atomic_writes::filesystem::remove_folder_tree(
       root,
     ))?;
     Ok(())

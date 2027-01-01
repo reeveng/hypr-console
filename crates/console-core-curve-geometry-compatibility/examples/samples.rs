@@ -5,11 +5,7 @@ use console_core_never::Never;
 pub struct Samples(u32);
 
 impl Samples {
-  pub fn points<
-    const N: console_core_application_programming_interface_compatibility::NativeSize,
-  >(
-    &mut self,
-  ) -> Result<[(f64, f64); N], Never> {
+  pub fn points<const N: usize>(&mut self) -> Result<[(f64, f64); N], Never> {
     let mut points = [(0.0, 0.0); N];
 
     for (x, y) in &mut points {

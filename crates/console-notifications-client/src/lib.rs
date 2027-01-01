@@ -1,6 +1,5 @@
 //! Desktop notification requests, inbox snapshots and delivery receipts.
 
-pub mod notifications;
 #[cfg(feature = "placement")]
 pub mod placement;
 pub mod reading;

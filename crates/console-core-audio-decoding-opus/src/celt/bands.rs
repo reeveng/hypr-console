@@ -256,13 +256,6 @@ fn decode_pulses(
 }
 
 #[derive(Clone, Copy)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  expect(
-    explicit067_no_unit_less_quantity,
-    reason = "sine and cosine are direction ratios for the spreading rotation"
-  )
-)]
 struct Rotation {
   stride: u32,
   cosine: f32,
@@ -535,13 +528,6 @@ fn low16(value: i32) -> Result<i32, Never> {
   Ok(value.wrapping_shl(16).wrapping_shr(16))
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit024_no_swappable_params",
-  allow(
-    explicit024_no_swappable_params,
-    reason = "a product is commutative, so its two factors taken in either order are the same call"
-  )
-)]
 fn frac_mul16(a: i32, b: i32) -> Result<i32, Never> {
   let Ok(a_2) = low16(a);
   let Ok(b_2) = low16(b);

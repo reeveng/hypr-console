@@ -27,13 +27,13 @@ use std::ffi::{OsStr, OsString};
 use std::io;
 use std::path::{Path, PathBuf};
 
-use console_core_atomic_writes::Effect;
-use console_core_atomic_writes::filesystem::{self, FileSystem};
-use console_core_external_programs::Program;
+use console_operating_system_atomic_writes::Effect;
+use console_operating_system_atomic_writes::filesystem::{self, FileSystem};
+use console_device_external_programs::Program;
 use console_core_file_names::Stored;
 use console_core_never::Never;
-use console_core_places::{Folder, Locations};
-use console_repository::RelativePath;
+use console_device_locations::{Folder, Locations};
+use console_operating_system_relative_paths::RelativePath;
 
 use crate::store::Kind;
 
@@ -72,10 +72,10 @@ pub fn into<Places: Locations, Files: FileSystem>(
 }
 
 fn book_folder(places: &mut impl Locations) -> Result<PathBuf, Never> {
-  let Ok(location) = console_core_places::home().run(places);
+  let Ok(location) = console_device_locations::home().run(places);
 
   match location {
-    Some(home) => console_core_places::books_under(&home),
+    Some(home) => console_device_locations::books_under(&home),
     None => {
       console_core_logging::warn!("console-downloads: no HOME; a book is fetched into here");
       Ok(PathBuf::new())
@@ -340,7 +340,7 @@ pub trait DownloadNames {
   fn names(&mut self, folder: &Path) -> io::Result<impl Iterator<Item = OsString>>;
 }
 
-impl DownloadNames for console_core_atomic_writes::LocalFiles {
+impl DownloadNames for console_operating_system_atomic_writes::LocalFiles {
   fn names(&mut self, folder: &Path) -> io::Result<impl Iterator<Item = OsString>> {
     let entries = filesystem::read_directory(folder).run(self)?;
     Ok(entries.flatten().map(|entry| entry.file_name()))

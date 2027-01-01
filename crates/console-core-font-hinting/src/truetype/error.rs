@@ -79,7 +79,13 @@ impl HintError {
     }
 
     let (opcode, colon) = match self.opcode {
-      Some(opcode) => (opcode.name(), ":"),
+      Some(opcode) => (
+        {
+          let Ok(parsed) = opcode.name();
+          parsed
+        },
+        ":",
+      ),
       None => ("", ""),
     };
     write!(f, "@{}:{opcode}{colon} {}", self.pc, self.kind)

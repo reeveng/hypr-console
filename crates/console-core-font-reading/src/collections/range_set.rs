@@ -19,13 +19,6 @@ pub struct RangeSet<T> {
 }
 
 pub trait OrdAdjacency {
-  #[cfg_attr(
-    dylint_lib = "explicit007_no_bool_return",
-    expect(
-      explicit007_no_bool_return,
-      reason = "the published `OrdAdjacency::are_adjacent` trait method retains the Boolean result used by existing predicate callers and implementations"
-    )
-  )]
   fn are_adjacent(self, rhs: Self) -> bool;
 }
 
@@ -33,39 +26,20 @@ impl<T> RangeSet<T>
 where
   T: Ord + Copy + OrdAdjacency,
 {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `RangeSet::is_empty` method returns `bool` directly in the existing parser interface"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit007_no_bool_return",
-    expect(
-      explicit007_no_bool_return,
-      reason = "the published `RangeSet::is_empty` method retains the Boolean result used by existing predicate callers and implementations"
-    )
-  )]
-  pub fn is_empty(&self) -> bool {
-    self.ranges.is_empty()
+  pub fn is_empty(&self) -> Result<crate::Emptiness, console_core_never::Never> {
+    let Ok(count) = console_core_number_conversion::fixed_index(self.ranges.len());
+    crate::Emptiness::of_count(count)
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `RangeSet::insert` method is called through its existing unit-returning signature"
-    )
-  )]
-  pub fn insert(&mut self, range: RangeInclusive<T>) {
+  pub fn insert(&mut self, range: RangeInclusive<T>) -> Result<(), console_core_never::Never> {
     match ::core::cmp::PartialOrd::partial_cmp(&(range.end()), &(range.start())) {
       Some(::core::cmp::Ordering::Less) => {}
       Some(::core::cmp::Ordering::Equal | ::core::cmp::Ordering::Greater) | None => {
         let Ok(()) = self.insert_ordered(*range.start(), *range.end());
       }
     }
+
+    Ok(())
   }
 
   fn insert_ordered(&mut self, start: T, end: T) -> Result<(), console_core_never::Never> {
@@ -224,36 +198,32 @@ where
   }
 
   #[must_use = "iterators are lazy and must be consumed"]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `RangeSet::iter` method returns its iterator or trait value directly for existing callers to compose"
-    )
-  )]
-  pub fn iter(&'_ self) -> impl Iterator<Item = RangeInclusive<T>> + '_ {
-    self.ranges.iter().map(|(a, b)| *a..=*b)
+  pub fn iter(
+    &'_ self,
+  ) -> Result<impl Iterator<Item = RangeInclusive<T>> + '_, console_core_never::Never> {
+    Ok(self.ranges.iter().map(|(a, b)| *a..=*b))
   }
 
   #[must_use = "iterators are lazy and must be consumed"]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `RangeSet::intersection` method returns its iterator or trait value directly for existing callers to compose"
-    )
-  )]
   pub fn intersection<'a>(
     &'a self,
     other: &'a Self,
-  ) -> impl Iterator<Item = RangeInclusive<T>> + 'a {
+  ) -> Result<impl Iterator<Item = RangeInclusive<T>> + 'a, console_core_never::Never> {
     let Ok(left_count) = console_core_number_conversion::wrapped::<_, u64>(self.ranges.len());
     let Ok(right_count) = console_core_number_conversion::wrapped::<_, u64>(other.ranges.len());
-    IntersectionIter {
-      it_a: self.iter().peekable(),
-      it_b: other.iter().peekable(),
+    Ok(IntersectionIter {
+      it_a: {
+        let Ok(parsed) = self.iter();
+        parsed
+      }
+      .peekable(),
+      it_b: {
+        let Ok(parsed) = other.iter();
+        parsed
+      }
+      .peekable(),
       steps_remaining: left_count.within_limits_add(right_count),
-    }
+    })
   }
 
   #[must_use]
@@ -289,7 +259,7 @@ where
 {
   fn extend<I: IntoIterator<Item = RangeInclusive<T>>>(&mut self, iter: I) {
     for range in iter {
-      self.insert(range);
+      let Ok(()) = self.insert(range);
     }
   }
 }
@@ -488,126 +458,238 @@ mod test {
   #[test]
   fn insert_invalid() {
     let mut map: RangeSet<u32> = Default::default();
-    map.insert(core::ops::RangeInclusive::new(12, 11));
-    assert_eq!(map.iter().collect::<Vec<_>>(), vec![],);
+    let Ok(()) = map.insert(core::ops::RangeInclusive::new(12, 11));
+    assert_eq!(
+      {
+        let Ok(parsed) = map.iter();
+        parsed
+      }
+      .collect::<Vec<_>>(),
+      vec![],
+    );
   }
 
   #[test]
   fn insert_non_overlapping() {
     let mut map: RangeSet<u32> = Default::default();
 
-    map.insert(11..=11);
-    map.insert(2..=3);
-    map.insert(6..=9);
+    let Ok(()) = map.insert(11..=11);
+    let Ok(()) = map.insert(2..=3);
+    let Ok(()) = map.insert(6..=9);
 
-    assert_eq!(map.iter().collect::<Vec<_>>(), vec![2..=3, 6..=9, 11..=11],);
+    assert_eq!(
+      {
+        let Ok(parsed) = map.iter();
+        parsed
+      }
+      .collect::<Vec<_>>(),
+      vec![2..=3, 6..=9, 11..=11],
+    );
   }
 
   #[test]
   fn insert_subset_before() {
     let mut map: RangeSet<u32> = Default::default();
 
-    map.insert(2..=8);
-    map.insert(3..=7);
+    let Ok(()) = map.insert(2..=8);
+    let Ok(()) = map.insert(3..=7);
 
-    assert_eq!(map.iter().collect::<Vec<_>>(), vec![2..=8],);
+    assert_eq!(
+      {
+        let Ok(parsed) = map.iter();
+        parsed
+      }
+      .collect::<Vec<_>>(),
+      vec![2..=8],
+    );
   }
 
   #[test]
   fn insert_subset_after() {
     let mut map: RangeSet<u32> = Default::default();
 
-    map.insert(2..=8);
-    map.insert(2..=7);
-    map.insert(2..=8);
+    let Ok(()) = map.insert(2..=8);
+    let Ok(()) = map.insert(2..=7);
+    let Ok(()) = map.insert(2..=8);
 
-    assert_eq!(map.iter().collect::<Vec<_>>(), vec![2..=8],);
+    assert_eq!(
+      {
+        let Ok(parsed) = map.iter();
+        parsed
+      }
+      .collect::<Vec<_>>(),
+      vec![2..=8],
+    );
   }
 
   #[test]
   fn insert_overlapping_before() {
     let mut map: RangeSet<u32> = Default::default();
 
-    map.insert(2..=8);
-    map.insert(7..=11);
+    let Ok(()) = map.insert(2..=8);
+    let Ok(()) = map.insert(7..=11);
 
-    assert_eq!(map.iter().collect::<Vec<_>>(), vec![2..=11],);
+    assert_eq!(
+      {
+        let Ok(parsed) = map.iter();
+        parsed
+      }
+      .collect::<Vec<_>>(),
+      vec![2..=11],
+    );
   }
 
   #[test]
   fn insert_overlapping_after() {
     let mut map: RangeSet<u32> = Default::default();
-    map.insert(10..=14);
-    map.insert(7..=11);
-    assert_eq!(map.iter().collect::<Vec<_>>(), vec![7..=14],);
+    let Ok(()) = map.insert(10..=14);
+    let Ok(()) = map.insert(7..=11);
+    assert_eq!(
+      {
+        let Ok(parsed) = map.iter();
+        parsed
+      }
+      .collect::<Vec<_>>(),
+      vec![7..=14],
+    );
 
     let mut map_2: RangeSet<u32> = Default::default();
-    map_2.insert(10..=14);
-    map_2.insert(10..=17);
-    assert_eq!(map_2.iter().collect::<Vec<_>>(), vec![10..=17],);
+    let Ok(()) = map_2.insert(10..=14);
+    let Ok(()) = map_2.insert(10..=17);
+    assert_eq!(
+      {
+        let Ok(parsed) = map_2.iter();
+        parsed
+      }
+      .collect::<Vec<_>>(),
+      vec![10..=17],
+    );
   }
 
   #[test]
   fn insert_overlapping_multiple_after() {
     let mut map: RangeSet<u32> = Default::default();
-    map.insert(10..=14);
-    map.insert(16..=17);
-    map.insert(7..=16);
-    assert_eq!(map.iter().collect::<Vec<_>>(), vec![7..=17],);
+    let Ok(()) = map.insert(10..=14);
+    let Ok(()) = map.insert(16..=17);
+    let Ok(()) = map.insert(7..=16);
+    assert_eq!(
+      {
+        let Ok(parsed) = map.iter();
+        parsed
+      }
+      .collect::<Vec<_>>(),
+      vec![7..=17],
+    );
 
     let mut map_2: RangeSet<u32> = Default::default();
-    map_2.insert(10..=14);
-    map_2.insert(16..=17);
-    map_2.insert(10..=16);
-    assert_eq!(map_2.iter().collect::<Vec<_>>(), vec![10..=17],);
+    let Ok(()) = map_2.insert(10..=14);
+    let Ok(()) = map_2.insert(16..=17);
+    let Ok(()) = map_2.insert(10..=16);
+    assert_eq!(
+      {
+        let Ok(parsed) = map_2.iter();
+        parsed
+      }
+      .collect::<Vec<_>>(),
+      vec![10..=17],
+    );
 
     let mut map_3: RangeSet<u32> = Default::default();
-    map_3.insert(10..=14);
-    map_3.insert(16..=17);
-    map_3.insert(10..=17);
-    assert_eq!(map_3.iter().collect::<Vec<_>>(), vec![10..=17],);
+    let Ok(()) = map_3.insert(10..=14);
+    let Ok(()) = map_3.insert(16..=17);
+    let Ok(()) = map_3.insert(10..=17);
+    assert_eq!(
+      {
+        let Ok(parsed) = map_3.iter();
+        parsed
+      }
+      .collect::<Vec<_>>(),
+      vec![10..=17],
+    );
   }
 
   #[test]
   fn insert_overlapping_before_and_after() {
     let mut map: RangeSet<u32> = Default::default();
 
-    map.insert(6..=8);
-    map.insert(10..=14);
-    map.insert(16..=20);
+    let Ok(()) = map.insert(6..=8);
+    let Ok(()) = map.insert(10..=14);
+    let Ok(()) = map.insert(16..=20);
 
-    map.insert(7..=19);
+    let Ok(()) = map.insert(7..=19);
 
-    assert_eq!(map.iter().collect::<Vec<_>>(), vec![6..=20],);
+    assert_eq!(
+      {
+        let Ok(parsed) = map.iter();
+        parsed
+      }
+      .collect::<Vec<_>>(),
+      vec![6..=20],
+    );
   }
 
   #[test]
   fn insert_joins_adjacent() {
     let mut map: RangeSet<u32> = Default::default();
-    map.insert(6..=8);
-    map.insert(9..=10);
-    assert_eq!(map.iter().collect::<Vec<_>>(), vec![6..=10],);
+    let Ok(()) = map.insert(6..=8);
+    let Ok(()) = map.insert(9..=10);
+    assert_eq!(
+      {
+        let Ok(parsed) = map.iter();
+        parsed
+      }
+      .collect::<Vec<_>>(),
+      vec![6..=10],
+    );
 
     let mut map_2: RangeSet<u32> = Default::default();
-    map_2.insert(9..=10);
-    map_2.insert(6..=8);
-    assert_eq!(map_2.iter().collect::<Vec<_>>(), vec![6..=10],);
+    let Ok(()) = map_2.insert(9..=10);
+    let Ok(()) = map_2.insert(6..=8);
+    assert_eq!(
+      {
+        let Ok(parsed) = map_2.iter();
+        parsed
+      }
+      .collect::<Vec<_>>(),
+      vec![6..=10],
+    );
 
     let mut map_3: RangeSet<u32> = Default::default();
-    map_3.insert(6..=8);
-    map_3.insert(10..=10);
-    map_3.insert(9..=9);
-    assert_eq!(map_3.iter().collect::<Vec<_>>(), vec![6..=10],);
+    let Ok(()) = map_3.insert(6..=8);
+    let Ok(()) = map_3.insert(10..=10);
+    let Ok(()) = map_3.insert(9..=9);
+    assert_eq!(
+      {
+        let Ok(parsed) = map_3.iter();
+        parsed
+      }
+      .collect::<Vec<_>>(),
+      vec![6..=10],
+    );
   }
 
   #[test]
   fn from_iter_and_extend() {
     let mut map: RangeSet<u32> = [2..=5, 13..=64, 7..=9].into_iter().collect();
-    assert_eq!(map.iter().collect::<Vec<_>>(), vec![2..=5, 7..=9, 13..=64],);
+    assert_eq!(
+      {
+        let Ok(parsed) = map.iter();
+        parsed
+      }
+      .collect::<Vec<_>>(),
+      vec![2..=5, 7..=9, 13..=64],
+    );
 
     map.extend([6..=17, 100..=101]);
 
-    assert_eq!(map.iter().collect::<Vec<_>>(), vec![2..=64, 100..=101],);
+    assert_eq!(
+      {
+        let Ok(parsed) = map.iter();
+        parsed
+      }
+      .collect::<Vec<_>>(),
+      vec![2..=64, 100..=101],
+    );
   }
 
   #[test]
@@ -617,7 +699,21 @@ mod test {
 
     let expected = vec![2..=3, 5..=5, 7..=8, 13..=64];
 
-    assert_eq!(a.intersection(&b).collect::<Vec<_>>(), expected);
-    assert_eq!(b.intersection(&a).collect::<Vec<_>>(), expected);
+    assert_eq!(
+      {
+        let Ok(parsed) = a.intersection(&b);
+        parsed
+      }
+      .collect::<Vec<_>>(),
+      expected
+    );
+    assert_eq!(
+      {
+        let Ok(parsed) = b.intersection(&a);
+        parsed
+      }
+      .collect::<Vec<_>>(),
+      expected
+    );
   }
 }

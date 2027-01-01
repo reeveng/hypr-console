@@ -19,8 +19,8 @@ use std::collections::BTreeMap;
 use console_compositor::DispatchResult;
 use console_core_never::Never;
 use console_input_bindings::bound::{Binding, Input, Played, Shortcut};
-use console_input_controller::actions::{Action, ButtonPress, MappedAction, Table};
-use console_input_controller::effect;
+use console_input_actions::actions::{Action, ButtonPress, MappedAction, Table};
+use console_input_actions::effect;
 use console_input_gamepad::devices::Has;
 use console_input_gamepad::front::Front;
 use console_input_gamepad::vocabulary::spoken_for;
@@ -376,7 +376,7 @@ fn capitalised(does: &str) -> Result<String, Never> {
 #[cfg(test)]
 mod tests {
   use console_core_arithmetic::WithinLimitsAdd;
-  use console_core_external_programs::Program;
+  use console_device_external_programs::Program;
 
   use super::*;
   use std::collections::BTreeSet;

@@ -354,25 +354,11 @@ impl<'kernel> FrameMapping<'kernel> {
   }
 
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "this accessor preserves the native paging callers' public mapping-token interface"
-    )
-  )]
   pub fn address(&self) -> u64 {
     self.address
   }
 
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "this accessor preserves the native paging callers' public mapping-token interface"
-    )
-  )]
   pub fn access(&self) -> MappingAccess {
     self.access
   }
@@ -427,13 +413,6 @@ impl QueuedBytes {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit066_no_heap_after_init",
-  expect(
-    explicit066_no_heap_after_init,
-    reason = "ordinary channel buffers are bounded by MESSAGE_BYTES_LIMIT and allocation failure is returned before the queue changes"
-  )
-)]
 fn copy_message_bytes(bytes: &[u8]) -> Result<Vec<u8>, HandleError> {
   let mut copy = Vec::new();
   copy
@@ -755,13 +734,6 @@ impl Kernel {
 
   #[doc = "Boots with an explicit reserve for the contents of nonempty memory objects."]
   #[doc = "Physical frames have their own backing and use no reserve."]
-  #[cfg_attr(
-    dylint_lib = "explicit051_no_machine_width",
-    expect(
-      explicit051_no_machine_width,
-      reason = "the existing public boot interface takes a native allocation count; internal sizes are fixed-width"
-    )
-  )]
   pub fn boot_with_memory_backing(
     memory: ByteCount,
     byte_limit: ByteCount,
@@ -1672,13 +1644,6 @@ impl Kernel {
   where
     F: FnMut(&mut Self, T, &mut Vec<T>) -> Result<(), HandleError>,
   {
-    #[cfg_attr(
-      dylint_lib = "explicit066_no_heap_after_init",
-      expect(
-        explicit066_no_heap_after_init,
-        reason = "iteration starts without allocating; pending work is bounded by the jobs and handles charged to the boot memory budget"
-      )
-    )]
     let mut pending = Vec::new();
     let Ok(objects) = fixed_index(self.objects.len());
     let limit = objects.within_limits_multiply(2).within_limits_add(1);

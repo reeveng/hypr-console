@@ -51,179 +51,85 @@ impl PointFlags {
   const OFF_CURVE_CUBIC: u8 = SimpleGlyphFlags::CUBIC.bits;
   const CURVE_MASK: u8 = Self::ON_CURVE | Self::OFF_CURVE_CUBIC;
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `PointFlags::on_curve` method supports direct construction or chaining with its existing Self return"
-    )
-  )]
-  pub const fn on_curve() -> Self {
-    Self(Self::ON_CURVE)
+  pub const fn on_curve() -> Result<Self, console_core_never::Never> {
+    Ok(Self(Self::ON_CURVE))
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `PointFlags::off_curve_quad` method supports direct construction or chaining with its existing Self return"
-    )
-  )]
-  pub const fn off_curve_quad() -> Self {
-    Self(0)
+  pub const fn off_curve_quad() -> Result<Self, console_core_never::Never> {
+    Ok(Self(0))
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `PointFlags::off_curve_cubic` method supports direct construction or chaining with its existing Self return"
-    )
-  )]
-  pub const fn off_curve_cubic() -> Self {
-    Self(Self::OFF_CURVE_CUBIC)
+  pub const fn off_curve_cubic() -> Result<Self, console_core_never::Never> {
+    Ok(Self(Self::OFF_CURVE_CUBIC))
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `PointFlags::from_bits` method supports direct construction or chaining with its existing Self return"
-    )
-  )]
-  pub const fn from_bits(bits: u8) -> Self {
-    Self(bits & Self::CURVE_MASK)
+  pub const fn from_bits(bits: u8) -> Result<Self, console_core_never::Never> {
+    Ok(Self(bits & Self::CURVE_MASK))
   }
 
   #[inline]
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `PointFlags::curve_membership` method returns `CurveMembership` directly in the existing parser interface"
-    )
-  )]
-  pub const fn curve_membership(self) -> CurveMembership {
-    match self.0 & Self::ON_CURVE {
+  pub const fn curve_membership(self) -> Result<CurveMembership, console_core_never::Never> {
+    Ok(match self.0 & Self::ON_CURVE {
       0 => CurveMembership::OffCurve,
       _ => CurveMembership::OnCurve,
-    }
+    })
   }
 
   #[inline]
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `PointFlags::point_control` method returns `PointControl` directly in the existing parser interface"
-    )
-  )]
-  pub const fn point_control(self) -> PointControl {
-    match self.0 & Self::CURVE_MASK {
+  pub const fn point_control(self) -> Result<PointControl, console_core_never::Never> {
+    Ok(match self.0 & Self::CURVE_MASK {
       0 => PointControl::Quadratic,
       Self::ON_CURVE => PointControl::None,
       _cubic => PointControl::Cubic,
-    }
+    })
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `PointFlags::flip_on_curve` method is called through its existing unit-returning signature"
-    )
-  )]
-  pub fn flip_on_curve(&mut self) {
+  pub fn flip_on_curve(&mut self) -> Result<(), console_core_never::Never> {
     self.0 ^= 1;
+
+    Ok(())
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `PointFlags::set_on_curve` method is called through its existing unit-returning signature"
-    )
-  )]
-  pub fn set_on_curve(&mut self) {
+  pub fn set_on_curve(&mut self) -> Result<(), console_core_never::Never> {
     self.0 |= Self::ON_CURVE;
+
+    Ok(())
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `PointFlags::clear_on_curve` method is called through its existing unit-returning signature"
-    )
-  )]
-  pub fn clear_on_curve(&mut self) {
+  pub fn clear_on_curve(&mut self) -> Result<(), console_core_never::Never> {
     self.0 &= !Self::ON_CURVE;
+
+    Ok(())
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `PointFlags::marker_presence` method returns `Presence` directly in the existing parser interface"
-    )
-  )]
-  pub fn marker_presence(self, marker: PointMarker) -> Presence {
-    match self.0 & marker.0 {
+  pub fn marker_presence(
+    self,
+    marker: PointMarker,
+  ) -> Result<Presence, console_core_never::Never> {
+    Ok(match self.0 & marker.0 {
       0 => Presence::Absent,
       _ => Presence::Present,
-    }
+    })
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `PointFlags::set_marker` method is called through its existing unit-returning signature"
-    )
-  )]
-  pub fn set_marker(&mut self, marker: PointMarker) {
+  pub fn set_marker(&mut self, marker: PointMarker) -> Result<(), console_core_never::Never> {
     self.0 |= marker.0;
+
+    Ok(())
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `PointFlags::clear_marker` method is called through its existing unit-returning signature"
-    )
-  )]
-  pub fn clear_marker(&mut self, marker: PointMarker) {
-    self.0 &= !marker.0
+  pub fn clear_marker(&mut self, marker: PointMarker) -> Result<(), console_core_never::Never> {
+    self.0 &= !marker.0;
+
+    Ok(())
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `PointFlags::without_markers` method supports direct construction or chaining with its existing Self return"
-    )
-  )]
-  pub const fn without_markers(self) -> Self {
-    Self(self.0 & Self::CURVE_MASK)
+  pub const fn without_markers(self) -> Result<Self, console_core_never::Never> {
+    Ok(Self(self.0 & Self::CURVE_MASK))
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `PointFlags::to_bits` method returns `u8` directly in the existing parser interface"
-    )
-  )]
-  pub const fn to_bits(self) -> u8 {
-    self.0
+  pub const fn to_bits(self) -> Result<u8, console_core_never::Never> {
+    Ok(self.0)
   }
 }
 
@@ -244,69 +150,48 @@ pub trait PointCoord:
 
   fn from_i32(x: i32) -> Self;
 
-  #[cfg_attr(
-    dylint_lib = "explicit067_no_unit_less_quantity",
-    expect(
-      explicit067_no_unit_less_quantity,
-      reason = "external PointCoord implementations return an f32 glyph coordinate through this published trait"
-    )
-  )]
   fn to_f32(self) -> f32;
 
   fn midpoint(self, other: Self) -> Self;
 }
 
 impl<'a> SimpleGlyph<'a> {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `SimpleGlyph::num_points` method returns `u64` directly in the existing parser interface"
-    )
-  )]
-  pub fn num_points(&self) -> u64 {
-    match ({
-      let Ok(explicit_value) = self.end_pts_of_contours();
-      explicit_value
-    })
-    .last()
-    .map(|last| {
-      let Ok(value_1) = last.get();
+  pub fn num_points(&self) -> Result<u64, console_core_never::Never> {
+    Ok(
+      match ({
+        let Ok(explicit_value) = self.end_pts_of_contours();
+        explicit_value
+      })
+      .last()
+      .map(|last| {
+        let Ok(value_1) = last.get();
 
-      ::core::primitive::u64::wrapping_add(
-        {
-          let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(value_1);
-          migrated_value
-        },
-        1,
-      )
-    }) {
-      ::core::option::Option::Some(present) => present,
-      ::core::option::Option::None => 0,
-    }
+        ::core::primitive::u64::wrapping_add(
+          {
+            let Ok(migrated_value) = console_core_number_conversion::wrapped::<_, u64>(value_1);
+            migrated_value
+          },
+          1,
+        )
+      }) {
+        ::core::option::Option::Some(present) => present,
+        ::core::option::Option::None => 0,
+      },
+    )
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `SimpleGlyph::overlap_flag` method returns `Presence` directly in the existing parser interface"
-    )
-  )]
-  pub fn overlap_flag(&self) -> Presence {
+  pub fn overlap_flag(&self) -> Result<Presence, console_core_never::Never> {
     let Ok(glyph_data) = self.glyph_data();
     let Ok(data) = FontData::new(glyph_data);
 
-    match data.read_at::<SimpleGlyphFlags>(0) {
+    Ok(match data.read_at::<SimpleGlyphFlags>(0) {
       Ok(flag) => {
         let Ok(overlap) = flag.contains(SimpleGlyphFlags::OVERLAP_SIMPLE);
 
         overlap
       }
       Err(_unreadable) => Presence::Absent,
-    }
+    })
   }
 
   pub fn read_points_fast<C: PointCoord>(
@@ -314,7 +199,8 @@ impl<'a> SimpleGlyph<'a> {
     points: &mut [Point<C>],
     flags: &mut [PointFlags],
   ) -> Result<(), ReadError> {
-    let Ok(count) = console_core_number_conversion::index(self.num_points());
+    let Ok(parsed_num_points) = self.num_points();
+    let Ok(count) = console_core_number_conversion::index(parsed_num_points);
 
     match crate::Presence::from((&points.len(), &flags.len()) == (&count, &count)) {
       crate::Presence::Present => {}
@@ -365,24 +251,20 @@ impl<'a> SimpleGlyph<'a> {
   }
 
   #[must_use = "iterators are lazy and must be consumed"]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `SimpleGlyph::points` method returns its iterator or trait value directly for existing callers to compose"
-    )
-  )]
-  pub fn points(&self) -> impl Iterator<Item = CurvePoint> + 'a + Clone + use<'a> {
+  pub fn points(
+    &self,
+  ) -> Result<impl Iterator<Item = CurvePoint> + 'a + Clone + use<'a>, console_core_never::Never>
+  {
     let Ok(points_impl) = self.points_impl();
 
-    match points_impl {
+    Ok(match points_impl {
       ::core::option::Option::Some(option_value) => option_value,
       ::core::option::Option::None => {
         let Ok(point_iter) = PointIter::new(&[], &[], &[]);
 
         point_iter
       }
-    }
+    })
   }
 
   #[must_use]
@@ -433,60 +315,19 @@ pub struct CurvePoint {
 }
 
 impl CurvePoint {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `CurvePoint::new` method supports direct construction or chaining with its existing Self return"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "the published `CurvePoint::new` method retains the positional argument order for `x`, `y`, `membership`"
-    )
-  )]
-  pub fn new(x: i16, y: i16, membership: CurveMembership) -> Self {
-    Self { x, y, membership }
+  pub fn new(
+    x: i16,
+    y: i16,
+    membership: CurveMembership,
+  ) -> Result<Self, console_core_never::Never> {
+    Ok(Self { x, y, membership })
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `CurvePoint::on_curve` method supports direct construction or chaining with its existing Self return"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "the published `CurvePoint::on_curve` method retains the positional argument order for `x`, `y`"
-    )
-  )]
-  pub fn on_curve(x: i16, y: i16) -> Self {
+  pub fn on_curve(x: i16, y: i16) -> Result<Self, console_core_never::Never> {
     Self::new(x, y, CurveMembership::OnCurve)
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `CurvePoint::off_curve` method supports direct construction or chaining with its existing Self return"
-    )
-  )]
-  #[cfg_attr(
-    dylint_lib = "explicit024_no_swappable_params",
-    expect(
-      explicit024_no_swappable_params,
-      reason = "the published `CurvePoint::off_curve` method retains the positional argument order for `x`, `y`"
-    )
-  )]
-  pub fn off_curve(x: i16, y: i16) -> Self {
+  pub fn off_curve(x: i16, y: i16) -> Result<Self, console_core_never::Never> {
     Self::new(x, y, CurveMembership::OffCurve)
   }
 }
@@ -515,7 +356,8 @@ impl Iterator for PointIter<'_> {
       Presence::Absent => CurveMembership::OffCurve,
     };
 
-    Some(CurvePoint::new(self.cur_x, self.cur_y, membership))
+    let Ok(parsed_new) = CurvePoint::new(self.cur_x, self.cur_y, membership);
+    Some(parsed_new)
   }
 }
 
@@ -867,14 +709,10 @@ pub enum Anchor {
 
 impl<'a> CompositeGlyph<'a> {
   #[must_use = "iterators are lazy and must be consumed"]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `CompositeGlyph::components` method returns its iterator or trait value directly for existing callers to compose"
-    )
-  )]
-  pub fn components(&self) -> impl Iterator<Item = Component> + 'a + Clone + use<'a> {
+  pub fn components(
+    &self,
+  ) -> Result<impl Iterator<Item = Component> + 'a + Clone + use<'a>, console_core_never::Never>
+  {
     let Ok(value_14) = FontData::new({
       let Ok(explicit_value) = self.component_data();
       explicit_value
@@ -882,27 +720,23 @@ impl<'a> CompositeGlyph<'a> {
 
     let Ok(value_29) = value_14.cursor();
 
-    ComponentIter {
+    Ok(ComponentIter {
       cur_flags: ({
         let Ok(explicit_value) = CompositeGlyphFlags::empty();
         explicit_value
       }),
       remaining: Presence::Present,
       cursor: value_29,
-    }
+    })
   }
 
   #[must_use = "iterators are lazy and must be consumed"]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `CompositeGlyph::component_glyphs_and_flags` method returns its iterator or trait value directly for existing callers to compose"
-    )
-  )]
   pub fn component_glyphs_and_flags(
     &self,
-  ) -> impl Iterator<Item = (GlyphId16, CompositeGlyphFlags)> + 'a + Clone + use<'a> {
+  ) -> Result<
+    impl Iterator<Item = (GlyphId16, CompositeGlyphFlags)> + 'a + Clone + use<'a>,
+    console_core_never::Never,
+  > {
     let Ok(value_15) = FontData::new({
       let Ok(explicit_value) = self.component_data();
       explicit_value
@@ -910,25 +744,19 @@ impl<'a> CompositeGlyph<'a> {
 
     let Ok(value_30) = value_15.cursor();
 
-    ComponentGlyphIdFlagsIter {
+    Ok(ComponentGlyphIdFlagsIter {
       cur_flags: ({
         let Ok(explicit_value) = CompositeGlyphFlags::empty();
         explicit_value
       }),
       remaining: Presence::Present,
       cursor: value_30,
-    }
+    })
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `CompositeGlyph::count_and_instructions` method returns its tuple directly for existing callers to destructure"
-    )
-  )]
-  pub fn count_and_instructions(&self) -> (u64, Option<&'a [u8]>) {
+  pub fn count_and_instructions(
+    &self,
+  ) -> Result<(u64, Option<&'a [u8]>), console_core_never::Never> {
     let Ok(value_16) = FontData::new({
       let Ok(explicit_value) = self.component_data();
       explicit_value
@@ -954,7 +782,7 @@ impl<'a> CompositeGlyph<'a> {
       Presence::Present => {
         let length = match iter.cursor.read::<u16>() {
           Ok(length) => length,
-          Err(_truncated_length) => return (count, None),
+          Err(_truncated_length) => return Ok((count, None)),
         };
 
         iter
@@ -964,19 +792,12 @@ impl<'a> CompositeGlyph<'a> {
       }
       Presence::Absent => None,
     };
-    (count, instructions)
+    Ok((count, instructions))
   }
 
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `CompositeGlyph::instructions` method returns the optional value directly to callers that match its presence"
-    )
-  )]
-  pub fn instructions(&self) -> Option<&'a [u8]> {
-    self.count_and_instructions().1
+  pub fn instructions(&self) -> Result<Option<&'a [u8]>, console_core_never::Never> {
+    let Ok(parsed_count_and_instructions) = self.count_and_instructions();
+    Ok(parsed_count_and_instructions.1)
   }
 }
 
@@ -1257,15 +1078,7 @@ impl<'a> SomeTable<'a> for Component {
 }
 
 impl Anchor {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Anchor::compute_flags` method returns `CompositeGlyphFlags` directly in the existing parser interface"
-    )
-  )]
-  pub fn compute_flags(&self) -> CompositeGlyphFlags {
+  pub fn compute_flags(&self) -> Result<CompositeGlyphFlags, console_core_never::Never> {
     const I8_MIN: i16 =
       console_core_number_conversion::const_wrapped_integer!(signed i8 => i16, i8::MIN);
     const I8_MAX: i16 =
@@ -1292,25 +1105,17 @@ impl Anchor {
       },
     }
 
-    flags
+    Ok(flags)
   }
 }
 
 impl Transform {
-  #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the published `Transform::compute_flags` method returns `CompositeGlyphFlags` directly in the existing parser interface"
-    )
-  )]
-  pub fn compute_flags(&self) -> CompositeGlyphFlags {
+  pub fn compute_flags(&self) -> Result<CompositeGlyphFlags, console_core_never::Never> {
     use console_core_schema::{Equivalence, Identity, Schema};
 
     let Ok(scale) = Identity::<F2Dot14>::SCHEMA.equivalent(&self.xx, &self.yy);
 
-    match (self.yx, self.xy, scale, self.xx) {
+    Ok(match (self.yx, self.xy, scale, self.xx) {
       (F2Dot14::ZERO, F2Dot14::ZERO, Equivalence::Different, _) => {
         CompositeGlyphFlags::WE_HAVE_AN_X_AND_Y_SCALE
       }
@@ -1322,7 +1127,7 @@ impl Transform {
         CompositeGlyphFlags::WE_HAVE_A_SCALE
       }
       _skewed => CompositeGlyphFlags::WE_HAVE_A_TWO_BY_TWO,
-    }
+    })
   }
 }
 
@@ -1507,10 +1312,12 @@ mod tests {
       &[3, 7]
     );
     assert_eq!(
-      simple_glyph
-        .points()
-        .map(|pt| (pt.x, pt.y, pt.membership))
-        .collect::<Vec<_>>(),
+      {
+        let Ok(parsed) = simple_glyph.points();
+        parsed
+      }
+      .map(|pt| (pt.x, pt.y, pt.membership))
+      .collect::<Vec<_>>(),
       &[
         (5, 0, CurveMembership::OnCurve),
         (5, 100, CurveMembership::OnCurve),
@@ -1547,8 +1354,8 @@ mod tests {
       .enumerate()
       .flat_map(|(gid, glyph)| match glyph {
         Some(Glyph::Simple(glyph_2)) => match glyph_2.overlap_flag() {
-          Presence::Present => Some(gid),
-          Presence::Absent => None,
+          Ok(Presence::Present) => Some(gid),
+          Ok(Presence::Absent) => None,
         },
         Some(Glyph::Composite(_)) | None => None,
       })
@@ -1569,8 +1376,8 @@ mod tests {
         ::core::option::Option::None | ::core::option::Option::Some(_) => None,
       })
       .flat_map(|(gid, glyph)| {
-        glyph
-          .components()
+        let Ok(parsed_components) = glyph.components();
+        parsed_components
           .enumerate()
           .flat_map(move |(comp_ix, comp)| {
             let Ok(overlap) = comp.flags.contains(CompositeGlyphFlags::OVERLAP_COMPOUND);
@@ -1592,31 +1399,25 @@ mod tests {
     let anchor = Anchor::Offset { x: -128, y: 127 };
     assert_eq!(
       anchor.compute_flags(),
-      CompositeGlyphFlags::ARGS_ARE_XY_VALUES
+      Ok(CompositeGlyphFlags::ARGS_ARE_XY_VALUES)
     );
 
     let anchor_2 = Anchor::Offset { x: -129, y: 127 };
     assert_eq!(
       anchor_2.compute_flags(),
-      CompositeGlyphFlags::ARGS_ARE_XY_VALUES | CompositeGlyphFlags::ARG_1_AND_2_ARE_WORDS
+      Ok(CompositeGlyphFlags::ARGS_ARE_XY_VALUES | CompositeGlyphFlags::ARG_1_AND_2_ARE_WORDS)
     );
     let anchor_3 = Anchor::Offset { x: -1, y: 128 };
     assert_eq!(
       anchor_3.compute_flags(),
-      CompositeGlyphFlags::ARGS_ARE_XY_VALUES | CompositeGlyphFlags::ARG_1_AND_2_ARE_WORDS
+      Ok(CompositeGlyphFlags::ARGS_ARE_XY_VALUES | CompositeGlyphFlags::ARG_1_AND_2_ARE_WORDS)
     );
 
     let anchor_4 = Anchor::Point {
       base: 255,
       component: 20,
     };
-    assert_eq!(
-      anchor_4.compute_flags(),
-      ({
-        let Ok(explicit_value) = CompositeGlyphFlags::empty();
-        explicit_value
-      })
-    );
+    assert_eq!(anchor_4.compute_flags(), CompositeGlyphFlags::empty());
 
     let anchor_5 = Anchor::Point {
       base: 256,
@@ -1625,7 +1426,7 @@ mod tests {
 
     assert_eq!(
       anchor_5.compute_flags(),
-      CompositeGlyphFlags::ARG_1_AND_2_ARE_WORDS
+      Ok(CompositeGlyphFlags::ARG_1_AND_2_ARE_WORDS)
     )
   }
 
@@ -1660,10 +1461,7 @@ mod tests {
         explicit_value
       })
       .compute_flags(),
-      ({
-        let Ok(explicit_value) = CompositeGlyphFlags::empty();
-        explicit_value
-      })
+      CompositeGlyphFlags::empty()
     );
     assert_eq!(
       ({
@@ -1671,7 +1469,7 @@ mod tests {
         explicit_value
       })
       .compute_flags(),
-      CompositeGlyphFlags::WE_HAVE_A_SCALE
+      Ok(CompositeGlyphFlags::WE_HAVE_A_SCALE)
     );
     assert_eq!(
       ({
@@ -1679,7 +1477,7 @@ mod tests {
         explicit_value
       })
       .compute_flags(),
-      CompositeGlyphFlags::WE_HAVE_AN_X_AND_Y_SCALE
+      Ok(CompositeGlyphFlags::WE_HAVE_AN_X_AND_Y_SCALE)
     );
     assert_eq!(
       ({
@@ -1687,7 +1485,7 @@ mod tests {
         explicit_value
       })
       .compute_flags(),
-      CompositeGlyphFlags::WE_HAVE_A_TWO_BY_TWO
+      Ok(CompositeGlyphFlags::WE_HAVE_A_TWO_BY_TWO)
     );
   }
 
@@ -1744,10 +1542,12 @@ mod tests {
       }
     };
     assert_eq!(
-      simple_glyph
-        .points()
-        .map(|pt| (pt.x, pt.y, pt.membership))
-        .collect::<Vec<_>>(),
+      {
+        let Ok(parsed) = simple_glyph.points();
+        parsed
+      }
+      .map(|pt| (pt.x, pt.y, pt.membership))
+      .collect::<Vec<_>>(),
       &[
         (278, 710, CurveMembership::OnCurve),
         (278, 470, CurveMembership::OnCurve),
@@ -1802,10 +1602,10 @@ mod tests {
     let glyph = SimpleGlyph::read(<crate::font_data::FontData<'_> as ::core::convert::From<
       &[::core::primitive::u8],
     >>::from(&*buf))?;
-    assert_eq!(glyph.num_points(), 3);
+    assert_eq!(glyph.num_points(), Ok(3));
 
-    let expected: Vec<_> = glyph
-      .points()
+    let Ok(parsed_points) = glyph.points();
+    let expected: Vec<_> = parsed_points
       .map(|p| {
         (
           ({

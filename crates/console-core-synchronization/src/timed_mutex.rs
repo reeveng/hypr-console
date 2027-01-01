@@ -22,13 +22,6 @@ struct Guard<'a, T> {
 
 impl<T> Drop for Guard<'_, T> {
   fn drop(&mut self) {
-    #[cfg_attr(
-      dylint_lib = "explicit112_blocking_scope",
-      expect(
-        explicit112_blocking_scope,
-        reason = "return the borrowed value even on unwind before waking waiters whose deadlines are still live"
-      )
-    )]
     let previous = core::mem::replace(&mut *self.lock.value.lock(), self.value.take());
     drop(previous);
     self.lock.available.notify_all();
@@ -45,13 +38,6 @@ impl<T> TimedMutex<T> {
 
   #[doc = "Return None if the deadline passes before the work can acquire the value."]
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "the timed acquisition interface preserves the optional callback answer used by existing callers"
-    )
-  )]
   pub fn with_until<R, Time: Copy + ElapsedTime>(
     &self,
     deadline: Time,
@@ -131,13 +117,6 @@ mod tests {
   }
 
   #[test]
-  #[cfg_attr(
-    dylint_lib = "explicit004_no_panic",
-    expect(
-      explicit004_no_panic,
-      reason = "the caught panic exercises the guard release path during unwinding"
-    )
-  )]
   fn a_panicking_borrower_returns_the_value_for_the_next_waiter() {
     let Ok(lock) = TimedMutex::new(1);
     let value = lock.value.lock().take();

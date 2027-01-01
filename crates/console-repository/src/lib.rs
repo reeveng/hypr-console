@@ -16,11 +16,11 @@
 //! program run outside any checkout falls back to.
 
 use std::fmt;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
-pub use console_core_atomic_writes::LocalFiles;
-use console_core_atomic_writes::filesystem::FileSystem;
-use console_core_atomic_writes::{Effect, filesystem};
+pub use console_operating_system_atomic_writes::LocalFiles;
+use console_operating_system_atomic_writes::filesystem::FileSystem;
+use console_operating_system_atomic_writes::{Effect, filesystem};
 use console_core_never::Never;
 
 pub mod distribution;
@@ -79,44 +79,6 @@ pub fn release_root<Dependency: FileSystem>() -> impl Effect<&'static Path, Neve
   }
 }
 
-pub struct RelativePath<'a>(&'a Path);
-
-#[derive(Debug)]
-pub struct InvalidRelativePath(PathBuf);
-
-impl fmt::Display for InvalidRelativePath {
-  fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
-    write!(to, "expected a path below the checkout: {:?}", self.0)
-  }
-}
-
-impl std::error::Error for InvalidRelativePath {}
-
-impl<'a> RelativePath<'a> {
-  pub fn new(path: &'a Path) -> Result<Self, InvalidRelativePath> {
-    let mut parts = path.components();
-
-    match parts.next() {
-      Some(Component::Normal(_)) => {}
-      Some(
-        Component::Prefix(_) | Component::RootDir | Component::CurDir | Component::ParentDir,
-      )
-      | None => return Err(InvalidRelativePath(path.to_path_buf())),
-    }
-
-    match parts.find(|component| !matches!(component, Component::Normal(_))) {
-      Some(_unsupported_component) => Err(InvalidRelativePath(path.to_path_buf())),
-      None => Ok(Self(path)),
-    }
-  }
-}
-
-impl AsRef<Path> for RelativePath<'_> {
-  fn as_ref(&self) -> &Path {
-    self.0
-  }
-}
-
 #[must_use = "this effect does nothing until it is run"]
 pub fn above<Dependency: FileSystem>(
   here: &Path,
@@ -164,24 +126,10 @@ pub trait WorkingDirectory: FileSystem {
 }
 
 impl WorkingDirectory for LocalFiles {
-  #[cfg_attr(
-    dylint_lib = "explicit044_no_ambient_value",
-    allow(
-      explicit044_no_ambient_value,
-      reason = "the provider reads the working directory to select the caller's checkout"
-    )
-  )]
   fn current_directory(&mut self) -> std::io::Result<PathBuf> {
     std::env::current_dir()
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit044_no_ambient_value",
-    allow(
-      explicit044_no_ambient_value,
-      reason = "the provider sets the working directory for child programs"
-    )
-  )]
   fn change_directory(&mut self, at: &Path) -> std::io::Result<()> {
     std::env::set_current_dir(at)
   }

@@ -77,7 +77,7 @@ fn copy_validate_len(
   target: &PixelTarget<'_>,
   source_layout: &RowLayout,
 ) -> Result<(), RowLayoutError> {
-  source_layout.validate_len(picture.len())?;
+  source_layout.validate_slice(picture)?;
   let target_layout = region_layout(
     Rectangle {
       origin: Point::default(),
@@ -85,7 +85,7 @@ fn copy_validate_len(
     },
     target.stride,
   )?;
-  target_layout.validate_len(target.bytes.len())?;
+  target_layout.validate_slice(target.bytes)?;
   Ok(())
 }
 
@@ -151,13 +151,6 @@ enum RowOrder {
   Reversed,
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit056_no_hidden_panic_api",
-  expect(
-    explicit056_no_hidden_panic_api,
-    reason = "the validated source and destination rectangles have the same row width in either half-turn orientation"
-  )
-)]
 fn copy_rows(
   target: PixelTarget<'_>,
   source: PictureRows<'_>,
@@ -198,13 +191,6 @@ mod tests {
   use console_core_geometry::Containment;
 
   #[test]
-  #[cfg_attr(
-    dylint_lib = "explicit088_no_arriving_length",
-    expect(
-      explicit088_no_arriving_length,
-      reason = "the test buffer size comes from a fixed panel and two fixed row strides"
-    )
-  )]
   fn an_offset_region_matches_point_projection_with_odd_or_aligned_stride()
   -> Result<(), RowLayoutError> {
     let panel: Size<u32> = Size {

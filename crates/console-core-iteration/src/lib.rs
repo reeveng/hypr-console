@@ -101,13 +101,6 @@ pub fn iterate<State, Exit>(
 }
 
 #[doc = "Return the last state if the step source ends before Halt. Use this when the caller must recover a resource such as a lock guard on every exit."]
-#[cfg_attr(
-  dylint_lib = "explicit055_no_unbounded_loop",
-  expect(
-    explicit055_no_unbounded_loop,
-    reason = "the caller carries any deadline or step budget in State and decides when to halt"
-  )
-)]
 pub fn iterate_retaining<State, Exit>(
   state: State,
   step: impl Fn(State) -> Result<Step<State, Exit>, Never>,

@@ -15,7 +15,7 @@
 //! active one, so the card opens for it and the first to open it holds it.
 
 use console_core_computer_concepts::Equality;
-use std::ffi::{OsStr, c_int, c_ulong, c_void};
+use std::ffi::{c_int, c_ulong, c_void};
 use std::fs::File;
 use std::io;
 use std::os::fd::AsRawFd;
@@ -229,13 +229,6 @@ fn address<T>(list: &mut [T]) -> Result<u64, Never> {
   fitted::<_, u64>(list.as_mut_ptr().addr())
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit088_no_arriving_length",
-  expect(
-    explicit088_no_arriving_length,
-    reason = "counts above MAX_QUERY_ENTRIES are refused before converting to a native allocation length"
-  )
-)]
 fn query_entries<T: Clone>(count: u32, default: T) -> Result<Vec<T>, Unshown> {
   match count {
     0..=MAX_QUERY_ENTRIES => {}
@@ -254,37 +247,31 @@ fn query_entries<T: Clone>(count: u32, default: T) -> Result<Vec<T>, Unshown> {
 
 impl Display {
   pub fn open() -> Result<Display, Unshown> {
-    use rustix::fs::FileType;
+    use console_operating_system_files_local::transactions::DeviceKind;
 
     let directory = transactions::open_directory_no_follow(Path::new(CARDS))
-      .map_err(|why| Unshown::Query("open the device directory", io::Error::from(why)))?;
+      .map_err(|why| Unshown::Query("open the device directory", why))?;
     let entries = transactions::read_directory_descriptor(&directory)
-      .map_err(|why| Unshown::Query("list the devices", io::Error::from(why)))?;
+      .map_err(|why| Unshown::Query("list the devices", why))?;
     let mut cards: Vec<_> = entries
       .flatten()
-      .flat_map(|entry| {
-        let name = entry.file_name();
-        name
-          .to_bytes()
-          .starts_with(CARD.as_bytes())
-          .then(|| name.to_owned())
-      })
+      .flat_map(|name| name.as_bytes().starts_with(CARD.as_bytes()).then_some(name))
       .collect();
     let mut last = Unshown::NoCard;
 
     cards.sort();
 
     for name in cards {
-      let entry = Path::new(OsStr::from_bytes(name.to_bytes()));
+      let entry = Path::new(&name);
       let opened =
         transactions::open_read_write_at_no_follow(&directory, entry).and_then(|card| {
-          let metadata = transactions::descriptor_metadata(&card)?;
+          let metadata = transactions::device(&card)?;
 
-          let kind = FileType::from_raw_mode(metadata.st_mode);
+          let kind = metadata.kind;
 
-          match Equality::from(kind == FileType::CharacterDevice) {
+          match Equality::from(kind == DeviceKind::Character) {
             Equality::Equal => Ok(card),
-            Equality::Unequal => Err(rustix::io::Errno::NODEV),
+            Equality::Unequal => Err(io::Error::from(rustix::io::Errno::NODEV)),
           }
         });
 
@@ -293,7 +280,7 @@ impl Display {
           Ok(display) => return Ok(display),
           Err(why) => last = why,
         },
-        Err(why) => last = Unshown::Query("open", io::Error::from(why)),
+        Err(why) => last = Unshown::Query("open", why),
       }
     }
 
@@ -404,13 +391,6 @@ impl Drop for Display {
   fn drop(&mut self) {
     let Ok(long) = index(self.long);
 
-    #[cfg_attr(
-      dylint_lib = "explicit060_no_reasonless_discard",
-      expect(
-        explicit060_no_reasonless_discard,
-        reason = "the mapping's exact address and length are supplied; the destructor cannot recover from a kernel error"
-      )
-    )]
     // SAFETY: the mapping `on` made, unmapped exactly once.
     let _ = unsafe { rustix::mm::munmap(self.at, long) };
   }
@@ -418,13 +398,6 @@ impl Drop for Display {
 
 fn select_output(card: &File) -> Result<(u32, Mode, u32), Unshown> {
   let mut nothing = 0_u32;
-  #[cfg_attr(
-    dylint_lib = "explicit060_no_reasonless_discard",
-    expect(
-      explicit060_no_reasonless_discard,
-      reason = "some cards already hold master; the later mode-set request reports whether this descriptor can drive the display"
-    )
-  )]
   let _ = ioctl_query(card, SET_MASTER, &mut nothing, "be held");
   let mut resources = Resources::default();
 

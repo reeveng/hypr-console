@@ -25,6 +25,18 @@ pub struct MetadataStamp {
   pub changed: (i64, i64),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EntryKind {
+  Regular,
+  Other,
+}
+
+pub struct DescriptorMetadata {
+  pub kind: EntryKind,
+  pub inode: u64,
+  pub size: i64,
+}
+
 pub trait FileOptions {
   type Metadata;
   type DirectoryBuilder;

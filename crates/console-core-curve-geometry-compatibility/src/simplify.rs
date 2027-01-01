@@ -80,13 +80,6 @@ impl Default for SimplifyOptions {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  allow(
-    explicit002_infallible_result,
-    reason = "moment_integrals preserves its signature because Kurbo clients use its return values directly"
-  )
-)]
 #[doc(hidden)]
 #[must_use]
 pub fn moment_integrals(c: CubicBez) -> (f64, f64, f64) {
@@ -148,20 +141,6 @@ pub fn moment_integrals(c: CubicBez) -> (f64, f64, f64) {
   (area, mx, my)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  allow(
-    explicit002_infallible_result,
-    reason = "SimplifyBezPath preserves its signature because Kurbo clients use its return values directly"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  allow(
-    explicit067_no_unit_less_quantity,
-    reason = "Kurbo clients supply SimplifyBezPath coordinates and curve parameters as f64"
-  )
-)]
 impl SimplifyBezPath {
   #[must_use]
   pub fn new(path: impl IntoIterator<Item = PathEl>) -> Self {
@@ -378,20 +357,6 @@ impl SimplifyState {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  allow(
-    explicit002_infallible_result,
-    reason = "simplify_bezpath preserves its signature because Kurbo clients use its return values directly"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  allow(
-    explicit067_no_unit_less_quantity,
-    reason = "Kurbo clients supply simplify_bezpath coordinates and curve parameters as f64"
-  )
-)]
 #[must_use]
 pub fn simplify_bezpath(
   path: impl IntoIterator<Item = PathEl>,
@@ -428,20 +393,6 @@ pub fn simplify_bezpath(
   state.result
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit002_infallible_result",
-  allow(
-    explicit002_infallible_result,
-    reason = "SimplifyOptions preserves its signature because Kurbo clients use its return values directly"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit067_no_unit_less_quantity",
-  allow(
-    explicit067_no_unit_less_quantity,
-    reason = "Kurbo clients supply SimplifyOptions coordinates and curve parameters as f64"
-  )
-)]
 impl SimplifyOptions {
   #[must_use]
   pub fn opt_level(mut self, level: SimplifyOptLevel) -> Self {

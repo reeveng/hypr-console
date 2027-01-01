@@ -1,17 +1,14 @@
 //! Exercise the public Wayland and scripting sockets on a private display.
 
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
-use console_core_atomic_writes::filesystem::TemporaryPath;
-use console_core_atomic_writes::{LocalFiles, filesystem};
 use console_core_computer_concepts::{ByteOrder, Equality};
-use console_core_external_programs::{LocalPrograms, Program, command_for, provide};
-use console_core_internal_programs::{InternalPrograms, LocalInternalPrograms};
 use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::{fixed_index, index};
-use console_core_places::{LocalPlaces, Locations};
-use console_core_temporary_directories::{LocalTemporaryDirectories, private};
 use console_core_time::Duration;
+use console_device_external_programs::{LocalPrograms, Program, command_for, provide};
+use console_device_internal_programs::{InternalPrograms, LocalInternalPrograms};
+use console_device_locations::{LocalPlaces, Locations};
 use console_input_event_devices::keys::KeyCode;
 use console_operating_system::run_shared;
 use console_operating_system::unix_datagram::{self, LocalDatagrams, Timeouts};
@@ -32,9 +29,12 @@ use console_operating_system::wayland::client::{
 use console_operating_system::wayland::protocols::xdg::shell::client::{
   xdg_popup, xdg_positioner, xdg_surface, xdg_toplevel, xdg_wm_base,
 };
+use console_operating_system_atomic_writes::filesystem::TemporaryPath;
+use console_operating_system_atomic_writes::{LocalFiles, filesystem};
+use console_operating_system_temporary_directories::{LocalTemporaryDirectories, private};
+use console_operating_system_waiting::clock::LiveClock;
+use console_operating_system_waiting::{Effect, Schedule, until_some_handed_result};
 use console_program_lifetime::{Detached, LocalChildren, let_go};
-use console_waiting::clock::LiveClock;
-use console_waiting::{Effect, Schedule, until_some_handed_result};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::fs::File;
@@ -443,9 +443,7 @@ impl Server {
     run_shared(unix_datagram::send(bytes), &self.control)?;
     let mut buffer = vec![0_u8; const { 256 * 1024 }];
     let Ok(capacity) = fixed_index(buffer.len());
-    let received =
-      run_shared(unix_datagram::receive(&mut buffer), &self.control).map(fixed_index)?;
-    let Ok(length) = received;
+    let length = run_shared(unix_datagram::receive(&mut buffer), &self.control)?;
 
     match length.cmp(&capacity) {
       std::cmp::Ordering::Less => {}
@@ -1874,37 +1872,104 @@ fn a_headless_display_reports_that_physical_power_is_unavailable() -> Result<()>
   server.stop()
 }
 
-#[test]
-fn client_cursor_renders_and_completes_frame_callbacks() -> Result<()> {
+fn shake_client_cursor(
+  client: &mut Client,
+  host: &host::Host,
+  color: [u8; 4],
+) -> Result<[u8; 4]> {
+  host.watch_pixels(vec![console_core_geometry::Point { x: 46, y: 30 }])?;
+  let initial = desktop_shell::capture_cursor_pixel(client, [96, 55])?;
+  check_cursor_shake(host, color)?;
+  client.roundtrip()?;
+
+  Ok(initial)
+}
+
+#[doc = "The watched pixel stays left of the normal cursor throughout the sweep."]
+fn check_cursor_shake(host: &host::Host, color: [u8; 4]) -> Result<()> {
+  let background = [0x33, 0x66, 0xaa, 0xff];
+
+  for x in [90.0, 50.0, 90.0, 50.0] {
+    host.send(host::Event::Motion { x, y: 30.0 })?;
+  }
+
+  host.await_pixel(0, color)?;
+  host.await_pixel(0, background)
+}
+
+fn cursor_owner() -> Result<(host::Host, Server, Client, Window)> {
   let directory = LocalTemporaryDirectories::run(private("client-cursor"))?;
   let socket = directory.join("host");
   let host = host::Host::start(&socket)?;
-  let mut nested = Server::launch(Some(&socket))?;
-  let (mut client, window) = Client::with_window(&nested, "cursor-owner")?;
-  let pointer = client.seat.get_pointer(&client.queue.handle(), ());
+  let nested = Server::launch(Some(&socket))?;
+  let (client, window) = Client::with_window(&nested, "cursor-owner")?;
+
+  Ok((host, nested, client, window))
+}
+
+fn enter_cursor_owner(host: &host::Host, client: &mut Client) -> Result<u32> {
   host.send(host::Event::Enter { x: 50.0, y: 30.0 })?;
-  client.wait_for(
-    |observed| Ok(observed.events.pointer_focus.as_ref() == Some(&window.surface)),
+  await_match(
+    client,
+    Duration::from_secs(5),
+    |observed| {
+      observed.roundtrip()?;
+      Ok(observed.events.pointer_enter.map(|_| ()))
+    },
     "cursor owner did not get pointer focus",
   )?;
-  let serial = client.events.pointer_enter.ok_or("missing cursor serial")?;
+
+  client
+    .events
+    .pointer_enter
+    .ok_or_else(|| Failure::from("missing cursor serial"))
+}
+
+fn show_client_cursor(
+  client: &mut Client,
+  pointer: &wl_pointer::WlPointer,
+  serial: u32,
+  color: [u8; 4],
+) -> Result<wl_surface::WlSurface> {
   let Ok(cursor) = client.surface();
-  let color = [0x12, 0x34, 0x56, 0xff];
   client.draw_color(&cursor, 1, color)?;
   pointer.set_cursor(serial, Some(&cursor), 4, 5);
-  await_frame(&mut client, 1)?;
-  let initial = desktop_shell::capture_cursor_pixel(&mut client, [96, 55])?;
-  assert_eq!(initial, color);
+  await_frame(client, 1)?;
 
+  Ok(cursor)
+}
+
+fn clear_client_cursor(
+  client: &mut Client,
+  pointer: &wl_pointer::WlPointer,
+  serial: u32,
+) -> Result<([u8; 4], [u8; 4])> {
   pointer.set_cursor(serial.wrapping_add(1), None, 0, 0);
-  let retained = desktop_shell::capture_cursor_pixel(&mut client, [96, 55])?;
-  assert_eq!(retained, color);
+  let retained = desktop_shell::capture_cursor_pixel(client, [96, 55])?;
   pointer.set_cursor(serial, None, 0, 0);
-  let cleared = desktop_shell::capture_cursor_pixel(&mut client, [96, 55])?;
+  let cleared = desktop_shell::capture_cursor_pixel(client, [96, 55])?;
+
+  Ok((retained, cleared))
+}
+
+#[test]
+fn client_cursor_renders_and_completes_frame_callbacks() -> Result<()> {
+  let (host, mut nested, mut client, window) = cursor_owner()?;
+  let pointer = client.seat.get_pointer(&client.queue.handle(), ());
+  let serial = enter_cursor_owner(&host, &mut client)?;
+  assert_eq!(client.events.pointer_focus.as_ref(), Some(&window.surface));
+  let color = [0x12, 0x34, 0x56, 0xff];
+  let _cursor = show_client_cursor(&mut client, &pointer, serial, color)?;
+  let before = client.events.pointer_at;
+  let initial = shake_client_cursor(&mut client, &host, color)?;
+  assert_eq!(initial, color);
+  assert_eq!(client.events.pointer_at, before);
+
+  let (retained, cleared) = clear_client_cursor(&mut client, &pointer, serial)?;
+  assert_eq!(retained, color);
   assert_eq!(cleared, [0x33, 0x66, 0xaa, 0xff]);
 
-  nested.stop()?;
-  host.stop()
+  nested.stop().and_then(|()| host.stop())
 }
 
 #[test]
@@ -1923,7 +1988,7 @@ fn desktop_colors_follow_theme_edits_and_keep_explicit_borders() -> Result<()> {
 fn themed_server(directory: PathBuf, config: &Path, theme: &Path) -> Result<Server> {
   let settings = json!({"version": 1, "tiling": {"inset": 6, "border_width": 2}});
   write_configuration(config, &settings)?;
-  LocalFiles::run(console_core_atomic_writes::whole_with_folders(
+  LocalFiles::run(console_operating_system_atomic_writes::whole_with_folders(
     theme,
     b"Blossom\npink=112233\nnight=102030\n",
   ))?;
@@ -1935,7 +2000,7 @@ fn themed_server(directory: PathBuf, config: &Path, theme: &Path) -> Result<Serv
 fn check_theme_change(server: &Server, client: &mut Client, theme: &Path) -> Result<()> {
   server.tiles(&[("theme", 6, 6, 788, 468)])?;
   check_theme_pixels(client, [51, 34, 17, 255], [48, 32, 16, 255])?;
-  LocalFiles::run(console_core_atomic_writes::whole_with_folders(
+  LocalFiles::run(console_operating_system_atomic_writes::whole_with_folders(
     theme,
     b"Blossom\npink=445566\nnight=010203\n",
   ))?;
@@ -2255,7 +2320,7 @@ const BORDERLESS_TILES: TileSpacing = TileSpacing {
 
 fn write_configuration(path: &Path, settings: &Value) -> Result<()> {
   let contents = settings.to_string();
-  LocalFiles::run(console_core_atomic_writes::whole_with_folders(
+  LocalFiles::run(console_operating_system_atomic_writes::whole_with_folders(
     path,
     contents.as_bytes(),
   ))?;
@@ -2268,7 +2333,9 @@ fn check_script_marker(marker: &Path, display: &Path, value: &str) -> Result<()>
 
   until(
     || {
-      let actual = LocalFiles::run(console_core_atomic_writes::read_bounded_text(marker, 1024));
+      let actual = LocalFiles::run(console_operating_system_atomic_writes::read_bounded_text(
+        marker, 1024,
+      ));
 
       match actual {
         Ok(text) => Ok(text == expected),
@@ -3222,7 +3289,7 @@ fn observe_foot(
     },
     "Foot never mapped its toplevel",
   )?;
-  LocalFiles::run(console_core_atomic_writes::publish(done, b""))?;
+  LocalFiles::run(console_operating_system_atomic_writes::publish(done, b""))?;
   until_handed(
     terminal,
     |process| {

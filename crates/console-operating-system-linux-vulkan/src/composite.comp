@@ -3,12 +3,17 @@
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(set = 0, binding = 0, std430) readonly buffer Scene { uint words[]; } scene;
 layout(set = 0, binding = 1, std430) writeonly buffer Image { uint pixels[]; } image;
+layout(set = 0, binding = 2, std430) readonly buffer First { uint pixels[]; } first;
+layout(set = 0, binding = 3, std430) readonly buffer Second { uint pixels[]; } second;
 layout(push_constant) uniform Target {
     uint width;
     uint height;
     uint left;
     uint top;
     uint layers;
+    uint start;
+    uint step_x;
+    uint step_y;
 } target;
 
 // Every layer has fifteen words. The first four describe its visible rectangle.
@@ -17,6 +22,7 @@ layout(push_constant) uniform Target {
 const uint layer_words = 15;
 const uint solid = 0;
 const uint opaque = 1;
+const uint gains = 3;
 
 uint source_over(uint front, uint back) {
     uint inverse = 255 - (front >> 24);
@@ -49,6 +55,14 @@ void main() {
             continue;
         }
 
+        if (operation == gains) {
+            uvec3 factors = uvec3(first_pixel, scene.words[start + 6], scene.words[start + 7]);
+            uvec3 channels = (uvec3(color) >> uvec3(0, 8, 16)) & 255;
+            channels = min(uvec3(255), (channels * factors + 128) >> 8);
+            color = channels.x | (channels.y << 8) | (channels.z << 16) | 0xff000000;
+            continue;
+        }
+
         uint width = scene.words[start + 6];
         uint height = scene.words[start + 7];
         uint columns = scene.words[start + 8];
@@ -72,9 +86,24 @@ void main() {
         uvec2 uploaded = uvec2(scene.words[start + 12], scene.words[start + 13]);
         uint pitch = scene.words[start + 14];
         uvec2 sample_position = stored - uploaded;
-        uint front = scene.words[first_pixel + sample_position.y * pitch + sample_position.x];
+        // Bits 2 and 3 select a client binding. Bits 4 and 5 describe the
+        // linear channel and row order after the Wayland view transform.
+        if ((operation & 32) != 0) {
+            sample_position.y = height - 1 - sample_position.y;
+        }
+        uint address = first_pixel + sample_position.y * pitch + sample_position.x;
+        uint front;
+        switch ((operation >> 2) & 3) {
+        case 1: front = first.pixels[address]; break;
+        case 2: front = second.pixels[address]; break;
+        default: front = scene.words[address]; break;
+        }
+        if ((operation & 16) != 0) {
+            front = (front & 0xff00ff00) | ((front & 255) << 16) | ((front >> 16) & 255);
+        }
+        operation &= 3;
         color = operation == opaque ? front | 0xff000000 : source_over(front, color);
     }
 
-    image.pixels[at.y * target.width + at.x] = color;
+    image.pixels[target.start + at.y * target.step_y + at.x * target.step_x] = color;
 }

@@ -7,20 +7,6 @@ use console_core_number_conversion::index;
 
 use super::{HandleError, HandleValue, MESSAGE_HANDLES_LIMIT};
 
-#[cfg_attr(
-  dylint_lib = "explicit011_no_as_cast",
-  expect(
-    explicit011_no_as_cast,
-    reason = "the protocol's 64-handle limit fits in a usize on every target"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit051_no_machine_width",
-  expect(
-    explicit051_no_machine_width,
-    reason = "array lengths and the standard array iterator's const parameter are native positions"
-  )
-)]
 const CAPACITY: usize = MESSAGE_HANDLES_LIMIT as usize;
 
 #[derive(Clone)]
@@ -31,13 +17,6 @@ pub struct MessageHandles {
 
 impl MessageHandles {
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "this preserves the public const constructor and Default's infallible inline representation"
-    )
-  )]
   pub const fn new() -> Self {
     Self {
       values: [HandleValue(0); CAPACITY],
@@ -59,13 +38,6 @@ impl MessageHandles {
   }
 
   #[must_use]
-  #[cfg_attr(
-    dylint_lib = "explicit002_infallible_result",
-    expect(
-      explicit002_infallible_result,
-      reason = "this preserves the public slice interface and supplies the infallible Deref view"
-    )
-  )]
   pub fn as_slice(&self) -> &[HandleValue] {
     let Ok(length) = index(self.len);
 

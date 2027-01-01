@@ -25,8 +25,8 @@
 //! this crate's tests because the readers are in other crates, and a reply
 //! each of them spelled for itself would be bluez's format written twice.
 
-use console_bus::messages::{Message, Value, Whom};
-use console_bus::properties::{InterfaceName, PropertyName};
+use console_bus_freedesktop::messages::{Message, Value, Whom};
+use console_bus_freedesktop::properties::{InterfaceName, PropertyName};
 use console_core_media_access_control_addresses::Address;
 use console_core_never::Never;
 
@@ -147,8 +147,8 @@ pub(crate) fn property<'a, T>(
 
 #[cfg(any(test, feature = "written"))]
 pub mod written {
-  use console_bus::messages::{Kind, Message, Truth, Value};
-  use console_bus::properties::{InterfaceName, PropertyName};
+  use console_bus_freedesktop::messages::{Kind, Message, Truth, Value};
+  use console_bus_freedesktop::properties::{InterfaceName, PropertyName};
   use console_core_never::Never;
 
   pub fn entry(name: &str, value: Value) -> Result<Value, Never> {
@@ -203,7 +203,7 @@ pub mod written {
 mod tests {
   use super::*;
 
-  use console_bus::messages::Truth;
+  use console_bus_freedesktop::messages::Truth;
 
   use crate::adapter::{DISCOVERING, POWERED};
   use crate::device::{ADDRESS, ALIAS, CONNECTED, Connection, PAIRED, Pairing};

@@ -51,7 +51,7 @@ use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsDivide};
 use console_core_iteration::reject::*;
 use std::fmt::Write;
 
-use console_core_atomic_writes::{LocalFiles, filesystem};
+use console_operating_system_atomic_writes::{LocalFiles, filesystem};
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 
@@ -257,13 +257,6 @@ impl Description {
 
 pub const OFFERED: [&str; 7] = ["tab", "shut", "more", "step", "else", "press", "answer"];
 
-#[cfg_attr(
-  dylint_lib = "explicit026_env_read_once",
-  allow(
-    explicit026_env_read_once,
-    reason = "CONSOLE_PANEL_TELLS is how a panel is told where to say what it did, and a panel is what this crate is"
-  )
-)]
 pub fn where_to() -> Result<Option<String>, Never> {
   Ok(match std::env::var("CONSOLE_PANEL_TELLS") {
     Ok(said) => match said.len() {

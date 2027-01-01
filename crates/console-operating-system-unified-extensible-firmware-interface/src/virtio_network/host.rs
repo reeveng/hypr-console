@@ -11,8 +11,9 @@ use console_core_networking::time::Instant;
 use console_core_never::Never;
 use console_core_state_machine::SingleEffectMachine;
 use console_kernel::paravirtual_devices::network::watchdog::{Sample, Stalled, Watchdog};
-use console_network_service::frames::Frames;
+use console_network_service::frames::{Activity, Frames};
 use console_network_service::{Host, Link, Observation, ServiceError, Wait, WakeSignals};
+use core::cell::Cell;
 
 impl From<local_network::Error> for Error {
   fn from(error: local_network::Error) -> Self {
@@ -29,13 +30,15 @@ enum Completions {
   StallOnTransmit,
 }
 
-struct Owner {
+struct Owner<'a> {
+  report: Option<&'a Cell<Option<Activity>>>,
   base: u64,
   generation: u64,
   completions: Completions,
 }
 
-struct Ethernet {
+struct Ethernet<'a> {
+  report: Option<&'a Cell<Option<Activity>>>,
   adapter: Adapter,
   frames: Frames,
   completions: Completions,
@@ -48,16 +51,17 @@ fn clock() -> Result<u64, Never> {
   LocalInterruptTimer::run(timer::ticks())
 }
 
-impl Host for Owner {
-  type Link = Ethernet;
+impl<'a> Host for Owner<'a> {
+  type Link = Ethernet<'a>;
   type Error = Error;
 
-  fn open_device(&mut self) -> Result<Ethernet, Error> {
+  fn open_device(&mut self) -> Result<Ethernet<'a>, Error> {
     let Ok(started) = clock();
     let Ok(budget) = PollBudget::new(started);
     let Ok(frames) = Frames::new(self.generation);
     let adapter = Adapter::open(self.base)?;
     Ok(Ethernet {
+      report: self.report,
       adapter,
       frames,
       completions: self.completions,
@@ -66,12 +70,36 @@ impl Host for Owner {
     })
   }
 
-  fn close_device(link: Ethernet) -> Result<(), Error> {
-    link.adapter.close()
+  fn close_device(link: Ethernet<'a>) -> Result<(), Error> {
+    use crate::serial::Serial;
+    use console_network_service::frames::CounterOverflow;
+    use core::fmt::Write;
+
+    if let (Some(report), Ok(activity)) = (link.report, link.frames.activity()) {
+      report.set(Some(activity));
+    }
+    link.adapter.close()?;
+    // Both the isolated document exchange and the installed LAN use this
+    // retirement path. Keep telemetry off the polling and reset paths.
+    let _written = match link.frames.activity() {
+      Ok(activity) => writeln!(
+        Serial,
+        "console-kernel: Ethernet generation {} submitted {}/{} completed {}/{} delivered {}/{} (frames/bytes)\r",
+        activity.generation,
+        activity.submitted.frames,
+        activity.submitted.bytes,
+        activity.completed.frames,
+        activity.completed.bytes,
+        activity.delivered.frames,
+        activity.delivered.bytes,
+      ),
+      Err(CounterOverflow) => writeln!(Serial, "console-kernel: Ethernet counter overflow\r"),
+    };
+    Ok(())
   }
 }
 
-impl Link for Ethernet {
+impl Link for Ethernet<'_> {
   type Frames = Frames;
   type Error = Error;
 
@@ -117,7 +145,7 @@ impl Link for Ethernet {
   }
 }
 
-impl Ethernet {
+impl Ethernet<'_> {
   fn observe_completion(
     &mut self,
     signals: &WakeSignals,
@@ -169,17 +197,17 @@ fn ready(plan: Wait, pending: Option<()>, now: Instant) -> Result<Option<Observa
 }
 
 pub(super) fn exchange(base: u64, attempt: Attempt) -> Result<[u8; 4], Error> {
-  let response = download(base, attempt)?;
+  let response = download(base, attempt, None)?;
 
   match response {
     Response::Value(value) => Ok(value),
-    Response::Part(_) => Err(Error::Frame),
+    Response::Part(_) | Response::Reachable => Err(Error::Frame),
   }
 }
 
 #[cfg(all(feature = "native-session", feature = "native-network"))]
 #[must_use = "drain and retire the session with close, including after a failed transfer"]
-pub(crate) struct Session(Ethernet);
+pub(crate) struct Session(Ethernet<'static>);
 
 #[cfg(all(feature = "native-session", feature = "native-network"))]
 impl Session {
@@ -188,6 +216,7 @@ impl Session {
     let generation = core::num::NonZeroU64::new(request).ok_or(Error::Frame)?;
     let base = crate::amd_vi::reserve(super::device::PAIR).map_err(|_| Error::Allocation)?;
     let mut owner = Owner {
+      report: None,
       base,
       generation: generation.get(),
       completions: Completions::Poll,
@@ -208,54 +237,65 @@ impl Session {
   }
 
   #[doc = "Only the first 60 bytes cross the session boundary. The guest verifies the frame and advertised protocol lengths. Transmit completions alone do not satisfy a receive."]
-  pub(crate) fn receive(&mut self, output: &mut [u8; 60]) -> Result<u64, Error> {
+  pub(crate) fn poll_receive(
+    &mut self,
+    output: &mut [u8; 60],
+  ) -> Result<core::task::Poll<u64>, Error> {
     use console_core_networking::device::{Device, ReceiveToken};
+    use core::task::Poll;
 
-    output.fill(0);
+    self.0.adapter.submit(&mut self.0.frames)?;
+    let Ok(outstanding) = self.0.adapter.transmitting();
+    let now = self.0.sample_device(&WakeSignals::default(), outstanding)?;
+    let frame = self.0.frames.receive(now);
+    let incoming = match frame {
+      Some((received, _)) => received,
+      None => return Ok(Poll::Pending),
+    };
 
-    for _ in 0..16 {
-      let signals = WakeSignals::default();
-      let observed = self.0.wait(&signals, Wait::Until(None))?;
-      let now = match observed {
-        Observation::Ready(now) => now,
-        Observation::Shutdown => return Err(Error::Scope),
-      };
-      let incoming = match self.0.frames.receive(now) {
-        Some((received, _)) => received,
-        None => continue,
-      };
+    incoming.consume(|bytes| {
+      output.fill(0);
 
-      return incoming.consume(|bytes| {
-        for (target, source) in output.iter_mut().zip(bytes) {
-          *target = *source;
-        }
+      for (target, source) in output.iter_mut().zip(bytes) {
+        *target = *source;
+      }
 
-        u64::try_from(output.len().min(bytes.len())).map_err(|_| Error::Frame)
-      });
-    }
-
-    Err(Error::Timeout)
+      let count = u64::try_from(output.len().min(bytes.len())).map_err(|_| Error::Frame)?;
+      Ok(Poll::Ready(count))
+    })
   }
 
-  pub(crate) fn close(mut self) -> Result<(), Error> {
-    let drained = self.0.drain();
-    let closed = Owner::close_device(self.0);
+  pub(crate) fn poll_drain(&mut self) -> Result<core::task::Poll<()>, Error> {
+    use core::task::Poll;
+    self.0.adapter.submit(&mut self.0.frames)?;
+    let Ok(pending) = self.0.adapter.transmitting();
 
-    match (drained, closed) {
-      (Ok(()), Ok(())) => Ok(()),
-      (Err(error), Ok(())) | (Ok(()), Err(error)) => Err(error),
-      (Err(_transmission), Err(_reset)) => Err(Error::Scope),
+    match pending {
+      None => Ok(Poll::Ready(())),
+      Some(index) => {
+        let _now = self.0.sample_device(&WakeSignals::default(), Some(index))?;
+        Ok(Poll::Pending)
+      }
     }
+  }
+
+  pub(crate) fn close(self) -> Result<(), Error> {
+    Owner::close_device(self.0)
   }
 }
 
-pub(super) fn download(base: u64, attempt: Attempt) -> Result<Response, Error> {
+pub(super) fn download(
+  base: u64,
+  attempt: Attempt,
+  report: Option<&Cell<Option<Activity>>>,
+) -> Result<Response, Error> {
   let (completions, generation) = match attempt {
     Attempt::Stall => (Completions::StallOnTransmit, 1),
     Attempt::Replace => (Completions::Poll, 2),
-    Attempt::Fetch(port, _) => (Completions::Poll, u64::from(port)),
+    Attempt::Fetch(port, _) | Attempt::Reconnect(port) => (Completions::Poll, u64::from(port)),
   };
   let mut owner = Owner {
+    report,
     base,
     generation,
     completions,
@@ -267,7 +307,7 @@ pub(super) fn download(base: u64, attempt: Attempt) -> Result<Response, Error> {
         Attempt::Fetch(..) => {
           let Ok(()) = crate::input::line(format_args!("Resolved console.test"));
         }
-        Attempt::Stall | Attempt::Replace => {}
+        Attempt::Reconnect(_) | Attempt::Stall | Attempt::Replace => {}
       }
 
       Ok(answer)

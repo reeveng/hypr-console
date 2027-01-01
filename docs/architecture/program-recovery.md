@@ -13,15 +13,34 @@ you should simply keep typing.
 
 ## Adding a program
 
-Declare a recovery record with the [shared schema](../../crates/console-core-state-machine/src/schema.rs).
+Declare a recovery record with the [shared schema](../../crates/console-core-state-machine-recovery/src/schema.rs).
 The name selects the application's storage area. The number versions the
 field layout. A change to field order or meaning requires a new version.
 
 ```rust
-console_core_state_machine::recovery_record! {
-  struct Draft("editor", 1) {
-    cursor: u32,
-    text: String,
+use console_core_state_machine::{Decoder, Encoder, Never, ParseError, RecoveryRecord, Serializable};
+
+#[derive(Clone, PartialEq, Eq)]
+struct Draft {
+  cursor: u32,
+  text: String,
+}
+
+impl RecoveryRecord for Draft {
+  const APPLICATION: &'static str = "editor";
+  const VERSION: u8 = 1;
+}
+
+impl Serializable for Draft {
+  fn encode(&self, out: &mut Encoder) -> Result<(), Never> {
+    let Ok(()) = self.cursor.encode(out);
+    self.text.encode(out)
+  }
+
+  fn decode(input: &mut Decoder<'_>) -> Result<Self, ParseError> {
+    let cursor = u32::decode(input)?;
+    let text = String::decode(input)?;
+    Ok(Self { cursor, text })
   }
 }
 ```
@@ -91,7 +110,7 @@ checkpoint cannot close that gap. Report unadapted third-party programs as
   replies are inputs. Capturing, publishing and checking receipts are
   explicit effects.
 * **Session coordinator** asks registered programs to prepare and collects
-  outcomes. [Resume](../../crates/console-resume/src/session.rs) keeps
+  outcomes. [Resume](../../crates/console-session-restore/src/session.rs) keeps
   window placement and opaque item references. It needs no access to
   draft bytes. A restored window title or launch argument grants no access.
 * **Checkpoint storage** supplies separate rights to publish, recover and
@@ -107,7 +126,7 @@ An editor can be up to date for recovery and still show **Unsaved**.
 
 | State and input | Next action |
 | --- | --- |
-| Current, first change | Mark dirty. Arm a monotonic [deadline](../../crates/console-core-state-machine/src/deadline.rs) for 30 seconds from this change. |
+| Current, first change | Mark dirty. Arm a monotonic [deadline](../../crates/console-core-state-machine-deadline/src/deadline.rs) for 30 seconds from this change. |
 | Dirty, another change | Advance the revision. Keep the original deadline, even during continuous typing. |
 | Dirty, deadline or prepare request | Capture the latest revision at a completed turn. Start one write with a fresh operation ID and an expected previous generation. |
 | Writing or checking, more changes | Keep only the newest pending revision and the time of the first change after capture. Defer encoding until the writer is available. |

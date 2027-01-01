@@ -15,13 +15,14 @@
 //! the tree on a laptop and against `/usr/share/backgrounds` on the device.
 
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
-use console_core_external_programs::Program;
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::Program;
 use console_core_geometry::Size;
 use console_core_iteration::Step;
 use console_core_never::Never;
 use console_core_number_conversion::{Float, fitted, index, whole_u32};
-use console_core_processes::pipe::LocalPipes;
-use console_core_processes::pipe::TimedPipe;
+use console_operating_system_processes::pipe::LocalPipes;
+use console_operating_system_processes::pipe::TimedPipe;
 use console_operating_system::program_lifetime::{BoundToParent, alongside};
 use std::os::fd::OwnedFd;
 use std::path::Path;
@@ -127,13 +128,6 @@ fn decoding(
 
 const MAX_FRAME_BYTES: u64 = 1 << 30;
 
-#[cfg_attr(
-  dylint_lib = "explicit088_no_arriving_length",
-  expect(
-    explicit088_no_arriving_length,
-    reason = "the RGB byte count is checked against MAX_FRAME_BYTES before reserving memory"
-  )
-)]
 fn frame_buffer(size: Size<u32>) -> Result<Vec<u8>, Unpainted> {
   let bytes = u64::from(size.width)
     .within_limits_multiply(u64::from(size.height))
@@ -239,7 +233,7 @@ fn finish_decode(
   count: u32,
 ) -> Result<u32, Unpainted> {
   let ended =
-    console_waiting::clock::LiveClock::run(child.wait()).map_err(Unpainted::Unfinished)?;
+    console_operating_system_waiting::clock::LiveClock::run(child.wait()).map_err(Unpainted::Unfinished)?;
 
   accepted(source, output, ended.code(), count)
 }
@@ -333,7 +327,7 @@ fn finish_encoder(
   bytes: Vec<u8>,
 ) -> Result<Vec<u8>, Unpainted> {
   let status =
-    console_waiting::clock::LiveClock::run(child.wait()).map_err(Unpainted::Unfinished)?;
+    console_operating_system_waiting::clock::LiveClock::run(child.wait()).map_err(Unpainted::Unfinished)?;
 
   match status.code() {
     Some(0) => Ok(bytes),

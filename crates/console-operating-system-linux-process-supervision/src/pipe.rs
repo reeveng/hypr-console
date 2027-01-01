@@ -58,13 +58,6 @@ fn read_line_with<Reader: AsFd + Read>(
 ) -> Result<Transfer<LinePart>, ReadError> {
   let Ok(()) = frame.clear();
 
-  #[cfg_attr(
-    dylint_lib = "explicit054_no_loop",
-    expect(
-      explicit054_no_loop,
-      reason = "each read ends the frame or spends some of its finite byte budget"
-    )
-  )]
   loop {
     let part = read_part(input, frame, stopped, wakeups)?;
 

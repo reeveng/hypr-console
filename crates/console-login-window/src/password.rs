@@ -8,9 +8,9 @@ use console_core_arithmetic::WithinLimits;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
 use console_core_computer_concepts::Equality;
 use console_core_iteration::reject::*;
-use console_core_places::LocalPlaces;
+use console_device_locations::LocalPlaces;
 use console_core_time::Duration;
-use console_waiting::clock::Instant;
+use console_operating_system_waiting::clock::Instant;
 use std::fs::File;
 use std::io;
 #[cfg(test)]
@@ -19,14 +19,15 @@ use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
 
-use console_core_external_programs::LocalPrograms;
-use console_core_external_programs::Program;
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::LocalPrograms;
+use console_device_external_programs::Program;
 use console_core_interprocess_communication::shared_memory::sealed_bytes;
 use console_core_never::Never;
 use console_core_number_conversion::{const_u16_index, fitted, index};
 #[cfg(test)]
-use console_core_processes::pipe::LocalPipes;
-use console_core_processes::pipe::{PipeService, TimedReadPipe};
+use console_operating_system_processes::pipe::LocalPipes;
+use console_operating_system_processes::pipe::{PipeService, TimedReadPipe};
 use console_core_text_boundaries::previous_word_start;
 use console_core_time::{Effect, MonotonicClock};
 use console_login_session::{BorrowedSecret, Request, Rules, authenticate};
@@ -347,21 +348,16 @@ fn launcher() -> io::Result<Command> {
 
   for directory in ["/usr/bin", "/run/current-system/sw/bin"] {
     let found = transactions::open_path_directory(Path::new(directory))
-      .and_then(|parent| transactions::metadata_at(parent, Path::new(LAUNCHER)));
+      .and_then(|parent| transactions::metadata_at(&parent, Path::new(LAUNCHER)));
 
     match found {
-      Ok(metadata) => {
-        match Equality::from(matches!(
-          EntryKind::from(metadata.st_mode),
-          EntryKind::Regular
-        )) {
-          Equality::Equal => {
-            let Ok(command) = Program::SystemdRun.command_from(Path::new(directory));
-            return Ok(command);
-          }
-          Equality::Unequal => {}
+      Ok(metadata) => match Equality::from(matches!(metadata.kind, EntryKind::Regular)) {
+        Equality::Equal => {
+          let Ok(command) = Program::SystemdRun.command_from(Path::new(directory));
+          return Ok(command);
         }
-      }
+        Equality::Unequal => {}
+      },
       Err(_not_available) => continue,
     }
   }
@@ -460,7 +456,7 @@ fn prepare_command() -> io::Result<Command> {
   let mut command = transient_worker("RuntimeMaxSec=1500ms")?;
   command.env_clear();
 
-  let Ok(runtime) = LocalPlaces::run(console_core_places::runtime());
+  let Ok(runtime) = LocalPlaces::run(console_device_locations::runtime());
 
   match runtime {
     Some(path) => {
@@ -469,9 +465,9 @@ fn prepare_command() -> io::Result<Command> {
     None => {}
   }
 
-  let Ok(address) = console_bus::connection::Effect::run(
-    console_bus::connection::session_address(),
-    &mut console_bus::connection::LocalBus,
+  let Ok(address) = console_bus_freedesktop::connection::Effect::run(
+    console_bus_freedesktop::connection::session_address(),
+    &mut console_bus_freedesktop::connection::LocalBus,
   );
 
   match address {
@@ -810,8 +806,8 @@ mod tests {
     let Ok(()) = password.push('😀');
     let mut input = sealed_input(&password)?;
 
-    let truncate = console_core_atomic_writes::run_shared(
-      console_core_atomic_writes::filesystem::set_file_length(0),
+    let truncate = console_operating_system_atomic_writes::run_shared(
+      console_operating_system_atomic_writes::filesystem::set_file_length(0),
       &input,
     );
     let overwrite = input.write_all(b"?");
@@ -819,7 +815,7 @@ mod tests {
     assert!(matches!(overwrite, Err(fault) if fault.kind() == io::ErrorKind::PermissionDenied));
     let mut encoded = [0_u8; 4];
     let file = LocalPipes::run(TimedReadPipe::new(OwnedFd::from(input)))?;
-    let clock = console_waiting::clock::SystemMonotonicClock;
+    let clock = console_operating_system_waiting::clock::SystemMonotonicClock;
     let Ok(now) = clock.now();
     let deadline = now
       .checked_add(Duration::from_secs(1))

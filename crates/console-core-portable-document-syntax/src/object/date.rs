@@ -44,10 +44,7 @@ impl DateTime {
         _ => {}
       }
 
-      let Ok(reader_bytes) = reader_2.read_bytes({
-        let Ok(numeric_value) = console_core_number_conversion::wrapped_index(bytes_2);
-        numeric_value
-      });
+      let Ok(reader_bytes) = reader_2.read_bytes(u64::from(bytes_2));
       let checked_value = reader_bytes?;
       let checked_value_2 =
         core::str::from_utf8(checked_value).map_or_else(|_invalid_utf8| None, Some)?;

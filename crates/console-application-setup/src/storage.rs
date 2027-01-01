@@ -151,7 +151,7 @@ pub(super) fn archive(at: &Path, label: &str) -> Result<PathBuf> {
 
 pub(super) fn write(path: &Path, bytes: &[u8], mode: u32) -> Result<()> {
   LocalFiles::run(
-    console_core_atomic_writes::whole_with_folders_and_permissions(
+    console_operating_system_atomic_writes::whole_with_folders_and_permissions(
       path,
       bytes,
       Permissions::from_mode(mode),

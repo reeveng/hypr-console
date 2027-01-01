@@ -7,8 +7,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
-use console_core_atomic_writes::LocalFiles;
-use console_core_external_programs::{Program, command_for};
+use console_operating_system_atomic_writes::LocalFiles;
+use console_device_external_programs::ExternalCommand as _;
+use console_device_external_programs::{Program, command_for};
 use console_core_never::Never;
 
 const SOURCE: &str = "cursor/plugin.cpp";
@@ -27,13 +28,6 @@ impl From<bool> for PluginTarget {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit026_env_read_once",
-  expect(
-    explicit026_env_read_once,
-    reason = "read each Cargo build setting once at entry"
-  )
-)]
 fn main() -> io::Result<()> {
   println!("cargo:rerun-if-changed={SOURCE}");
   println!("cargo:rerun-if-env-changed=CXX");
@@ -78,7 +72,7 @@ fn build_cursor_plugin(
 fn copy_supplied(supplied: OsString, output: PathBuf) -> io::Result<()> {
   let plugin_path = PathBuf::from(supplied);
   println!("cargo:rerun-if-changed={}", plugin_path.display());
-  console_core_atomic_writes::LocalFiles::run(console_core_atomic_writes::filesystem::copy(
+  console_operating_system_atomic_writes::LocalFiles::run(console_operating_system_atomic_writes::filesystem::copy(
     plugin_path,
     output,
   ))?;
@@ -107,7 +101,7 @@ fn sdk(arguments: &[&str]) -> io::Result<Output> {
 }
 
 fn omit_plugin(output: &Path) -> io::Result<()> {
-  LocalFiles::run(console_core_atomic_writes::publish(output, &[])).map_err(io::Error::other)
+  LocalFiles::run(console_operating_system_atomic_writes::publish(output, &[])).map_err(io::Error::other)
 }
 
 fn build_with_local_sdk(compiler: OsString, output: &Path) -> io::Result<()> {

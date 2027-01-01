@@ -3,7 +3,7 @@
 use console_application_books::library::FileName;
 use console_application_books::portable_document::{Scale, opened};
 
-use console_core_atomic_writes::LocalFiles;
+use console_operating_system_atomic_writes::LocalFiles;
 use console_core_iteration::reject::*;
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
@@ -51,11 +51,11 @@ fn image_document(encoded: &[u8], filter: &str, depth: u8) -> Result<Vec<u8>, Ne
 #[test]
 fn jbig2_and_jpeg2000_document_images_keep_their_pixels() -> Result<(), Box<dyn std::error::Error>>
 {
-  let folder = console_core_temporary_directories::LocalTemporaryDirectories::run(
-    console_core_temporary_directories::fresh("books-mq-images"),
+  let folder = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+    console_operating_system_temporary_directories::fresh("books-mq-images"),
   )?;
   let result = check_images(&folder);
-  LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+  LocalFiles::run(console_operating_system_atomic_writes::filesystem::remove_folder_tree(
     &folder,
   ))?;
   result
@@ -86,7 +86,7 @@ fn check_images(folder: &std::path::Path) -> Result<(), Box<dyn std::error::Erro
     let checked = FileName::new(&file_name)?;
     let at = folder.join(checked);
 
-    LocalFiles::run(console_core_atomic_writes::whole(&at, &bytes))?;
+    LocalFiles::run(console_operating_system_atomic_writes::whole(&at, &bytes))?;
 
     check_pixels(&at, filter, &expected)?;
   }

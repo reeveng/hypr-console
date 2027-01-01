@@ -9,7 +9,7 @@ mod overlays;
 mod stateful_feedback;
 
 use super::{Client, Events, Failure, Result, Server, Window, desktop_shell};
-use console_core_atomic_writes::{LocalFiles, filesystem};
+use console_operating_system_atomic_writes::{LocalFiles, filesystem};
 use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_core_number_conversion::{Float, fitted, fixed_index, index};
@@ -18,7 +18,7 @@ use console_operating_system::descriptor_wait::{LocalPolling, Polling, Wake};
 use console_operating_system::wayland::client::protocol::{wl_buffer, wl_keyboard};
 use console_operating_system::wayland::client::{WEnum, backend::WaylandError};
 use console_operating_system_descriptors::{Conditions, WatchSource};
-use console_waiting::clock::{Clock, LiveClock, SystemMonotonicClock};
+use console_operating_system_waiting::clock::{Clock, LiveClock, SystemMonotonicClock};
 use std::collections::BTreeMap;
 use std::io::ErrorKind;
 use std::num::NonZeroU32;
@@ -29,13 +29,6 @@ enum Display {
   Private(Server),
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit026_env_read_once",
-  expect(
-    explicit026_env_read_once,
-    reason = "The paired benchmark runner selects a saved compositor for each private server"
-  )
-)]
 fn benchmark_server(directory: PathBuf, host: Option<&Path>) -> Result<Server> {
   super::write_configuration(
     &directory.join("console/compositor.json"),
@@ -57,13 +50,6 @@ fn benchmark_server(directory: PathBuf, host: Option<&Path>) -> Result<Server> {
 }
 
 impl Display {
-  #[cfg_attr(
-    dylint_lib = "explicit026_env_read_once",
-    expect(
-      explicit026_env_read_once,
-      reason = "BENCH_WAYLAND_SOCKET selects the benchmark server"
-    )
-  )]
   fn open() -> Result<Self> {
     Ok(match std::env::var_os("BENCH_WAYLAND_SOCKET") {
       Some(path) => Self::External(PathBuf::from(path)),
@@ -193,13 +179,6 @@ impl ThroughputMode {
 }
 
 #[cfg(test)]
-#[cfg_attr(
-  dylint_lib = "explicit026_env_read_once",
-  expect(
-    explicit026_env_read_once,
-    reason = "BENCH_WAYLAND_MODE and BENCH_COMPOSITOR_PID configure this benchmark"
-  )
-)]
 fn benchmark_settings(client: &Client) -> Result<(u32, Mode)> {
   let pid = benchmark_pid(client, std::env::var("BENCH_COMPOSITOR_PID"))?;
   let name = match std::env::var("BENCH_WAYLAND_MODE") {
@@ -297,13 +276,6 @@ impl<'client> WindowBenchmark<'client> {
     Ok(())
   }
 
-  #[cfg_attr(
-    dylint_lib = "explicit026_env_read_once",
-    expect(
-      explicit026_env_read_once,
-      reason = "BENCH_BATCH_SAMPLES sets the size of this workload"
-    )
-  )]
   fn throughput_batches() -> Result<u32> {
     Ok(match std::env::var("BENCH_BATCH_SAMPLES") {
       Ok(value) => {
@@ -453,13 +425,6 @@ impl<'client> WindowBenchmark<'client> {
   }
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit026_env_read_once",
-  expect(
-    explicit026_env_read_once,
-    reason = "BENCH_REFRESH_HZ supplies the reference rate for paced samples"
-  )
-)]
 fn nominal_refresh_rate() -> Result<Option<NonZeroU32>> {
   let value = match std::env::var("BENCH_REFRESH_HZ") {
     Ok(value) => value,
@@ -482,20 +447,6 @@ fn alternating_buffer(
 
 #[test]
 #[ignore = "opt-in Criterion benchmark of nested input feedback"]
-#[cfg_attr(
-  dylint_lib = "explicit047_no_captured_permission",
-  expect(
-    explicit047_no_captured_permission,
-    reason = "Criterion iter_custom accepts only an iteration count, so its closure owns the mutable nested-display fixture"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit004_no_panic",
-  expect(
-    explicit004_no_panic,
-    reason = "Criterion iter_custom must return a Duration and has no error channel; a failed sample must fail the benchmark rather than record a false latency"
-  )
-)]
 fn benchmark_nested_input() -> Result<()> {
   let directory = super::LocalTemporaryDirectories::run(super::private("input-benchmark"))?;
   let socket = directory.join("host");
@@ -739,20 +690,6 @@ fn check_captured_pixel(client: &mut Client, color: [u8; 4], source: &str) -> Re
 
 #[test]
 #[ignore = "opt-in Criterion benchmark of a dismissal on a private compositor"]
-#[cfg_attr(
-  dylint_lib = "explicit047_no_captured_permission",
-  expect(
-    explicit047_no_captured_permission,
-    reason = "Criterion iter_custom accepts only an iteration count, so its closure owns the mutable Wayland fixture"
-  )
-)]
-#[cfg_attr(
-  dylint_lib = "explicit004_no_panic",
-  expect(
-    explicit004_no_panic,
-    reason = "Criterion iter_custom must return a Duration and has no error channel; a failed sample must fail the benchmark rather than record a false latency"
-  )
-)]
 fn benchmark_surface_dismissal() -> Result<()> {
   use console_core_geometry::Size;
   use console_operating_system::wayland::surface::{
@@ -1172,13 +1109,6 @@ fn proc_value(contents: &str, field: ProcField) -> Result<u64> {
   Ok(parsed)
 }
 
-#[cfg_attr(
-  dylint_lib = "explicit026_env_read_once",
-  expect(
-    explicit026_env_read_once,
-    reason = "BENCH_CAPTURE_SIZE sets the region measured by capture modes"
-  )
-)]
 fn capture_area() -> Result<[i32; 4]> {
   let extent = match std::env::var("BENCH_CAPTURE_SIZE") {
     Ok(value) => value,

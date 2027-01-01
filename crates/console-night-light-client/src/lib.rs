@@ -1,14 +1,17 @@
 //! Read and update the Night Light preference.
 
-use console_core_atomic_writes::filesystem::{self, FileSystem};
-use console_core_atomic_writes::{Effect, Reader, Stored, Unwritten, Writer};
+use console_operating_system_atomic_writes::filesystem::{self, FileSystem};
+use console_operating_system_atomic_writes::{Effect, Reader, Stored, Unwritten, Writer};
 use console_core_never::Never;
-use console_core_places::Locations;
+use console_device_locations::Locations;
 use console_core_schema::{Choices, WithDefault};
 use console_core_words::Words;
 use std::path::{Path, PathBuf};
 
 pub const NAMED: &str = "warm";
+
+mod schedule;
+pub use schedule::{Field, InvalidSchedule, SCHEDULE, Schedule, ScheduleSchema, clock};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Words)]
 #[schema(written)]
@@ -56,7 +59,7 @@ impl NightShift {
 }
 
 pub fn at(home: &Path) -> Result<PathBuf, Never> {
-  let Ok(ours) = console_core_places::Base::Configuration.application_under(home);
+  let Ok(ours) = console_device_locations::Base::Configuration.application_under(home);
 
   Ok(ours.join(NAMED))
 }
@@ -71,7 +74,7 @@ pub enum Standing {
 pub fn load<Files: Reader>(home: &Path) -> impl Effect<Standing, Never, Files> {
   move |files: &mut Files| {
     let Ok(at) = at(home);
-    let Ok(held) = console_core_atomic_writes::read(&at).run(files);
+    let Ok(held) = console_operating_system_atomic_writes::read(&at).run(files);
 
     Ok(match held {
       Stored::Text(said) => {
@@ -89,7 +92,7 @@ pub fn load<Files: Reader>(home: &Path) -> impl Effect<Standing, Never, Files> {
 pub fn load_for_user<Places: Locations, Files: Reader>()
 -> impl Effect<Option<(PathBuf, Standing)>, Never, (Places, Files)> {
   |(places, files): &mut (Places, Files)| {
-    let Ok(configured) = console_core_places::home().run(places);
+    let Ok(configured) = console_device_locations::home().run(places);
 
     match configured {
       Some(home) => {
@@ -119,14 +122,14 @@ pub fn save<Files: FileSystem + Writer>(
       .map_err(|fault| Unwritten::Making(folder.to_path_buf(), fault))?;
     let Ok(written) = warmth.written();
 
-    console_core_atomic_writes::whole(&path, written.as_bytes()).run(files)
+    console_operating_system_atomic_writes::whole(&path, written.as_bytes()).run(files)
   }
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
-  use console_core_atomic_writes::LocalFiles;
+  use console_operating_system_atomic_writes::LocalFiles;
 
   type Failure = Box<dyn std::error::Error>;
 
@@ -203,8 +206,8 @@ mod tests {
 
   #[test]
   fn a_home_with_nothing_written_in_it_follows_the_clock() -> Result<(), Failure> {
-    let home = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("warm-never-asked"),
+    let home = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("warm-never-asked"),
     )?;
 
     let Ok(standing) = LocalFiles::run(load(&home));
@@ -216,12 +219,12 @@ mod tests {
 
   #[test]
   fn an_answer_that_will_not_be_read_is_not_an_answer() -> Result<(), Failure> {
-    let home = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("warm-unreadable"),
+    let home = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("warm-unreadable"),
     )?;
     let Ok(at) = at(&home);
 
-    LocalFiles::run(console_core_atomic_writes::filesystem::create_folders(&at))?;
+    LocalFiles::run(console_operating_system_atomic_writes::filesystem::create_folders(&at))?;
 
     let Ok(standing) = LocalFiles::run(load(&home));
 
@@ -230,7 +233,7 @@ mod tests {
       "a setting that would not be read came back as {standing:?}"
     );
 
-    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+    LocalFiles::run(console_operating_system_atomic_writes::filesystem::remove_folder_tree(
       &home,
     ))?;
 
@@ -239,8 +242,8 @@ mod tests {
 
   #[test]
   fn a_refusal_that_was_written_down_is_read_back() -> Result<(), Failure> {
-    let home = console_core_temporary_directories::LocalTemporaryDirectories::run(
-      console_core_temporary_directories::fresh("warm-ordinary"),
+    let home = console_operating_system_temporary_directories::LocalTemporaryDirectories::run(
+      console_operating_system_temporary_directories::fresh("warm-ordinary"),
     )?;
 
     LocalFiles::run(save(&home, NightShift::Off))?;
@@ -249,7 +252,7 @@ mod tests {
 
     assert_eq!(standing, Standing::Loaded(NightShift::Off));
 
-    LocalFiles::run(console_core_atomic_writes::filesystem::remove_folder_tree(
+    LocalFiles::run(console_operating_system_atomic_writes::filesystem::remove_folder_tree(
       &home,
     ))?;
 

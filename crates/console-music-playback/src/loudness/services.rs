@@ -4,12 +4,12 @@ use std::fs::{File, TryLockError};
 use std::io;
 use std::process::{Command, ExitStatus};
 
-use console_core_atomic_writes::{LocalFiles, Reader, Writer, filesystem::FileSystem};
-use console_core_external_programs::{LocalPrograms, Programs};
-use console_core_places::{LocalPlaces, Locations};
-use console_core_processes::pipe::{LocalPipes, PipeService};
+use console_operating_system_atomic_writes::{LocalFiles, Reader, Writer, filesystem::FileSystem};
+use console_device_external_programs::{LocalPrograms, Programs};
+use console_device_locations::{LocalPlaces, Locations};
+use console_operating_system_processes::pipe::{LocalPipes, PipeService};
 use console_operating_system::program_lifetime::{BoundToParent, alongside};
-use console_waiting::clock::LiveClock;
+use console_operating_system_waiting::clock::LiveClock;
 
 use super::Effect;
 

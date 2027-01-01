@@ -41,16 +41,16 @@ fn check(cx: &LateContext<'_>, id: DefId, span: Span) {
   let owner = owner.split_once("::<").map_or(owner, |(base, _)| base);
   let local = cx.tcx.crate_name(LOCAL_CRATE);
   let help = match (owner, name) {
-    ("std::thread", "available_parallelism") if local.as_str() != "console_concurrency" => {
-      "request `console_operating_system_processor_budget::worker_limit` or use the supplied `console_core_parallel_execution::Workers::parallelism`. Pass the budget to `console_concurrency::map`"
+    ("std::thread", "available_parallelism") if local.as_str() != "console_operating_system_workers" => {
+      "request `console_operating_system_processor_budget::worker_limit` or use the supplied `console_core_concurrency::Workers::parallelism`. Pass the budget to `console_operating_system_workers::map`"
     }
     ("std::thread::ScopedJoinHandle", "join")
       if !matches!(
         local.as_str(),
-        "console_program_lifetime" | "console_concurrency"
+        "console_program_lifetime" | "console_operating_system_workers"
       ) =>
     {
-      "use `console_program_lifetime::threads::join_scoped` for supervised shutdown, or `console_concurrency::map` for independent work"
+      "use `console_program_lifetime::threads::join_scoped` for supervised shutdown, or `console_operating_system_workers::map` for independent work"
     }
     ("std::sync::PoisonError", "into_inner")
       if local.as_str() != "console_core_synchronization" =>

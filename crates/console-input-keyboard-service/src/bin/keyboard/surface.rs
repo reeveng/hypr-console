@@ -15,7 +15,7 @@
 //! it sends have to arrive at whatever was in front before it came up.
 //!
 //! It is also how the rest of this desktop knows the keyboard is there.
-//! `console_onscreen::is_open` asks the compositor for its list of layer surfaces
+//! `console_device_visibility::is_open` asks the compositor for its list of layer surfaces
 //! and looks for the name on this one, so [`NAMESPACE`] is a contract with the
 //! controller daemon and with the bar, not a label.
 //!
@@ -1209,10 +1209,10 @@ mod tests {
 
   fn the_desktops_keyboard_name() -> Result<String, Failure> {
     let at = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-      .with_file_name("console-onscreen")
+      .with_file_name("console-device-visibility")
       .join("src/lib.rs");
-    let held = console_core_atomic_writes::LocalFiles::run(
-      console_core_atomic_writes::filesystem::read_text(at),
+    let held = console_operating_system_atomic_writes::LocalFiles::run(
+      console_operating_system_atomic_writes::filesystem::read_text(at),
     )?;
     let name = held
       .lines()

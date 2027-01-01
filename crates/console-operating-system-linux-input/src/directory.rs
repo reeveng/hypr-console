@@ -3,7 +3,6 @@
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io;
-use std::os::fd::OwnedFd;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
@@ -14,7 +13,7 @@ use console_operating_system_files_local::transactions::{
 
 use crate::device::{INPUT, NODE};
 
-pub(crate) struct InputDirectory(OwnedFd);
+pub(crate) struct InputDirectory(File);
 
 #[derive(Eq, Ord, PartialEq, PartialOrd)]
 pub(crate) struct NodeName(OsString);
@@ -48,26 +47,21 @@ impl InputDirectory {
     Ok(
       directory
         .flatten()
-        .flat_map(|entry| {
-          let bytes = entry.file_name().to_bytes();
-          bytes
-            .starts_with(NODE)
-            .then(|| NodeName(OsStr::from_bytes(bytes).to_owned()))
-        })
+        .flat_map(|name| name.as_bytes().starts_with(NODE).then_some(NodeName(name)))
         .collect(),
     )
   }
 
   pub(crate) fn read_node(&self, name: &OsStr, mode: ReadMode) -> io::Result<File> {
-    open_read_only_beneath(&self.0, Path::new(name), mode).map_err(io::Error::from)
+    open_read_only_beneath(&self.0, Path::new(name), mode)
   }
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
-  use console_core_atomic_writes::{LocalFiles, whole_without_overwriting};
-  use console_core_temporary_directories::{LocalTemporaryDirectories, create_private, private};
+  use console_operating_system_atomic_writes::{LocalFiles, whole_without_overwriting};
+  use console_operating_system_temporary_directories::{LocalTemporaryDirectories, create_private, private};
   use console_operating_system_files_local::transactions::symbolic_link;
   use rustix::io::Errno;
 

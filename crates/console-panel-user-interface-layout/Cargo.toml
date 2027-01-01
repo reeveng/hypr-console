@@ -7,6 +7,7 @@ license.workspace = true
 description = "Panel dimensions, visible rows, scrolling and picture placement."
 
 [package.metadata.console]
+freestanding = "alloc"
 portable = true
 
 [dependencies]

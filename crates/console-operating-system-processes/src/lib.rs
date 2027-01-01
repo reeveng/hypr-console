@@ -3,6 +3,8 @@
 //! An interrupted probe gives no exit status. The enclosing wait still owns
 //! its original deadline and decides whether there is time for another probe.
 
+#![forbid(unsafe_code)]
+
 use std::io;
 use std::process::{Child, Command, ExitStatus, Output};
 
@@ -13,9 +15,24 @@ use std::path::PathBuf;
 
 cfg_select! {
   unix => {
+    mod provider {
+      cfg_select! {
+        target_os = "linux" => {
+          pub use console_operating_system_linux_process_execution::{
+            ExitWatch, executable, pipe, replace, search_path, timed_input, watch_exit,
+          };
+        }
+        _ => {
+          pub use console_operating_system_unix_processes::{
+            ExitWatch, executable, pipe, replace, search_path, timed_input, watch_exit,
+          };
+        }
+      }
+    }
+
     pub mod commands;
-    pub mod pipe;
-    #[path = "unix.rs"]
+    pub use provider::pipe;
+    #[path = "bounded.rs"]
     mod host;
   }
   _ => {

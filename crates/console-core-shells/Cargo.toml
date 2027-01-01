@@ -14,6 +14,7 @@ console-core-shells-posix.workspace = true
 console-core-shells-zsh.workspace = true
 
 [package.metadata.console]
+freestanding = "alloc"
 portable = true
 
 [lints]

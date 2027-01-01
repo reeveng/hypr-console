@@ -9,6 +9,9 @@ rules=(
     -p explicit105_no_blocking_in_handler
     -p explicit111_undeclared_service
     -p explicit112_blocking_scope
+    -p explicit143_caller_storage
+    -p explicit144_hidden_scratch
+    -p explicit145_portable_contracts
 )
 base=$(git rev-parse --verify --end-of-options "${1:-HEAD}^{commit}")
 tracked=$(git diff --relative --name-only --no-renames "$base" -- 'explicit*/*')

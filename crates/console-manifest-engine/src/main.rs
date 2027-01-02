@@ -83,7 +83,7 @@ use console_package_manager::system::{self, PacmanOutput};
 use console_program_terminal_progress::Progress;
 use laying::{Deploy, Put};
 use machine::Ran;
-use manager::{Activity, Change, Enablement, LocalUnits, UnitManager};
+use manager::{Activity, Change, Enablement, LocalUnits, RestartTiming, UnitManager};
 use manifest::{Manifest, Section};
 use unapplied::Unapplied;
 use up_to_date::UpToDate;
@@ -2188,17 +2188,13 @@ fn services_running<'a>(
 
         let Ok(restart) = restarted_by(source, unit, &paths_written);
 
-        match active {
-          Activity::Active => match restart {
-            Restart::Wanted => {
-              let Ok(()) = moving.say(&format!("{YELLOW}restarting{OFF} {unit}"));
-              let Ok(_) = host.change(Change::Restart(unit));
-
-              asked_to_run_2.push(unit);
-            }
-            Restart::No => {}
-          },
-          Activity::Other | Activity::Failed => {
+        match (active, restart) {
+          (Activity::Active, Restart::Wanted) => {
+            let Ok(attempted) = restart_unit(*host, unit, Some(moving));
+            asked_to_run_2.extend(attempted);
+          }
+          (Activity::Active, Restart::No) => {}
+          (Activity::Other | Activity::Failed, Restart::Wanted | Restart::No) => {
             let Ok(()) = moving.say(&format!("{YELLOW}starting{OFF} {unit}"));
             let Ok(_) = host.change(Change::Start(unit));
 
@@ -2241,12 +2237,44 @@ fn restart_after_undo(
   let Ok(()) = reload_units(manager, written);
 
   for unit in asked_to_run {
-    println!("{YELLOW}restarting{OFF} {unit}");
-
-    let Ok(_) = manager.change(Change::Restart(unit));
+    let Ok(_attempted) = restart_unit(manager, unit, None);
   }
 
   Ok(())
+}
+
+fn restart_unit<'a>(
+  manager: &mut impl UnitManager,
+  unit: &'a String,
+  moving: Option<&mut going::Moving<'_>>,
+) -> Result<Option<&'a String>, Never> {
+  let Ok(timing) = manager.restart_timing(unit);
+
+  match timing {
+    RestartTiming::NextLogin => {
+      let line = format!("leaving {unit} running to protect open windows until next login");
+      let Ok(()) = report_restart(moving, &line);
+
+      Ok(None)
+    }
+    RestartTiming::Now => {
+      let Ok(()) = report_restart(moving, &format!("{YELLOW}restarting{OFF} {unit}"));
+      let Ok(_) = manager.change(Change::Restart(unit));
+
+      Ok(Some(unit))
+    }
+  }
+}
+
+fn report_restart(moving: Option<&mut going::Moving<'_>>, line: &str) -> Result<(), Never> {
+  match moving {
+    Some(progress) => progress.say(line),
+    None => {
+      println!("{line}");
+
+      Ok(())
+    }
+  }
 }
 
 fn mask_units(manifest: &Manifest) -> Result<(), Never> {

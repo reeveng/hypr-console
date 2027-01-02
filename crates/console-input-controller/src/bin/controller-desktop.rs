@@ -1,3 +1,8 @@
+//! Native keyboard shortcuts and gamepad presses both launch applications
+//! in independent scopes. Detaching alone leaves windows in the controller's
+//! cgroup where restarting the service during an update closes them.
+//! Repeating hardware keys can run directly without waiting on systemd.
+//!
 //! The desktop half of the controller: scrolling, and the buttons that ask the
 //! compositor for something.  Everything that decides anything is in
 //! `console_input_controller`, where it can be asked the same question twice.
@@ -70,9 +75,11 @@ use console_input_controller::turning::{Closed, Plugged, READ, Took, Turning};
 use console_input_event_devices::{AbsoluteAxisCode, BusType, InputEvent, RelativeAxisCode};
 use console_input_gamepad::axis::Range;
 use console_operating_system::descriptor_wait;
+use console_operating_system::systemd;
 use console_operating_system::input::{self, Device, InputId, Setup, Unmade, VirtualDevice};
 use console_operating_system::latch::{self, Activity, Latch};
 use console_operating_system::{Effect, run_shared};
+use console_panel_user_interface::running::ApplicationFocus;
 use console_program_contract::{Change, EventGroup};
 use console_program_lifetime::threads::{Exit, Fiber, LocalThreads};
 use console_program_lifetime::{Detached, let_go};
@@ -1679,7 +1686,7 @@ fn perform(
         Some(_) => Ok(received),
         None => LocalTiming::run(console_program_response_times::monotonic_now()),
       };
-      run(arguments, stamp)
+      run(arguments, stamp, host.systemd())
     }
     effect::Effect::Dispatch(action) => {
       let Ok(()) = dispatch(*action, host.compositor());
@@ -1807,24 +1814,30 @@ fn settle_language() -> Result<(), Never> {
   Ok(())
 }
 
-fn run(arguments: &[String], received: Option<Duration>) -> Result<Option<Detached>, Never> {
-  match arguments.split_first() {
-    Some((program, rest)) => ran(arguments, program, rest, received),
-    None => Ok(None),
-  }
-}
-
-fn ran(
+fn run(
   arguments: &[String],
-  program: &str,
-  rest: &[String],
   received: Option<Duration>,
+  manager: &mut impl systemd::Service,
 ) -> Result<Option<Detached>, Never> {
+  let (program, rest) = match arguments.split_first() {
+    Some(words) => words,
+    None => return Ok(None),
+  };
   let Ok(toggled) = toggled_keyboard(program, rest);
 
   match toggled {
-    KeyboardToggle::Done => Ok(None),
-    KeyboardToggle::Launch => opened_or_launched(arguments, program, rest, received),
+    KeyboardToggle::Done => return Ok(None),
+    KeyboardToggle::Launch => {}
+  }
+
+  let Ok(focused) = opened_or_focused(program, rest, received);
+
+  match focused {
+    ApplicationFocus::Focused => Ok(None),
+    ApplicationFocus::LaunchNeeded => {
+      eprintln!("controller-desktop: {}", arguments.join(" "));
+      launched(program, rest, received, manager)
+    }
   }
 }
 
@@ -1861,68 +1874,172 @@ fn toggled_now() -> Result<KeyboardToggle, Never> {
   )
 }
 
-fn opened_or_launched(
-  arguments: &[String],
+fn opened_or_focused(
   program: &str,
   rest: &[String],
   received: Option<Duration>,
-) -> Result<Option<Detached>, Never> {
+) -> Result<ApplicationFocus, Never> {
   let Ok(panel) = console_panel_user_interface::handoff::resident_panel(program, rest);
 
-  let who = match panel {
-    Some(who) => who,
-    None => return focused_or_launched(arguments, program, rest, received),
-  };
-
-  match console_panel_user_interface::handoff::LocalHandoff::run(
-    console_panel_user_interface::handoff::request_resident_at((who, "pad"), rest, received),
-  ) {
-    Ok(_request) => Ok(None),
-    Err(fault) => {
-      console_core_logging::debug!("opening {who} through its launcher: {fault}");
-
-      focused_or_launched(arguments, program, rest, received)
-    }
+  match panel {
+    None => {}
+    Some(who) => match console_panel_user_interface::handoff::LocalHandoff::run(
+      console_panel_user_interface::handoff::request_resident_at((who, "pad"), rest, received),
+    ) {
+      Ok(_request) => return Ok(ApplicationFocus::Focused),
+      Err(fault) => console_core_logging::debug!("opening {who} through its launcher: {fault}"),
+    },
   }
+
+  console_panel_user_interface::running::focus_open_application(program, rest)
 }
 
-fn focused_or_launched(
-  arguments: &[String],
+fn shortcut_command(
   program: &str,
   rest: &[String],
-  received: Option<Duration>,
-) -> Result<Option<Detached>, Never> {
-  let Ok(focused) = console_panel_user_interface::running::focus_open_application(program, rest);
+  manager: &mut impl systemd::Service,
+) -> Result<std::process::Command, Never> {
+  const VOLUME: &str = {
+    let Ok(path) = InternalProgram::Volume.path();
+    path
+  };
+  const BRIGHTNESS: &str = {
+    let Ok(path) = InternalProgram::Brightness.path();
+    path
+  };
+  const HOTKEY: &str = {
+    let Ok(path) = InternalProgram::Hotkey.path();
+    path
+  };
 
-  match focused {
-    console_panel_user_interface::running::ApplicationFocus::Focused => Ok(None),
-    console_panel_user_interface::running::ApplicationFocus::LaunchNeeded => {
-      launched(arguments, program, rest, received)
+  match program {
+    VOLUME | BRIGHTNESS | HOTKEY => {
+      let Ok(mut command) = console_device_external_programs::command_for(program);
+      command.args(rest);
+
+      return Ok(command);
     }
+    _application => {}
   }
+
+  let Ok((_wrapped, command)) =
+    systemd::command_in_a_scope_of_its_own(None, program.as_ref(), rest).run(manager);
+
+  Ok(command)
 }
 
 fn launched(
-  arguments: &[String],
   program: &str,
   rest: &[String],
   received: Option<Duration>,
+  manager: &mut impl systemd::Service,
 ) -> Result<Option<Detached>, Never> {
-  eprintln!("controller-desktop: {}", arguments.join(" "));
-  let Ok(mut starting) = console_device_external_programs::command_for(program);
-  starting
-    .args(rest)
-    .stdout(Stdio::null())
-    .stderr(Stdio::inherit());
+  let Ok(mut starting) = shortcut_command(program, rest, manager);
+  starting.stdout(Stdio::null()).stderr(Stdio::inherit());
   let Ok(()) = console_program_response_times::pressed_at(&mut starting, "pad", received);
 
-  Ok(
-    match console_program_lifetime::Effect::run(let_go(), &mut starting) {
-      Ok(child) => Some(child),
-      Err(fault) => {
-        eprintln!("controller-desktop: cannot run {program}: {fault}");
-        None
-      }
-    },
-  )
+  let started = console_program_lifetime::Effect::run(let_go(), &mut starting);
+
+  Ok(match started {
+    Ok(child) => Some(child),
+    Err(fault) => {
+      eprintln!("controller-desktop: cannot run {program}: {fault}");
+      None
+    }
+  })
+}
+
+#[cfg(test)]
+mod shortcut_tests {
+  use super::*;
+  use actions::{Action, ButtonPress};
+  use console_device_external_programs::{Installed, Program};
+  use std::process::{Command, ExitStatus};
+
+  struct Manager(systemd::Scopes);
+
+  impl systemd::Service for Manager {
+    fn application_scopes(&mut self) -> Result<systemd::Scopes, Never> {
+      Ok(self.0)
+    }
+
+    fn runtime(&mut self) -> Result<Option<PathBuf>, Never> {
+      Ok(None)
+    }
+
+    fn invocation(&mut self) -> io::Result<String> {
+      Err(io::Error::from(io::ErrorKind::Unsupported))
+    }
+
+    fn installed(&mut self, _: Program) -> Result<Installed, Never> {
+      Ok(Installed::No)
+    }
+
+    fn status(&mut self, _: &mut Command) -> io::Result<ExitStatus> {
+      Err(io::Error::from(io::ErrorKind::Unsupported))
+    }
+  }
+
+  #[derive(Debug)]
+  enum Missing {
+    Launch,
+    Program,
+  }
+
+  fn command(action: Action, scopes: systemd::Scopes) -> Result<Command, Missing> {
+    let Ok(pressed) = action.does(ButtonPress::Down);
+    let words = match pressed {
+      Some(effect::Effect::Run(words)) => words,
+      Some(
+        effect::Effect::Dispatch(_)
+        | effect::Effect::Frame(_)
+        | effect::Effect::Tell(_)
+        | effect::Effect::Input(_),
+      )
+      | None => return Err(Missing::Launch),
+    };
+    let (program, rest) = words.split_first().ok_or(Missing::Program)?;
+    let Ok(command) = shortcut_command(program, rest, &mut Manager(scopes));
+
+    Ok(command)
+  }
+
+  #[test]
+  fn shortcut_windows_outlive_a_controller_restart() -> Result<(), Missing> {
+    for action in [
+      Action::Terminal,
+      Action::Browser,
+      Action::Files,
+      Action::Music,
+    ] {
+      let scoped = command(action, systemd::Scopes::Available)?;
+      let direct = command(action, systemd::Scopes::Unavailable)?;
+      assert_eq!(scoped.get_program(), "systemd-run");
+      let words: Vec<_> = scoped.get_args().collect();
+      let expected: Vec<_> = ["--user", "--scope", "--quiet", "--"]
+        .map(std::ffi::OsStr::new)
+        .into_iter()
+        .chain(std::iter::once(direct.get_program()))
+        .chain(direct.get_args())
+        .collect();
+      assert_eq!(words, expected);
+    }
+
+    let terminal = command(Action::Terminal, systemd::Scopes::Unavailable)?;
+    let Ok(resume) = InternalProgram::Resume.path();
+    assert_eq!(terminal.get_program(), resume);
+    assert_eq!(terminal.get_args().collect::<Vec<_>>(), ["open-terminal"]);
+
+    Ok(())
+  }
+
+  #[test]
+  fn held_volume_and_brightness_keys_still_run_directly() -> Result<(), Missing> {
+    for action in [Action::Louder, Action::Dimmer] {
+      let direct = command(action, systemd::Scopes::Available)?;
+      assert_ne!(direct.get_program(), "systemd-run");
+    }
+
+    Ok(())
+  }
 }

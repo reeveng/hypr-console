@@ -18,6 +18,7 @@ use console_operating_system::file_changes::notifications;
 use console_operating_system::input::{self, LocalInput};
 use console_operating_system::latch::{self, Activity, LocalWakeups, Wakeups};
 use console_operating_system::run_shared;
+use console_operating_system::systemd;
 use console_operating_system_descriptors::WatchSource;
 use console_operating_system_waiting::clock::SystemMonotonicClock;
 
@@ -31,6 +32,7 @@ pub(super) trait Host: Notifications {
   type Places: Locations;
   type Compositor: Connection;
   type Power: BoostServices;
+  type Systemd: systemd::Service;
   type Wakeups: Wakeups;
   type ControllerTime: MonotonicClock<Instant = clock::Instant>;
   type Monotonic: MonotonicClock<Instant = Instant>;
@@ -44,6 +46,8 @@ pub(super) trait Host: Notifications {
   fn compositor(&mut self) -> &mut Self::Compositor;
 
   fn power(&mut self) -> &mut Self::Power;
+
+  fn systemd(&mut self) -> &mut Self::Systemd;
 
   fn wakeups(&mut self) -> &mut Self::Wakeups;
 
@@ -62,6 +66,7 @@ pub(super) struct LocalHost {
   places: LocalPlaces,
   compositor: LocalCompositor,
   power: LocalBoost,
+  systemd: systemd::LocalSystemd,
   wakeups: LocalWakeups,
 }
 
@@ -73,6 +78,7 @@ impl Default for LocalHost {
       places: LocalPlaces,
       compositor: LocalCompositor::default(),
       power: LocalBoost::default(),
+      systemd: systemd::LocalSystemd::default(),
       wakeups: LocalWakeups,
     }
   }
@@ -100,6 +106,7 @@ impl Host for LocalHost {
   type Places = LocalPlaces;
   type Compositor = LocalCompositor;
   type Power = LocalBoost;
+  type Systemd = systemd::LocalSystemd;
   type Wakeups = LocalWakeups;
   type ControllerTime = LocalTime;
   type Monotonic = SystemMonotonicClock;
@@ -122,6 +129,10 @@ impl Host for LocalHost {
 
   fn power(&mut self) -> &mut Self::Power {
     &mut self.power
+  }
+
+  fn systemd(&mut self) -> &mut Self::Systemd {
+    &mut self.systemd
   }
 
   fn wakeups(&mut self) -> &mut Self::Wakeups {

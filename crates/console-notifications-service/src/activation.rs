@@ -11,6 +11,7 @@ use console_notifications_client::saying::Effect;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Origin {
+  pub(super) action: Option<console_notifications_client::activation::Action>,
   sender: Option<String>,
   desktop_id: String,
   application: String,
@@ -38,6 +39,7 @@ impl Origin {
     };
 
     Ok(Self {
+      action: None,
       sender: None,
       desktop_id: desktop_id.to_owned(),
       application: application.trim().to_owned(),
@@ -65,6 +67,19 @@ impl Origin {
     bus: &mut SessionBus,
     compositor: &mut Compositor,
   ) -> Result<Opened, HyprctlError> {
+    match &self.action {
+      Some(action) => {
+        let Ok(request) = action.invocation();
+        let reply = Bus::session().run(bus).and_then(|mut connection| {
+          Bus::call_within(&request, console_core_time::Duration::from_secs(5)).run(&mut connection)
+        });
+        return Ok(match reply {
+          Ok(answer) if answer.kind == Kind::Answer => Opened::Activated,
+          Ok(_) | Err(_) => Opened::Rejected,
+        });
+      }
+      None => {}
+    }
     let Ok(pid) = self.lookup_sender(bus);
     let windows = console_compositor::ask(Clients).run(compositor)?;
     let Ok(matched) = self.window(&windows, pid);
@@ -243,6 +258,8 @@ enum Match {
 }
 
 pub enum Opened {
+  Activated,
+  Rejected,
   Dispatched(DispatchResult),
   NoWindow,
 }

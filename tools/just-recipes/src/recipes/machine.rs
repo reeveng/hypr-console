@@ -492,7 +492,9 @@ fn answers(check: Check<'_>) -> Result<Answers, Never> {
     Check::StorageRecovery(_, Recovery::WriteDenied) => &[(WRITE, b'n')],
     Check::StorageRecovery(_, Recovery::ReadRevoked) => &[(READ, b'r'), (QUEUED, b'x')],
     Check::StorageRecovery(_, Recovery::ReadDenied) => &[(READ, b'n')],
-    Check::StorageRecovery(_, Recovery::ReadOnlyFolder) => &[(READ, b'D'), (QUEUED, b'c'), (WRITE, b'n')],
+    Check::StorageRecovery(_, Recovery::ReadOnlyFolder) => {
+      &[(READ, b'D'), (QUEUED, b'c'), (WRITE, b'?'), (WRITE, b'n')]
+    }
     Check::StorageRecovery(_, Recovery::SessionPublished) => &[(WRITE, b'w'), (WRITE, b'w'), (WRITE, b'w'), (WRITE, b'w')],
     Check::StorageRecovery(_, Recovery::SessionReopened) => &[(READ, b'r'), (QUEUED, b'c'), (WRITE, b'E')],
     _other => &[],
@@ -530,6 +532,7 @@ enum Mark {
   Displayed,
   ReadStorage,
   OpenedDocument,
+  ReviewedFolderRead,
   Revoked,
   Scheduled,
   Benchmark,
@@ -543,6 +546,10 @@ const MESSAGES: &[(&[u8], Mark)] = &[
     Mark::OpenedDocument,
   ),
   (b"console-kernel: request 1 queued read revoked once", Mark::Revoked),
+  (
+    b"console-kernel: editor history Document read authorized (folder, until exit)",
+    Mark::ReviewedFolderRead,
+  ),
   (b"console-kernel: editor Read denied, channel settled", Mark::Recovery(Recovery::ReadDenied)),
   (b"console-kernel: editor Write denied, channel settled", Mark::Recovery(Recovery::WriteDenied)),
   (
@@ -663,7 +670,7 @@ impl Milestones {
         return self.verify_recovery(status, Recovery::ReadDenied);
       }
       Recovery::ReadOnlyFolder => {
-        self.require(status, &[Mark::Finished, Mark::OpenedDocument])?;
+        self.require(status, &[Mark::Finished, Mark::OpenedDocument, Mark::ReviewedFolderRead])?;
         return (self.recovery == Some(Recovery::WriteDenied))
           .then_some(())
           .ok_or_else(|| io::Error::other("expected a separate write decision after the read"));
@@ -744,6 +751,7 @@ impl Milestones {
       | Mark::Benchmark
       | Mark::Scheduled
       | Mark::OpenedDocument
+      | Mark::ReviewedFolderRead
       | Mark::Revoked
       | Mark::ReadStorage => {
         self.seen.insert(mark);
@@ -1079,6 +1087,8 @@ mod tests {
         .is_err()
     );
     let Ok(()) = guest.note(Mark::OpenedDocument);
+    assert!(guest.verify_recovery(Some(1), Recovery::ReadOnlyFolder).is_err());
+    let Ok(()) = guest.note(Mark::ReviewedFolderRead);
     guest.verify_recovery(Some(1), Recovery::ReadOnlyFolder)?;
     let Ok(()) = guest.note(Mark::Recovery(Recovery::ReadDenied));
     assert!(

@@ -71,6 +71,80 @@ fn shown(ns: u64) -> Result<Presented, Never> {
 }
 
 #[test]
+fn all_valid_presentations_contribute_once_even_without_input() -> io::Result<()> {
+  let mut capture = Capture::default();
+  let Ok(mut frames) = Frames::shown_at("test", None);
+
+  for (start, submitted, end_ns) in [(0, 1, 3_000_000), (4, 5, 20_000_000)] {
+    let paint = Painting(Some(Duration::from_millis(start)));
+    let at = Duration::from_millis(submitted);
+    let Ok(commit) = frames.committed_at(paint, Buffer::Released, Some(at));
+    let Ok(presentation) = shown(end_ns);
+    let frame = commit.ok_or_else(|| io::Error::other("missing commit"))?;
+    let Ok(()) = frames.presented(frame, presentation).run(&mut capture);
+  }
+
+  let discarded = commit(&mut frames, 21_000_000)?;
+  let Ok(()) = frames.discarded(discarded);
+  let invalid = commit(&mut frames, 22_000_000)?;
+  let Ok(reversed) = shown(21_000_000);
+  let Ok(()) = frames.presented(invalid, reversed).run(&mut capture);
+  let Ok(()) = frames.finish().run(&mut capture);
+  assert_eq!(capture.entries.len(), 2);
+  assert_eq!(
+    capture.entries.first().map(|entry| entry.what.as_str()),
+    Some("frame")
+  );
+  let summary = capture
+    .entries
+    .last()
+    .ok_or_else(|| io::Error::other("missing summary"))?;
+  assert_eq!(number(summary, "timed_frames"), Ok(Some(2)));
+  assert_eq!(number(summary, "frame_paint_us"), Ok(Some(2_000)));
+  assert_eq!(
+    number(summary, "frame_commit_to_present_us"),
+    Ok(Some(17_000))
+  );
+  assert_eq!(number(summary, "responses"), Ok(Some(0)));
+  Ok(())
+}
+
+#[test]
+fn explicit_boundaries_keep_short_phases_and_exclude_reporting_time() -> io::Result<()> {
+  let mut capture = Capture::default();
+  let Ok(end) = capture.now();
+  let start = end
+    .checked_sub(Duration::from_micros(47))
+    .ok_or_else(|| io::Error::other("clock"))?;
+  let middle = end
+    .checked_sub(Duration::from_micros(29))
+    .ok_or_else(|| io::Error::other("clock"))?;
+  let Ok(mut waiting) = crate::Waiting::at(
+    crate::Wait {
+      who: "test",
+      what: "save",
+    },
+    start,
+  );
+  let Ok(()) = waiting.mark_at("lock", middle);
+  let Ok(()) = waiting.mark_at("write", end);
+  let Ok(()) = waiting.finish_at(end).run(&mut capture);
+  let saved = capture
+    .entries
+    .first()
+    .ok_or_else(|| io::Error::other("missing wait"))?;
+  assert_eq!(saved.waited, Duration::from_micros(47));
+  assert_eq!(
+    saved.marks,
+    [
+      ("lock".to_owned(), Duration::from_micros(18)),
+      ("write".to_owned(), Duration::from_micros(29)),
+    ]
+  );
+  Ok(())
+}
+
+#[test]
 fn fast_input_is_retained_and_the_budget_ends_at_presentation() -> io::Result<()> {
   let mut capture = Capture::default();
   let Ok(mut frames) = Frames::shown_at("test", None);

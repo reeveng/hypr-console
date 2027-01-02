@@ -6,16 +6,20 @@
 
 use super::{Capabilities, Change, Control, Report};
 use console_compositor_core::input::{Axis, Press, Scroll};
-use console_core_arithmetic::{SignedValue, WithinLimitsAdd, WithinLimitsSubtract, checked_in};
+use console_core_arithmetic::{WithinLimitsSubtract, checked_in};
 use console_core_geometry::Point;
 use console_core_never::Never;
-use console_core_schema::{Effect, Identity, Schema};
+use console_core_schema::{Identity, Schema};
 use console_core_time::{Duration, ElapsedTime};
 use console_input_event_devices::{AbsoluteAxisCode, EventType, InputEvent, KeyCode, PropType};
+use console_operating_system::input::{Device, Effect};
 use std::collections::BTreeSet;
 
 const TAP_LIMIT: Duration = Duration::from_millis(250);
-const TAP_TRAVEL: i32 = 12;
+const TAP_TRAVEL: f64 = 4.0;
+const SETTLE: Duration = Duration::from_millis(45);
+const DRAG_INTERVAL: Duration = Duration::from_millis(180);
+const PRIMARY: Control = Control::Button(KeyCode::BTN_LEFT.0);
 
 pub(super) fn recognize(
   properties: &[PropType],
@@ -49,16 +53,100 @@ pub(super) fn recognize(
   })
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct Units(pub(super) Point<f64>);
+
+impl Default for Units {
+  fn default() -> Self {
+    Self(Point { x: 1.0, y: 1.0 })
+  }
+}
+
+impl Units {
+  #[doc = "Normalize to 16 counts/mm and bound the effect of inaccurate device metadata."]
+  fn scale(resolution: i32) -> Result<f64, Never> {
+    Ok(match resolution {
+      1.. => (16.0 / f64::from(resolution)).clamp(0.125, 4.0),
+      _ => 1.0,
+    })
+  }
+}
+
 #[derive(Default)]
 pub(super) struct Touchpad {
+  pub(super) units: Units,
   at: Point<Option<i32>>,
   contact: Option<Press>,
   tracking: Tracking,
+  tap_drag: TapDrag,
   fingers: Option<Fingers>,
   selected: i32,
   /// BTN_TOOL_* reports up to five fingers. Ignore higher slot numbers and
   /// fall back to ABS_X/Y on devices without usable slot motion.
   slots: [Slot; 5],
+}
+
+#[derive(Default)]
+enum TapDrag {
+  #[default]
+  Idle,
+  Ready(Duration),
+  Held,
+}
+
+impl TapDrag {
+  #[doc = "A physical press takes ownership of a synthetic hold until physical release."]
+  fn update(
+    &mut self,
+    now: Duration,
+    contact: Option<Press>,
+    fingers: Option<&Fingers>,
+    held: &BTreeSet<Control>,
+    report: &mut Report,
+  ) -> Result<(), Never> {
+    let Ok(button) = primary_change(report);
+
+    match button {
+      Some(_) => {
+        *self = Self::Idle;
+        return Ok(());
+      }
+      None => {}
+    }
+
+    match (&*self, contact) {
+      (Self::Held, Some(Press::Up)) => {
+        report.changes.push(Change {
+          control: PRIMARY,
+          press: Press::Up,
+        });
+        *self = Self::Idle;
+      }
+      (Self::Ready(last), Some(Press::Down)) => {
+        let delay = now.time_since_or_zero(*last);
+        *self = match (
+          checked_in(delay, ..DRAG_INTERVAL),
+          held.first(),
+          fingers,
+          report.changes.as_slice(),
+        ) {
+          (Ok(_), None, None, []) => {
+            report.changes.push(Change {
+              control: PRIMARY,
+              press: Press::Down,
+            });
+            Self::Held
+          }
+          _ => Self::Idle,
+        };
+      }
+      (Self::Idle, _)
+      | (Self::Held, None | Some(Press::Down))
+      | (Self::Ready(_), None | Some(Press::Up)) => {}
+    }
+
+    Ok(())
+  }
 }
 
 #[derive(Default)]
@@ -98,10 +186,59 @@ enum Fingers {
 struct Stroke {
   previous: Point<Option<i32>>,
   tap: Option<Duration>,
-  travel: i32,
+  units: Units,
 }
 
 impl Touchpad {
+  pub(super) fn calibrate(&mut self, device: &Device) -> Result<(), Never> {
+    let axes = match Device::absolute().run(&mut &*device) {
+      Ok(axes) => axes,
+      Err(fault) => {
+        console_core_logging::debug!("touchpad resolution unavailable: {fault}");
+        return Ok(());
+      }
+    };
+
+    for (axis, info) in axes {
+      let Ok(scale) = Units::scale(info.resolution);
+
+      match axis {
+        AbsoluteAxisCode::ABS_X => {
+          self.units.0.x = scale;
+          self.at.x = Some(info.value);
+        }
+        AbsoluteAxisCode::ABS_Y => {
+          self.units.0.y = scale;
+          self.at.y = Some(info.value);
+        }
+        _ => {}
+      }
+    }
+    Ok(())
+  }
+
+  pub(super) fn release(&mut self) -> Result<Option<Scroll>, Never> {
+    let Ok(stop) = self.stop();
+    *self = Self {
+      units: self.units,
+      ..Self::default()
+    };
+    Ok(stop)
+  }
+
+  pub(super) fn reset_motion_if_inactive(
+    &self,
+    motion: &mut super::motion::Motion,
+  ) -> Result<(), Never> {
+    match self.tracking {
+      Tracking::Single(_) | Tracking::Dragging(_) => {}
+      Tracking::Idle | Tracking::UntilLift | Tracking::Scrolling { .. } => {
+        *motion = super::motion::Motion::default();
+      }
+    }
+    Ok(())
+  }
+
   pub(super) fn observe(&mut self, event: InputEvent) -> Result<(), Never> {
     match event.kind {
       EventType::ABSOLUTE => self.position(AbsoluteAxisCode(event.code), event.value),
@@ -166,14 +303,27 @@ impl Touchpad {
     report: &mut Report,
   ) -> Result<(), Never> {
     let contact = self.contact.take();
+    let Ok(()) = self
+      .tap_drag
+      .update(now, contact, self.fingers.as_ref(), held, report);
 
     if let Some(Press::Up) = contact {
       let Ok(stop) = self.stop();
       report.finger = stop;
-      if let Tracking::Single(stroke) = &self.tracking {
-        let Ok(()) = stroke.finish_tap(now, report);
-      }
+      let tap_drag = match &self.tracking {
+        Tracking::Single(stroke) => {
+          let Ok(next) = stroke.finish_tap(now, report);
+          next
+        }
+        Tracking::Idle
+        | Tracking::Dragging(_)
+        | Tracking::Scrolling { .. }
+        | Tracking::UntilLift => TapDrag::Idle,
+      };
       *self = Self {
+        tap_drag,
+        at: self.at,
+        units: self.units,
         selected: self.selected,
         ..Self::default()
       };
@@ -189,11 +339,11 @@ impl Touchpad {
       | (None, Tracking::Scrolling { .. }, Press::Down, _) => {
         let Ok(stop) = self.stop();
         report.finger = stop;
-        self.tracking = Tracking::Dragging(Stroke::drag(self.at));
+        self.tracking = Tracking::Dragging(Stroke::drag(self.at, self.units));
         return Ok(());
       }
       (Some(Fingers::One), Tracking::Dragging(_), Press::Down, _) => {
-        self.tracking = Tracking::Single(Stroke::drag(self.at));
+        self.tracking = Tracking::Single(Stroke::drag(self.at, self.units));
         return Ok(());
       }
       (None, Tracking::Dragging(_), Press::Up, _) => self.tracking = Tracking::UntilLift,
@@ -212,44 +362,50 @@ impl Touchpad {
         self.tracking = Tracking::Single(Stroke {
           previous: self.at,
           tap: Some(now),
-          travel: 0,
+          units: self.units,
         });
       }
       (None, _, _, _) => {}
     }
 
     match &mut self.tracking {
-      Tracking::Single(stroke) => stroke.update(self.at, held, report),
+      Tracking::Single(stroke) => stroke.update(self.at, now, held, report),
       Tracking::Dragging(stroke) => match movement {
-        Point { x: 0, y: 0 } => stroke.update(self.at, held, report),
+        Point { x: 0, y: 0 } => stroke.update(self.at, now, held, report),
         Point { x, y } => {
           stroke.previous = self.at;
-          stroke.move_by(x, y, held, report)
+          stroke.move_by(x, y, report)
         }
       },
-      Tracking::Scrolling { previous, axis } => scroll(self.at, previous, axis, report),
+      Tracking::Scrolling { previous, axis } => {
+        scroll(self.at, previous, axis, self.units, report)
+      }
       Tracking::Idle | Tracking::UntilLift => Ok(()),
     }
   }
 
   fn slot_motion(&mut self) -> Result<Point<i32>, Never> {
-    use std::cmp::Ordering;
     let mut movement = Point::<i32>::default();
-    let mut longest = 0;
+    let mut longest = 0.0;
 
     for slot in &mut self.slots {
       let Ok(motion) = slot.motion();
-      let distance = motion.x.unsigned_abs().max(motion.y.unsigned_abs());
+      let horizontal = f64::from(motion.x).abs() * self.units.0.x;
+      let vertical = f64::from(motion.y).abs() * self.units.0.y;
+      let distance = horizontal.max(vertical);
 
-      match (
-        distance.cmp(&longest),
-        distance.cmp(&MAX_STEP.unsigned_abs()),
+      match checked_in(
+        distance,
+        (
+          std::ops::Bound::Excluded(longest),
+          std::ops::Bound::Included(MAX_STEP),
+        ),
       ) {
-        (Ordering::Greater, Ordering::Less | Ordering::Equal) => {
+        Ok(step) => {
           movement = motion;
-          longest = distance;
+          longest = step;
         }
-        (Ordering::Less | Ordering::Equal, _) | (_, Ordering::Greater) => {}
+        Err(_shorter_or_discontinuous) => {}
       }
     }
 
@@ -266,148 +422,152 @@ impl Touchpad {
   }
 }
 
+fn primary_change(report: &Report) -> Result<Option<Press>, Never> {
+  Ok(
+    report
+      .changes
+      .iter()
+      .rev()
+      .find_map(|change| match change.control {
+        PRIMARY => Some(change.press),
+        Control::Button(_) | Control::Key(_) => None,
+      }),
+  )
+}
+
 fn left_button(held: &BTreeSet<Control>, report: &Report) -> Result<Press, Never> {
-  const LEFT: Control = Control::Button(KeyCode::BTN_LEFT.0);
+  let Ok(change) = primary_change(report);
 
-  for change in report.changes.iter().rev() {
-    match change.control {
-      LEFT => return Ok(change.press),
-      Control::Button(_) | Control::Key(_) => {}
-    }
-  }
-
-  Ok(match held.get(&LEFT) {
-    Some(_) => Press::Down,
-    None => Press::Up,
+  Ok(match (change, held.get(&PRIMARY)) {
+    (Some(press), _) => press,
+    (None, Some(_)) => Press::Down,
+    (None, None) => Press::Up,
   })
 }
 
 /// Reject discontinuities when the pad changes the finger supplying ABS_X/Y.
 /// Rebase on the new coordinates so the next drag report remains relative.
-const MAX_STEP: i32 = 96;
+const MAX_STEP: f64 = 96.0;
 
 fn scroll(
   at: Point<Option<i32>>,
   previous: &mut Point<Option<i32>>,
   axis: &mut Option<Axis>,
+  units: Units,
   report: &mut Report,
 ) -> Result<(), Never> {
   let Ok(x) = delta(at.x, previous.x);
   let Ok(y) = delta(at.y, previous.y);
-  let horizontal = x.within_limits_absolute_value();
-  let vertical = y.within_limits_absolute_value();
-  match (horizontal.max(vertical), report.changes.as_slice()) {
-    (0..=2, []) if axis.is_none() => return Ok(()),
-    (0..=MAX_STEP, []) => {}
-    _ => {
+  let horizontal = f64::from(x) * units.0.x;
+  let vertical = f64::from(y) * units.0.y;
+  let step = horizontal.abs().max(vertical.abs());
+  match (checked_in(step, ..=MAX_STEP), report.changes.as_slice()) {
+    (Ok(0.0..=2.0), []) if axis.is_none() => return Ok(()),
+    (Ok(_), []) => {}
+    (Err(_), _) | (Ok(_), [_, ..]) => {
       *previous = at;
       return Ok(());
     }
   }
+
   *previous = at;
-  let selected = *axis.get_or_insert(match horizontal.cmp(&vertical) {
+  let selected = *axis.get_or_insert(match horizontal.abs().total_cmp(&vertical.abs()) {
     std::cmp::Ordering::Greater => Axis::Horizontal,
     std::cmp::Ordering::Equal | std::cmp::Ordering::Less => Axis::Vertical,
   });
-  let movement = match selected {
-    Axis::Horizontal => x,
-    Axis::Vertical => y,
+  let distance = match selected {
+    Axis::Horizontal => horizontal,
+    Axis::Vertical => vertical,
   };
-  match movement {
-    0 => {}
+
+  match distance {
+    0.0 => {}
     _ => {
       report.finger = Some(Scroll::Finger {
         axis: selected,
-        distance: f64::from(movement),
+        distance,
       })
     }
   }
+
   Ok(())
 }
 
 impl Stroke {
-  fn drag(previous: Point<Option<i32>>) -> Self {
+  fn drag(previous: Point<Option<i32>>, units: Units) -> Self {
     Self {
       previous,
       tap: None,
-      travel: 0,
+      units,
     }
   }
 
+  #[doc = "Anchor taps so small settling movements do not change the click target."]
   fn update(
     &mut self,
     at: Point<Option<i32>>,
+    now: Duration,
     held: &BTreeSet<Control>,
     report: &mut Report,
   ) -> Result<(), Never> {
-    let previous = std::mem::replace(&mut self.previous, at);
-    let Ok(x) = delta(at.x, previous.x);
-    let Ok(y) = delta(at.y, previous.y);
-    self.move_by(x, y, held, report)
-  }
+    let Ok(x) = delta(at.x, self.previous.x);
+    let Ok(y) = delta(at.y, self.previous.y);
 
-  fn move_by(
-    &mut self,
-    x: i32,
-    y: i32,
-    held: &BTreeSet<Control>,
-    report: &mut Report,
-  ) -> Result<(), Never> {
-    let horizontal = x.within_limits_absolute_value();
-    let vertical = y.within_limits_absolute_value();
-    let step = horizontal.max(vertical);
-    match (checked_in(step, ..=MAX_STEP), report.changes.as_slice()) {
-      (Ok(_), []) => report.motion = Point { x, y },
-      _ => {
-        self.tap = None;
-        return Ok(());
-      }
-    }
-    report.gain = match step {
-      0..=2 => 1,
-      3..=7 => 2,
-      _ => 3,
-    };
-    self.travel = self
-      .travel
-      .within_limits_add(horizontal)
-      .within_limits_add(vertical);
+    let elapsed = self.tap.map(|start| now.time_since_or_zero(start));
+    let distance = (f64::from(x) * self.units.0.x).hypot(f64::from(y) * self.units.0.y);
+    let settling = elapsed.map(|age| checked_in(age, ..SETTLE));
 
     match (
+      settling,
       held.first(),
       report.changes.as_slice(),
-      checked_in(self.travel, ..TAP_TRAVEL),
+      checked_in(distance, ..TAP_TRAVEL),
     ) {
-      (None, [], Ok(_)) => {}
-      _ => self.tap = None,
+      (Some(Ok(_)), None, [], Ok(_)) | (Some(Err(_)), None, [], Ok(0.0)) => {
+        self.previous.x = self.previous.x.or(at.x);
+        self.previous.y = self.previous.y.or(at.y);
+        return Ok(());
+      }
+      _ => {}
+    }
+
+    self.tap = None;
+    self.previous = at;
+    self.move_by(x, y, report)
+  }
+
+  fn move_by(&self, x: i32, y: i32, report: &mut Report) -> Result<(), Never> {
+    let horizontal = f64::from(x).abs() * self.units.0.x;
+    let vertical = f64::from(y).abs() * self.units.0.y;
+
+    match (
+      checked_in(horizontal.max(vertical), ..=MAX_STEP),
+      report.changes.as_slice(),
+    ) {
+      (Ok(_), []) => report.motion = Point { x, y },
+      (Err(_), _) | (Ok(_), [_, ..]) => {}
     }
 
     Ok(())
   }
 
-  fn finish_tap(&self, now: Duration, report: &mut Report) -> Result<(), Never> {
-    let start = match self.tap {
-      Some(start) => start,
-      None => return Ok(()),
-    };
+  fn finish_tap(&self, now: Duration, report: &mut Report) -> Result<TapDrag, Never> {
+    let tap = self
+      .tap
+      .map(|start| checked_in(now.time_since_or_zero(start), ..TAP_LIMIT));
 
-    match (
-      checked_in(now.time_since_or_zero(start), ..TAP_LIMIT),
-      report.changes.as_slice(),
-    ) {
-      (Ok(_), []) => {
+    match (tap, report.changes.as_slice()) {
+      (Some(Ok(_)), []) => {
         report
           .changes
           .extend([Press::Down, Press::Up].map(|press| Change {
-            control: Control::Button(KeyCode::BTN_LEFT.0),
+            control: PRIMARY,
             press,
           }));
+        Ok(TapDrag::Ready(now))
       }
-      (Err(_long_press), _) => return Ok(()),
-      (Ok(_), [_, ..]) => {}
+      (Some(Err(_)) | None, _) | (Some(Ok(_)), [_, ..]) => Ok(TapDrag::Idle),
     }
-
-    Ok(())
   }
 }
 
@@ -526,10 +686,8 @@ mod tests {
       ],
     )?;
     assert_eq!(moved.motion, Point { x: 30, y: -21 });
-    assert_eq!(moved.pointer_motion(), Ok(Point { x: 90, y: -63 }));
     let across = frame(&mut pad, 20, &[Axis(AbsoluteAxisCode::ABS_X, 437)])?;
     assert_eq!(across.motion, Point { x: 7, y: 0 });
-    assert_eq!(across.pointer_motion(), Ok(Point { x: 14, y: 0 }));
     let lifted = frame(&mut pad, 50, &[UP])?;
     assert_eq!(lifted.changes, []);
     Ok(())
@@ -541,8 +699,8 @@ mod tests {
 
     let Ok(mut pad) = Reports::new(Capabilities::Touchpad);
     let _start = frame(&mut pad, 0, &[DOWN, Axis(AbsoluteAxisCode::ABS_X, 18)])?;
-    let fine = frame(&mut pad, 8, &[Axis(AbsoluteAxisCode::ABS_X, 16)])?;
-    assert_eq!(fine.pointer_motion(), Ok(Point { x: -2, y: 0 }));
+    let fine = frame(&mut pad, 60, &[Axis(AbsoluteAxisCode::ABS_X, 16)])?;
+    assert_eq!(fine.motion, Point { x: -2, y: 0 });
     let Ok(mut mouse) = Reports::new(Capabilities::Pointer);
     let motion = InputEvent {
       kind: EventType::RELATIVE,
@@ -552,7 +710,7 @@ mod tests {
     let Ok(partial) = mouse.advance(motion, Duration::ZERO);
     assert!(matches!(partial, None));
     let moved = frame(&mut mouse, 10, &[])?;
-    assert_eq!(moved.pointer_motion(), Ok(Point { x: 30, y: 0 }));
+    assert_eq!(moved.motion, Point { x: 30, y: 0 });
     Ok(())
   }
 
@@ -561,15 +719,87 @@ mod tests {
     let Ok(mut pad) = Reports::new(Capabilities::Touchpad);
     let _start = frame(&mut pad, 0, &[DOWN, Axis(AbsoluteAxisCode::ABS_Y, 531)])?;
     let _lift = frame(&mut pad, 50, &[UP])?;
-    let again = frame(&mut pad, 60, &[DOWN, Axis(AbsoluteAxisCode::ABS_Y, 70)])?;
+    let again = frame(&mut pad, 260, &[DOWN, Axis(AbsoluteAxisCode::ABS_Y, 70)])?;
     assert_eq!(again.motion, Point::default());
-    let tap = frame(&mut pad, 80, &[UP])?;
+    let tap = frame(&mut pad, 280, &[UP])?;
     let click = [Press::Down, Press::Up].map(|press| Change {
       control: Control::Button(KeyCode::BTN_LEFT.0),
       press,
     });
     assert_eq!(tap.changes, click);
     assert_eq!(pad.held.first(), None);
+    Ok(())
+  }
+
+  #[test]
+  fn tap_jitter_does_not_move_the_click_or_become_a_drag() -> Result<(), MissingReport> {
+    let Ok(mut pad) = Reports::new(Capabilities::Touchpad);
+    let x = AbsoluteAxisCode::ABS_X;
+    let _start = frame(&mut pad, 0, &[DOWN, Axis(x, 100)])?;
+    for (ms, at) in [(8, 102), (16, 98), (24, 103), (32, 99)] {
+      let sample = frame(&mut pad, ms, &[Axis(x, at)])?;
+      assert_eq!(sample.motion, Point::default());
+    }
+    let tap = frame(&mut pad, 40, &[UP])?;
+    assert_eq!(tap.changes.len(), 2);
+    Ok(())
+  }
+
+  #[test]
+  fn a_quick_second_touch_can_drag_and_loss_releases_it_once() -> Result<(), MissingReport> {
+    for end in [UP.event(), Ok(LOST)] {
+      let Ok(mut pad) = Reports::new(Capabilities::Touchpad);
+      let x = AbsoluteAxisCode::ABS_X;
+      let _first = frame(&mut pad, 0, &[DOWN])?;
+      let tap = frame(&mut pad, 60, &[UP])?;
+      assert_eq!(tap.changes.len(), 2);
+      let start = frame(&mut pad, 100, &[DOWN, Axis(x, 100)])?;
+      assert_eq!(
+        start.changes,
+        [Change {
+          control: PRIMARY,
+          press: Press::Down
+        }]
+      );
+      let moved = frame(&mut pad, 110, &[Axis(x, 103)])?;
+      assert_eq!(moved.motion, Point { x: 3, y: 0 });
+      let Ok(event) = end;
+      let Ok(release) = pad.advance(event, Duration::from_millis(125));
+      let released = match release {
+        Some(lost) => lost,
+        None => frame(&mut pad, 125, &[])?,
+      };
+      assert_eq!(
+        released.changes,
+        [Change {
+          control: PRIMARY,
+          press: Press::Up
+        }]
+      );
+      let Ok(again) = pad.release();
+      assert_eq!(again.changes, []);
+    }
+    Ok(())
+  }
+
+  #[test]
+  fn physical_click_takes_over_a_tap_drag_without_an_extra_click() -> Result<(), MissingReport> {
+    let Ok(mut pad) = Reports::new(Capabilities::Touchpad);
+    let _first = frame(&mut pad, 0, &[DOWN])?;
+    let _tap = frame(&mut pad, 50, &[UP])?;
+    let _second = frame(&mut pad, 120, &[DOWN])?;
+    let press = frame(&mut pad, 140, &[LEFT])?;
+    assert_eq!(press.changes, []);
+    let lift = frame(&mut pad, 150, &[UP])?;
+    assert_eq!(lift.changes, []);
+    let release = frame(&mut pad, 170, &[Key(KeyCode::BTN_LEFT, 0)])?;
+    assert_eq!(
+      release.changes,
+      [Change {
+        control: PRIMARY,
+        press: Press::Up
+      }]
+    );
     Ok(())
   }
 

@@ -4,9 +4,9 @@ use super::listing::{InFront, RowReader};
 use super::measurement::{MeasuredMarks, measure_marks};
 use super::refresh::RowRefresh;
 use super::{
-  CloseWatch, Configuring, Dirty, FirstFrame, Framing, Opened, Panelled, Reported, Stale, State,
-  Still, StopRequest, Turning, accessibility, built, covering, nth, opened_on, prepared, turned,
-  windowed,
+  CloseWatch, Configuring, Dirty, FirstFrame, Framing, Opened, PanelLayer, Panelled, Reported,
+  Stale, State, Still, StopRequest, Turning, accessibility, built, covering, nth, opened_on,
+  prepared, turned, windowed,
 };
 use crate::frame_target;
 use crate::page::{Page, Row};
@@ -19,7 +19,7 @@ use console_core_never::Never;
 use console_core_state_machine::SingleEffectMachine;
 use console_core_time::Duration;
 use console_draw_surface::standing::DrawingStatus;
-use console_draw_surface::{Hover, Keyboard, Surface};
+use console_draw_surface::{Hover, Surface};
 use console_panel_user_interface_theme::theme;
 use console_panel_user_interface_theme::theme::LocalPalette;
 use std::cell::RefCell;
@@ -332,7 +332,14 @@ fn page_identity(state: &State, page: &Page) -> Result<Option<prepared::Identity
   use crate::page::{OpeningRead, Rows};
 
   match (state.pages.as_slice(), page.opening) {
-    ([_], Some(identity)) => return Ok(Some(prepared::Identity::Fixed(identity))),
+    (tabs, Some(identity))
+      if state.here == 0
+        && tabs
+          .iter()
+          .all(|tab| tab.tab_updates.is_none() && tab.adjacent.is_none()) =>
+    {
+      return Ok(Some(prepared::Identity::Fixed(identity)));
+    }
     (_, _) => {}
   }
 
@@ -496,7 +503,7 @@ impl PendingSurface {
         }
         Err(fault) => {
           console_core_logging::debug!("reconnecting the panel to Wayland: {fault}");
-          let replacement = new_surface(framing, Keyboard::OnDemand)?;
+          let replacement = new_surface(framing)?;
           Self::configure_new(replacement)
         }
       },
@@ -518,31 +525,21 @@ fn request_surface(
     .preparation
     .as_mut()
     .and_then(|preparation| preparation.connected.take());
-  let keyboard = match reported.first_frame {
-    FirstFrame::Modal => Keyboard::Takes,
-    FirstFrame::Hosted(_)
-    | FirstFrame::Submitted(_)
-    | FirstFrame::LocalPicker
-    | FirstFrame::Reported => Keyboard::OnDemand,
-  };
 
   match connected {
     Some(pending) => Ok(PendingSurface::Spare(pending)),
-    None => new_surface(framing, keyboard).map(PendingSurface::New),
+    None => new_surface(framing).map(PendingSurface::New),
   }
 }
 
-fn new_surface(
-  framing: Framing,
-  keyboard: Keyboard,
-) -> Result<Surface, console_draw_surface::SurfaceError> {
+fn new_surface(framing: Framing) -> Result<Surface, console_draw_surface::SurfaceError> {
   let mut surface = Surface::run(Surface::connect())?;
   let Ok(()) = surface.accept_context_presses();
 
   match framing {
     Framing::Card | Framing::Compact => {
       let Ok(whose) = crate::whose::name();
-      let Ok(wanted) = covering(whose, keyboard);
+      let Ok(wanted) = covering(PanelLayer::Interactive(whose));
       surface.perform(Surface::request_layer(&wanted))?;
     }
     Framing::Window => {

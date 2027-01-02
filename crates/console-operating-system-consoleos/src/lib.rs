@@ -85,6 +85,7 @@ pub mod mounts {
 
 pub mod notifications {
   pub use console_operating_system_consoleos_notifications::*;
+  pub use console_operating_system_consoleos_programs::notifications::*;
 }
 
 pub mod pixel_buffers {

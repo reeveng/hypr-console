@@ -10,8 +10,10 @@ freestanding = "alloc"
 portable = true
 
 [dependencies]
+console-program-contract.workspace = true
 console-core-computer-concepts.workspace = true
 console-core-never.workspace = true
+console-core-time.workspace = true
 console-core-number-conversion.workspace = true
 console-core-operation-slots.workspace = true
 console-core-effect.workspace = true

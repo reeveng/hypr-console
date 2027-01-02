@@ -16,6 +16,9 @@
 #![cfg_attr(not(any(feature = "desktop", test)), no_std)]
 #![forbid(unsafe_code)]
 
+extern crate alloc;
+pub mod file_picker;
+
 #[cfg(feature = "layer-input")]
 pub mod layer_input;
 
@@ -62,6 +65,8 @@ pub mod frames;
 pub mod handoff;
 #[cfg(feature = "desktop")]
 pub mod left_open;
+#[cfg(feature = "desktop")]
+pub mod links;
 #[cfg(feature = "desktop")]
 pub mod notes;
 #[cfg(feature = "desktop")]

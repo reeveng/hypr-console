@@ -5,14 +5,16 @@ use console_compositor_configuration::{
   default_bindings,
 };
 use console_compositor_core::input::FocusPolicy;
-use console_compositor_wayland_desktop::desktop::Desktop;
+use console_compositor_wayland_desktop::desktop::{Desktop, InputPreferences};
 use console_compositor_wayland_desktop::theme::DesktopColors;
 use console_core_computer_concepts::Equality;
 use console_core_display_modes::OutputSettings;
 use console_core_geometry::Size;
 use console_core_never::Never;
 use console_device_locations::{Base, LocalPlaces};
-use console_device_preferences::input::{CAPS_LOCK, CapsLock, DESKTOP, Field, Value};
+use console_device_preferences::input::{
+  ACCELERATION, CAPS_LOCK, CapsLock, DESKTOP, Field, SPEED, Value,
+};
 use console_operating_system::file_changes::Directories;
 use console_operating_system_atomic_writes::{
   Effect, Reader, filesystem, read_bounded_bytes, run_shared,
@@ -121,20 +123,26 @@ enum DocumentBytes {
   Read(Vec<u8>),
 }
 
-fn caps_lock(directory: Option<&Path>, files: &mut impl Reader) -> Result<CapsLock, Never> {
+fn input_preferences(
+  directory: Option<&Path>,
+  files: &mut impl Reader,
+) -> Result<InputPreferences, Never> {
   let folder = match directory {
     Some(folder) => folder,
-    None => return Ok(CapsLock::Default),
+    None => return Ok(InputPreferences::default()),
   };
 
-  let Ok(profile) = DESKTOP.selected(folder, &[Field::CapsLock]).run(files);
+  let fields = [Field::CapsLock, Field::Speed, Field::Acceleration];
+  let Ok(profile) = DESKTOP.selected(folder, &fields).run(files);
+  let Ok(pointer) = profile.pointer();
   let Ok(value) = Field::CapsLock.current(&profile);
-  Ok(match value {
+  let caps_lock = match value {
     Value::CapsLock(key) => key,
     Value::Speed(_) | Value::Acceleration(_) | Value::Placement(_) | Value::Delay(_) => {
       CapsLock::Default
     }
-  })
+  };
+  Ok(InputPreferences { caps_lock, pointer })
 }
 
 pub struct Configuration {
@@ -173,7 +181,7 @@ impl Configuration {
         DesktopColors::default()
       }
     };
-    let Ok(caps_lock) = caps_lock(directory.as_deref(), files);
+    let Ok(input) = input_preferences(directory.as_deref(), files);
     let configuration = Self {
       source,
       preferences: directory,
@@ -185,7 +193,7 @@ impl Configuration {
     };
 
     Ok(Loaded {
-      caps_lock,
+      input,
       configuration,
       colors,
       focus_policy: settings.focus_policy,
@@ -214,8 +222,8 @@ impl Configuration {
     desktop: &mut Desktop,
     files: &mut impl Reader,
   ) -> Result<(), Never> {
-    let Ok(key) = caps_lock(self.preferences.as_deref(), files);
-    let Ok(()) = desktop.set_caps_lock(key);
+    let Ok(input) = input_preferences(self.preferences.as_deref(), files);
+    let Ok(()) = desktop.set_input_preferences(input);
     let theme = self
       .preferences
       .as_ref()
@@ -297,7 +305,7 @@ impl Configuration {
 }
 
 pub struct Loaded {
-  caps_lock: CapsLock,
+  input: InputPreferences,
   colors: DesktopColors,
   configuration: Configuration,
   focus_policy: FocusPolicy,
@@ -316,7 +324,7 @@ impl Loaded {
   }
 
   pub fn start(self, desktop: &mut Desktop) -> Result<Configuration, Never> {
-    let Ok(()) = desktop.set_caps_lock(self.caps_lock);
+    let Ok(()) = desktop.set_input_preferences(self.input);
     let Ok(()) = desktop.configure_colors(self.colors);
     let Ok(()) = desktop.configure_focus(self.focus_policy);
     let Ok(()) = desktop.configure_tiling(self.tiling);
@@ -348,7 +356,9 @@ impl Change {
           "color-theme"
           | console_device_preferences::NAMED
           | console_device_preferences::FACTORY
-          | CAPS_LOCK,
+          | CAPS_LOCK
+          | SPEED
+          | ACCELERATION,
         ),
       ) => match directory.cmp(parent) {
         Ordering::Equal => return Ok(Self::Pending),
@@ -544,24 +554,33 @@ mod preference_tests {
   }
 
   #[test]
-  fn caps_lock_uses_the_desktop_setting_before_the_legacy_file() {
+  fn native_input_uses_shared_defaults_before_legacy_files() {
+    use console_device_preferences::input::Acceleration;
+
     struct Files;
 
     impl Reader for Files {
       fn bytes_up_to(&mut self, at: &Path, _: u64) -> io::Result<Vec<u8>> {
         match at.file_name().and_then(OsStr::to_str) {
-          Some(console_device_preferences::NAMED) => Ok(b"caps-lock=super\n".to_vec()),
+          Some(console_device_preferences::NAMED) => {
+            Ok(b"caps-lock=super\npointer-speed=100\n".to_vec())
+          }
+          Some(SPEED) => Ok(b"80".to_vec()),
+          Some(ACCELERATION) => Ok(b"adaptive".to_vec()),
           Some(CAPS_LOCK) => Ok(b"default\n".to_vec()),
           Some(_) | None => Err(io::Error::from(io::ErrorKind::NotFound)),
         }
       }
     }
 
+    let Ok(input) = input_preferences(Some(Path::new("/user/console")), &mut Files);
+    assert_eq!(input.caps_lock, CapsLock::Super);
+    assert_eq!(input.pointer.speed.percent(), Ok(100));
+    assert_eq!(input.pointer.acceleration, Acceleration::Adaptive);
     assert_eq!(
-      caps_lock(Some(Path::new("/user/console")), &mut Files),
-      Ok(CapsLock::Super)
+      input_preferences(None, &mut Files),
+      Ok(InputPreferences::default())
     );
-    assert_eq!(caps_lock(None, &mut Files), Ok(CapsLock::Default));
   }
 
   #[test]
@@ -575,6 +594,8 @@ mod preference_tests {
       console_device_preferences::NAMED,
       console_device_preferences::FACTORY,
       CAPS_LOCK,
+      SPEED,
+      ACCELERATION,
     ] {
       assert!(matches!(
         Change::for_path(&theme.with_file_name(name), watched),

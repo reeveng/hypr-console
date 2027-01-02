@@ -1,4 +1,4 @@
-//! A program starts from a generation, holding its closure and one file.
+//! A program starts with its closure. Persistent storage requires explicit admission.
 //!
 //! `console-operating-system-consoleos-software` says which store paths a program may name, and
 //! `console-operating-system-consoleos-file-versions` says which bytes a save publishes. The native session
@@ -13,11 +13,11 @@
 //! This is the record of a running generation. A generation is a root the
 //! software store is retaining. Admitting a program checks that its path is
 //! in that root's closure and that the path is a program, and records the
-//! one file it may reopen. Launching it reads `grants` for that path, so the
+//! storage it may reopen. Launching it reads `grants` for that path, so the
 //! program holds its own closure and not the rest of the generation. The
-//! file is not a store path: it is a file identity, so a rename does not take
+//! optional file has a stable identity, so a rename does not take
 //! the settings away from the next launch. A restart is a new context over
-//! the same path and the same file, because a context number is that one run
+//! the same path and storage policy, because a context number is that one run
 //! and is not issued again. The generation a context started on stays
 //! retained until the context is joined, including across a trial of the
 //! next generation, so confirming or rolling back the boot root cannot pull
@@ -36,9 +36,12 @@
 
 extern crate alloc;
 
+pub mod activity;
 mod documents;
 mod generations;
 mod lifecycle;
+pub mod links;
+pub mod notifications;
 mod storage;
 pub use documents::{Decision, Document, Permission, Review, Scope, Term};
 use generations::{Generations, Held};
@@ -51,7 +54,7 @@ use core::fmt;
 
 use console_core_never::Never;
 use console_core_state_machine::identity::{Context, Generation, Program};
-use console_core_state_machine::{SingleEffectMachine, portable::Effect, scope};
+use console_core_state_machine::{Fit, SingleEffectMachine, portable::Effect, scope};
 use console_operating_system_consoleos_file_versions::{
   Digest, FileId, Files, FilesError, VersionId,
 };
@@ -79,8 +82,38 @@ pub struct Started {
   pub generation: Generation,
   pub program: Program,
   pub closure: BTreeMap<StorePath, BTreeSet<Right>>,
-  pub settings: FileId,
-  pub version: VersionId,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ProgramStorage {
+  #[default]
+  Ephemeral,
+  PrivateSettings(FileId),
+  #[doc = "The service manages this record. Other contexts still need document grants."]
+  ServiceRecord(FileId),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Binding {
+  Private(Program),
+  Managed(Program),
+}
+
+impl ProgramStorage {
+  fn binding(self, program: Program) -> Result<Option<(FileId, Binding)>, Never> {
+    Ok(match self {
+      Self::Ephemeral => None,
+      Self::PrivateSettings(file) => Some((file, Binding::Private(program))),
+      Self::ServiceRecord(file) => Some((file, Binding::Managed(program))),
+    })
+  }
+
+  fn file(self) -> Result<FileId, Fault> {
+    match self {
+      Self::Ephemeral => Err(Fault::Denied),
+      Self::PrivateSettings(file) | Self::ServiceRecord(file) => Ok(file),
+    }
+  }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,7 +128,7 @@ pub struct Candidate<'a> {
   pub generation: Generation,
   pub program: Program,
   pub path: &'a StorePath,
-  pub settings: FileId,
+  pub storage: ProgramStorage,
   pub kinds: &'a [DocumentKind],
 }
 
@@ -105,7 +138,7 @@ struct Launch {
   program: Program,
   lifetime: Lifetime,
   path: StorePath,
-  settings: FileId,
+  storage: ProgramStorage,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -137,7 +170,7 @@ pub enum Fault {
 
 struct Admission {
   path: StorePath,
-  settings: FileId,
+  storage: ProgramStorage,
 }
 
 struct Running {
@@ -145,7 +178,7 @@ struct Running {
   root: StorePath,
   program: Program,
   path: StorePath,
-  settings: FileId,
+  storage: ProgramStorage,
   rights: BTreeMap<StorePath, BTreeSet<Right>>,
   documents: documents::Grants,
   phase: Phase,
@@ -253,9 +286,12 @@ pub struct Session<D, Role = Administration> {
   files: Files<D>,
   generations: Generations,
   admitted: BTreeMap<u128, BTreeMap<u128, Admission>>,
+  bindings: BTreeMap<FileId, Binding>,
   handlers: BTreeMap<u128, BTreeMap<DocumentKind, Program>>,
   running: BTreeMap<u64, Running>,
   next_context: u64,
+  notices: notifications::Notices,
+  links: links::Registry,
   next_document: u64,
 }
 
@@ -267,9 +303,12 @@ impl<D: Digest + Clone> Session<D> {
       files,
       generations: Generations::Empty,
       admitted: BTreeMap::new(),
+      bindings: BTreeMap::new(),
       handlers: BTreeMap::new(),
       running: BTreeMap::new(),
       next_context: 0,
+      notices: notifications::Notices::default(),
+      links: links::Registry::default(),
       next_document: 0,
     })
   }
@@ -289,9 +328,12 @@ impl<D: Digest + Clone> Session<D> {
       files: self.files,
       generations: self.generations,
       admitted: self.admitted,
+      bindings: self.bindings,
       handlers: self.handlers,
       running: self.running,
       next_context: self.next_context,
+      notices: self.notices,
+      links: self.links,
       next_document: self.next_document,
     })
   }
@@ -314,7 +356,9 @@ impl<D: Digest + Clone> Session<D> {
     self
       .generations
       .change(generations::Request::Activate)
-      .run(&mut self.software)
+      .run(&mut self.software)?;
+    let Ok(()) = self.notices.retire();
+    Ok(())
   }
 
   pub fn confirm(&mut self) -> Result<(), Fault> {
@@ -328,7 +372,9 @@ impl<D: Digest + Clone> Session<D> {
     self
       .generations
       .change(generations::Request::Rollback)
-      .run(&mut self.software)
+      .run(&mut self.software)?;
+    let Ok(()) = self.notices.retire();
+    Ok(())
   }
 }
 
@@ -343,9 +389,36 @@ impl<D: Digest + Clone> Session<D> {
   pub fn admit(&mut self, candidate: Candidate<'_>) -> Result<(), Fault> {
     self.available(&candidate)?;
     self.kinds(candidate.generation, candidate.kinds)?;
+    self.bind_storage(candidate.storage, candidate.program)?;
     let Ok(()) = self.remember(&candidate);
 
     Ok(())
+  }
+
+  fn bind_storage(&mut self, storage: ProgramStorage, program: Program) -> Result<(), Fault> {
+    let Ok(binding) = storage.binding(program);
+    let (file, owner) = match binding {
+      None => return Ok(()),
+      Some(pair) => pair,
+    };
+    self.files.head(file)?;
+
+    let binding_slot = self.bindings.entry(file);
+
+    match binding_slot {
+      alloc::collections::btree_map::Entry::Occupied(entry) => {
+        let Ok(fit) = Fit::between(entry.get(), &owner);
+
+        match fit {
+          Fit::Same => Ok(()),
+          Fit::Different => Err(Fault::Denied),
+        }
+      }
+      alloc::collections::btree_map::Entry::Vacant(entry) => {
+        entry.insert(owner);
+        Ok(())
+      }
+    }
   }
 }
 
@@ -364,24 +437,41 @@ impl<D: Digest + Clone, Role> Session<D, Role> {
   }
 
   pub fn launch(&mut self, program: Program, lifetime: Lifetime) -> Result<Started, Fault> {
+    let launch = self.admitted_launch(program, lifetime)?;
+    self.start(launch)
+  }
+
+  #[doc = "Omit the admitted storage binding for this invocation and its supervised"]
+  #[doc = "replacements. The owner can still grant individual document operations."]
+  pub fn launch_ephemeral(
+    &mut self,
+    program: Program,
+    lifetime: Lifetime,
+  ) -> Result<Started, Fault> {
+    let mut launch = self.admitted_launch(program, lifetime)?;
+    launch.storage = ProgramStorage::Ephemeral;
+    self.start(launch)
+  }
+
+  fn admitted_launch(&self, program: Program, lifetime: Lifetime) -> Result<Launch, Fault> {
     let current = self.generations.current()?;
     let generation = current.generation;
-    let (path, settings) = match self
+    let (path, storage) = match self
       .admitted
       .get(&generation.0)
       .and_then(|programs| programs.get(&program.0))
     {
-      Some(admission) => (admission.path.clone(), admission.settings),
+      Some(admission) => (admission.path.clone(), admission.storage),
       None => return Err(Fault::UnknownProgram),
     };
 
-    self.start(Launch {
+    Ok(Launch {
       generation,
       root: current.root.clone(),
       program,
       lifetime,
       path,
-      settings,
+      storage,
     })
   }
 
@@ -468,7 +558,7 @@ impl<D: Digest + Clone, Role> Session<D, Role> {
       program: running.program,
       lifetime: Lifetime::Supervised,
       path: running.path.clone(),
-      settings: running.settings,
+      storage: running.storage,
     })
   }
 
@@ -482,6 +572,7 @@ impl<D: Digest + Clone, Role> Session<D, Role> {
 
 impl<D: Digest + Clone> Session<D> {
   pub fn reboot(&mut self) -> Result<(), Fault> {
+    let Ok(()) = self.notices.retire();
     let mut pending = core::mem::take(&mut self.running).into_iter();
 
     for (context, running) in pending.by_ref() {
@@ -556,7 +647,7 @@ impl<D: Digest + Clone> Session<D> {
       candidate.program.0,
       Admission {
         path: candidate.path.clone(),
-        settings: candidate.settings,
+        storage: candidate.storage,
       },
     );
     let handled = match self.handlers.entry(candidate.generation.0) {
@@ -575,9 +666,7 @@ impl<D: Digest + Clone> Session<D> {
 impl<D: Digest + Clone, Role> Session<D, Role> {
   fn start(&mut self, launch: Launch) -> Result<Started, Fault> {
     let rights = self.rights(&launch.path)?;
-    let version = self.files.head(launch.settings)?;
-
-    self.seat(launch, rights, version)
+    self.seat(launch, rights)
   }
 
   fn rights(&self, path: &StorePath) -> Result<BTreeMap<StorePath, BTreeSet<Right>>, Fault> {
@@ -596,7 +685,6 @@ impl<D: Digest + Clone, Role> Session<D, Role> {
     &mut self,
     launch: Launch,
     rights: BTreeMap<StorePath, BTreeSet<Right>>,
-    version: VersionId,
   ) -> Result<Started, Fault> {
     let next = self.next_context.checked_add(1).ok_or(Fault::Exhausted)?;
     self.software.retain(&launch.root)?;
@@ -608,8 +696,6 @@ impl<D: Digest + Clone, Role> Session<D, Role> {
       generation: launch.generation,
       program: launch.program,
       closure: rights.clone(),
-      settings: launch.settings,
-      version,
     };
     let _placed = self.running.insert(
       next,
@@ -618,7 +704,7 @@ impl<D: Digest + Clone, Role> Session<D, Role> {
         root: launch.root,
         program: launch.program,
         path: launch.path,
-        settings: launch.settings,
+        storage: launch.storage,
         rights,
         documents: documents::Grants::default(),
         phase: Phase::Running(launch.lifetime),
@@ -644,10 +730,7 @@ impl<D: Digest + Clone> Session<D> {
     let object = self.software.read(candidate.path)?;
 
     match object.kind {
-      Kind::Program => {
-        self.files.head(candidate.settings)?;
-        self.fresh(candidate.generation, candidate.program)
-      }
+      Kind::Program => self.fresh(candidate.generation, candidate.program),
       Kind::Data => Err(Fault::NotAProgram),
     }
   }
@@ -974,7 +1057,7 @@ mod tests {
       generation: Generation(1),
       program: Program(1),
       path: &path,
-      settings,
+      storage: ProgramStorage::PrivateSettings(settings),
       kinds: &[],
     })?;
     let started = session.launch(Program(1), Lifetime::Supervised)?;

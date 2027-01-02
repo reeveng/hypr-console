@@ -2,26 +2,29 @@
 //! The card owns the selection actor. A confirmation captures a window's
 //! identity, and dispatches only while that window is still selected.
 
+mod network;
+mod privacy;
+
 use console_core_iteration::reject::*;
 use console_device_locations::LocalPlaces;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use console_core_concurrency_actors::{Actor, ReadError, SendError};
-use console_device_applications::entry::{self, DesktopEntry, Worth};
-use console_device_applications::{DesktopFiles, LocalDesktopFiles};
 use console_compositor::events::{self, CompositorEvent};
 use console_compositor::socket::Connection;
 use console_compositor::{Clients, DispatchResult, LocalCompositor, Window, WindowAction, ask};
 use console_core_arguments::{Command, Operands};
-use console_operating_system_atomic_writes::{Effect, filesystem};
+use console_core_concurrency_actors::{Actor, ReadError, SendError};
 use console_core_never::Never;
 use console_core_state_machine::{Queued, SingleEffectMachine, SingleTransition};
+use console_device_applications::entry::{self, DesktopEntry, Worth};
+use console_device_applications::{DesktopFiles, LocalDesktopFiles};
 use console_notifications_client::{Application, LocalNotifications, notify};
 use console_operating_system::processes::{
   ProcessId,
-  exposure::{Coverage, Exposure, Snapshot},
+  exposure::{Coverage, Snapshot},
 };
+use console_operating_system_atomic_writes::{Effect, filesystem};
 use console_panel_user_interface::card::{Card, Door};
 use console_panel_user_interface::page::{
   ActionOutcome, Aside, Handler, Page, Picture, Row, Rows, Showing, Subject,
@@ -33,7 +36,7 @@ pub const OPENING: &str = "task manager loading";
 
 pub const COMMAND: Command = Command {
   name: env!("CARGO_PKG_NAME"),
-  about: "open, close, or force quit a desktop window",
+  about: "manage desktop windows and inspect network activity",
   flags: &[],
   operands: Operands::None,
 };
@@ -209,8 +212,15 @@ fn run_action(action: WindowAction, target: &Task) -> Result<ActionOutcome, Neve
 
 struct WindowSelection;
 
+#[derive(Clone)]
+struct Selected {
+  task: Option<Task>,
+  network: Option<network::View>,
+}
+
 enum SelectionRequest {
   Choose(Box<Task>),
+  Network(network::Request),
   Inspect { address: String, pid: i64 },
   Back,
 }
@@ -218,17 +228,18 @@ enum SelectionRequest {
 #[doc = "Reject unknown services."]
 #[doc = "Owner = Task manager card"]
 #[doc = "Lifetime = 1 card session"]
-#[doc = "Cost = 1 selected window per card"]
+#[doc = "Cost = 1 selected window and 1 network view per card"]
 #[doc = "Failure = Inspection needs a matching window and process."]
 #[doc = "Recovery = Choose another task or go back."]
 #[doc = "Late events = A stale inspection cannot replace a different selection."]
 #[doc = "Authorize Initialize by card -> none"]
 #[doc = "Authorize Choose by window list -> none"]
+#[doc = "Authorize Network by current network page -> none"]
 #[doc = "Authorize Inspect by window list -> none"]
 #[doc = "Authorize Back by card navigation -> Close, Stay"]
 impl SingleEffectMachine for WindowSelection {
   type Input = ();
-  type State = Option<Task>;
+  type State = Selected;
   type Request = SelectionRequest;
   type Effect = ActionOutcome;
 
@@ -239,7 +250,10 @@ impl SingleEffectMachine for WindowSelection {
     Ok(SingleTransition {
       state: match previous {
         Some(selected) => selected,
-        None => None,
+        None => Selected {
+          task: None,
+          network: Some(network::View::default()),
+        },
       },
       effect: None,
     })
@@ -249,15 +263,26 @@ impl SingleEffectMachine for WindowSelection {
     selected: Self::State,
     request: Self::Request,
   ) -> Result<SingleTransition<Self::State, ActionOutcome>, Never> {
-    let (state, effect) = match request {
-      SelectionRequest::Choose(task) => (Some(*task), None),
+    let mut state = selected;
+    let effect = match request {
+      SelectionRequest::Choose(task) => {
+        state.task = Some(*task);
+        None
+      }
       SelectionRequest::Inspect { address, pid } => {
-        let Ok(next) = Self::inspect(selected, address, pid);
-        (next, None)
+        let Ok(next) = Self::inspect(state.task, address, pid);
+        state.task = next;
+        None
       }
       SelectionRequest::Back => {
-        let Ok((next, action)) = Self::back(selected);
-        (next, Some(action))
+        let Ok((next, action)) = Self::back(state.task);
+        state.task = next;
+        Some(action)
+      }
+      SelectionRequest::Network(change) => {
+        let Ok(next) = change.apply(state.network);
+        state.network = next;
+        None
       }
     };
 
@@ -426,7 +451,7 @@ fn return_to_windows_after(
 }
 
 fn confirmed_target(target: &Task, selected: &Selection) -> Result<WindowPresence, Never> {
-  match selected.get() {
+  match selected.project(|state| Ok(state.task.clone())) {
     Ok(Some(current)) => presence(&target.window, std::slice::from_ref(&current.window)),
     Ok(None) | Err(ReadError::Closed | ReadError::TimedOut) => Ok(WindowPresence::Closed),
   }
@@ -519,7 +544,7 @@ fn action_rows(task: &Task, selected: &Selection) -> Result<Vec<Row>, Never> {
       });
       let Ok(row) = Row::new(
         "Privacy snapshot",
-        Aside("Connections and devices"),
+        Aside("Devices, identifiers and peers"),
         inspect,
       );
       let Ok(opening) = row.opening();
@@ -560,10 +585,10 @@ fn privacy_snapshot(window: &Window) -> Result<Option<Snapshot>, Never> {
     WindowPresence::Open => {
       let exposure = ProcessId::from(window.pid).exposure();
 
-      Ok(
-        console_operating_system_atomic_writes::LocalFiles::run(exposure)
-          .map_or_else(|_cannot_inspect_process| None, Some),
-      )
+      match console_operating_system_atomic_writes::LocalFiles::run(exposure) {
+        Ok(snapshot) => Ok(Some(snapshot)),
+        Err(_cannot_inspect_process) => Ok(None),
+      }
     }
   }
 }
@@ -594,27 +619,13 @@ fn describe_observations(snapshot: Snapshot, rows: &mut Vec<Row>) -> Result<(), 
 
   match observed.len() {
     0 => {
-      let Ok(row) = Row::placeholder("No connected peers or capture devices visible");
+      let Ok(row) = Row::placeholder("No matching handles or peers visible");
       rows.push(row);
     }
     1.. => {}
   }
 
-  for item in observed {
-    let Ok(row) = describe_snapshot_for_observed(item);
-    rows.push(row);
-  }
-
-  Ok(())
-}
-
-fn describe_snapshot_for_observed(item: Exposure) -> Result<Row, Never> {
-  match item {
-    Exposure::VideoDevice => Row::text("Video device", Aside("Open")),
-    Exposure::AudioCaptureDevice => Row::text("Audio capture device", Aside("Open")),
-    Exposure::Tcp(peer) => Row::text(&peer.to_string(), Aside("TCP")),
-    Exposure::Udp(peer) => Row::text(&peer.to_string(), Aside("UDP")),
-  }
+  privacy::describe(&observed, rows)
 }
 
 fn window_changed(line: &str) -> Result<console_device_events_client::again::Worth, Never> {
@@ -642,7 +653,7 @@ fn current_rows(
   names: &BTreeMap<String, String>,
   selected: &Selection,
 ) -> Result<Vec<Row>, Never> {
-  match selected.get() {
+  match selected.project(|state| Ok(state.task.clone())) {
     Ok(Some(task)) => match task.view {
       View::Actions => action_rows(&task, selected),
       View::Privacy => privacy_rows(&task, selected),
@@ -686,7 +697,8 @@ pub fn card(_asked: &[String]) -> Result<Card, Never> {
       outcome
     });
 
-    Ok(vec![ready])
+    let Ok(activity) = network::page(selected);
+    Ok(vec![ready, activity])
   })
 }
 
@@ -695,8 +707,8 @@ mod tests {
   use super::*;
   use std::ffi::OsString;
 
-  use console_operating_system_atomic_writes::Stored;
   use console_device_locations::Locations;
+  use console_operating_system_atomic_writes::Stored;
 
   #[derive(Default)]
   struct ReplacedWindow {
@@ -811,7 +823,9 @@ mod tests {
     let first = open.first().ok_or("missing fixture")?;
     let Ok(chosen) = task(first.clone(), &BTreeMap::new());
     let console_core_concurrency_actors::Booted { actor, scope, .. } =
-      console_operating_system_workers::HostWorkers::run(console_core_concurrency_actors::boot::<Queued<WindowSelection>, _>(()))?;
+      console_operating_system_workers::HostWorkers::run(
+        console_core_concurrency_actors::boot::<Queued<WindowSelection>, _>(()),
+      )?;
     let inspect = |pid| SelectionRequest::Inspect {
       address: first.address.clone(),
       pid,
@@ -844,7 +858,7 @@ mod tests {
     let effects = actor.send(request)?;
     assert_eq!(effects.as_slice(), effect.as_slice());
     let selected = actor.get()?;
-    assert_eq!(selected.map(|task| task.view), Some(view));
+    assert_eq!(selected.task.map(|task| task.view), Some(view));
     Ok(())
   }
 
@@ -865,7 +879,9 @@ mod tests {
     let Ok(target) = task(first.clone(), &BTreeMap::new());
     let Ok(another) = task(second.clone(), &BTreeMap::new());
     let console_core_concurrency_actors::Booted { actor, scope, .. } =
-      console_operating_system_workers::HostWorkers::run(console_core_concurrency_actors::boot::<Queued<WindowSelection>, _>(()))?;
+      console_operating_system_workers::HostWorkers::run(
+        console_core_concurrency_actors::boot::<Queued<WindowSelection>, _>(()),
+      )?;
 
     let _chosen = actor.send(SelectionRequest::Choose(Box::new(target.clone())))?;
     assert_eq!(confirmed_target(&target, &actor), Ok(WindowPresence::Open));

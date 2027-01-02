@@ -16,6 +16,17 @@ pub enum Close {
   Disconnect,
 }
 
+#[derive(Clone, Copy)]
+pub enum Placement {
+  Managed(Option<Rectangle<i32>>),
+  OverrideRedirect(Rectangle<i32>),
+}
+
+pub(super) struct PendingFloating {
+  pub(super) workspace: WorkspaceId,
+  pub(super) area: Rectangle<i32>,
+}
+
 pub(super) enum Association {
   Waiting,
   Pending(u64),
@@ -135,7 +146,7 @@ impl Desktop {
     xid: u32,
     identity: &Identity,
     mode: WindowMode,
-    floating: Option<Rectangle<i32>>,
+    placement: Placement,
   ) -> Result<Option<u64>, Never> {
     let candidate = self
       .x11_surfaces
@@ -171,6 +182,7 @@ impl Desktop {
     let Ok(mut managed) = ManagedWindow::new(id);
     managed.identity.clone_from(identity);
     let Ok(()) = managed.remember_mode(mode);
+    let Ok((pending_floating, focus)) = self.initial_x11_placement(placement);
     let mut window = Window {
       #[cfg(feature = "kms")]
       content: window::Content::Available,
@@ -178,7 +190,12 @@ impl Desktop {
       phase: Phase::Ready(managed.desired),
       managed,
       surface,
-      protocol: window::Protocol::X11 { xid, close: None },
+      protocol: window::Protocol::X11 {
+        xid,
+        close: None,
+        focus,
+        pending_floating,
+      },
       frame,
       revision: 1,
       #[cfg(feature = "kms")]
@@ -194,37 +211,47 @@ impl Desktop {
       Presence::Absent => {}
     }
 
+    let Ok(membership) = window.workspace_change(None);
     self.windows.push(window);
-    let _added = self.workspace_request(workspaces::Request::Add { window: id, mode });
+    let Ok(()) = self.update_workspace_membership(id, membership);
 
-    self.associate_x11_request_repaint(floating, id, mapped)
+    self.associate_x11_request_repaint(id, mapped, focus)
   }
 
   fn associate_x11_request_repaint(
     &mut self,
-    floating: Option<Rectangle<i32>>,
     id: u64,
     mapped: Presence,
+    focus: FocusOnMap,
   ) -> Result<Option<u64>, Never> {
-    match floating {
-      Some(area) => {
-        let _placed = self.act(DesktopAction::PlaceFloating {
-          target: Target::Window(id),
-          area,
-        });
-      }
-      None => {}
-    }
-
     match mapped {
       Presence::Present => {
-        let Ok(()) = self.apply_rules(id);
+        let Ok(()) = self.activate_mapped_window(id, focus);
       }
       Presence::Absent => {}
     }
 
     let Ok(()) = self.request_repaint();
     Ok(Some(id))
+  }
+
+  fn initial_x11_placement(
+    &self,
+    placement: Placement,
+  ) -> Result<(Option<PendingFloating>, FocusOnMap), Never> {
+    let (area, focus) = match placement {
+      Placement::Managed(None) => return Ok((None, FocusOnMap::Activate)),
+      Placement::Managed(Some(area)) => (area, FocusOnMap::Activate),
+      Placement::OverrideRedirect(area) => (area, FocusOnMap::Preserve),
+    };
+    let Ok(workspace) = self.workspaces.foreground();
+    let Ok(display) = self.workspace_display(workspace);
+    let Ok(fitted) = display.fit(area);
+    let pending = PendingFloating {
+      workspace: workspace.clone(),
+      area: fitted,
+    };
+    Ok((Some(pending), focus))
   }
 
   pub fn x11_properties(&mut self, id: u64, identity: &Identity) -> Result<(), Never> {
@@ -260,8 +287,14 @@ impl Desktop {
   ) -> Result<Option<(WindowState, Option<Close>)>, Never> {
     Ok(match &mut window.protocol {
       window::Protocol::X11 {
+        pending_floating: Some(_),
+        ..
+      } => None,
+      window::Protocol::X11 {
         xid: current,
         close,
+        pending_floating: None,
+        ..
       } => match Equality::from(*current == xid) {
         Equality::Equal => Some((window.managed.desired, close.take())),
         Equality::Unequal => None,

@@ -9,6 +9,8 @@ license.workspace = true
 freestanding = "alloc"
 
 [dependencies]
+console-input-text.workspace = true
+console-core-arithmetic.workspace = true
 console-program-contract.workspace = true
 console-core-geometry.workspace = true
 console-core-never.workspace = true

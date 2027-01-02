@@ -30,7 +30,7 @@ use crate::{EMPTY_BATCH, Effect, Service};
 use console_input_event_devices::codes::{
   AbsoluteAxisCode, ForceFeedbackCode, MiscCode, PropType, RelativeAxisCode,
 };
-use console_input_event_devices::event::{InputEvent, events};
+use console_input_event_devices::event::{InputEvent, TimedEvent, events, timed_events};
 use console_input_event_devices::keys::KeyCode;
 use console_input_event_devices::touches::TouchSlotValues;
 
@@ -200,15 +200,28 @@ impl Device {
 
   #[must_use = "this effect does nothing until it is run"]
   pub fn read_events() -> impl Effect<Vec<InputEvent>, io::Error, Self> {
-    Self::read_batch
+    |device: &mut Self| device.read_batch(events)
   }
 
-  fn read_batch(&mut self) -> io::Result<Vec<InputEvent>> {
+  #[must_use = "this effect does nothing until it is run"]
+  pub fn read_timed_events() -> impl Effect<Vec<TimedEvent>, io::Error, Self> {
+    |device: &mut Self| {
+      device.read_batch(|bytes| {
+        let Ok(samples) = timed_events(bytes);
+        Ok(samples.collect())
+      })
+    }
+  }
+
+  fn read_batch<Event>(
+    &mut self,
+    decode: fn(&[u8]) -> Result<Vec<Event>, Never>,
+  ) -> io::Result<Vec<Event>> {
     let mut buffer = EMPTY_BATCH;
     let reading = self
       .file
       .read(&mut buffer)
-      .map(|long| buffer.get(..long).map(events));
+      .map(|long| buffer.get(..long).map(decode));
     let read = reading?;
 
     match read {

@@ -97,6 +97,25 @@ impl Effect<Microphone, io::Error, Linux> for Speak {
 }
 
 impl Microphone {
+  #[doc = "A pending read leaves processing state untouched. Supply the corresponding"]
+  #[doc = "rendered block again when polling for this frame."]
+  pub fn processed_samples(
+    &mut self,
+    voice: &mut crate::voice::Voice,
+    playback: Option<&crate::voice::Playback>,
+  ) -> io::Result<Option<crate::voice::Capture>> {
+    let mut frame = self.samples()?;
+
+    match &mut frame {
+      Some(samples) => {
+        let Ok(()) = voice.process(samples, playback);
+      }
+      None => {}
+    }
+
+    Ok(frame)
+  }
+
   pub fn samples(&mut self) -> io::Result<Option<[i16; 960]>> {
     let Ok(start) = index(self.filled);
     let room = self
@@ -138,10 +157,19 @@ impl Microphone {
 
 impl Output {
   pub fn play(&mut self, frame: &[f32; 960]) -> io::Result<()> {
+    self.play_referenced(frame).map(|_| ())
+  }
+
+  #[doc = "Return the accepted reference for voice processing. A busy output"]
+  #[doc = "dropped the frame and must advance the echo reference with silence."]
+  pub fn play_referenced<'a>(
+    &mut self,
+    frame: &'a crate::voice::Playback,
+  ) -> io::Result<Option<&'a crate::voice::Playback>> {
     let mut data = [0u8; 3840];
 
     for (next, sample) in data.as_chunks_mut::<4>().0.iter_mut().zip(frame) {
-      let value = sample.clamp(-1.0, 1.0);
+      let Ok(value) = crate::voice::rendered(crate::voice::PlaybackSample(*sample));
       #[cfg(target_endian = "little")]
       let bytes = value.to_le_bytes();
       #[cfg(target_endian = "big")]
@@ -150,9 +178,9 @@ impl Output {
     }
 
     match LocalPipes::run(self.pipe.write_some(&data, Duration::from_millis(2))) {
-      Ok(3840) => Ok(()),
+      Ok(3840) => Ok(Some(frame)),
       Ok(_) => Err(io::Error::from(io::ErrorKind::WriteZero)),
-      Err(error) => PIPE_BUSY.contains(&error.kind()).then_some(()).ok_or(error),
+      Err(error) => PIPE_BUSY.contains(&error.kind()).then_some(None).ok_or(error),
     }
   }
 }

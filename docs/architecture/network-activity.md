@@ -1,12 +1,34 @@
 # Network activity in Task Manager
 
-**Proposal** for [ROUTE-14](../../os-design.md#network-configuration-and-diagnosis),
+**Implementation and roadmap** for [ROUTE-14](../../os-design.md#network-configuration-and-diagnosis),
 [HELP-02](../../os-design.md#L622) and [SAFE-13](../../os-design.md#L551).
-Give Task Manager a top-level **Network** view that works even when no
-windows are open. Keep permissions in Settings → Security. Let Linux and
-native ConsoleOS answer the same read-only questions using different sources.
+Task Manager has a read-only **Network** tab that works without open windows.
+Permissions stay in Settings → Security. Linux and native ConsoleOS implement
+the same [observation interface](../../crates/console-program-contract/src/services/network_activity.rs).
 
 ## What can I see today?
+
+[Task Manager → Network](../../crates/console-application-task-manager/src/network.rs)
+shows shared interface totals and your account’s current TCP and UDP sockets
+in this network namespace. Select a link to see byte rates over the measured
+interval and packet drops. Select a socket to inspect its visible holders,
+local endpoint and any TCP data octet counts. A listener’s external reachability
+and the initiator of an observed connection remain unknown.
+
+The [Linux provider](../../crates/console-operating-system-linux-processes/src/network_activity.rs)
+uses route netlink and socket diagnostics. It checks the current account and
+namespace on entry and delivery. Each read has a one-second deadline and
+returns up to 48 records. Each page is live, so sockets can move between
+pages. The reader scans up to 4,096 procfs entries and 32,768 descriptors,
+showing up to 16 distinct holders per socket. Missing permissions, failed
+dumps and exhausted scan budgets limit coverage. It keeps at most 256 link
+baselines and starts fresh after a gap, reset or tab change. The next automatic
+read is due one second after publication, only while the tab is visible.
+No traffic history, firewall observations or application totals are collected.
+
+The [native adapter](../../crates/console-network-service/src/activity.rs)
+exposes one authorized service link’s delivered, submitted and completed
+Ethernet bytes. Native desktop integration and socket ownership are still open.
 
 [Task Manager → window → Privacy snapshot](../../crates/console-application-task-manager/src/lib.rs#L506)
 lists connected TCP and UDP peers. The [Linux reader](../../crates/console-operating-system-linux-processes/src/exposure.rs)
@@ -38,12 +60,12 @@ Group repeats and let the user inspect the app before changing any policy.
 
 ## Shared read-only contract
 
-Put a paged activity query alongside the [link operations](../../crates/console-program-contract/src/services/links.rs).
+The paged activity query sits alongside the [link operations](../../crates/console-program-contract/src/services/links.rs).
 Observing activity requires its own grant. It confers no right to join a
 network, open a socket or change a rule. The provider returns a sample time,
 source generation, interval and coverage for each source. Keep interface
 counters, socket owners and firewall observations as separate records.
-Task Manager can open the same view filtered to a selected app.
+Opening the same view filtered to a selected app remains future work.
 
 Record who initiated a connection only when a source observed the connect
 or accept operation. Otherwise show **Unknown**. Keep separate sent and
@@ -154,6 +176,14 @@ machine-wide inspection. Check access again at delivery.
 | History fills during a burst of denied attempts | Evict old summaries, report the gap and keep collecting within budget. |
 | Service restart, late completion, counter reset or interface replacement | Reject stale events and start a fresh rate interval. Missing data never becomes zero traffic. |
 
+Run the Linux integration test on a host that permits local TCP and UDP
+binds and netlink diagnostics.
+
+```sh
+cargo test --locked -p console-operating-system-linux-processes --lib \
+  local_sockets_include_windowless_owners -- --ignored
+```
+
 ## GitHub references for development
 
 | Project | What to study |
@@ -163,6 +193,7 @@ machine-wide inspection. Check access again at delivery.
 | [rust-netlink](https://github.com/rust-netlink/rtnetlink) and [socket diagnostics](https://github.com/rust-netlink/netlink-packet-sock-diag) | Compare message layouts, optional attributes and decoding tests for the first Linux view. |
 | [Aya](https://github.com/aya-rs/aya) | Evaluate a Rust implementation of per-cgroup accounting for short-lived traffic. Measure idle power, memory and event loss before adopting it. |
 | [OpenSnitch](https://github.com/evilsocket/opensnitch/blob/master/daemon/rule/rule.go) | Compare one-time, until-restart and persistent decisions for outbound traffic. |
+| [Portmaster](https://github.com/safing/portmaster) | Compare how users inspect connections and review per-application controls. |
 | [smoltcp](https://github.com/smoltcp-rs/smoltcp) | Study the device wrapper in `src/phy/tracer.rs` for where to observe frames in the [existing derived stack](native-references.md#candidates-for-broader-hardware-support). Retain only direction and length there. |
 
 These are study references. Adding any direct or transitive third-party

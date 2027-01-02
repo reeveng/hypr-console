@@ -21,7 +21,7 @@ use console_operating_system_consoleos::interprocess_communication::document_sto
 };
 use console_operating_system_consoleos::program_runtime::Content;
 use console_operating_system_consoleos::programs::{
-  Candidate, Desktop, Exit, Fault, Lifetime, Session, save_settings,
+  Candidate, Desktop, Exit, Fault, Lifetime, ProgramStorage, Session, save_settings,
 };
 use console_operating_system_consoleos::publication::Record;
 use console_operating_system_consoleos::software::{Kind, Name, Object, StorePath};
@@ -255,7 +255,6 @@ fn install(
 }
 
 const CLIENT: Program = Program(2);
-const PREFERENCES: FileId = FileId(*b"client-settings1");
 const STORAGE: Program = Program(1);
 const GENERATION: Generation = Generation(1);
 const RECORD: FileId = FileId(*b"storage-receipt1");
@@ -358,18 +357,11 @@ fn start_generation(
 fn documents(record: [u8; 16]) -> Result<Files<Content>, Fault> {
   let Ok(empty) = Files::new(Content);
   empty
-    .apply(&[
-      Operation::Create {
-        file: RECORD,
-        at: Path(String::from("Documents/report.txt")),
-        bytes: &record,
-      },
-      Operation::Create {
-        file: PREFERENCES,
-        at: Path(String::from(".editor")),
-        bytes: &[],
-      },
-    ])
+    .apply(&[Operation::Create {
+      file: RECORD,
+      at: Path(String::from("Documents/report.txt")),
+      bytes: &record,
+    }])
     .map_err(Fault::Files)
 }
 
@@ -378,12 +370,15 @@ fn admit_programs(
   server: &StorePath,
   editor: &StorePath,
 ) -> Result<(), Fault> {
-  for (program, path, settings) in [(STORAGE, server, RECORD), (CLIENT, editor, PREFERENCES)] {
+  for (program, path, storage) in [
+    (STORAGE, server, ProgramStorage::ServiceRecord(RECORD)),
+    (CLIENT, editor, ProgramStorage::Ephemeral),
+  ] {
     programs.admit(Candidate {
       generation: GENERATION,
       program,
       path,
-      settings,
+      storage,
       kinds: &[],
     })?;
   }

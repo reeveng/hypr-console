@@ -7,16 +7,23 @@ license.workspace = true
 description = "Read Linux process identity from procfs."
 
 [package.metadata.console]
-host-services = ["Process", "System"]
+host-services = ["Clock", "FileSystem", "Network", "Process", "System"]
 
 [target.'cfg(target_os = "linux")'.dependencies]
 console-device-external-programs.workspace = true
 console-operating-system-atomic-writes.workspace = true
 console-core-effect.workspace = true
+console-program-contract.workspace = true
 console-core-never.workspace = true
+console-core-schema.workspace = true
+console-core-bytes.workspace = true
+console-core-computer-concepts.workspace = true
+console-core-number-conversion.workspace = true
+console-core-time.workspace = true
+console-operating-system-waiting.workspace = true
 console-device-locations.workspace = true
 console-operating-system-linux-process-execution.workspace = true
-rustix = { workspace = true, features = ["system"] }
+rustix = { workspace = true, features = ["system", "net"] }
 
 [lints]
 workspace = true

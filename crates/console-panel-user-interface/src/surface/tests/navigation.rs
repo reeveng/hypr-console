@@ -335,6 +335,76 @@ fn search_key_press(
 }
 
 #[test]
+fn typing_during_loading_then_choosing_by_key_click_or_touch() -> Result<(), Failure> {
+  use console_draw_surface::fingers::{Fingers, Touch};
+  use console_draw_surface::{KeyPressKind::Initial, PointerEvent};
+  use console_input_event_devices::KeyCode;
+
+  let (typed, queries) = mpsc::sync_channel(1);
+  let Ok(loading) = Row::placeholder("Loading apps…");
+  let Ok(page) = Page::new("Menu", Rows::Fixed(vec![loading]));
+  let Ok(menu) = page.searching("Search", move |_, query| {
+    assert_eq!(typed.try_send(query.to_owned()), Ok(()));
+  });
+  let (mut state, card, wearing, preview) = rendered_page(menu)?;
+  let Ok(mut reported) = focused_report();
+  let mut input = surface::input::PanelInput {
+    state: &mut state,
+    step_sound: &mut |_| Ok(()),
+    view: &preview,
+    card: &card,
+    room: card.height,
+    finger: &mut None,
+    reported: &mut reported,
+    dirty: &mut surface::Dirty::No,
+    stale: &mut surface::Stale::No,
+  };
+  let Ok(letter) = search_key_press(KeyCode::KEY_J, Keysym::j, Initial);
+  assert_eq!(input.key(letter), Ok(ActionOutcome::Stay));
+  let query = queries.try_recv()?;
+  assert_eq!(query, "j");
+  assert_eq!(*input.stale, surface::Stale::Yes);
+
+  let (selected, actions) = mpsc::sync_channel(3);
+  let Ok(first) = Handler::and_stay(|_| {});
+  let Ok(second) = Handler::and_stay(move |_| {
+    assert_eq!(selected.try_send("journal"), Ok(()));
+  });
+  let Ok(one) = Row::new("Jukebox", Aside(""), first);
+  let Ok(two) = Row::new("Journal", Aside(""), second);
+  let Ok(()) = surface::apply_rows(input.state, vec![one, two]);
+  let Ok(view) = drawn(input.state, &card, &wearing);
+  input.view = &view;
+  let Ok(down) = search_key_press(KeyCode::KEY_DOWN, Keysym::Down, Initial);
+  let Ok(enter) = search_key_press(KeyCode::KEY_ENTER, Keysym::Return, Initial);
+  assert_eq!(input.key(down), Ok(ActionOutcome::Stay));
+  assert_eq!(input.key(enter), Ok(ActionOutcome::Stay));
+  assert_eq!(actions.try_recv(), Ok("journal"));
+
+  let Ok(targets) = landing_on_rows(&view);
+  let target = targets.get(1).ok_or("missing Journal row")?;
+  assert_eq!(target.lands, Lands::Row(1));
+  let at = (f64::from(target.panel.at.x), f64::from(target.panel.at.y));
+  assert_eq!(
+    input.pointer(PointerEvent::Down { at }),
+    Ok(ActionOutcome::Stay)
+  );
+  assert_eq!(input.pointer(PointerEvent::Up), Ok(ActionOutcome::Stay));
+  assert_eq!(actions.try_recv(), Ok("journal"));
+
+  let mut fingers = Fingers::default();
+
+  for touch in [Touch::Down { id: 1, at }, Touch::Up { id: 1 }] {
+    let Ok(event) = fingers.handle_touch(touch);
+    let tap = event.ok_or("missing tap")?;
+    assert_eq!(input.pointer(tap), Ok(ActionOutcome::Stay));
+  }
+
+  assert_eq!(actions.try_recv(), Ok("journal"));
+  Ok(())
+}
+
+#[test]
 fn direct_input_precedes_counts_and_navigation_restores_focused_enter() -> Result<(), Failure> {
   use crate::page::KeyOutcome;
   use console_draw_surface::KeyPressKind::Initial;

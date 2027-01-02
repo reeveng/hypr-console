@@ -148,6 +148,47 @@ fn capture_excludes_private_row_padding_and_honors_revocation() -> Result<(), Fa
 }
 
 #[test]
+fn a_screen_choice_is_single_use_and_each_frame_requires_the_live_grant() -> Result<(), Fault> {
+  use console_core_state_machine::portable::Effect;
+  use console_operating_system_consoleos::real_time_communication::screen::{
+    ChooseScreen, Selection,
+  };
+
+  let mut cancelled = Selection::Cancelled;
+  assert!(ChooseScreen.run(&mut cancelled)?.is_none());
+  assert!(matches!(
+    ChooseScreen.run(&mut cancelled),
+    Err(Fault::Stale)
+  ));
+  let mut choice = Selection::Approved(Grant(8));
+  let capture = ChooseScreen.run(&mut choice)?.ok_or(Fault::Denied)?;
+  assert!(matches!(ChooseScreen.run(&mut choice), Err(Fault::Stale)));
+
+  let layout = LinearLayout {
+    size: Size {
+      width: 1,
+      height: 1,
+    },
+    stride: 4,
+    offset: 0,
+  };
+  let Ok(mut selected) = Surface::bind(Grant(8), layout, b"view");
+  let Ok(other) = Surface::bind(Grant(9), layout, b"hide");
+  let mut output = [0; 4];
+  capture.next_frame(&selected, &mut output)?;
+  assert_eq!(&output, b"view");
+  let Ok(()) = selected.revoke();
+  output.fill(0);
+  assert_eq!(capture.next_frame(&other, &mut output), Err(Fault::Denied));
+  assert_eq!(
+    capture.next_frame(&selected, &mut output),
+    Err(Fault::Stale)
+  );
+  assert_eq!(output, [0; 4]);
+  Ok(())
+}
+
+#[test]
 fn one_directory_grant_coalesces_revisions() -> Result<(), Never> {
   let version = Cell::new(1);
   let Ok(watch) = Watch::open(&version);

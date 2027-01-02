@@ -323,7 +323,7 @@ impl Repair {
     };
     let Ok(bounds) = match repair {
       CursorUpdate::Preserve => Ok(pictures),
-      CursorUpdate::Repaint => pictures.union(cursor),
+      CursorUpdate::Repaint => SceneDamage::union(pictures, cursor),
     };
 
     Ok(Self::Pictures {

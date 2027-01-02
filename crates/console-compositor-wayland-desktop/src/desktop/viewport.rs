@@ -6,7 +6,7 @@ use console_operating_system::wayland::protocols::wp::viewporter::server::{
 };
 use console_operating_system::wayland::server::DisplayHandle;
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq)]
 pub(super) struct View {
   source: Option<Rectangle<f64>>,
   destination: Option<Size<i32>>,

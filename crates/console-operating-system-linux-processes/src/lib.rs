@@ -8,14 +8,15 @@
 #![forbid(unsafe_code)]
 
 pub mod exposure;
+pub mod network_activity;
 pub mod sandbox;
 pub use console_operating_system_linux_process_execution::{observe_exit, pipe, require_live};
 
 use std::io;
 use std::path::PathBuf;
 
-use console_operating_system_atomic_writes::filesystem::{self, FileSystem};
 use console_core_never::Never;
+use console_operating_system_atomic_writes::filesystem::{self, FileSystem};
 
 use console_core_effect::portable::Effect;
 
@@ -101,6 +102,25 @@ impl ProcessId {
       Ok(children)
     }
   }
+}
+
+fn descriptor_target(
+  entry: io::Result<filesystem::DirectoryEntry>,
+  files: &mut impl FileSystem,
+) -> io::Result<std::path::PathBuf> {
+  let descriptor = entry?;
+  filesystem::read_link(descriptor.path()).run(files)
+}
+
+fn socket_inode(target: &str) -> io::Result<Option<u64>> {
+  let value = match target.strip_prefix("socket:[") {
+    None => return Ok(None),
+    Some(value) => value,
+  };
+  let digits = value.strip_suffix(']').ok_or(io::ErrorKind::InvalidData)?;
+  let inode = digits.parse().map_err(|_| io::ErrorKind::InvalidData)?;
+
+  Ok(Some(inode))
 }
 
 fn command_line(raw: &str) -> Result<CommandLine, Never> {

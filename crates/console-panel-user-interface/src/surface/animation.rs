@@ -22,6 +22,7 @@ pub(super) fn stirred(state: &State) -> Result<WakeOutcome, Never> {
 
 pub(super) fn wait_for_turn(
   waking: &crate::frames::WakeReceiver,
+  timeout: Option<super::Duration>,
   clipboard: Option<std::os::fd::BorrowedFd<'_>>,
   surface: &mut Surface,
   was: (Dirty, Stale),
@@ -30,8 +31,8 @@ pub(super) fn wait_for_turn(
   let (mut dirty, mut stale) = was;
   let Ok(descriptor) = waking.descriptor();
   let waited = match clipboard {
-    Some(ready) => surface.perform(Surface::wait(&[descriptor, ready], None)),
-    None => surface.perform(Surface::wait(&[descriptor], None)),
+    Some(ready) => surface.perform(Surface::wait(&[descriptor, ready], timeout)),
+    None => surface.perform(Surface::wait(&[descriptor], timeout)),
   };
   waited?;
   let Ok(woken) = wait_for_turn_woken(waking, &mut dirty, &mut stale);

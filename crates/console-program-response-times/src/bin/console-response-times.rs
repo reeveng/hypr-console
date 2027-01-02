@@ -5,6 +5,7 @@
 //!     console-response-times --all        every one the store holds
 //!     console-response-times --raw        the lines themselves, for something else to read
 //!     console-response-times --interactions   latency distributions and missed deadlines
+//!     console-response-times --hotspots   operations and phases by cumulative time
 //!     console-response-times --searches   Files searches linked to their result frames as JSONL
 //!
 //! The store is a line per thing waited for and it is meant to be read by
@@ -70,16 +71,22 @@ const INTERACTIONS: Flag = Flag {
   about: "measured interaction and opening stages, percentiles and 1 ms misses",
 };
 
+const HOTSPOTS: Flag = Flag {
+  spelling: "--hotspots",
+  takes: Takes::None,
+  about: "rank waits and their phases by cumulative time, with late frames listed separately",
+};
+
 const AGAINST: Flag = Flag {
   spelling: "--against",
   takes: Takes::Value("PATH"),
-  about: "compare interaction results with the same window of a baseline journal",
+  about: "compare interactions or hotspots with the same window of a baseline journal",
 };
 
 const COMMAND: Command = Command {
   name: "console-response-times",
   about: "what the machine has been like to wait for",
-  flags: &[LAST, ALL, RAW, FILE, SEARCHES, INTERACTIONS, AGAINST],
+  flags: &[LAST, ALL, RAW, FILE, SEARCHES, INTERACTIONS, HOTSPOTS, AGAINST],
   operands: Operands::None,
 };
 
@@ -138,13 +145,41 @@ fn show_report(
   window: Option<u32>,
 ) -> Result<ExitCode, Never> {
   let Ok(interactions) = line.presence(INTERACTIONS);
-  let Ok(against) = line.value(AGAINST);
+  let Ok(hotspots) = line.presence(HOTSPOTS);
+  let Ok(baseline) = line.value(AGAINST);
+  let against = baseline.map(std::path::Path::new);
 
-  match (interactions, against) {
-    (Presence::Present, Some(_) | None) | (Presence::Absent, Some(_)) => {
-      return interaction_report(at, against.map(std::path::Path::new), window);
+  match (hotspots, interactions, against) {
+    (Presence::Present, Presence::Present, Some(_) | None) => {
+      let Ok(refusal) = line.refusal(Reason::ExtraArgument(HOTSPOTS.spelling.to_string()));
+      let Ok(code) = refusal.print();
+      return Ok(ExitCode::from(code));
     }
-    (Presence::Absent, None) => {}
+    (Presence::Present, Presence::Absent, Some(_) | None) => {
+      return comparison(at, against, window, summary::hotspots, |current, before| {
+        match before {
+          Some(old) => print!("baseline\n{old}\ncurrent\n{current}"),
+          None => print!("{current}"),
+        }
+
+        Ok(())
+      });
+    }
+    (Presence::Absent, Presence::Present, Some(_) | None)
+    | (Presence::Absent, Presence::Absent, Some(_)) => {
+      return comparison(
+        at,
+        against,
+        window,
+        console_program_response_times::interaction::summarize,
+        |snapshot, before| {
+          let Ok(table) = snapshot.report(before);
+          print!("{table}");
+          Ok(())
+        },
+      );
+    }
+    (Presence::Absent, Presence::Absent, None) => {}
   }
 
   let Ok(raw) = line.presence(RAW);
@@ -154,16 +189,18 @@ fn show_report(
   Ok(ExitCode::SUCCESS)
 }
 
-fn interaction_report(
+fn comparison<Snapshot>(
   at: &std::path::Path,
   against: Option<&std::path::Path>,
   window: Option<u32>,
+  summarize: fn(&[line::Entry]) -> Result<Snapshot, Never>,
+  show: fn(&Snapshot, Option<&Snapshot>) -> Result<(), Never>,
 ) -> Result<ExitCode, Never> {
   let read = |path: &std::path::Path| {
     let store = LocalFiles::run(filesystem::open_read_only(path))?;
     let Ok((kept, _)) = read_lines(store, window);
     let Ok(entries) = decoded(kept);
-    let Ok(summary) = console_program_response_times::interaction::summarize(&entries);
+    let Ok(summary) = summarize(&entries);
     Ok::<_, std::io::Error>(summary)
   };
 
@@ -174,12 +211,11 @@ fn interaction_report(
       .map(|before| (snapshot, before))
   }) {
     Ok((snapshot, before)) => {
-      let Ok(table) = snapshot.report(before.as_ref());
-      print!("{table}");
+      let Ok(()) = show(&snapshot, before.as_ref());
       Ok(ExitCode::SUCCESS)
     }
     Err(fault) => {
-      eprintln!("cannot read interaction journal: {fault}");
+      eprintln!("cannot read timing journal: {fault}");
       Ok(ExitCode::FAILURE)
     }
   }

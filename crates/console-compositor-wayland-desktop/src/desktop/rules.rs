@@ -127,7 +127,8 @@ impl Desktop {
   }
 
   pub(super) fn apply_rules(&mut self, id: u64) -> Result<(), Never> {
-    let window = match self.windows.iter().find(|window| window.managed.id == id) {
+    let Ok(found) = self.window_by_id(id);
+    let window = match found {
       Some(window) => window,
       None => return Ok(()),
     };

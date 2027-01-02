@@ -38,6 +38,7 @@ use console_core_state_machine::{
 use console_device_visibility::Up;
 
 use crate::showing::{BarAction, BarCommand, Desktop, Lit, Tool};
+use console_panel_user_interface::links::Destination;
 use console_panel_user_interface::settings::SettingsTab;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -53,7 +54,7 @@ pub enum Panel {
 
 enum Target {
   Control(Control),
-  Content(Content),
+  Content(Destination),
 }
 
 enum Control {
@@ -62,23 +63,16 @@ enum Control {
   Clipboard,
 }
 
-enum Content {
-  Music,
-  Notifications,
-  Calendar,
-  Settings(SettingsTab),
-}
-
 impl From<Panel> for Target {
   fn from(message: Panel) -> Self {
     match message {
       Panel::Launcher => Self::Control(Control::Launcher),
       Panel::Keyboard => Self::Control(Control::Keyboard),
       Panel::Clipboard => Self::Control(Control::Clipboard),
-      Panel::Music => Self::Content(Content::Music),
-      Panel::Notifications => Self::Content(Content::Notifications),
-      Panel::Calendar => Self::Content(Content::Calendar),
-      Panel::Settings(item) => Self::Content(Content::Settings(item)),
+      Panel::Music => Self::Content(Destination::Music),
+      Panel::Notifications => Self::Content(Destination::Notifications),
+      Panel::Calendar => Self::Content(Destination::Calendar),
+      Panel::Settings(item) => Self::Content(Destination::Settings(item)),
     }
   }
 }
@@ -201,20 +195,6 @@ impl Control {
       Self::Clipboard => InternalProgram::Clipboard,
     };
     Ok((program, Vec::new()))
-  }
-}
-
-impl Content {
-  fn invocation(self) -> Result<(InternalProgram, Vec<String>), Never> {
-    Ok(match self {
-      Self::Music => (InternalProgram::MusicPanel, Vec::new()),
-      Self::Notifications => (InternalProgram::NotificationsPanel, Vec::new()),
-      Self::Calendar => (InternalProgram::CalendarPanel, Vec::new()),
-      Self::Settings(item) => {
-        let Ok(title) = item.title();
-        (InternalProgram::SettingsPanel, vec![title])
-      }
-    })
   }
 }
 

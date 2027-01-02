@@ -657,7 +657,6 @@ dependencies = [
  "console-core-byte-sources",
  "console-core-color",
  "console-core-effect",
- "console-core-file-names",
  "console-core-finite-numbers",
  "console-core-fonts",
  "console-core-geometry",
@@ -1821,7 +1820,9 @@ dependencies = [
  "console-core-concurrency-actors",
  "console-core-iteration",
  "console-core-never",
+ "console-core-schema",
  "console-core-state-machine",
+ "console-core-time",
  "console-device-applications",
  "console-device-events-client",
  "console-device-locations",
@@ -6564,6 +6565,7 @@ dependencies = [
  "console-core-never",
  "console-core-number-conversion",
  "console-core-state-machine",
+ "console-core-time",
 ]
 
 [[package]]
@@ -7311,8 +7313,8 @@ dependencies = [
 name = "console-network-real-time-communication"
 version = "0.1.0"
 dependencies = [
- "console-core-effect",
  "console-core-never",
+ "console-core-number-conversion",
  "console-core-state-machine",
 ]
 
@@ -7329,6 +7331,8 @@ dependencies = [
  "console-core-number-conversion",
  "console-core-operation-slots",
  "console-core-state-machine",
+ "console-core-time",
+ "console-program-contract",
 ]
 
 [[package]]
@@ -7664,8 +7668,10 @@ dependencies = [
 name = "console-operating-system-consoleos-display"
 version = "0.1.0"
 dependencies = [
+ "console-core-arithmetic",
  "console-core-geometry",
  "console-core-never",
+ "console-input-text",
  "console-kernel",
  "console-program-contract",
 ]
@@ -7846,9 +7852,12 @@ dependencies = [
  "console-core-checksums",
  "console-core-file-names",
  "console-core-never",
+ "console-core-schema",
  "console-core-state-machine",
  "console-operating-system-consoleos-file-versions",
+ "console-operating-system-consoleos-notifications",
  "console-operating-system-consoleos-software",
+ "console-program-contract",
 ]
 
 [[package]]
@@ -7856,7 +7865,10 @@ name = "console-operating-system-consoleos-real-time-communication"
 version = "0.1.0"
 dependencies = [
  "console-core-never",
+ "console-core-state-machine",
  "console-core-time",
+ "console-network-real-time-communication",
+ "console-operating-system-consoleos-screen-capture",
  "console-program-contract",
 ]
 
@@ -8541,12 +8553,19 @@ dependencies = [
 name = "console-operating-system-linux-processes"
 version = "0.1.0"
 dependencies = [
+ "console-core-bytes",
+ "console-core-computer-concepts",
  "console-core-effect",
  "console-core-never",
+ "console-core-number-conversion",
+ "console-core-schema",
+ "console-core-time",
  "console-device-external-programs",
  "console-device-locations",
  "console-operating-system-atomic-writes",
  "console-operating-system-linux-process-execution",
+ "console-operating-system-waiting",
+ "console-program-contract",
  "rustix",
 ]
 
@@ -9270,6 +9289,7 @@ dependencies = [
  "console-core-effect",
  "console-core-excalidraw",
  "console-core-failures",
+ "console-core-file-names",
  "console-core-finite-numbers",
  "console-core-fonts",
  "console-core-geometry",
@@ -9502,6 +9522,7 @@ dependencies = [
  "console-core-geometry",
  "console-core-never",
  "console-core-number-conversion",
+ "console-core-schema",
  "console-core-state-machine",
  "console-core-time",
  "console-core-universally-unique-identifiers",

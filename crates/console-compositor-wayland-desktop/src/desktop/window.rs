@@ -13,6 +13,8 @@ pub(super) enum Protocol {
   X11 {
     xid: u32,
     close: Option<xwayland::Close>,
+    focus: FocusOnMap,
+    pending_floating: Option<xwayland::PendingFloating>,
   },
 }
 
@@ -124,6 +126,64 @@ pub(super) struct BufferRead<'buffer> {
 }
 
 impl Window {
+  #[doc = "Floating X11 windows must be ready for placement when they join the workspace."]
+  pub(super) fn workspace_mode(&self) -> Result<Option<WindowMode>, Never> {
+    match self.phase {
+      Phase::WaitingForCommit => return Ok(None),
+      Phase::NeedsConfigure | Phase::Awaiting { .. } | Phase::Ready(_) => {}
+    }
+
+    let mode = self.managed.desired.mode;
+    Ok(match &self.protocol {
+      Protocol::X11 {
+        pending_floating: Some(_),
+        ..
+      } => self.frame.as_ref().map(|_| mode),
+      Protocol::X11 {
+        pending_floating: None,
+        ..
+      }
+      | Protocol::Xdg { .. } => Some(mode),
+    })
+  }
+
+  pub(super) fn workspace_change(
+    &mut self,
+    previous: Option<WindowMode>,
+  ) -> Result<Option<workspaces::Request>, Never> {
+    let window = self.managed.id;
+    let Ok(current) = self.workspace_mode();
+    let mode = match (previous, current) {
+      (None, Some(mode)) => mode,
+      (Some(_), None) => return Ok(Some(workspaces::Request::Remove { window })),
+      (None, None) | (Some(_), Some(_)) => return Ok(None),
+    };
+    let initial = match &mut self.protocol {
+      Protocol::X11 {
+        pending_floating, ..
+      } => pending_floating.take(),
+      Protocol::Xdg { .. } => None,
+    };
+    Ok(Some(match initial {
+      Some(xwayland::PendingFloating { workspace, area }) => workspaces::Request::AddFloating {
+        window,
+        mode,
+        workspace,
+        area,
+      },
+      None => workspaces::Request::Add { window, mode },
+    }))
+  }
+
+  pub(super) fn by_id_mut(windows: &mut [Self], id: u64) -> Result<Option<&mut Self>, Never> {
+    Ok(
+      match windows.binary_search_by_key(&id, |window| window.managed.id) {
+        Ok(index) => windows.get_mut(index),
+        Err(_insertion_index) => None,
+      },
+    )
+  }
+
   pub(super) fn request_close(&mut self) -> Result<(), Never> {
     let Ok(result) = Toplevel::handle(self.phase, Request::Close);
     self.phase = result.state;

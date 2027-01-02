@@ -352,7 +352,10 @@ fn open_origin<Session: Connector, Compositor: Connection>(
 ) -> impl Effect<(), Never, (Session, Compositor)> {
   move |services: &mut (Session, Compositor)| {
     match origin.open().run(services) {
-      Ok(Opened::NoWindow | Opened::Dispatched(DispatchResult::Success)) => {}
+      Ok(Opened::Activated | Opened::NoWindow | Opened::Dispatched(DispatchResult::Success)) => {}
+      Ok(Opened::Rejected) => {
+        console_core_logging::warn!("The application did not accept the notification action");
+      }
       Ok(Opened::Dispatched(DispatchResult::Failure(fault))) => {
         console_core_logging::warn!("Focusing the notification's window: {fault}");
       }
@@ -370,7 +373,7 @@ struct Queue {
 
 enum Listener {
   Running {
-    heard: mpsc::Receiver<Message>,
+    heard: mpsc::Receiver<Event>,
     stop: UnixStream,
     worker: Worker,
   },
@@ -453,7 +456,7 @@ fn spawn_listener(
 fn relay_bus(
   hearing: Receiver,
   writing: File,
-  carrying: SyncSender<Message>,
+  carrying: SyncSender<Event>,
 ) -> Result<(), Never> {
   let stopped = console_core_iteration::iterate((hearing, writing), |(bus, latch)| {
     relay_one(bus, latch, &carrying)
@@ -474,7 +477,7 @@ fn relay_bus(
 fn relay_one(
   mut bus: Receiver,
   latch: File,
-  carrying: &SyncSender<Message>,
+  carrying: &SyncSender<Event>,
 ) -> Result<Step<(Receiver, File), File>, Never> {
   let message = match Receiver::receive().run(&mut bus) {
     Ok(message) => message,
@@ -486,14 +489,15 @@ fn relay_one(
     }
   };
 
-  delivered(bus, latch, carrying, message)
+  let Ok(event) = serving::posted::incoming(message).run(&mut LocalBus);
+  delivered(bus, latch, carrying, event)
 }
 
 fn delivered(
   bus: Receiver,
   latch: File,
-  carrying: &SyncSender<Message>,
-  message: Message,
+  carrying: &SyncSender<Event>,
+  message: Event,
 ) -> Result<Step<(Receiver, File), File>, Never> {
   match carrying.send(message) {
     Ok(()) => woken(bus, latch),
@@ -923,7 +927,7 @@ fn drain_queue(
 }
 
 fn drain_heard(
-  heard: &std::sync::mpsc::Receiver<Message>,
+  heard: &std::sync::mpsc::Receiver<Event>,
   asked: &Context<'_>,
   delivery: &mut Delivery,
   desktop: &mut impl Desktop,
@@ -941,14 +945,14 @@ fn drain_heard(
 }
 
 fn one_message(
-  heard: &std::sync::mpsc::Receiver<Message>,
+  heard: &std::sync::mpsc::Receiver<Event>,
   asked: &Context<'_>,
   delivery: &mut Delivery,
   desktop: &mut impl Desktop,
 ) -> Result<Option<Ended>, Never> {
   match heard.try_recv() {
     Ok(message) => {
-      let Ok(()) = dispatch(delivery, Event::Bus(message), asked, desktop);
+      let Ok(()) = dispatch(delivery, message, asked, desktop);
 
       Ok(None)
     }

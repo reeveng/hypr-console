@@ -39,7 +39,11 @@ pub fn handing() -> Result<Provided, Never> {
 
 pub fn handed(handed: Provided) -> Result<(), Never> {
   match handed.0 {
-    Some(waiting) => OPENING.with(|held| held.set(Some(waiting))),
+    Some(mut waiting) => {
+      let handoff = waiting.mark("drawing handoff");
+      let Ok(()) = LocalTiming::run(handoff);
+      OPENING.with(|held| held.set(Some(waiting)));
+    }
     None => {}
   }
 

@@ -9,6 +9,9 @@ license.workspace = true
 freestanding = "alloc"
 
 [dependencies]
+console-core-state-machine = { path = "../console-core-state-machine", default-features = false }
+console-operating-system-consoleos-screen-capture = { path = "../console-operating-system-consoleos-screen-capture" }
+console-network-real-time-communication = { path = "../console-network-real-time-communication", default-features = false }
 console-core-never.workspace = true
 console-core-time.workspace = true
 console-program-contract.workspace = true

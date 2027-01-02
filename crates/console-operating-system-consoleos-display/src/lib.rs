@@ -7,3 +7,4 @@ pub use console_kernel::screen::*;
 
 mod drawing;
 pub use drawing::Frame;
+pub mod collaboration;

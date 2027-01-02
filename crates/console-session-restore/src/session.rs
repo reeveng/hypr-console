@@ -545,7 +545,8 @@ pub struct CheckpointObservation {
   counts: WatchCounts,
   writes: WindowWrites,
   watch_elapsed: Duration,
-  checkpoint_elapsed: Duration,
+  waiting: Waiting,
+  finished: Instant,
   cpu: Option<Duration>,
   content: SnapshotChange,
 }
@@ -591,14 +592,9 @@ fn recorded_checkpoint(
   checkpoint: CheckpointObservation,
   timing: &mut (impl TimingSources + console_program_response_times::writing::Journal),
 ) -> Result<(), Never> {
-  let Ok(mut waited) = Waiting::here(Wait {
-    who: "console-resume",
-    what: "checkpoint",
-  })
-  .run(timing);
+  let mut waited = checkpoint.waiting;
   let Ok(context) = observation::here().run(timing);
   let Ok(()) = waited.observed(context);
-  let Ok(()) = waited.taking("write checkpoint", checkpoint.checkpoint_elapsed);
   let Ok(reason) = checkpoint.reason.label();
   let Ok(outcome) = checkpoint.outcome.label();
   let Ok(()) = waited.add_note(Note {
@@ -641,32 +637,59 @@ fn recorded_checkpoint(
     None => {}
   }
 
-  waited.finish().run(timing)
+  waited.finish_at(checkpoint.finished).run(timing)
+}
+
+fn checkpoint_permission(
+  services: &mut impl SnapshotServices,
+) -> Result<(Option<Coordination>, ShutdownStatus), Unresumed> {
+  let coordination = services.coordination();
+  let guard = Coordination::lock().run(coordination)?;
+  let Ok(shutdown) = match &guard {
+    Some(held) => held.status().run(coordination),
+    None => Ok(ShutdownStatus::Available),
+  };
+
+  Ok((guard, shutdown))
 }
 
 fn checkpoint(
   at: &Path,
-  really: Really,
-  duplicates: Duplicates,
-  services: &mut impl SnapshotServices,
+  sessions: &Sessions,
+  services: &mut impl WatchServices,
   writes: &mut WindowWrites,
+  waiting: &mut Waiting,
 ) -> Result<CheckpointOutcome, Unresumed> {
-  let coordination = Coordination::lock().run(services.coordination())?;
-  let Ok(shutdown) = match &coordination {
-    Some(guard) => guard.status().run(services.coordination()),
-    None => Ok(ShutdownStatus::Available),
-  };
+  let permission = checkpoint_permission(services);
+  let Ok(locked) = services.now();
+  let Ok(()) = waiting.mark_at("coordination", locked);
+  let (_guard, shutdown) = permission?;
 
   match shutdown {
     ShutdownStatus::Ending => return Ok(CheckpointOutcome::Ending),
     ShutdownStatus::Available => {}
   }
 
-  let outcome = Sessions::write_windows(at, duplicates, services, writes)?;
-  let refreshed = match really {
-    Really::Simulated => return Ok(outcome),
-    Really::Truly => setup::refresh(at, services),
-  };
+  let snapshot = Sessions::write_windows(at, sessions.duplicates, services, writes);
+  let Ok(saved) = services.now();
+  let Ok(()) = waiting.mark_at("window snapshot", saved);
+  let outcome = snapshot?;
+
+  match sessions.really {
+    Really::Simulated => Ok(outcome),
+    Really::Truly => refresh_configuration(at, outcome, services, waiting),
+  }
+}
+
+fn refresh_configuration(
+  at: &Path,
+  outcome: CheckpointOutcome,
+  services: &mut impl WatchServices,
+  waiting: &mut Waiting,
+) -> Result<CheckpointOutcome, Unresumed> {
+  let refreshed = setup::refresh(at, services);
+  let Ok(updated) = services.now();
+  let Ok(()) = waiting.mark_at("configuration", updated);
 
   match refreshed {
     Ok(()) => Ok(outcome),
@@ -2130,8 +2153,15 @@ impl Sessions {
     } = observation;
     let Ok(reason) = changes.checkpoint_reason(waited);
     let Ok(before) = provider.now();
+    let Ok(mut waiting) = Waiting::at(
+      Wait {
+        who: "console-resume",
+        what: "checkpoint",
+      },
+      before,
+    );
     let mut writes = WindowWrites::default();
-    let saved = checkpoint(rule.at, self.really, self.duplicates, provider, &mut writes);
+    let saved = checkpoint(rule.at, self, provider, &mut writes, &mut waiting);
     let Ok(finished) = provider.now();
     let Ok(cpu_after) = provider.checkpoint_cpu_time();
     let cpu = cpu_before
@@ -2149,7 +2179,8 @@ impl Sessions {
       counts,
       writes,
       watch_elapsed: before.time_since_or_zero(observed.saved_when),
-      checkpoint_elapsed: finished.time_since_or_zero(before),
+      waiting,
+      finished,
       cpu,
       content,
     });

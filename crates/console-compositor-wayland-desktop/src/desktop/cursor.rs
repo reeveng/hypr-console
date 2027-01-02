@@ -5,6 +5,8 @@ use super::{
   output::Display,
 };
 use crate::desktop::session_lock::LockStatus;
+use crate::presentation::Cursor;
+use console_compositor_core::input::{Input, Press, Scroll, Touch};
 use console_compositor_cursor::{CursorEffect, Motion, NORMAL, Scale};
 use console_compositor_wayland_seat::{CursorSelection, SelectionAccess};
 use console_core_geometry::{Point, Rectangle, Size};
@@ -106,6 +108,40 @@ impl CursorRevision {
 }
 
 impl Desktop {
+  #[doc = "Touch hides the image while preserving pointer position, focus, grabs and client selection."]
+  pub(super) fn update_cursor_visibility(&mut self, input: Input<u16, u16>) -> Result<(), Never> {
+    let next = match input {
+      Input::Touch(Touch::Down { .. }) => Cursor::Hidden,
+      Input::PointerAt(_)
+      | Input::PointerBy(_)
+      | Input::RelativeMotion(_)
+      | Input::Button {
+        press: Press::Down, ..
+      }
+      | Input::Scroll(Scroll::Finger { .. } | Scroll::Steps(_) | Scroll::Distance { .. }) => {
+        Cursor::Visible
+      }
+      Input::Touch(Touch::Up(_) | Touch::Motion { .. } | Touch::Cancel { .. } | Touch::Frame)
+      | Input::Scroll(Scroll::FingerStop(_))
+      | Input::Button {
+        press: Press::Up, ..
+      }
+      | Input::Key { .. }
+      | Input::KeyboardEntered
+      | Input::KeyboardLeft
+      | Input::PointerLeft => return Ok(()),
+    };
+
+    match (self.cursor_visibility, next) {
+      (Cursor::Visible, Cursor::Hidden) => self.magnification = Magnification::default(),
+      (Cursor::Hidden, Cursor::Visible) => {}
+      (Cursor::Visible, Cursor::Visible) | (Cursor::Hidden, Cursor::Hidden) => return Ok(()),
+    }
+
+    self.cursor_visibility = next;
+    self.cursor_moved()
+  }
+
   #[doc = "Measure input after clipping and constraints. Restored cursor hints bypass this path."]
   pub(super) fn move_pointer(&mut self, at: Point<i32>, time: u32) -> Result<(), Never> {
     let Ok(before) = self.cursor();
@@ -234,9 +270,9 @@ impl Desktop {
 
   pub(crate) fn cursor_image_on(&self, display: Display) -> Result<CursorImage<'_>, Never> {
     let Ok(at) = self.cursor_on(display);
-    let at_2 = match at {
-      Some(position) => position,
-      None => return Ok(CursorImage::Hidden),
+    let at_2 = match (self.cursor_visibility, at) {
+      (Cursor::Visible, Some(position)) => position,
+      (Cursor::Hidden, _) | (Cursor::Visible, None) => return Ok(CursorImage::Hidden),
     };
 
     self.cursor_image_on_lock_status(display, at_2)
@@ -296,9 +332,11 @@ impl Desktop {
   pub(super) fn cursor_image(&self, at: Point<i32>) -> Result<CursorImage<'_>, Never> {
     let Ok(constraint) = self.constraints.mode();
 
-    match constraint {
-      Some(super::pointer_constraints::Mode::Lock) => return Ok(CursorImage::Hidden),
-      Some(super::pointer_constraints::Mode::Confine) | None => {}
+    match (self.cursor_visibility, constraint) {
+      (Cursor::Hidden, _) | (Cursor::Visible, Some(super::pointer_constraints::Mode::Lock)) => {
+        return Ok(CursorImage::Hidden);
+      }
+      (Cursor::Visible, Some(super::pointer_constraints::Mode::Confine) | None) => {}
     }
 
     let selection = self.seat.as_ref().map(|seat| {
@@ -341,5 +379,65 @@ impl Desktop {
       root: PictureRoot::Surface(&slot.wire),
       revision: slot.revision,
     }))
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::desktop::OUTPUT;
+  use console_compositor_core::input::{Axis, TouchId};
+  use console_input_event_devices::keys::KeyCode;
+
+  #[test]
+  fn touch_hides_the_image_until_pointer_activity_without_warping_the_pointer() {
+    let Ok(mut desktop) = Desktop::new(OUTPUT);
+    let Ok(()) = desktop.use_host_seat();
+    let Ok(display) = desktop.primary_display();
+    let at = Point { x: 21, y: 30 };
+    let Ok(()) = desktop.input(Input::PointerAt(at), 0);
+    let id = TouchId {
+      device: 1,
+      contact: 0,
+    };
+
+    for resume in [
+      Input::PointerAt(at),
+      Input::Button {
+        code: KeyCode::BTN_LEFT.0,
+        press: Press::Down,
+      },
+      Input::Scroll(Scroll::Steps(Point { x: 0, y: 1 })),
+    ] {
+      for input in [
+        Input::Touch(Touch::Down {
+          id,
+          at: Point { x: 430.0, y: 58.0 },
+        }),
+        Input::Touch(Touch::Frame),
+        Input::Scroll(Scroll::FingerStop(Axis::Vertical)),
+        Input::Touch(Touch::Up(id)),
+      ] {
+        let Ok(()) = desktop.input(input, 1);
+        assert!(matches!(
+          desktop.cursor_image_on(display),
+          Ok(CursorImage::Hidden)
+        ));
+        assert_eq!(desktop.cursor(), Ok(Some(at)));
+      }
+
+      let Ok(()) = desktop.input(resume, 2);
+      assert!(matches!(
+        desktop.cursor_image_on(display),
+        Ok(CursorImage::Default(_))
+      ));
+      let Ok(()) = desktop.input(
+        Input::Button {
+          code: KeyCode::BTN_LEFT.0,
+          press: Press::Up,
+        },
+        3,
+      );
+    }
   }
 }

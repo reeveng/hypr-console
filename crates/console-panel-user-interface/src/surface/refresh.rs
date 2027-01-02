@@ -7,6 +7,8 @@ use super::{Dirty, Page, Reading, RowReader, Stale, State, apply_rows, effects, 
 use crate::page::{LoadedRows, Rows};
 use console_core_state_machine::refresh::{self, Effect, Policy, Publish, Refresh, Request};
 use console_core_state_machine::{MultiEffectMachine, Never, Queue, Service};
+use console_core_time::{Duration, ElapsedTime};
+use console_operating_system_waiting::clock::{Instant, SystemMonotonicClock};
 use std::sync::mpsc::TryRecvError;
 
 const POLICY: Policy = Policy {
@@ -35,6 +37,7 @@ pub(super) struct RowRefresh {
   effects: Queue<Effect<Reply>>,
   ids: refresh::ReadIds,
   pending: Option<(refresh::ReadId, Reading)>,
+  next_read: Option<Instant>,
 }
 
 impl RowRefresh {
@@ -46,6 +49,7 @@ impl RowRefresh {
       effects,
       ids: refresh::ReadIds::default(),
       pending: None,
+      next_read: None,
     })
   }
 
@@ -53,7 +57,16 @@ impl RowRefresh {
     Ok(self.pending.as_ref().map(|(_, reading)| reading))
   }
 
+  pub(super) fn wait(&self) -> Result<Option<Duration>, Never> {
+    let Some(deadline) = self.next_read else {
+      return Ok(None);
+    };
+    let Ok(now) = SystemMonotonicClock::observe();
+    Ok(Some(deadline.time_since_or_zero(now)))
+  }
+
   pub(super) fn leave(&mut self) -> Result<(), Never> {
+    self.next_read = None;
     self.pending = None;
     let Ok(initial) = Refresh::initialize(&POLICY, None, &mut self.effects);
     self.state = initial;
@@ -74,6 +87,10 @@ impl RowRefresh {
       None => return Ok(()),
     };
 
+    let Ok(wait) = self.wait();
+    if wait == Some(Duration::ZERO) {
+      *stale = Stale::Yes;
+    }
     let invalidation = std::mem::replace(stale, Stale::No);
 
     match (invalidation, &page.rows) {
@@ -127,10 +144,17 @@ impl RowRefresh {
     for effect in effects {
       match effect {
         Effect::Read(id, _) => {
+          self.next_read = None;
           let Ok(started) = reader.read(page);
           self.pending = Some((id, started));
         }
-        Effect::Publish(_, answer) => accepted = Some(answer),
+        Effect::Publish(_, answer) => {
+          self.next_read = page.refresh_seconds.and_then(|seconds| {
+            let Ok(now) = SystemMonotonicClock::observe();
+            now.checked_add(Duration::from_secs(u64::from(seconds.get())))
+          });
+          accepted = Some(answer);
+        }
       }
     }
 

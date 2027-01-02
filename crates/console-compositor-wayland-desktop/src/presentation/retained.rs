@@ -102,14 +102,8 @@ impl BufferContents {
       Self::Retained { cursor, pending } => {
         let Ok(()) = cursor.invalidate(changed);
 
-        match (pictures, *pending) {
-          (Some(bounds), Some(earlier)) => {
-            let Ok(combined) = earlier.union(bounds);
-            *pending = Some(combined);
-          }
-          (Some(bounds), None) => *pending = Some(bounds),
-          (None, _) => {}
-        }
+        let Ok(combined) = SceneDamage::combine(*pending, pictures);
+        *pending = combined;
       }
     }
 
@@ -151,7 +145,7 @@ impl BufferContents {
       bounds
     });
     let Ok(regions) =
-      PixelRegions::collect(parts.into_iter().flatten().copied().chain(cursor_bounds));
+      SceneDamage::repairs(parts.into_iter().flatten().copied().chain(cursor_bounds));
     // Two dispatches share the destination without a write-after-write barrier.
     // Coalesce overlapping damage so each pixel has a single writer.
     match regions {
@@ -438,6 +432,33 @@ impl RetainedScanout {
 mod tests {
   use super::*;
   use console_core_geometry::{Point, Size};
+
+  #[test]
+  fn a_missed_bar_update_and_moving_cursor_repair_two_small_regions_once() {
+    let Ok(full) = Bounds::new(0, 0, 2560, 1600);
+    let Ok(bar) = Bounds::new(2496, 1480, 2560, 1560);
+    let cursor = |x, y| Rectangle {
+      origin: Point { x, y },
+      size: Size {
+        width: 32,
+        height: 32,
+      },
+    };
+    let mut slot = BufferContents::Repaint;
+    assert_eq!(
+      slot.display_clip(full, Some(cursor(10, 12))),
+      Ok(Some(PixelRegions::One(full)))
+    );
+    let Ok(()) = slot.invalidate(Some(PixelRegions::One(bar)), Equality::Equal);
+    let Ok(()) = slot.invalidate(None, Equality::Unequal);
+    let current = Some(cursor(22, 18));
+    let Ok(both) = Bounds::new(10, 12, 54, 50);
+    assert_eq!(
+      slot.display_clip(full, current),
+      Ok(Some(PixelRegions::Pair([both, bar])))
+    );
+    assert_eq!(slot.display_clip(full, current), Ok(None));
+  }
 
   #[test]
   fn scanout_preserves_a_stationary_cursor_between_pending_bands() -> io::Result<()> {

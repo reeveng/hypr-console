@@ -9,6 +9,7 @@
 //! matches each response to the serial of its outstanding call. Callers
 //! that invoke `busctl` use [`cli`] to construct the command.
 
+pub mod activation;
 pub mod cli;
 pub mod connection;
 pub mod introspection;

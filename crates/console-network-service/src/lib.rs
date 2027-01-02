@@ -9,6 +9,7 @@
 mod machine;
 
 pub mod admission;
+pub mod activity;
 pub mod dns;
 pub mod driver_fixture;
 pub mod frames;

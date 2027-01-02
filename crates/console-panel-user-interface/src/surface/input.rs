@@ -26,9 +26,9 @@ use crate::scrolling::{self, LogicalPixels};
 use crate::strip;
 
 use super::{
-  Card, Dirty, Down, Dragged, Filled, Lands, Leaving, PanelKeys, Panelled, Reported, Restored,
-  SearchFocus, Stale, State, Touch, Turning, Viewport, accessibility, apply_text_input, asked_at,
-  asked_wide, driving, finger_down, hit_test, in_the_line, keep_adjustment, line_area,
+  Card, Dirty, Down, Dragged, Filled, Lands, Leaving, PageVisit, PanelKeys, Panelled, Reported,
+  Restored, SearchFocus, Stale, State, Touch, Turning, Viewport, accessibility, apply_text_input,
+  asked_at, asked_wide, driving, finger_down, hit_test, in_the_line, keep_adjustment, line_area,
   measured_line, outside, paint_animation, press_picker, pressed_here, restore_running,
   scroll_limit, scrolled_to, search_line, slide, sliding_under, stepped_onto, stirred, stood_on,
   tapped, text_input_state, wait_for_turn, zoomed_to,
@@ -37,16 +37,15 @@ use super::{
 const DRAGGED: f64 = 12.0;
 const A_NOTCH: f64 = 10.0;
 
-#[doc = "Honor a pending toplevel close before dispatching input from the same batch."]
+#[doc = "Drain events read during preview presentation before waiting for another turn."]
 pub(super) fn handle_input(
   turning: &mut Turning<'_>,
-  layout: &super::TurnLayout,
-  room: i32,
+  presentation: &super::presentation::Presentation<'_>,
   accessibility_changed: accessibility::ViewChange,
   waking: &crate::frames::WakeReceiver,
 ) -> Result<ActionOutcome, Never> {
-  let card = &layout.card;
-  let logical = layout.target.logical;
+  let card = &presentation.layout.card;
+  let logical = presentation.layout.target.logical;
   let Turning {
     surface,
     accessibility,
@@ -76,7 +75,10 @@ pub(super) fn handle_input(
     }
   }
 
-  await_input(turning, card, room, waking)
+  match presentation.visit {
+    PageVisit::Entering => dispatch_input(turning, card, presentation.room),
+    PageVisit::Continuing => await_input(turning, card, presentation.room, waking),
+  }
 }
 
 fn await_input(
@@ -94,8 +96,10 @@ fn await_input(
     ..
   } = turning;
   let Ok(clipboard) = state.clipboard.descriptor();
+  let Ok(timeout) = turning.reads.wait();
   let updates = wait_for_turn(
     waking,
+    timeout,
     clipboard,
     surface,
     (*dirty, *stale),
@@ -110,11 +114,6 @@ fn await_input(
     }
   }
 
-  match surface.closed() {
-    Ok(console_draw_surface::Closed::Yes) => return Ok(ActionOutcome::Close),
-    Ok(console_draw_surface::Closed::No) => {}
-  }
-
   dispatch_input(turning, card, room)
 }
 
@@ -123,6 +122,11 @@ fn dispatch_input(
   card: &Card,
   room: i32,
 ) -> Result<ActionOutcome, Never> {
+  match turning.surface.closed() {
+    Ok(console_draw_surface::Closed::Yes) => return Ok(ActionOutcome::Close),
+    Ok(console_draw_surface::Closed::No) => {}
+  }
+
   let Ok(outcome) = accessible_input(turning, card, room);
 
   match outcome {

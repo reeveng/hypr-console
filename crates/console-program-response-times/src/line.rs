@@ -41,7 +41,7 @@ pub struct Entry {
 }
 
 pub fn milliseconds(took: Duration) -> Result<f64, Never> {
-  Ok((took.as_secs_f64() * 10_000.0).round() / 10.0)
+  Ok(took.as_secs_f64() * 1_000.0)
 }
 
 fn json_string(said: &str) -> Result<String, Never> {
@@ -54,15 +54,15 @@ pub fn serialize(entry: &Entry) -> Result<String, Never> {
   let Ok(waited) = milliseconds(entry.waited);
 
   let mut said = format!(
-    "{{\"at\":{},\"up\":{:.1},\"load\":{:.2},\"who\":{who},\"what\":{what},\"waited\":{waited:.1}",
+    "{{\"at\":{},\"up\":{:.1},\"load\":{:.2},\"who\":{who},\"what\":{what},\"waited\":{waited:.3}",
     entry.at, entry.up.0, entry.load.0,
   );
 
   for (name, took) in &entry.marks {
     let Ok(name_2) = json_string(name);
-    let Ok(took_2) = milliseconds(*took);
+    let Ok(elapsed) = milliseconds(*took);
 
-    said.push_str(&format!(",{name}:{took:.1}", took = took_2, name = name_2));
+    said.push_str(&format!(",{name_2}:{elapsed:.3}"));
   }
 
   match entry.notes.len() {
@@ -325,7 +325,7 @@ mod tests {
 
     assert_eq!(
       said,
-      r#"{"at":1756761123,"up":67932.4,"load":0.31,"who":"launcher","what":"opening","waited":412.0,"press":11.4,"gtk":128.0,"with":{"rows":73,"door":"menu"}}"#
+      r#"{"at":1756761123,"up":67932.4,"load":0.31,"who":"launcher","what":"opening","waited":412.000,"press":11.400,"gtk":128.000,"with":{"rows":73,"door":"menu"}}"#
     );
   }
 

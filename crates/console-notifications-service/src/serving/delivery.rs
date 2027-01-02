@@ -33,6 +33,7 @@ struct Hover {
 
 pub enum Event {
   Bus(Message),
+  Posted(super::posted::Posted),
   Started(Armed, Instant),
   Activate(Target),
   Pointer(Pointer),
@@ -77,6 +78,7 @@ impl EffectDependencies for Work {
 #[doc = "Authorize Initialize by service -> none"]
 #[doc = "Authorize Activate by banner controller -> Send, Open, Publish"]
 #[doc = "Authorize Bus by session bus -> Send, Start, Open, Publish"]
+#[doc = "Authorize Posted by session bus ownership check -> Send, Start, Publish"]
 #[doc = "Authorize Pointer by banner controller -> none"]
 #[doc = "Authorize Started by clock driver -> none"]
 #[doc = "Authorize Tick by clock driver -> Send, Publish"]
@@ -100,6 +102,10 @@ impl MultiEffectMachine for Delivery {
     effects: &mut impl EffectCollector<Self::Effect>,
   ) -> Result<Self, Never> {
     let Ok(()) = match event {
+      Event::Posted(posted) => {
+        let Ok(turn) = posted.receive(&mut state.holding);
+        offer(turn, effects)
+      }
       Event::Bus(message) => {
         let Ok(turn) = handle_message(&mut state.holding, &message);
         offer(turn, effects)

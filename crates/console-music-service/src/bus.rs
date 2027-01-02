@@ -390,22 +390,28 @@ impl PlayerState {
     kept: &Bookmark,
     services: &mut impl PlayerServices,
   ) -> Result<Restored, Never> {
+    let start = services.timing();
+    let Ok(mut waiting) = Waiting::here(Wait {
+      who: "music-player",
+      what: "restore queue",
+    })
+    .run(start);
     let Ok(tracks) = self.list.tracks();
     let Ok(context) = self.list.context();
     let Ok(album) = album_for(context, tracks, services);
     self.album = album;
     let Ok(at) = restored_at(&path, kept);
-    let wait = Waiting::here(Wait {
-      who: "music-player",
-      what: "remembered",
-    });
-    let Ok(mut waiting) = wait.run(services.timing());
+    let timing = services.timing();
+    let Ok(()) = waiting.mark("album gain").run(timing);
     let Ok(()) = self.describing(&path, &mut waiting, services);
     let Ok(gain) = self.gain();
     let Ok(()) = self
       .sounding
       .ready_with_gain(&path, at, gain)
       .run(services.playback());
+    let end = services.timing();
+    let Ok(()) = waiting.mark("playback setup").run(end);
+    let Ok(()) = waiting.done_if_felt().run(end);
 
     Ok(Restored::Yes)
   }
@@ -471,6 +477,12 @@ impl PlayerState {
     &mut self,
   ) -> impl Effect<Outcome, Never, Dependency> {
     move |services: &mut Dependency| {
+      let start = services.timing();
+      let Ok(mut waiting) = Waiting::here(Wait {
+        who: "music-player",
+        what: "checkpoint",
+      })
+      .run(start);
       let Ok(pending) = self.list.pending_checkpoint();
       let queue_saved = match pending {
         Some(queue) => {
@@ -480,7 +492,12 @@ impl PlayerState {
         }
         None => QueueSaved::Yes,
       };
+      let timing = services.timing();
+      let Ok(()) = waiting.mark("queue").run(timing);
       let Ok(position) = self.remember_position(services);
+      let end = services.timing();
+      let Ok(()) = waiting.mark("position").run(end);
+      let Ok(()) = waiting.done_if_felt().run(end);
 
       match (queue_saved, position) {
         (QueueSaved::Yes, PositionSaved::Yes) => Ok(Outcome::Current),

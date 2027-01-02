@@ -3,6 +3,8 @@
 //! Each platform defines its application identifiers, launch options, file
 //! targets, and errors.
 
+pub mod links;
+
 use console_core_never::Never;
 pub use console_core_state_machine::portable::Effect;
 

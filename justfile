@@ -494,8 +494,9 @@ browser-check: (test "browser-chromium")
 browser-privacy-check:
     cargo test --locked -p console-application-browser --features checks -p console-browser-renderer-chromium -p console-application-task-manager -p console-operating-system-linux-processes --lib --bins -- --include-ignored
 
-# Run the local browser, process, disposable app and permission regression checks.
+# Check native program permissions, Linux disposable apps, browser isolation and Task Manager.
 privacy-check: browser-privacy-check
+    cargo test --locked -p console-operating-system-consoleos-programs -p console-operating-system-consoleos-program-runtime
     cargo test --locked -p console-operating-system-linux --lib files::access -- --include-ignored
     cargo test --locked -p console-operating-system-linux-files -p console-application-settings -p console-application-device-launcher --lib --bin console-security --test the_restricted_commands -- --include-ignored
 

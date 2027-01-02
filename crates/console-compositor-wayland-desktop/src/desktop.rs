@@ -166,7 +166,7 @@ enum BufferUpdate {
   Updated(Option<PixelRegions>),
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 struct ViewportCommit {
   view: viewport::View,
   scale: u32,
@@ -342,6 +342,12 @@ enum MappingChange {
   Unchanged,
 }
 
+#[derive(Clone, Copy)]
+enum FocusOnMap {
+  Activate,
+  Preserve,
+}
+
 #[derive(Debug, PartialEq)]
 pub(crate) struct SceneRevision {
   gains: [u16; 3],
@@ -506,6 +512,21 @@ impl From<bool> for Presence {
   }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InputPreferences {
+  pub caps_lock: console_device_preferences::input::CapsLock,
+  pub pointer: console_device_preferences::input::Pointer,
+}
+
+impl Default for InputPreferences {
+  fn default() -> Self {
+    Self {
+      caps_lock: console_device_preferences::input::CapsLock::Default,
+      pointer: console_device_preferences::input::Pointer::default(),
+    }
+  }
+}
+
 pub struct Desktop {
   output: OutputMode,
   outputs: Vec<output::Display>,
@@ -543,8 +564,9 @@ pub struct Desktop {
   dismissed_buttons: BTreeSet<u16>,
   keyboard: Presence,
   pointer: Presence,
+  cursor_visibility: crate::presentation::Cursor,
   constraints: pointer_constraints::Constraints,
-  caps_lock: console_device_preferences::input::CapsLock,
+  input_preferences: InputPreferences,
   focus_policy: FocusPolicy,
   focus_refresh: FocusRefresh,
   workspaces: Workspaces,
@@ -586,16 +608,13 @@ impl Desktop {
     Ok(())
   }
 
-  pub fn set_caps_lock(
-    &mut self,
-    preference: console_device_preferences::input::CapsLock,
-  ) -> Result<(), Never> {
-    self.caps_lock = preference;
+  pub fn set_input_preferences(&mut self, preferences: InputPreferences) -> Result<(), Never> {
+    self.input_preferences = preferences;
     Ok(())
   }
 
-  pub fn caps_lock(&self) -> Result<console_device_preferences::input::CapsLock, Never> {
-    Ok(self.caps_lock)
+  pub fn input_preferences(&self) -> Result<InputPreferences, Never> {
+    Ok(self.input_preferences)
   }
 
   fn primary_output(output: OutputMode) -> Result<output::Display, Never> {
@@ -652,8 +671,9 @@ impl Desktop {
       dismissed_buttons: BTreeSet::new(),
       keyboard: Presence::Present,
       pointer: Presence::Present,
+      cursor_visibility: crate::presentation::Cursor::Visible,
       constraints: pointer_constraints::Constraints::default(),
-      caps_lock: console_device_preferences::input::CapsLock::Default,
+      input_preferences: InputPreferences::default(),
       focus_policy: FocusPolicy::default(),
       focus_refresh: FocusRefresh::Pending,
       workspaces,
@@ -1466,7 +1486,7 @@ impl Desktop {
       None => return release(pending),
     };
 
-    let previous = window.phase;
+    let Ok(previous_mode) = window.workspace_mode();
     let Ok(timing) = self
       .read_timing
       .for_update(window.frame.as_ref(), dimensions, damage);
@@ -1478,8 +1498,11 @@ impl Desktop {
       let Ok(()) = lease.hold(point);
     }
     let id = window.managed.id;
-    let current_phase = window.phase;
-    let current_mode = window.managed.desired.mode;
+    let Ok(membership) = window.workspace_change(previous_mode);
+    let focus = match window.protocol {
+      window::Protocol::Xdg { .. } => FocusOnMap::Activate,
+      window::Protocol::X11 { focus, .. } => focus,
+    };
 
     match mapping {
       MappingChange::Mapped => {
@@ -1504,19 +1527,7 @@ impl Desktop {
       | (None, _, _) => {}
     }
 
-    match (previous, current_phase) {
-      (Phase::WaitingForCommit, Phase::WaitingForCommit) => {}
-      (Phase::WaitingForCommit, _) => {
-        let _added = self.workspace_request(workspaces::Request::Add {
-          window: id,
-          mode: current_mode,
-        });
-      }
-      (_, Phase::WaitingForCommit) => {
-        let _removed = self.workspace_request(workspaces::Request::Remove { window: id });
-      }
-      _ => {}
-    }
+    let Ok(()) = self.update_workspace_membership(id, membership);
 
     match mapping {
       MappingChange::Unmapped => {
@@ -1528,20 +1539,53 @@ impl Desktop {
         let Ok(()) = self.dismiss_popup_children(&detached);
       }
       MappingChange::Mapped => {
-        let Ok(()) = self.apply_rules(id);
-        let Ok(visibility) = self.window_visibility(id);
-
-        match visibility {
-          Visibility::Interactive => {
-            let _focused = self.workspace_request(workspaces::Request::Focus {
-              window: id,
-              visit: Visit::Stay,
-            });
-          }
-          Visibility::Hidden | Visibility::BehindSpecial => {}
-        }
+        let Ok(()) = self.activate_mapped_window(id, focus);
       }
       MappingChange::Unchanged => {}
+    }
+
+    Ok(())
+  }
+
+  fn update_workspace_membership(
+    &mut self,
+    window: u64,
+    change: Option<workspaces::Request>,
+  ) -> Result<(), Never> {
+    let request = match change {
+      Some(request) => request,
+      None => return Ok(()),
+    };
+    let updated = self.workspace_request(request);
+
+    match updated {
+      Ok(()) => {}
+      Err(fault) => {
+        console_core_logging::warn!("workspace membership for window {window} failed: {fault:?}")
+      }
+    }
+
+    Ok(())
+  }
+
+  fn activate_mapped_window(&mut self, id: u64, focus: FocusOnMap) -> Result<(), Never> {
+    let Ok(()) = self.apply_rules(id);
+
+    match focus {
+      FocusOnMap::Preserve => return Ok(()),
+      FocusOnMap::Activate => {}
+    }
+
+    let Ok(visibility) = self.window_visibility(id);
+
+    match visibility {
+      Visibility::Interactive => {
+        let _focused = self.workspace_request(workspaces::Request::Focus {
+          window: id,
+          visit: Visit::Stay,
+        });
+      }
+      Visibility::Hidden | Visibility::BehindSpecial => {}
     }
 
     Ok(())
@@ -1622,6 +1666,12 @@ impl Desktop {
     let Ok(found) = self.surfaces.get_mut(id);
     let (children, lost_buffer, change) = match found {
       Some(slot) => {
+        // A clipped update can only come from a compatible, already mapped
+        // buffer. Layer settings and mapping changes queue an arrangement.
+        let stable_layer = matches!(
+          (&self.arrangement, &slot.cached, &slot.frame),
+          (Arrangement::Current, Content::Updated(Some(_)), Some(_))
+        ) && slot.cached_view.is_none_or(|view| view == slot.view);
         let lost_buffer = match core::mem::take(&mut slot.cached) {
           Content::Pixels(frame, source) => {
             let replaced = slot.frame.replace(frame);
@@ -1677,6 +1727,7 @@ impl Desktop {
 
         let change = match (&slot.role, slot.window_origin, placed) {
           (Role::Toplevel, None, []) => cursor_change,
+          (Role::Layer, None, []) if stable_layer => cursor_change,
           _ => SceneChange::Visibility,
         };
 
@@ -1886,13 +1937,7 @@ impl Desktop {
       }
       (WindowMode::Fullscreen, _) => Ok(target),
     };
-    let window = match self
-      .windows
-      .binary_search_by_key(&tile.window, |window| window.managed.id)
-    {
-      Ok(index) => self.windows.get_mut(index),
-      Err(_insertion_index) => None,
-    };
+    let Ok(window) = Window::by_id_mut(&mut self.windows, tile.window);
     let activation = match Equality::from(active == Some(tile.window)) {
       Equality::Equal => Activation::Active,
       Equality::Unequal => Activation::Inactive,
@@ -2675,6 +2720,7 @@ impl Desktop {
 
   pub fn input(&mut self, input: Input<u16, u16>, time: u32) -> Result<(), Never> {
     let Ok(()) = self.observe_activity(input);
+    let Ok(()) = self.update_cursor_visibility(input);
 
     match input {
       Input::Key {
@@ -3036,10 +3082,11 @@ impl Desktop {
     let Ok(lock) = self.lock_status();
     let Ok(drag) = self.clipboard.dragging();
     let Ok(constraints) = self.constraints.focus_refresh();
+    let Ok(layer_focus) = self.layer_focus_refresh();
     let stable = (self.change != Batch::Pending(SceneChange::Visibility))
       & matches!(lock, LockStatus::Unlocked)
       & self.popups.is_empty()
-      & self.layers.is_empty()
+      & matches!(layer_focus, FocusRefresh::Current)
       & matches!(self.floating_drag, Drag::Idle)
       & drag.is_none()
       & matches!(constraints, FocusRefresh::Current);
@@ -3376,6 +3423,27 @@ impl Desktop {
     Ok(ClickFocus::ClickedWindow)
   }
 
+  #[doc = "A picker may take focus between a captured shortcut press and its release."]
+  fn shortcut_keyboard(&self, code: u16, press: Press) -> Result<Presence, Never> {
+    let Ok(status) = self.lock_status();
+
+    match (status, press) {
+      (LockStatus::Locked, Press::Down | Press::Up)
+      | (LockStatus::Unlocked, Press::Up) => return Ok(self.keyboard),
+      (LockStatus::Unlocked, Press::Down) => {}
+    }
+
+    let Ok(hardware) = crate::controller::hardware_key(code);
+
+    match hardware {
+      Equality::Equal => Ok(self.keyboard),
+      Equality::Unequal => {
+        let Ok(exclusive) = self.exclusive_layer();
+        Ok(exclusive.map_or(self.keyboard, |_| Presence::Absent))
+      }
+    }
+  }
+
   fn key(&mut self, code: u16, press: Press, action: KeyUse, time: u32) -> Result<(), Never> {
     match press {
       Press::Up => {
@@ -3396,21 +3464,11 @@ impl Desktop {
       (KeyUse::Client, _) | (KeyUse::DismissPopup, Press::Up) => {}
     }
 
-    let shortcut_seat = self
-      .seat
-      .as_ref()
-      .reject(|_| self.keyboard != Presence::Present)
-      .reject(|_| {
-        let Ok(status) = self.lock_status();
-
-        match status {
-          LockStatus::Locked => false,
-          LockStatus::Unlocked => {
-            let Ok(exclusive) = self.exclusive_layer();
-            exclusive.is_some()
-          }
-        }
-      });
+    let Ok(keyboard) = self.shortcut_keyboard(code, press);
+    let shortcut_seat = match keyboard {
+      Presence::Present => self.seat.as_ref(),
+      Presence::Absent => None,
+    };
 
     match shortcut_seat {
       Some(seat) => {

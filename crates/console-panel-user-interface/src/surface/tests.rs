@@ -1032,32 +1032,17 @@ fn focused_report() -> Result<super::Reported, Never> {
 }
 
 #[test]
-fn settings_accepts_keyboard_navigation_before_the_first_click() {
-  use super::Keyboard;
-  use console_device_internal_programs::InternalProgram;
+fn every_interactive_panel_requests_focus_without_a_click() {
+  use super::{Keyboard, PanelLayer};
 
-  for (owner, requested, expected) in [
-    (
-      InternalProgram::SettingsPanel,
-      Keyboard::OnDemand,
-      Keyboard::Takes,
-    ),
-    (
-      InternalProgram::SettingsPanel,
-      Keyboard::Declines,
-      Keyboard::Declines,
-    ),
-    (
-      InternalProgram::Launcher,
-      Keyboard::OnDemand,
-      Keyboard::OnDemand,
-    ),
-    (InternalProgram::Launcher, Keyboard::Takes, Keyboard::Takes),
-  ] {
-    let Ok(name) = owner.name();
-    let Ok(layer) = super::covering(name.to_owned(), requested);
-    assert_eq!(layer.keyboard, expected);
+  for name in ["launcher", "settings-panel", "calendar-panel"] {
+    let Ok(layer) = super::covering(PanelLayer::Interactive(name.to_owned()));
+    assert_eq!(layer.namespace, name);
+    assert_eq!(layer.keyboard, Keyboard::Takes);
   }
+
+  let Ok(probe) = super::covering(PanelLayer::Measure);
+  assert_eq!(probe.keyboard, Keyboard::Declines);
 }
 
 #[test]

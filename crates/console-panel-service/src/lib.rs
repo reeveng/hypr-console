@@ -1420,6 +1420,7 @@ fn prepare_opening(
   resources: &mut PanelResources<'_, impl Host>,
 ) -> Result<DrawingPlan, Never> {
   let Ok(connected) = prepare_connection(&asked.who, resources);
+  let Ok(()) = console_panel_user_interface::opening::mark("host connection");
   let Ok(previous) = resources.take_prepared(known.who);
   let (remember, prepared) = mpsc::sync_channel(1);
   let preparation = surface::Preparing {
@@ -1433,6 +1434,7 @@ fn prepare_opening(
     Equality::Equal => resources.calendar.open(),
     Equality::Unequal => (known.card)(&asked.arguments),
   };
+  let Ok(()) = console_panel_user_interface::opening::mark("card setup");
   Ok(DrawingPlan {
     card,
     opening,
@@ -1456,6 +1458,7 @@ fn start_drawing(
   } = card;
 
   let Ok(fonts) = resources.take_fonts();
+  let Ok(()) = console_panel_user_interface::opening::mark("host fonts");
   let started = surface::run(
     who,
     (build, resources.tasks.clone()),

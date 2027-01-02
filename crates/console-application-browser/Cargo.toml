@@ -22,7 +22,6 @@ path = "src/bin/console-browser-check.rs"
 required-features = ["checks"]
 
 [dependencies]
-console-core-file-names.workspace = true
 console-core-arithmetic.workspace = true
 console-notifications-client.workspace = true
 console-browser-downloads = { path = "../console-browser-downloads" }

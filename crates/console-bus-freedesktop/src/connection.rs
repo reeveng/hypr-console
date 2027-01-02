@@ -319,6 +319,12 @@ impl Connector for LocalBus {
   }
 }
 
+impl AsFd for Bus {
+  fn as_fd(&self) -> BorrowedFd<'_> {
+    self.hearing.as_fd()
+  }
+}
+
 impl Bus {
   #[must_use = "this effect does nothing until it is run"]
   pub fn session<ConnectorService: Connector>()
@@ -450,6 +456,16 @@ impl Bus {
   #[must_use = "this effect does nothing until it is run"]
   pub fn receive() -> impl Effect<Message, ConnectionError, Self> {
     |bus: &mut Self| bus.hearing.receive_until(None)
+  }
+
+  #[doc = "A synchronous call can buffer incoming calls even when the socket is idle."]
+  pub fn deferred(&self) -> Result<Deferred, Never> {
+    self.hearing.deferred()
+  }
+
+  #[must_use]
+  pub fn receive_if_ready() -> impl Effect<Option<Message>, ConnectionError, Self> {
+    Receiver::receive_if_ready().requiring(|bus: &mut Self| &mut bus.hearing)
   }
 
   pub fn split(self) -> Result<(Receiver, Sender), Never> {
@@ -1267,9 +1283,7 @@ mod tests {
   use super::*;
   use console_core_arithmetic::WithinLimitsAdd;
 
-  #[test]
-  fn refused_sends_never_register_and_disconnect_returns_the_outstanding_tag_once()
-  -> Result<(), ConnectionError> {
+  fn connected_pair() -> Result<(Bus, UnixStream), ConnectionError> {
     let (stream, peer) = UnixStream::pair()?;
     let clock = || {
       let Ok(now) = console_operating_system_waiting::clock::SystemMonotonicClock::observe();
@@ -1283,6 +1297,37 @@ mod tests {
       saying,
       named: String::new(),
     };
+    Ok((bus, peer))
+  }
+
+  #[test]
+  fn an_unsplit_bus_delivers_an_activation_queued_during_a_call() -> Result<(), ConnectionError> {
+    use crate::activation::Application;
+    let (mut bus, _peer) = connected_pair()?;
+    let app = Application::new("org.example.Running")
+      .map_err(|_invalid| ConnectionError::Rejected("invalid name".to_owned()))?;
+    let Ok(mut click) = app.invocation("show", []);
+    click.serial = 9;
+    click.sender = Some(":1.23".to_owned());
+    let bytes = click.bytes(9)?;
+    let Ok(charge) = fixed_index(bytes.len());
+    bus.hearing.defer(messages::read(&bytes)?, charge)?;
+    assert_eq!(bus.deferred(), Ok(Deferred::Ready));
+    let received = Bus::receive_if_ready()
+      .run(&mut bus)?
+      .ok_or(ConnectionError::Ended)?;
+    let Ok((reply, action)) = app.answer(&received, |name, _| Some(name.to_owned()));
+    assert_eq!(action.as_deref(), Some("show"));
+    assert_eq!(reply.reply_to, Some(9));
+    assert_eq!(bus.deferred(), Ok(Deferred::Empty));
+    assert_eq!(bus.hearing.inbox_bytes, 0);
+    Ok(())
+  }
+
+  #[test]
+  fn refused_sends_never_register_and_disconnect_returns_the_outstanding_tag_once()
+  -> Result<(), ConnectionError> {
+    let (bus, peer) = connected_pair()?;
     let Ok(mut dispatcher) = bus.dispatching();
     let message = Message::default();
     assert_eq!(

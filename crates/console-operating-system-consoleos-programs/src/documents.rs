@@ -10,7 +10,8 @@ use console_core_state_machine::identity::{Context, Generation, Grant, Program};
 use console_core_state_machine::single_flight;
 use console_operating_system_consoleos_file_versions::{Digest, FileId, Path, VersionId};
 
-use super::{DocumentAccess, Fault, Never, Session};
+use super::activity::{DocumentActivity, Outcome, Selection};
+use super::{Binding, DocumentAccess, Fault, Never, Session};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Permission {
@@ -44,11 +45,46 @@ struct Approval {
 
 #[derive(Default)]
 pub(super) struct Grants {
+  pub(super) activity: DocumentActivity,
   pending: single_flight::State<Review>,
   approvals: BTreeMap<u64, Approval>,
 }
 
 impl Grants {
+  fn begin(&mut self, review: Review) -> Result<Review, Fault> {
+    let Ok(admitted) = self.pending.admit(review);
+    let pending = admitted.ok_or(Fault::Denied)?;
+    let Ok(()) = self.activity.record(review.permission, Outcome::Requested);
+    Ok(pending)
+  }
+
+  fn consume(
+    &mut self,
+    grant: Grant,
+    permission: Permission,
+    approved: Result<(Selection, Term), Fault>,
+  ) -> Result<(), Fault> {
+    let (selection, term) = match approved {
+      Ok(allowed) => allowed,
+      Err(fault) => {
+        let Ok(()) = self.activity.record(permission, Outcome::Blocked);
+        return Err(fault);
+      }
+    };
+
+    match term {
+      Term::Once => {
+        self.approvals.remove(&grant.0).ok_or(Fault::Denied)?;
+      }
+      Term::UntilExit => {}
+    }
+
+    let Ok(()) = self
+      .activity
+      .record(permission, Outcome::Authorized(selection, term));
+    Ok(())
+  }
+
   fn available(&self) -> Result<(), Fault> {
     match self.pending {
       single_flight::State::Idle => Ok(()),
@@ -59,6 +95,7 @@ impl Grants {
   pub(super) fn stop(&mut self) -> Result<(), Never> {
     let Ok(()) = self.pending.stop();
     self.approvals.clear();
+    self.activity = DocumentActivity::default();
     Ok(())
   }
 }
@@ -88,10 +125,13 @@ impl<D: Digest + Clone, Role: DocumentAccess> Session<D, Role> {
     permission: Permission,
   ) -> Result<Review, Fault> {
     let running = self.live(context)?;
-    running.documents.available()?;
     let program = running.program;
     let generation = running.generation;
-    self.visible(file)?;
+    let available = running
+      .documents
+      .available()
+      .and_then(|()| self.visible(file).map(|_| ()));
+    self.check_review(context, permission, available)?;
     let sequence = self.document_sequence()?;
     let review = Review {
       program,
@@ -102,8 +142,23 @@ impl<D: Digest + Clone, Role: DocumentAccess> Session<D, Role> {
       sequence,
     };
     let table = self.documents(context)?;
-    let Ok(admitted) = table.pending.admit(review);
-    admitted.ok_or(Fault::Denied)
+    table.begin(review)
+  }
+
+  fn check_review<Value>(
+    &mut self,
+    context: Context,
+    permission: Permission,
+    result: Result<Value, Fault>,
+  ) -> Result<Value, Fault> {
+    match result {
+      Ok(value) => Ok(value),
+      Err(fault) => {
+        let table = self.documents(context)?;
+        let Ok(()) = table.activity.record(permission, Outcome::Blocked);
+        Err(fault)
+      }
+    }
   }
 
   pub fn review_path(&self, review: Review) -> Result<&Path, Fault> {
@@ -119,13 +174,18 @@ impl<D: Digest + Clone, Role: DocumentAccess> Session<D, Role> {
     review: Review,
     decision: Decision,
   ) -> Result<Option<Grant>, Fault> {
-    let path = self.review_path(review)?;
-    let choice = decision.scope(review.file, path);
     self.finish_review(review)?;
-    let approved = choice?;
+    let choice = self
+      .visible(review.file)
+      .and_then(|path| decision.scope(review.file, path));
+    let approved = self.check_review(review.context, review.permission, choice)?;
 
     match approved {
-      None => Ok(None),
+      None => {
+        let table = self.documents(review.context)?;
+        let Ok(()) = table.activity.record(review.permission, Outcome::Declined);
+        Ok(None)
+      }
       Some((scope, term)) => self
         .approve_document(review.context, scope, review.permission, term)
         .map(Some),
@@ -158,6 +218,7 @@ impl<D: Digest + Clone, Role: DocumentAccess> Session<D, Role> {
     self.validate_scope(&scope)?;
     let next = self.document_sequence()?;
     let table = self.documents(context)?;
+    let Ok(selection) = scope.selection();
     let _previous = table.approvals.insert(
       next,
       Approval {
@@ -166,16 +227,20 @@ impl<D: Digest + Clone, Role: DocumentAccess> Session<D, Role> {
         term,
       },
     );
+    let Ok(()) = table
+      .activity
+      .record(permission, Outcome::Granted(selection, term));
     Ok(Grant(next))
   }
 
   pub fn revoke_document(&mut self, context: Context, grant: Grant) -> Result<(), Fault> {
     let table = self.documents(context)?;
-    table.approvals.remove(&grant.0).ok_or(Fault::Denied)?;
+    let removed = table.approvals.remove(&grant.0).ok_or(Fault::Denied)?;
+    let Ok(()) = table.activity.record(removed.permission, Outcome::Revoked);
     Ok(())
   }
 
-  fn documents(&mut self, context: Context) -> Result<&mut Grants, Fault> {
+  pub(super) fn documents(&mut self, context: Context) -> Result<&mut Grants, Fault> {
     self.live(context)?;
     let running = self.running.get_mut(&context.0).ok_or(Fault::NotRunning)?;
     Ok(&mut running.documents)
@@ -189,18 +254,14 @@ impl<D: Digest + Clone, Role: DocumentAccess> Session<D, Role> {
   }
 
   fn visible(&self, file: FileId) -> Result<&Path, Fault> {
+    match self.bindings.get(&file) {
+      Some(Binding::Private(_)) => return Err(Fault::Denied),
+      Some(Binding::Managed(_)) | None => {}
+    }
+
     let path = self.files.path(file).map_err(|_| Fault::Denied)?;
     validate(path)?;
     Ok(path)
-  }
-
-  fn approval(&self, context: Context, grant: Grant) -> Result<&Approval, Fault> {
-    let running = self.live(context)?;
-    running
-      .documents
-      .approvals
-      .get(&grant.0)
-      .ok_or(Fault::Denied)
   }
 
   pub fn authorize_document(
@@ -210,14 +271,20 @@ impl<D: Digest + Clone, Role: DocumentAccess> Session<D, Role> {
     file: FileId,
     permission: Permission,
   ) -> Result<(), Fault> {
-    let approval = self.approval(context, grant)?;
-    let path = self.visible(file)?;
-    let term = approval.authorize(permission, file, path)?;
-
-    match term {
-      Term::Once => self.revoke_document(context, grant),
-      Term::UntilExit => Ok(()),
-    }
+    let running = self.live(context)?;
+    let approved = running
+      .documents
+      .approvals
+      .get(&grant.0)
+      .ok_or(Fault::Denied)
+      .and_then(|approval| {
+        let path = self.visible(file)?;
+        let term = approval.authorize(permission, file, path)?;
+        let Ok(selection) = approval.scope.selection();
+        Ok((selection, term))
+      });
+    let table = self.documents(context)?;
+    table.consume(grant, permission, approved)
   }
 }
 

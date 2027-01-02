@@ -229,7 +229,6 @@ fn admit_calculator(
       console_core_state_machine::identity::Program(1),
       "calculator",
       installed,
-      console_operating_system_consoleos::file_versions::FileId(*b"calculator-prefs"),
     ) {
       Ok(application) => Ok(Some(application)),
       Err(error) => stop(format_args!("Calculator admission failed: {error}")),

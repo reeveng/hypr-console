@@ -1,5 +1,8 @@
 # Application permissions
 
+See [Privacy and observable activity](privacy.md) for what each provider
+can establish and how to interpret apparent tracking patterns.
+
 ## Open a disposable app on Linux
 
 Choose **Settings → Security → Open a Disposable App**, select a windowed
@@ -34,11 +37,12 @@ untouched. **Forget All Network Permissions** and **Forget All Folder
 Permissions** are independent. Changes apply to future launches.
 Ordinary desktop launches keep their existing access.
 
-The [Task Manager network proposal](network-activity.md) covers observation
+The [Task Manager network view](network-activity.md) covers observation
 of ordinary apps and services, including what a privacy snapshot can miss.
 
-Run `just privacy-check` to test the Linux launcher, permissions, browser
-and process snapshots locally. The launcher checks use private test settings,
+Run `just privacy-check` to test native program admission, document activity,
+the Linux launcher, permissions, browser and process snapshots locally.
+The launcher checks use private test settings,
 two successive disposable homes, a local TCP listener and a stand-in display
 socket. The tests require Bash, Bubblewrap, Chromium, user namespaces,
 procfs and loopback. Look for the `CONSOLE_PRIVACY_REPORT` lines for the
@@ -119,6 +123,12 @@ twice on a fresh scratch disk. Its ring-3 editor requests a write to
 read before retrying the save. The host removes the scratch disk afterward.
 
 Press one key at the kernel prompt without pressing Enter.
+
+At a read or write decision, press **?** once to review the last 16 editor
+permission events and repeat the prompt. A second **?** or a timeout denies
+the request. The list identifies file or folder scope and lifetime. It
+reports authorization separately from the storage channel's delivery and
+commit messages. A serial console operator can retain what they see.
 
 | Scope | Read prompt | Write prompt |
 | --- | --- | --- |

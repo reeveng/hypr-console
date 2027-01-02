@@ -36,7 +36,7 @@ use crate::field::{Movement, TextField, TextKind, Typed};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TextArea {
-  field: TextField,
+  pub(crate) field: TextField,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,6 +91,24 @@ impl TextArea {
 
   pub fn select_word(&mut self, caret: u32) -> Result<Typed, Never> {
     self.field.select_word(caret)
+  }
+
+  #[doc = "Lay out a transient preedit without advancing the committed document or its marks."]
+  pub fn composing(&self, preedit: &str) -> Result<Self, Never> {
+    let Ok(field) = self.field.preview();
+    let mut preview = Self { field };
+    let Ok(_) = preview.paste(preedit);
+    Ok(preview)
+  }
+
+  pub fn apply_input(
+    &mut self,
+    bytes: crate::InputDeletion,
+    committed: &str,
+  ) -> Result<Typed, Never> {
+    self
+      .field
+      .apply_commit(bytes, committed, TextKind::Paragraphs)
   }
 
   pub fn paste(&mut self, text: &str) -> Result<Typed, Never> {

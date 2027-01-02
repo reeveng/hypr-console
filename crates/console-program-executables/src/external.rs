@@ -87,6 +87,7 @@ programs! {
     Gio, "gio", Origin::Package("glib2");
     Git, "git", Origin::Package("git");
     GlslangValidator, "glslangValidator", Origin::Developing;
+    GpuScreenRecorder, "gpu-screen-recorder", Origin::Optional;
     Grim, "grim", Origin::Package("grim");
     Hostname, "hostname", Origin::Developing;
     Hostnamectl, "hostnamectl", Origin::Arch;

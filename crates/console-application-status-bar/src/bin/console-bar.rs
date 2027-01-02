@@ -762,7 +762,7 @@ fn draw_and_wait(
   around: Around<'_>,
   services: &mut impl Services,
 ) -> Result<Closed, Cannot> {
-  draw_turn(turning, services)?;
+  draw_turn(turning, paint::Turn::Refresh, services)?;
   let Ok(closed) = turning.surface.closed();
 
   match closed {
@@ -791,7 +791,7 @@ fn process_input(
     (None, Equality::Equal, Equality::Equal) => Ok(()),
     (Some(_), _, _)
     | (None, Equality::Unequal, _)
-    | (None, Equality::Equal, Equality::Unequal) => draw_turn(turning, services),
+    | (None, Equality::Equal, Equality::Unequal) => draw_turn(turning, paint::Turn::Input, services),
   };
   let Ok(()) = begun(requested, turning, services);
 
@@ -833,18 +833,22 @@ enum Reservation {
 }
 
 #[doc = "Notify panels on a new reservation. Focus changes recreate the bar in the same space."]
-fn draw_turn(turning: &mut Turning<'_>, services: &mut impl Services) -> Result<(), Cannot> {
+fn draw_turn(
+  turning: &mut Turning<'_>,
+  turn: paint::Turn,
+  services: &mut impl Services,
+) -> Result<(), Cannot> {
   let wished = turning.content.preferences.placement;
   let Ok(fitting) = Fitting::for_thickness(turning.content.preferences.thickness);
 
   let reservation = draw_reservation(turning, wished, fitting)?;
-  paint_turn(turning, services)?;
+  paint_turn(turning, turn, services)?;
   let Ok(change) = retain_selection(turning, reservation, services);
 
   match change {
     Equality::Unequal => {
       sync_focus_layer(turning)?;
-      paint_turn(turning, services)
+      paint_turn(turning, paint::Turn::Input, services)
     }
     Equality::Equal => Ok(()),
   }
@@ -909,7 +913,11 @@ fn draw_reservation(
   Ok(reservation)
 }
 
-fn paint_turn(turning: &mut Turning<'_>, services: &mut impl Services) -> Result<(), Cannot> {
+fn paint_turn(
+  turning: &mut Turning<'_>,
+  turn: paint::Turn,
+  services: &mut impl Services,
+) -> Result<(), Cannot> {
   let Ok(logical) = turning.surface.logical();
   // Surface::show waits for the compositor's configure or closure. Only
   // the configured layer knows its actual output, scale and reserved room.
@@ -932,6 +940,7 @@ fn paint_turn(turning: &mut Turning<'_>, services: &mut impl Services) -> Result
   );
   turning.paint.draw(
     &mut turning.surface,
+    turn,
     Scene {
       held: &visible,
       preferences: &turning.content.preferences,

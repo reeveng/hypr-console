@@ -4,6 +4,7 @@ use crate::desktop::Desktop;
 use crate::protocol::{HandleRequest, RequestContext, unsupported_request};
 use console_compositor_core::output::OutputId;
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract};
+use console_core_computer_concepts::Equality;
 use console_core_geometry::{Point, Rectangle, Size};
 use console_core_iteration::reject::*;
 use console_core_never::Never;
@@ -118,6 +119,24 @@ impl Phase {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[cfg(feature = "kms")]
+  impl LayerSurface {
+    pub(crate) fn configure_bar(&mut self) -> Result<(), Error> {
+      self.pending.anchor = Anchor::Right | Anchor::Top | Anchor::Bottom;
+      self.pending.size.width = 48;
+      self.pending.zone = 48;
+      let _content = self.commit(Commit::Empty)?;
+      Ok(())
+    }
+
+    pub(crate) fn configure_picker(&mut self) -> Result<(), Error> {
+      self.pending.anchor = Anchor::Left | Anchor::Right | Anchor::Top | Anchor::Bottom;
+      self.pending.keyboard = KeyboardInteractivity::Exclusive;
+      let _content = self.commit(Commit::Empty)?;
+      Ok(())
+    }
+  }
 
   #[test]
   fn requested_size_uses_the_extent_only_for_zero() {
@@ -312,6 +331,14 @@ impl LayerSurface {
 
   pub fn acknowledge(&mut self, serial: u32) -> Result<(), Error> {
     self.phase.acknowledge(serial)
+  }
+
+  pub(crate) fn placement_current(&self) -> Result<Equality, Never> {
+    Ok(match self.phase {
+      Phase::Initial => Equality::Unequal,
+      Phase::Ready(size) => Equality::from(size == self.area.size),
+      Phase::Dormant | Phase::Configuring(_) | Phase::Resizing(_) => Equality::Equal,
+    })
   }
 }
 

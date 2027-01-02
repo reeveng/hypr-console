@@ -15,6 +15,7 @@ use console_core_number_conversion::{fixed_index, index};
 use console_core_state_machine::SingleEffectMachine;
 use console_draw_surface::{SurfaceError, Visible};
 
+#[derive(Clone, Copy)]
 pub(super) struct Presentation<'a> {
   pub(super) layout: &'a TurnLayout,
   pub(super) visit: PageVisit,

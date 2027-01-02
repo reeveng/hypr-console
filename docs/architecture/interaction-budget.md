@@ -80,6 +80,45 @@ text shaping, display scheduling and scanout. The nested compositor test
 below shares the list transitions and stage budgets but includes the client
 and host processes. Only compare timings within one workload and mode.
 
+## Find the biggest waits across the desktop and services
+
+Run this in the checkout to rank the last 20,000 journal lines, including
+data collected by earlier builds.
+
+```sh
+cargo run --locked --quiet -p console-program-response-times -- --hotspots
+```
+
+The report ranks operations by cumulative recorded milliseconds. Within
+each operation, the indented phases are ranked the same way. Look for a
+large total with a high count to find repeated costs. Compare P50 with
+P95, P99 and the maximum to spot occasional stalls. Each phase has its
+own count. Missing phases contribute no samples. P95 needs 20 samples
+and P99 needs 100. New journal lines preserve microseconds in the
+millisecond fields. Older lines rounded to tenths of a millisecond.
+
+The journal covers observed work. A checkpoint can run in the background,
+and different operations can overlap. Avoid adding rows together or
+interpreting their totals as CPU usage. Surface lifetimes are excluded.
+The late-frame table covers only missed refreshes and can include frames
+already counted as interactions. The interaction rows omit historical
+builds that recorded only selected slow responses. For first presentations,
+`feedback` measures callback delay after presentation and falls outside
+the recorded wait.
+
+| Where to look | What the phases measure |
+| --- | --- |
+| Resident panel opening | Host connection, card setup, host fonts and handoff to the drawing thread precede the existing panel build and frame phases. |
+| Session checkpoint | Coordination lock, window snapshot and configuration refresh. A refused or failed checkpoint records only the stages attempted. The total excludes subsequent journal preparation. Older builds grouped these stages under `write checkpoint`. |
+| Music player | Queue restore covers gain, track description and playback setup. Checkpoint covers queue and position persistence. These two operations use the player's 16 ms recording threshold, so their distributions describe slow calls only. |
+| Presentation | The `compositing` phase includes all time from commit to display, including scheduling and refresh waits. |
+
+Use the same workload and window size for both captures. With the updated
+binary installed, compare saved windows with
+`console-response-times --hotspots --file after.jsonl --against before.jsonl`.
+This prints both rankings. Check counts as well as totals when the mix of
+work changes. The existing `measuring` preference controls collection.
+
 ## Read the device journal
 
 Run the instrumented clients and close the tested surfaces to emit their
@@ -144,6 +183,14 @@ and writes the line. Load and wall time describe the writer's observation.
 The recorded monotonic start, commit, display and callback times are captured
 before queuing. Queue loss is counted on the surface. The per-surface summary
 is available after close. No content or key values are required.
+
+For all valid presentations from those summaries, `--interactions` shows
+`timed_frames`, cumulative `frame_paint_us` and cumulative
+`frame_commit_to_present_us`. Divide each duration by `timed_frames` for
+the mean microseconds per frame. These counters include on-time frames and
+frames without input. They exclude discarded, unresolved and invalid
+presentations. Zero counters are omitted. Older builds lack this breakdown.
+The existing `frames` counter includes every commit, so its count can differ.
 
 ## Repeat the controlled tests
 

@@ -10,9 +10,11 @@ use console_core_state_machine::{
   identity::{Context, Generation, Program},
   portable::Effect,
 };
-use console_operating_system_consoleos_file_versions::{FileId, Files, Operation, Path};
+use console_operating_system_consoleos_file_versions::Files;
 use console_operating_system_consoleos_process_supervision::supervise;
-use console_operating_system_consoleos_programs::{Candidate, Execution, Fault, Session};
+use console_operating_system_consoleos_programs::{
+  Candidate, Execution, Fault, ProgramStorage, Session,
+};
 use console_operating_system_consoleos_software::{Kind, Name, Object, Store, StorePath};
 
 pub use console_operating_system_consoleos_file_versions::Content;
@@ -40,19 +42,9 @@ fn install_image(label: &str, image: Vec<u8>) -> Result<(Store<Content>, StorePa
 
 impl Application {
   #[doc = "The loader has already compared the installed bytes with the approved generation."]
-  pub fn admit(
-    program: Program,
-    label: &str,
-    image: Vec<u8>,
-    settings: FileId,
-  ) -> Result<Self, Fault> {
+  pub fn admit(program: Program, label: &str, image: Vec<u8>) -> Result<Self, Fault> {
     let (software, path) = install_image(label, image)?;
-    let Ok(empty) = Files::new(Content);
-    let files = empty.apply(&[Operation::Create {
-      file: settings,
-      at: Path(String::from("settings")),
-      bytes: &[],
-    }])?;
+    let Ok(files) = Files::new(Content);
     let Ok(mut session) = Session::open(software, files);
     let generation = Generation(1);
     session.install(generation, path.clone())?;
@@ -60,7 +52,7 @@ impl Application {
       generation,
       program,
       path: &path,
-      settings,
+      storage: ProgramStorage::Ephemeral,
       kinds: &[],
     })?;
     let Ok(execution) = session.into_execution();
@@ -95,10 +87,10 @@ mod tests {
   #[test]
   fn cancelled_and_refused_launches_consume_no_context() -> Result<(), Fault> {
     assert!(matches!(
-      Application::admit(Program(1), "calc", Vec::new(), FileId([1; 16])),
+      Application::admit(Program(1), "calc", Vec::new()),
       Err(Fault::NotAProgram)
     ));
-    let mut app = Application::admit(Program(1), "calc", alloc::vec![42], FileId([1; 16]))?;
+    let mut app = Application::admit(Program(1), "calc", alloc::vec![42])?;
     let invoke = |context, _: &[u8]| Ok::<_, Never>(context);
     drop(Application::invocation(invoke));
     let refused = supervise(Program(2), &app.path, invoke).run(&mut app.session);
@@ -112,7 +104,7 @@ mod tests {
 
   #[test]
   fn denied_executable_is_reaped_without_dispatch() -> Result<(), Fault> {
-    let mut app = Application::admit(Program(1), "calc", alloc::vec![42], FileId([1; 16]))?;
+    let mut app = Application::admit(Program(1), "calc", alloc::vec![42])?;
     let mut denied = app.path.clone();
     let other = Name::new(String::from("other"))?;
     denied.name = other;
@@ -129,7 +121,7 @@ mod tests {
 
   #[test]
   fn a_failed_invocation_is_reaped_before_the_next_one() -> Result<(), Fault> {
-    let mut app = Application::admit(Program(1), "calc", alloc::vec![42], FileId([1; 16]))?;
+    let mut app = Application::admit(Program(1), "calc", alloc::vec![42])?;
     let first = app.run(|context, _| Err::<(), _>(context))?;
     assert_eq!(first, Err(Context(1)));
     assert_eq!(app.session.join(Context(1)), Err(Fault::NotRunning));

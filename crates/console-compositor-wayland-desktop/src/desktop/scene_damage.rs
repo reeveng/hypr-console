@@ -50,7 +50,7 @@ fn full_slice_damage(
   origin: Point<i32>,
   geometry: OutputGeometry,
 ) -> Result<Option<PixelRegions>, Never> {
-  PixelRegions::collect(old.iter().chain(new).flat_map(|picture| {
+  SceneDamage::repairs(old.iter().chain(new).flat_map(|picture| {
     let Ok(area) = picture.bounds_on(origin, geometry);
     area
   }))
@@ -72,26 +72,96 @@ fn paired_damage(
 
     let Ok(change) = current.changes_from(previous, origin, geometry);
 
-    let Ok(combined) = combine_changes(accumulated, change);
+    let Ok(combined) = SceneDamage::combine(accumulated, change);
     accumulated = combined;
   }
 
   Ok(accumulated)
 }
 
-fn combine_changes(
-  previous: Option<PixelRegions>,
-  change: Option<PixelRegions>,
-) -> Result<Option<PixelRegions>, Never> {
-  match (previous, change) {
-    (Some(earlier), Some(next)) => {
-      let Ok(combined) = earlier.union(next);
-      Ok(Some(combined))
-    }
-    (None, Some(next)) => Ok(Some(next)),
-    (Some(earlier), None) => Ok(Some(earlier)),
-    (None, None) => Ok(None),
+impl SceneDamage {
+  pub(crate) fn combine(
+    previous: Option<PixelRegions>,
+    change: Option<PixelRegions>,
+  ) -> Result<Option<PixelRegions>, Never> {
+    let (earlier, next) = match (previous, change) {
+      (Some(earlier), Some(next)) => (earlier, next),
+      (None, regions) | (regions, None) => return Ok(regions),
+    };
+    Self::union(earlier, next).map(Some)
   }
+
+  pub(crate) fn union(
+    mut earlier: PixelRegions,
+    next: PixelRegions,
+  ) -> Result<PixelRegions, Never> {
+    let Ok(after) = next.parts();
+    for &area in after {
+      let Ok(combined) = Self::include(earlier, area);
+      earlier = combined;
+    }
+    Ok(earlier)
+  }
+
+  fn include(previous: PixelRegions, area: Bounds<u32>) -> Result<PixelRegions, Never> {
+    match previous {
+      PixelRegions::One(_) => previous.include(area),
+      PixelRegions::Pair([a, b]) => cheapest_repair(a, b, area),
+    }
+  }
+
+  pub(crate) fn repairs(
+    changes: impl Iterator<Item = Bounds<u32>>,
+  ) -> Result<Option<PixelRegions>, Never> {
+    let mut result = None;
+    for area in changes {
+      let Ok(size) = area.size();
+      match (size.width, size.height) {
+        (0, _) | (_, 0) => continue,
+        (1.., 1..) => {}
+      }
+      let Ok(next) = match result {
+        None => Ok(PixelRegions::One(area)),
+        Some(previous) => Self::include(previous, area),
+      };
+      result = Some(next);
+    }
+    Ok(result)
+  }
+}
+
+// Keep a distant bar update separate from nearby window or cursor changes.
+// Only disjoint repairs can share a display submission without a barrier.
+fn cheapest_repair(
+  a: Bounds<u32>,
+  b: Bounds<u32>,
+  c: Bounds<u32>,
+) -> Result<PixelRegions, Never> {
+  let Ok(ab) = a.union(b);
+  let Ok(all) = ab.union(c);
+  let Ok(mut cost) = pixels(all);
+  let mut best = PixelRegions::One(all);
+  for (first, second, other) in [(a, b, c), (a, c, b), (b, c, a)] {
+    let Ok(pair) = first.union(second);
+    let Ok(common) = pair.intersect(other);
+    let Ok(overlap) = pixels(common);
+    if overlap != 0 {
+      continue;
+    }
+    let Ok(joined) = pixels(pair);
+    let Ok(single) = pixels(other);
+    let total = joined.within_limits_add(single);
+    if total < cost {
+      cost = total;
+      best = PixelRegions::Pair([pair, other]);
+    }
+  }
+  Ok(best)
+}
+
+fn pixels(bounds: Bounds<u32>) -> Result<u64, Never> {
+  let Ok(size) = bounds.size();
+  size.area()
 }
 
 fn changed_pictures<'pictures>(
@@ -307,6 +377,36 @@ mod tests {
   use super::*;
   use crate::desktop::{BufferUpdate, replace_graphics_frame};
   use console_compositor_wayland_buffers::{Frame, PixelFormat};
+
+  #[test]
+  fn moving_the_cursor_does_not_expand_a_sidebar_update_across_the_screen() {
+    let Ok(bar) = Bounds::new(2496, 1480, 2560, 1560);
+    let Ok(old) = Bounds::new(10_u32, 12, 42, 44);
+    let Ok(new) = Bounds::new(22, 18, 54, 50);
+    let Ok(cursor) = old.union(new);
+    let expected = Some(PixelRegions::Pair([cursor, bar]));
+    for parts in [[bar, old, new], [old, bar, new], [old, new, bar]] {
+      assert_eq!(SceneDamage::repairs(parts.into_iter()), Ok(expected));
+    }
+    let pending = Some(PixelRegions::Pair([old, bar]));
+    assert_eq!(
+      SceneDamage::combine(pending, Some(PixelRegions::One(new))),
+      Ok(expected)
+    );
+  }
+
+  #[test]
+  fn three_crossing_repairs_have_one_writer_even_at_the_coordinate_limit() {
+    let Ok(vertical) = Bounds::new(10, 0, 20, u32::MAX);
+    let Ok(horizontal) = Bounds::new(0, 10, u32::MAX, 20);
+    let Ok(middle) = Bounds::new(5, 5, 25, 25);
+    let Ok(full) = vertical.union(horizontal);
+    let parts = [vertical, horizontal, middle];
+    assert_eq!(
+      SceneDamage::repairs(parts.into_iter()),
+      Ok(Some(PixelRegions::One(full)))
+    );
+  }
 
   #[test]
   fn fractional_viewport_damage_covers_exactly_the_visible_samples() {

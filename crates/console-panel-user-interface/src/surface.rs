@@ -902,7 +902,7 @@ pub struct Configuring(Surface);
 
 impl Connected {
   pub fn request(mut self, who: &str) -> Result<Configuring, console_draw_surface::SurfaceError> {
-    let Ok(wanted) = covering(who.to_owned(), Keyboard::OnDemand);
+    let Ok(wanted) = covering(PanelLayer::Interactive(who.to_owned()));
     let Ok(()) = self.0.accept_context_presses();
     self.0.perform(Surface::request_layer(&wanted))?;
     Ok(Configuring(self.0))
@@ -1196,21 +1196,19 @@ fn card_on(surface: &Size<i32>, opened: Opened, framing: Framing) -> Result<Card
   })
 }
 
-fn covering(whose: String, requested: Keyboard) -> Result<Wanted, Never> {
-  use console_core_schema::{Equivalence, Identity, Schema};
+enum PanelLayer {
+  Interactive(String),
+  Measure,
+}
 
-  let Ok(settings) = console_device_internal_programs::InternalProgram::SettingsPanel.name();
-  let Ok(owner) = Identity::SCHEMA.equivalent(&whose.as_str(), &settings);
-  let keyboard = match (requested, owner) {
-    (Keyboard::OnDemand, Equivalence::Equal) => Keyboard::Takes,
-    (Keyboard::OnDemand, Equivalence::Different)
-    | (Keyboard::Takes | Keyboard::Declines, Equivalence::Equal | Equivalence::Different) => {
-      requested
-    }
+fn covering(layer: PanelLayer) -> Result<Wanted, Never> {
+  let (namespace, keyboard) = match layer {
+    PanelLayer::Interactive(owner) => (owner, Keyboard::Takes),
+    PanelLayer::Measure => (String::from("console-panels"), Keyboard::Declines),
   };
 
   Ok(Wanted {
-    namespace: whose,
+    namespace,
     anchor: Anchor::Whole,
     size: WHATEVER_THE_SCREEN_IS,
     margin: Margin {
@@ -1760,7 +1758,7 @@ impl Turning<'_> {
       (Some(_), _) | (None, RowPresentation::Loading) => {}
     }
 
-    handle_input(self, layout, room, change, still.waking)
+    handle_input(self, &presentation, change, still.waking)
   }
 }
 

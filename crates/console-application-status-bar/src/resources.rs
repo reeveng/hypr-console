@@ -1,3 +1,4 @@
+use console_core_computer_concepts::Equality;
 use console_core_never::Never;
 use console_operating_system_resource_usage::{Percent, Usage};
 
@@ -36,6 +37,22 @@ impl ResourceReadings {
       Resource::Graphics => self.graphics,
       Resource::Swap => self.swap,
     })
+  }
+
+  pub fn compare_visible(self, other: Self, preferences: &Preferences) -> Result<Equality, Never> {
+    for &resource in Resource::VARIANTS {
+      let Ok(before) = self.percent(resource);
+      let Ok(after) = other.percent(resource);
+      if before != after {
+        let Ok(shown) = preferences.widget_visibility(&Widget::Resource(resource));
+        match shown {
+          Visibility::Shown => return Ok(Equality::Unequal),
+          Visibility::Hidden => {}
+        }
+      }
+    }
+
+    Ok(Equality::Equal)
   }
 
   fn label(self, resource: Resource) -> Result<(String, Tone), Never> {

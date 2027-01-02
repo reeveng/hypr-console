@@ -43,6 +43,31 @@ The [effect contracts](docs/architecture/effect-contracts.md) connect these
 guarantees to acquisition, cancellation, scheduling, streaming and recovery.
 They include a search replacement trace and links to the executable tests.
 
+## Privacy of every effect
+
+Treat observation and disclosure as effects in their own right. This includes
+the OS, background services, extensions, children and work done on behalf of
+an app. A service must be able to explain **who asked, which data or device,
+which grant, what actually happened, who received it and what remains**.
+Name any part it cannot observe. Apply the six guarantees above to the
+observer too. The [privacy design](docs/architecture/privacy.md) defines
+the evidence, controls, test cases and limits of current coverage.
+
+1. Start local and offline. Core use needs no online account, telemetry or
+   cloud storage. Give a new program only its executable closure and explicit
+   grants. Network access, persistence, sensing, inspection and export each
+   require separate decisions. A service's access never passes to its caller.
+2. Minimize each answer. Prefer a selected object, a coarse measurement or
+   an app-local reference. Withhold stable machine identifiers. Recheck
+   purpose, recipient, scope and lifetime at delivery and on retry.
+3. Keep the person's controls beside the evidence. Distinguish an attempted
+   access, authorization, delivery, onward transfer and inference. Show
+   missing coverage. Revocation must say what stopped, what is still
+   draining and what has already left the machine.
+4. Bound local history, require independent viewing authority and make it
+   clearable. Keep private sessions out of recovery, indexing, diagnostics
+   and sync. Any deliberate export receives its own review and receipt.
+
 ## What a program can ask for
 
 Start with the request, the authority it needs and the answer a caller can

@@ -478,3 +478,57 @@ fn leaving_drops_the_old_reply_and_a_disconnected_read_can_be_retried() -> Resul
   assert_eq!(reader.replies.len(), 1);
   Ok(())
 }
+
+#[test]
+fn periodic_reads_arm_only_after_publication_and_stop_on_leave() -> Result<(), Failure> {
+  let Ok(computed) = Rows::computed(Vec::new);
+  let Ok(empty) = Page::new("Live", computed);
+  let Ok(page) = empty.refresh_every(std::num::NonZeroU32::MIN);
+  let mut state = state_of(vec![page])?;
+  let Ok(mut reads) = surface::RowRefresh::new();
+  let mut reader = TestReader::default();
+  let mut dirty = surface::Dirty::No;
+  let Ok(()) = reads.update(
+    &mut state,
+    &mut reader,
+    &mut surface::Stale::Yes,
+    &mut dirty,
+  );
+  assert_eq!(reads.wait(), Ok(None));
+  let Ok(rows) = crate::page::LoadedRows::new(Vec::new());
+  let send = reader.replies.pop().ok_or("missing read")?;
+  send.try_send(rows).map_err(|_| "could not deliver rows")?;
+  let Ok(()) = reads.update(&mut state, &mut reader, &mut surface::Stale::No, &mut dirty);
+  let Ok(delay) = reads.wait();
+  assert!(delay.is_some_and(|delay| delay <= console_core_time::Duration::from_secs(1)));
+  let Ok(()) = reads.leave();
+  assert_eq!(reads.wait(), Ok(None));
+  Ok(())
+}
+
+#[test]
+fn a_fixed_first_tab_can_open_without_reading_the_network_tab() -> Result<(), Failure> {
+  use super::super::prepared::Identity;
+
+  let Ok(rows) = Rows::computed(Vec::new);
+  let Ok(first) = Page::new("Task Manager", rows);
+  let Ok(fixed) = first.fixed_opening("two static tabs");
+  let (sender, received) = mpsc::sync_channel(1);
+  let Ok(network) = Rows::computed(move || {
+    let _sent = sender.try_send(());
+    Vec::new()
+  });
+  let Ok(second) = Page::new("Network", network);
+  let mut state = state_of(vec![fixed, second])?;
+  assert!(matches!(
+    opening_identity(&state),
+    Ok(Some(Identity::Fixed("two static tabs")))
+  ));
+  assert_eq!(received.try_recv(), Err(mpsc::TryRecvError::Empty));
+  state.here = 1;
+  assert!(!matches!(
+    opening_identity(&state),
+    Ok(Some(Identity::Fixed(_)))
+  ));
+  Ok(())
+}

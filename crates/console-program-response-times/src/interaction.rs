@@ -17,6 +17,9 @@ pub struct Report {
 
 const COUNTERS: &[&str] = &[
   "frames",
+  "timed_frames",
+  "frame_paint_us",
+  "frame_commit_to_present_us",
   "late",
   "missed_refreshes",
   "longest_late_run",

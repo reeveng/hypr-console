@@ -1294,6 +1294,7 @@ pub struct Page {
   pub entered: Option<Act>,
   pub meanwhile: Option<Retained<dyn Fn() -> Vec<Row> + Send + Sync>>,
   pub watch: Option<Watch>,
+  pub(crate) refresh_seconds: Option<NonZeroU32>,
   pub listens: BTreeMap<EventGroup, Interest>,
   pub stirs: Option<OnWake>,
   pub on_key: Option<OnKey>,
@@ -1371,6 +1372,7 @@ impl Page {
       entered: None,
       meanwhile: None,
       watch: None,
+      refresh_seconds: None,
       listens: BTreeMap::new(),
       stirs: None,
       on_key: None,
@@ -1387,7 +1389,7 @@ impl Page {
     })
   }
 
-  #[doc = "Identify a single-page opening whose initial shapes and selection are identical until the theme or geometry changes."]
+  #[doc = "Identify an opening whose initial tabs, shapes and selection are identical until the theme or geometry changes."]
   pub fn fixed_opening(mut self, identity: &'static str) -> Result<Self, Never> {
     self.opening = Some(identity);
 
@@ -1543,6 +1545,12 @@ impl Page {
     let Ok(read) = retained(rows);
     self.meanwhile = Some(read);
 
+    Ok(self)
+  }
+
+  /// Schedule the next computed read after publication, only while this tab is visible.
+  pub fn refresh_every(mut self, seconds: NonZeroU32) -> Result<Self, Never> {
+    self.refresh_seconds = Some(seconds);
     Ok(self)
   }
 

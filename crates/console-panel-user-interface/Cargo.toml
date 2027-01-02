@@ -47,7 +47,6 @@ layer-input = [
     "dep:console-input-configuration",
     "dep:console-device-locations",
     "dep:console-operating-system-atomic-writes",
-    "dep:console-core-never",
     "dep:console-draw-surface",
 ]
 desktop = [
@@ -73,12 +72,9 @@ desktop = [
     "dep:console-operating-system-atomic-writes",
     "dep:console-core-bounded-reads",
     "dep:console-core-color",
-    "dep:console-core-geometry",
-    "dep:console-core-never",
     "dep:console-core-operation-slots",
     "dep:console-operating-system-workers",
     "dep:console-core-concurrency-actors",
-    "dep:console-core-effect",
     "dep:console-core-fonts",
     "dep:console-core-shapes",
     "dep:console-core-controls",
@@ -95,11 +91,9 @@ desktop = [
     "dep:console-device-locations",
     "dep:console-core-time",
     "dep:console-operating-system-waiting",
-    "dep:console-core-number-conversion",
     "dep:console-compositor",
     "dep:console-device-visibility",
     "dep:console-device-events-client",
-    "dep:console-program-contract",
     "dep:console-operating-system",
     "dep:console-program-runtime",
     "dep:console-program-response-times",
@@ -112,6 +106,7 @@ desktop = [
 ]
 
 [dependencies]
+console-core-file-names.workspace = true
 serde = { version = "1", features = ["derive"], optional = true }
 console-core-localization = { workspace = true, optional = true }
 console-core-finite-numbers = { workspace = true, optional = true }
@@ -138,7 +133,7 @@ console-core-bounded-reads = { workspace = true, optional = true }
 console-core-color = { workspace = true, optional = true }
 console-core-concurrency-actors = { workspace = true, optional = true }
 console-operating-system-workers = { workspace = true, optional = true }
-console-core-effect = { optional = true, workspace = true }
+console-core-effect.workspace = true
 console-core-excalidraw = { optional = true, path = "../console-core-excalidraw" }
 console-core-fonts = { workspace = true, optional = true }
 console-core-shapes = { workspace = true, optional = true }
@@ -152,20 +147,20 @@ console-input-text = { workspace = true, optional = true }
 console-core-words = { workspace = true, optional = true }
 console-program-lifetime = { workspace = true, optional = true }
 console-device-external-programs = { workspace = true, optional = true }
-console-core-geometry = { workspace = true, optional = true }
+console-core-geometry.workspace = true
 console-core-logging = { optional = true, workspace = true, features = ["std"] }
 console-core-iteration = { workspace = true, optional = true }
-console-core-never = { workspace = true, optional = true }
+console-core-never.workspace = true
 console-core-operation-slots = { workspace = true, optional = true }
 console-device-internal-programs = { workspace = true, optional = true }
 console-device-locations = { workspace = true, optional = true }
 console-core-time = { workspace = true, optional = true }
 console-operating-system-waiting = { workspace = true, optional = true }
-console-core-number-conversion = { workspace = true, optional = true }
+console-core-number-conversion.workspace = true
 console-compositor = { workspace = true, optional = true }
 console-device-visibility = { workspace = true, optional = true }
 console-device-events-client = { workspace = true, optional = true }
-console-program-contract = { workspace = true, optional = true }
+console-program-contract.workspace = true
 console-operating-system = { workspace = true, optional = true }
 console-program-runtime = { optional = true, workspace = true }
 console-program-response-times = { workspace = true, optional = true }

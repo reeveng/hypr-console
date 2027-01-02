@@ -39,6 +39,7 @@ pub mod document_transfer;
 pub mod kernel;
 pub mod library;
 pub mod links;
+pub mod network_activity;
 pub mod platform;
 pub mod software;
 pub mod startup;

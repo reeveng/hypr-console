@@ -299,7 +299,8 @@ impl Waiting {
     Ok(waiting)
   }
 
-  fn at(wait: Wait<'_>, now: Instant) -> Result<Self, Never> {
+  #[doc = "Start at a caller-observed boundary. Use one monotonic clock for all marks."]
+  pub fn at(wait: Wait<'_>, now: Instant) -> Result<Self, Never> {
     Ok(Self {
       who: wait.who.to_owned(),
       what: wait.what.to_owned(),
@@ -328,13 +329,16 @@ impl Waiting {
   ) -> impl Effect<(), Never, Dependency> {
     move |services: &mut Dependency| {
       let Ok(now) = services.now();
-      self
-        .marks
-        .push((doing.to_string(), now.time_since_or_zero(self.last)));
-      self.last = now;
-
-      Ok(())
+      self.mark_at(doing, now)
     }
+  }
+
+  pub fn mark_at(&mut self, doing: &str, now: Instant) -> Result<(), Never> {
+    self
+      .marks
+      .push((doing.to_string(), now.time_since_or_zero(self.last)));
+    self.last = now;
+    Ok(())
   }
 
   fn insertion(&mut self, took: Duration) -> Result<u64, Never> {
@@ -402,12 +406,12 @@ impl Waiting {
   pub fn so_far<Dependency: TimingSources>(&self) -> impl Effect<Duration, Never, Dependency> {
     move |services: &mut Dependency| {
       let Ok(now) = services.now();
-      Ok(
-        self
-          .before
-          .within_limits_add(now.time_since_or_zero(self.started)),
-      )
+      self.elapsed_at(now)
     }
+  }
+
+  fn elapsed_at(&self, now: Instant) -> Result<Duration, Never> {
+    Ok(self.before.within_limits_add(now.time_since_or_zero(self.started)))
   }
 
   #[must_use = "this effect does nothing until it is run"]
@@ -431,8 +435,19 @@ impl Waiting {
     self,
   ) -> impl Effect<(), Never, Dependency> {
     move |services: &mut Dependency| {
-      let Ok(waited) = self.so_far().run(services);
+      let Ok(now) = services.now();
+      self.finish_at(now).run(services)
+    }
+  }
 
+  #[doc = "Exclude work done after the measured operation, such as gathering context."]
+  #[must_use = "this effect does nothing until it is run"]
+  pub fn finish_at<Dependency: TimingSources + writing::Journal>(
+    self,
+    end: Instant,
+  ) -> impl Effect<(), Never, Dependency> {
+    move |services: &mut Dependency| {
+      let Ok(waited) = self.elapsed_at(end);
       written_down(Record {
         who: self.who,
         what: self.what,

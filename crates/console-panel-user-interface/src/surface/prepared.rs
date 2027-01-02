@@ -317,7 +317,7 @@ fn drawing_mode(panel: &Panelled, device: Size<u32>) -> Result<DrawingMode, Neve
 }
 
 impl super::Connected {
-  #[doc = "Only fixed, single-page openings can be painted without a live panel."]
+  #[doc = "Only openings with fixed content and tabs can be painted without a live panel."]
   #[doc = "The normal preview path checks the actual configuration again on use."]
   pub fn prepare_fixed(
     &mut self,
@@ -325,7 +325,7 @@ impl super::Connected {
     tasks: crate::tasks::InProgress,
     cards: &[FixedCard],
   ) -> Result<Vec<(&'static str, PreparedCard)>, SurfaceError> {
-    let Ok(wanted) = super::covering(String::from("console-panels"), super::Keyboard::Declines);
+    let Ok(wanted) = super::covering(super::PanelLayer::Measure);
     let available = self.0.perform(Surface::layer_geometry(&wanted))?;
     let geometry = match available {
       Some(measured) => measured,

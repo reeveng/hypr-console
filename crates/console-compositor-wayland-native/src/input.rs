@@ -1,16 +1,15 @@
 //! Decode evdev reports and apply their completed changes to the Wayland seat.
 
-use console_compositor_core::input::{Input, Press, RelativeMotion, Scroll};
+use console_compositor_core::input::{Input, Press, Scroll};
 use console_compositor_wayland_desktop::desktop::Desktop;
 use console_compositor_wayland_seat::evdev_key;
-use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply, WithinLimitsSubtract};
+use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsSubtract, checked_in};
 use console_core_geometry::Point;
 use console_core_never::Never;
-use console_core_number_conversion::fitted;
-use console_core_time::Duration;
+use console_core_time::{Duration, DurationArithmetic, ElapsedTime};
 use console_device_preferences::input::CapsLock;
 use console_input_event_devices::codes::{EventType, RelativeAxisCode, SynchronizationCode};
-use console_input_event_devices::event::InputEvent;
+use console_input_event_devices::event::{InputEvent, TimedEvent};
 use console_input_event_devices::keys::KeyCode;
 use console_operating_system::input::Device;
 use console_operating_system::input::Effect;
@@ -19,15 +18,52 @@ use std::io;
 use std::os::fd::{AsFd, BorrowedFd};
 use std::path::Path;
 
+mod motion;
 mod touch;
 mod touchpad;
 
 pub struct EventNode {
   device: Device,
+  clock: EventClock,
   reports: Option<Reports>,
   touch: Option<touch::TouchInput>,
   #[cfg(feature = "kms")]
   lease: Option<console_operating_system::kms::DeviceLease>,
+}
+
+#[doc = "Preserve kernel sample spacing while bounding timestamps by the monotonic session clock."]
+#[derive(Default)]
+struct EventClock {
+  previous: Option<Duration>,
+  delivered: Duration,
+}
+
+impl EventClock {
+  fn observe(
+    &mut self,
+    timestamp: Duration,
+    newest: Duration,
+    now: Duration,
+  ) -> Result<Duration, Never> {
+    let age = newest.time_since_or_zero(timestamp);
+    let anchor = now.time_since_or_zero(age);
+    let last = self.previous.replace(timestamp);
+    let span = last.and_then(|before| timestamp.checked_sub(before));
+    let estimate = match span {
+      Some(interval) => {
+        let predicted = self.delivered.within_limits_add(interval);
+        let lag = anchor.time_since_or_zero(predicted);
+
+        match checked_in(lag, ..=Duration::from_millis(80)) {
+          Ok(_) => predicted.min(anchor),
+          Err(_clock_jump) => anchor,
+        }
+      }
+      None => anchor,
+    };
+    self.delivered = self.delivered.max(estimate);
+    Ok(self.delivered)
+  }
 }
 
 pub enum TouchSupport {
@@ -56,12 +92,21 @@ impl EventNode {
 
     Device::nonblocking().run(&mut &device)?;
     let reports = capabilities.map(|supported| {
-      let Ok(reader) = Reports::new(supported);
+      let Ok(mut reader) = Reports::new(supported);
+
+      match &mut reader.pad {
+        Some(pad) => {
+          let Ok(()) = pad.calibrate(&device);
+        }
+        None => {}
+      }
+
       reader
     });
 
     Ok(Some(Self {
       device,
+      clock: EventClock::default(),
       reports,
       touch,
       #[cfg(feature = "kms")]
@@ -110,7 +155,7 @@ impl EventNode {
     seat: &mut PhysicalSeat,
     desktop: &mut Desktop,
   ) -> io::Result<()> {
-    let events = match Device::read_events().run(&mut self.device) {
+    let events = match Device::read_timed_events().run(&mut self.device) {
       Ok(events) => events,
       Err(fault) => {
         return match fault.kind() {
@@ -120,23 +165,19 @@ impl EventNode {
       }
     };
 
-    let Ok(time) = crate::time(elapsed);
+    let newest = match events.last() {
+      Some(last) => last.timestamp,
+      None => return Ok(()),
+    };
 
-    for event in events {
+    for TimedEvent { timestamp, event } in events {
+      let Ok(sample) = self.clock.observe(timestamp, newest, elapsed);
+      let Ok(time) = crate::time(sample);
       let Ok(()) = self.read_on_events(desktop, time, event);
 
-      let reports = match self.reports.as_mut() {
-        Some(reports) => reports,
-        None => continue,
-      };
-      let Ok(advance) = reports.advance(event, elapsed);
-
-      match advance {
-        Some(mut report) => {
-          let Ok(preference) = desktop.caps_lock();
-          let Ok(()) = reports.map_caps_lock(&mut report, preference);
-          let Ok(()) = seat.deliver(report, elapsed, desktop);
-          let Ok(()) = desktop.refresh_focus(time);
+      match &mut self.reports {
+        Some(reports) => {
+          let Ok(()) = reports.process(event, sample, seat, desktop);
         }
         None => {}
       }
@@ -177,10 +218,8 @@ impl EventNode {
 
     match self.reports.as_mut() {
       Some(reports) => {
-        let Ok(mut release) = reports.release();
-        let Ok(preference) = desktop.caps_lock();
-        let Ok(()) = reports.map_caps_lock(&mut release, preference);
-        let Ok(()) = seat.deliver(release, elapsed, desktop);
+        let Ok(release) = reports.release();
+        let Ok(()) = reports.deliver(release, elapsed, seat, desktop);
       }
       None => {}
     }
@@ -275,33 +314,12 @@ pub struct Change {
   press: Press,
 }
 
+#[derive(Default)]
 pub struct Report {
   motion: Point<i32>,
-  gain: i32,
   scroll: Point<i32>,
   finger: Option<Scroll>,
   changes: Vec<Change>,
-}
-
-impl Default for Report {
-  fn default() -> Self {
-    Self {
-      motion: Point { x: 0, y: 0 },
-      gain: 1,
-      finger: None,
-      scroll: Point { x: 0, y: 0 },
-      changes: Vec::new(),
-    }
-  }
-}
-
-impl Report {
-  fn pointer_motion(&self) -> Result<Point<i32>, Never> {
-    Ok(Point {
-      x: self.motion.x.within_limits_multiply(self.gain),
-      y: self.motion.y.within_limits_multiply(self.gain),
-    })
-  }
 }
 
 enum Phase {
@@ -312,6 +330,7 @@ enum Phase {
 pub struct Reports {
   capabilities: Capabilities,
   pad: Option<touchpad::Touchpad>,
+  motion: motion::Motion,
   phase: Phase,
   held: BTreeSet<Control>,
   caps_lock: CapsLock,
@@ -332,6 +351,7 @@ impl Reports {
     Ok(Self {
       capabilities,
       pad,
+      motion: motion::Motion::default(),
       phase: Phase::Reading(Report::default()),
       held: BTreeSet::new(),
       caps_lock: CapsLock::Default,
@@ -367,6 +387,7 @@ impl Reports {
     match self.pad.as_mut() {
       Some(pad) => {
         let Ok(()) = pad.finish(elapsed, &self.held, &mut report);
+        let Ok(()) = pad.reset_motion_if_inactive(&mut self.motion);
       }
       None => {}
     }
@@ -504,10 +525,10 @@ impl Reports {
   }
 
   pub fn release(&mut self) -> core::result::Result<Report, console_core_never::Never> {
-    let finger = match self.pad.take() {
+    self.motion = motion::Motion::default();
+    let finger = match self.pad.as_mut() {
       Some(pad) => {
-        self.pad = Some(touchpad::Touchpad::default());
-        let Ok(stop) = pad.stop();
+        let Ok(stop) = pad.release();
         stop
       }
       None => None,
@@ -532,35 +553,51 @@ pub struct PhysicalSeat {
   held: BTreeMap<Control, u64>,
 }
 
-impl PhysicalSeat {
-  pub fn deliver(
+impl Reports {
+  fn process(
     &mut self,
-    report: Report,
+    event: InputEvent,
+    sample: Duration,
+    seat: &mut PhysicalSeat,
+    desktop: &mut Desktop,
+  ) -> Result<(), Never> {
+    let Ok(advance) = self.advance(event, sample);
+
+    match advance {
+      Some(report) => self.deliver(report, sample, seat, desktop),
+      None => Ok(()),
+    }
+  }
+
+  #[doc = "Motion already hit-tests. Keys and button releases can change grabs before the next report."]
+  fn deliver(
+    &mut self,
+    mut report: Report,
     elapsed: Duration,
+    seat: &mut PhysicalSeat,
     desktop: &mut Desktop,
   ) -> Result<(), Never> {
     let Ok(time) = crate::time(elapsed);
-
-    let Ok(movement) = report.pointer_motion();
-
-    match movement {
+    let Ok(preference) = desktop.input_preferences();
+    let Ok(()) = self.map_caps_lock(&mut report, preference.caps_lock);
+    match report.motion {
       Point { x: 0, y: 0 } => {}
-      relative => {
-        let Ok(()) = desktop.input(Input::PointerBy(relative), time);
-        let Ok(microseconds) = fitted(elapsed.as_micros());
-        let delta = Point {
-          x: f64::from(relative.x),
-          y: f64::from(relative.y),
+      raw => {
+        let units = match &self.pad {
+          Some(pad) => pad.units.0,
+          None => Point { x: 1.0, y: 1.0 },
         };
-        let motion = RelativeMotion {
-          microseconds,
-          delta,
-          unaccelerated: Point {
-            x: f64::from(report.motion.x),
-            y: f64::from(report.motion.y),
-          },
-        };
-        let Ok(()) = desktop.input(Input::RelativeMotion(motion), time);
+        let Ok((movement, relative)) =
+          self
+            .motion
+            .translate(raw, units, elapsed, preference.pointer);
+        match movement {
+          Point { x: 0, y: 0 } => {}
+          delta => {
+            let Ok(()) = desktop.input(Input::PointerBy(delta), time);
+          }
+        }
+        let Ok(()) = desktop.input(Input::RelativeMotion(relative), time);
       }
     }
 
@@ -568,7 +605,30 @@ impl PhysicalSeat {
       let Ok(()) = desktop.input(Input::Scroll(scroll), time);
     }
 
-    for change in report.changes {
+    let Ok(()) = seat.buttons_and_keys(&report.changes, time, desktop);
+
+    match report.scroll {
+      Point { x: 0, y: 0 } => {}
+      scroll => {
+        let Ok(()) = desktop.input(Input::Scroll(Scroll::Steps(scroll)), time);
+      }
+    }
+
+    match report.changes.as_slice() {
+      [] => Ok(()),
+      [_, ..] => desktop.refresh_focus(time),
+    }
+  }
+}
+
+impl PhysicalSeat {
+  fn buttons_and_keys(
+    &mut self,
+    changes: &[Change],
+    time: u32,
+    desktop: &mut Desktop,
+  ) -> Result<(), Never> {
+    for change in changes {
       let total = self.held.entry(change.control).or_default();
       let previous = *total;
       *total = match change.press {
@@ -595,13 +655,6 @@ impl PhysicalSeat {
       let Ok(()) = desktop.input(input, time);
     }
 
-    match report.scroll {
-      Point { x: 0, y: 0 } => {}
-      scroll => {
-        let Ok(()) = desktop.input(Input::Scroll(Scroll::Steps(scroll)), time);
-      }
-    }
-
     Ok(())
   }
 }
@@ -609,6 +662,70 @@ impl PhysicalSeat {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn event_spacing_survives_batching_delayed_reads_and_clock_changes() {
+    let mut clock = EventClock::default();
+    let ms = Duration::from_millis;
+
+    for (timestamp, newest, now, expected) in [
+      (1000, 1008, 20, 12),
+      (1008, 1008, 20, 20),
+      (1016, 1016, 39, 28),
+      (1024, 1024, 40, 36),
+      (10, 10, 45, 45),
+      (5000, 5000, 50, 50),
+      (5001, 5001, 200, 200),
+    ] {
+      assert_eq!(
+        clock.observe(ms(timestamp), ms(newest), ms(now)),
+        Ok(ms(expected))
+      );
+    }
+  }
+
+  #[test]
+  fn native_motion_uses_the_current_settings_and_keeps_each_devices_fraction_separate()
+  -> Result<(), console_device_preferences::input::InvalidSpeed> {
+    use console_compositor_wayland_desktop::desktop::{InputPreferences, OUTPUT};
+    use console_device_preferences::input::{Acceleration, Pointer, Speed};
+
+    let Ok(mut desktop) = Desktop::new(OUTPUT);
+    let Ok(()) = desktop.use_host_seat();
+    let Ok(display) = desktop.primary_display();
+    let Ok(()) = desktop.input(Input::PointerAt(Point { x: 10, y: 20 }), 0);
+    let mut seat = PhysicalSeat::default();
+    let Ok(mut mouse) = Reports::new(Capabilities::Pointer);
+    let Ok(mut other) = Reports::new(Capabilities::Pointer);
+    let mut move_once = |device: &mut Reports,
+                         speed,
+                         expected|
+     -> Result<(), console_device_preferences::input::InvalidSpeed> {
+      let speed = Speed::new(speed)?;
+      let Ok(()) = desktop.set_input_preferences(InputPreferences {
+        pointer: Pointer {
+          speed,
+          acceleration: Acceleration::Flat,
+        },
+        ..InputPreferences::default()
+      });
+      let report = Report {
+        motion: Point { x: 1, y: 0 },
+        ..Report::default()
+      };
+      let Ok(()) = device.deliver(report, Duration::from_millis(8), &mut seat, &mut desktop);
+      assert_eq!(
+        desktop.cursor_on(display),
+        Ok(Some(Point { x: expected, y: 20 }))
+      );
+      Ok(())
+    };
+
+    move_once(&mut mouse, -100, 10)?;
+    move_once(&mut other, -100, 10)?;
+    move_once(&mut mouse, -100, 11)?;
+    move_once(&mut mouse, 100, 13)
+  }
 
   #[test]
   fn laptop_hotkey_nodes_deliver_only_their_hardware_controls() -> Result<(), &'static str> {

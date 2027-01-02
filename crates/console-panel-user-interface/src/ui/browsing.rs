@@ -14,13 +14,7 @@ use console_core_state_machine::portable::Effect;
 use console_draw_surface::{KeyPressKind, Keysym, PhysicalKeyPress};
 pub use window::{Control, PagePress, Target, Tool, WindowInput};
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Movement {
-  Up,
-  Down,
-  PageUp,
-  PageDown,
-}
+pub use crate::file_picker::Movement;
 
 impl Movement {
   fn from_panel(input: panel::Command) -> Result<Option<Self>, Never> {

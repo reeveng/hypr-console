@@ -1,6 +1,7 @@
 //! Compare retained scanout buffers with an independently redrawn frame.
 
-use super::{Desktop, OUTPUT, OutputMode, color::SurfaceColor, output, session_lock};
+use super::xwayland::Placement;
+use super::{Desktop, OUTPUT, OutputMode, Presence, color::SurfaceColor, output, session_lock};
 use crate::popup::Shell;
 use crate::presentation::{
   Cursor, FrameLayout, paint_region, paint_scanout, paint_scene, retained::RetainedScanout,
@@ -9,7 +10,7 @@ use console_compositor_configuration::TilingAppearance;
 use console_compositor_core::WindowMode;
 use console_compositor_core::input::Input;
 use console_compositor_core::output::{DisplayScale, InvalidScale};
-use console_compositor_layout::workspaces::{Request, WindowPlacement};
+use console_compositor_layout::workspaces::{Request, Visibility, WindowPlacement, WorkspaceId};
 use console_compositor_wayland_buffers::{Frame, PixelFormat};
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsMultiply};
 use console_core_effect_hosted::{Clock, LiveClock};
@@ -22,7 +23,7 @@ use console_operating_system::kms::Slot;
 use console_operating_system::wayland::protocols::xdg::shell::server::{
   xdg_surface, xdg_toplevel, xdg_wm_base,
 };
-use console_operating_system::wayland::server::protocol::wl_surface;
+use console_operating_system::wayland::server::protocol::{wl_buffer, wl_surface};
 use console_operating_system::wayland::server::{Client, Display, DisplayHandle};
 use std::collections::BTreeMap;
 use std::hint::black_box;
@@ -209,6 +210,573 @@ fn pixel_updates_preserve_pending_visibility_and_still_request_drawing() -> io::
   assert!(scene.change == Batch::Pending(SceneChange::Visibility));
 
   Ok(())
+}
+
+#[test]
+fn bar_pixels_preserve_output_membership_and_stationary_focus() -> io::Result<()> {
+  use super::{Content, RegionUpdate, SceneChange};
+  use crate::layer_shell::{LayerSurface, zwlr_layer_shell_v1::Layer};
+  use console_core_geometry::{Bounds, PixelRegions};
+  use console_core_state_machine::batch::Batch;
+  use console_operating_system::wayland::protocols_wlr::layer_shell::v1::server::zwlr_layer_surface_v1;
+  use console_operating_system::wayland::server::Resource;
+
+  let mut test = keyboard_scene()?;
+  let scene = &mut test.scene;
+  let bar = test
+    .client
+    .create_resource::<wl_surface::WlSurface, _, Desktop>(
+      &test.handle,
+      4,
+      SurfaceColor::default(),
+    )
+    .map_err(io::Error::other)?;
+  let wire = test
+    .client
+    .create_resource::<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, _, Desktop>(&test.handle, 4, ())
+    .map_err(io::Error::other)?;
+  let Ok(()) = scene.add_surface(&bar);
+  let Ok(display) = scene.primary_display();
+  let Ok(mut layer) = LayerSurface::new(
+    wire,
+    bar.clone(),
+    Layer::Top,
+    display.id,
+    String::from("console-bar"),
+  );
+  layer
+    .configure_bar()
+    .map_err(|_| io::Error::other("bar settings"))?;
+  scene
+    .add_layer(layer)
+    .map_err(|_| io::Error::other("add bar"))?;
+  let Ok(()) = scene.arranged();
+  let layer = scene
+    .layers
+    .last_mut()
+    .ok_or_else(|| io::Error::other("missing bar"))?;
+  layer
+    .acknowledge(scene.serial)
+    .map_err(|_| io::Error::other("bar configure"))?;
+  attach_test_frame(scene, &bar)?;
+  scene.arrangement = super::Arrangement::Pending;
+  let Ok(()) = scene.arranged();
+  let Ok(()) = scene.refresh_output_surfaces();
+  let Ok(()) = scene.refresh_after_dispatch(2);
+  let Ok(()) = scene.begin_paint();
+  let serial = scene.serial;
+  let Ok(pixel) = Bounds::new(0, 0, 1, 1);
+  let id = bar.id();
+  let Ok(found) = scene.surface_mut(&id);
+  let slot = found.ok_or_else(|| io::Error::other("missing bar surface"))?;
+  slot.cached = Content::Updated(Some(PixelRegions::One(pixel)));
+  slot.cached_view = Some(slot.view);
+  let Ok(_) = scene.apply_surface_state(&id);
+  assert!(scene.change == Batch::Pending(SceneChange::Pixels));
+  let Ok(()) = scene.refresh_output_surfaces();
+  let Ok(()) = scene.refresh_after_dispatch(3);
+  assert_eq!(scene.serial, serial);
+
+  let Ok(found) = scene.surface_mut(&id);
+  let slot = found.ok_or_else(|| io::Error::other("missing bar surface"))?;
+  slot.cached = Content::Updated(Some(PixelRegions::One(pixel)));
+  slot.cached_input = RegionUpdate::Set(None);
+  let Ok(_) = scene.apply_surface_state(&id);
+  assert!(scene.change == Batch::Pending(SceneChange::Visibility));
+  let Ok(()) = scene.forget_surface(id);
+  let Ok(()) = scene.arranged();
+  assert!(scene.layers.is_empty());
+  Ok(())
+}
+
+struct KeyboardScene {
+  _server: Display<Desktop>,
+  _peer: UnixStream,
+  handle: DisplayHandle,
+  client: Client,
+  scene: Desktop,
+  window: u64,
+}
+
+fn keyboard_scene() -> io::Result<KeyboardScene> {
+  let mut scene = desktop(OUTPUT.size, Transform::Normal)?;
+  let server = Display::<Desktop>::new().map_err(io::Error::other)?;
+  let mut handle = server.handle();
+  let (client, peer) = client_connection(&mut handle)?;
+  let window = floating_window(&mut scene, &client, &handle)?;
+  scene
+    .act(super::DesktopAction::Focus(window))
+    .map_err(|_| io::Error::other("focus parent window"))?;
+  let Ok(()) = scene.arranged();
+  let Ok(()) = scene.input(Input::KeyboardEntered, 1);
+  Ok(KeyboardScene {
+    _server: server,
+    _peer: peer,
+    handle,
+    client,
+    scene,
+    window,
+  })
+}
+
+fn keyboard_target(scene: &Desktop) -> Result<Option<super::ObjectId>, Never> {
+  use console_operating_system::wayland::server::Resource;
+
+  Ok(scene.seat.as_ref().and_then(|seat| {
+    let Ok(target) = seat.keyboard_focus();
+    target.map(Resource::id)
+  }))
+}
+
+fn attach_test_frame(scene: &mut Desktop, surface: &wl_surface::WlSurface) -> io::Result<()> {
+  use console_operating_system::wayland::server::Resource;
+
+  let Ok(slot) = scene.surface_mut(&surface.id());
+  let target = slot.ok_or_else(|| io::Error::other("missing surface"))?;
+  target.frame = Some(Frame {
+    size: Size {
+      width: 1,
+      height: 1,
+    },
+    pixels: vec![0, 0, 0, 255],
+    format: PixelFormat::Opaque,
+  });
+  Ok(())
+}
+
+fn associate_test_window(
+  test: &mut KeyboardScene,
+  placement: Placement,
+  frame: Presence,
+) -> io::Result<(u64, wl_surface::WlSurface)> {
+  use super::xwayland::Association;
+  use console_compositor_core::window::Identity;
+  use console_operating_system::wayland::server::Resource;
+
+  let scene = &mut test.scene;
+  let surface = test
+    .client
+    .create_resource::<wl_surface::WlSurface, _, Desktop>(
+      &test.handle,
+      4,
+      SurfaceColor::default(),
+    )
+    .map_err(io::Error::other)?;
+  let Ok(()) = scene.add_surface(&surface);
+
+  match frame {
+    Presence::Present => attach_test_frame(scene, &surface)?,
+    Presence::Absent => {}
+  }
+
+  let _old = scene
+    .x11_surfaces
+    .insert(surface.id(), Association::Pending(7));
+  let Ok(()) = scene.commit_x11_serial(&surface.id(), &surface);
+  let Ok(attached) = scene.associate_x11(
+    &test.handle,
+    7,
+    42,
+    &Identity::default(),
+    WindowMode::Tiled,
+    placement,
+  );
+  let id = attached.ok_or_else(|| io::Error::other("missing X11 window"))?;
+  Ok((id, surface))
+}
+
+fn x11_frame_buffer(test: &KeyboardScene) -> io::Result<wl_buffer::WlBuffer> {
+  use console_compositor_wayland_buffers::{Buffer, BufferSpec, Pool, PoolResource};
+  use console_operating_system::wayland::server::protocol::wl_shm_pool;
+  use console_operating_system_descriptors::memory;
+
+  let descriptor = memory::fixed_size("x11-frame", 4)?;
+  let pool = Pool::new(descriptor, 4).map_err(|_| io::Error::other("invalid test pool"))?;
+  let resource = test
+    .client
+    .create_resource::<wl_shm_pool::WlShmPool, _, Desktop>(&test.handle, 1, pool)
+    .map_err(io::Error::other)?;
+  let spec = BufferSpec {
+    offset: 0,
+    width: 1,
+    height: 1,
+    stride: 4,
+    format: PixelFormat::Opaque,
+  };
+  let buffer = Buffer::new(PoolResource(resource), spec)
+    .map_err(|_| io::Error::other("invalid test buffer"))?;
+  test
+    .client
+    .create_resource::<wl_buffer::WlBuffer, _, Desktop>(&test.handle, 1, buffer)
+    .map_err(io::Error::other)
+}
+
+fn commit_x11_frame(test: &mut KeyboardScene, surface: &wl_surface::WlSurface) -> io::Result<()> {
+  let wire = x11_frame_buffer(test)?;
+  test
+    .scene
+    .attach(surface, Some(wire), Point { x: 0, y: 0 })
+    .map_err(|_| io::Error::other("attach X11 frame"))?;
+  test
+    .scene
+    .commit(surface, &test.handle)
+    .map_err(|_| io::Error::other("commit X11 frame"))
+}
+
+#[test]
+fn an_x11_window_with_pixels_before_association_takes_focus_on_mapping() -> io::Result<()> {
+  let floating = check_x11_focus(None)?;
+  assert_eq!(floating, None);
+  Ok(())
+}
+
+fn dialog_area() -> Result<Rectangle<i32>, Never> {
+  Ok(Rectangle {
+    origin: Point { x: 2, y: 3 },
+    size: Size {
+      width: 20,
+      height: 24,
+    },
+  })
+}
+
+#[test]
+fn a_drawn_x11_dialog_takes_focus_and_returns_it_to_the_parent() -> io::Result<()> {
+  let Ok(area) = dialog_area();
+  let floating = check_x11_focus(Some(area))?;
+  assert_eq!(floating, Some(area));
+  Ok(())
+}
+
+#[test]
+fn an_override_redirect_popup_keeps_focus_on_the_parent() -> io::Result<()> {
+  let mut test = keyboard_scene()?;
+  let Ok(area) = dialog_area();
+  let Ok(previous) = keyboard_target(&test.scene);
+  let (id, _) = associate_test_window(
+    &mut test,
+    Placement::OverrideRedirect(area),
+    Presence::Present,
+  )?;
+  let Ok(()) = test.scene.arranged();
+  let Ok(()) = test.scene.refresh_after_dispatch(2);
+  assert_eq!(test.scene.workspaces.floating(id), Ok(Some(area)));
+  assert_eq!(keyboard_target(&test.scene), Ok(previous));
+  Ok(())
+}
+
+fn associate_before_frame(
+  placement: Placement,
+) -> io::Result<(KeyboardScene, u64, wl_surface::WlSurface)> {
+  let mut test = keyboard_scene()?;
+  let (id, surface) = associate_test_window(&mut test, placement, Presence::Absent)?;
+  test
+    .scene
+    .commit(&surface, &test.handle)
+    .map_err(|_| io::Error::other("empty X11 commit"))?;
+  Ok((test, id, surface))
+}
+
+fn parent_area(test: &KeyboardScene) -> io::Result<Rectangle<i32>> {
+  let Ok(parent) = test.scene.window_by_id(test.window);
+  let window = parent.ok_or_else(|| io::Error::other("missing parent window"))?;
+  Ok(window.managed.desired.area)
+}
+
+#[test]
+fn undrawn_x11_dialogs_and_popups_leave_the_tiled_parent_in_place() -> io::Result<()> {
+  let Ok(area) = dialog_area();
+
+  for placement in [
+    Placement::Managed(Some(area)),
+    Placement::OverrideRedirect(area),
+  ] {
+    let mut test = keyboard_scene()?;
+    let before = parent_area(&test)?;
+    let (id, _) = associate_test_window(&mut test, placement, Presence::Absent)?;
+    let Ok(()) = test.scene.arranged();
+    let after = parent_area(&test)?;
+    assert_eq!(after, before);
+    assert_eq!(test.scene.workspaces.workspace_of(id), Ok(None));
+    let Ok(state) = test.scene.x11_state(id, 42);
+    assert_eq!(state.map(|(desired, _)| desired.area), None);
+  }
+
+  Ok(())
+}
+
+#[test]
+fn ordinary_x11_windows_still_join_the_layout_before_their_first_frame() -> io::Result<()> {
+  let (mut test, id, _) = associate_before_frame(Placement::Managed(None))?;
+  let Ok(()) = test.scene.arranged();
+  let Ok(workspace) = test.scene.workspaces.foreground();
+  assert_eq!(test.scene.workspaces.workspace_of(id), Ok(Some(workspace)));
+  assert_eq!(test.scene.workspaces.floating(id), Ok(None));
+  Ok(())
+}
+
+#[test]
+fn x11_dialogs_and_popups_float_on_the_first_frame_after_association() -> io::Result<()> {
+  let Ok(area) = dialog_area();
+
+  for placement in [
+    Placement::Managed(Some(area)),
+    Placement::OverrideRedirect(area),
+  ] {
+    let (mut test, id, surface) = associate_before_frame(placement)?;
+    let Ok(()) = test.scene.arranged();
+    assert_eq!(test.scene.workspaces.workspace_of(id), Ok(None));
+    assert_eq!(test.scene.workspaces.floating(id), Ok(None));
+    commit_x11_frame(&mut test, &surface)?;
+    let Ok(()) = test.scene.arranged();
+    let Ok(()) = test.scene.refresh_after_dispatch(2);
+    assert_eq!(test.scene.workspaces.floating(id), Ok(Some(area)));
+    let Ok(state) = test.scene.x11_state(id, 42);
+    assert_eq!(state.map(|(desired, _)| desired.area), Some(area));
+    let focused = match placement {
+      Placement::Managed(_) => id,
+      Placement::OverrideRedirect(_) => test.window,
+    };
+    assert_eq!(test.scene.focused_window(), Ok(Some(focused)));
+  }
+
+  Ok(())
+}
+
+#[test]
+fn x11_floating_windows_keep_their_workspace_across_a_switch() -> io::Result<()> {
+  let Ok(area) = dialog_area();
+  let other = WorkspaceId::Number(core::num::NonZeroU32::MAX);
+
+  for placement in [
+    Placement::Managed(Some(area)),
+    Placement::OverrideRedirect(area),
+  ] {
+    let (mut test, id, surface) = associate_before_frame(placement)?;
+    test
+      .scene
+      .workspace_request(Request::Switch {
+        workspace: other.clone(),
+      })
+      .map_err(|_| io::Error::other("switch before first frame"))?;
+    let Ok(()) = test.scene.arranged();
+    commit_x11_frame(&mut test, &surface)?;
+    let scene = &mut test.scene;
+    let Ok(()) = scene.arranged();
+    let Ok(()) = scene.refresh_after_dispatch(2);
+    assert_eq!(
+      scene.workspaces.workspace_of(id),
+      scene.workspaces.workspace_of(test.window)
+    );
+    assert_eq!(scene.workspaces.floating(id), Ok(Some(area)));
+    assert_eq!(scene.window_visibility(id), Ok(Visibility::Hidden));
+    assert_eq!(scene.active_workspace(), Ok(&other));
+    assert_eq!(scene.focused_window(), Ok(None));
+  }
+
+  Ok(())
+}
+
+#[test]
+fn a_late_x11_dialog_does_not_reopen_a_hidden_special_workspace() -> io::Result<()> {
+  use console_compositor_layout::workspaces::SpecialWorkspace;
+
+  let mut test = keyboard_scene()?;
+  let Ok(area) = dialog_area();
+  test
+    .scene
+    .workspace_request(Request::ToggleSpecial(SpecialWorkspace::Default))
+    .map_err(|_| io::Error::other("open special workspace"))?;
+  let (id, surface) =
+    associate_test_window(&mut test, Placement::Managed(Some(area)), Presence::Absent)?;
+  test
+    .scene
+    .workspace_request(Request::ToggleSpecial(SpecialWorkspace::Default))
+    .map_err(|_| io::Error::other("hide special workspace"))?;
+  commit_x11_frame(&mut test, &surface)?;
+  let Ok(()) = test.scene.arranged();
+  let special = WorkspaceId::Special(SpecialWorkspace::Default);
+  assert_eq!(test.scene.workspaces.workspace_of(id), Ok(Some(&special)));
+  assert_eq!(test.scene.workspaces.visible_special(), Ok(None));
+  assert_eq!(test.scene.focused_window(), Ok(Some(test.window)));
+  Ok(())
+}
+
+#[test]
+fn later_x11_frames_preserve_a_moved_dialog() -> io::Result<()> {
+  let Ok(area) = dialog_area();
+  let (mut test, id, surface) = associate_before_frame(Placement::Managed(Some(area)))?;
+  commit_x11_frame(&mut test, &surface)?;
+  let moved = Rectangle {
+    origin: Point { x: 7, y: 8 },
+    ..area
+  };
+  place(&mut test.scene, id, moved)?;
+  commit_x11_frame(&mut test, &surface)?;
+  assert_eq!(test.scene.workspaces.floating(id), Ok(Some(moved)));
+  Ok(())
+}
+
+#[test]
+fn unmapping_x11_before_the_first_frame_discards_placement() -> io::Result<()> {
+  let Ok(area) = dialog_area();
+  let (mut test, id, surface) = associate_before_frame(Placement::Managed(Some(area)))?;
+  let Ok(()) = test.scene.unmap_x11(id);
+  commit_x11_frame(&mut test, &surface)?;
+  assert_eq!(test.scene.workspaces.workspace_of(id), Ok(None));
+  assert_eq!(test.scene.focused_window(), Ok(Some(test.window)));
+  Ok(())
+}
+
+fn check_x11_focus(floating: Option<Rectangle<i32>>) -> io::Result<Option<Rectangle<i32>>> {
+  use console_operating_system::wayland::server::Resource;
+
+  let mut test = keyboard_scene()?;
+  let Ok(focused) = keyboard_target(&test.scene);
+  let previous = focused.ok_or_else(|| io::Error::other("missing initial focus"))?;
+  let (id, wire) =
+    associate_test_window(&mut test, Placement::Managed(floating), Presence::Present)?;
+  let surface = wire.id();
+  let scene = &mut test.scene;
+  let Ok(()) = scene.arranged();
+  let Ok(()) = scene.refresh_after_dispatch(2);
+  let Ok(placed) = scene.workspaces.floating(id);
+  assert_eq!(keyboard_target(scene), Ok(Some(surface)));
+  assert_eq!(scene.focused_window(), Ok(Some(id)));
+  let Ok(current) = scene.x11_state(id, 42);
+  let activation = current.map(|(state, _)| state.activation);
+  assert_eq!(activation, Some(super::Activation::Active));
+  let Ok(()) = scene.unmap_x11(id);
+  let Ok(()) = scene.refresh_after_dispatch(3);
+  assert_eq!(keyboard_target(scene), Ok(Some(previous)));
+  Ok(placed)
+}
+
+#[test]
+fn a_picker_keeps_typing_and_routes_hardware_controls() -> io::Result<()> {
+  use super::{KeyUse, Press};
+  use crate::controller::Controller;
+  use console_compositor_commands::{LockBehavior, RepeatMode, Shortcut};
+  use console_input_event_devices::keys::KeyCode;
+  use console_operating_system::wayland::server::Resource;
+  use std::os::unix::net::SocketAddr;
+
+  let mut test = keyboard_scene()?;
+  let scene = &mut test.scene;
+  let picker = picker_layer(scene, &test.client, &test.handle)?;
+  attach_test_frame(scene, &picker)?;
+  let Ok(()) = scene.refresh_after_dispatch(2);
+  let keys = [
+    KeyCode::KEY_VOLUMEUP,
+    KeyCode::KEY_BRIGHTNESSDOWN,
+    KeyCode::KEY_PLAYPAUSE,
+    KeyCode::KEY_J,
+  ];
+  let shortcuts = keys.map(|key| Shortcut {
+    code: key.0,
+    held: 0,
+    about: Box::from(""),
+    repeating: RepeatMode::Once,
+    locked: LockBehavior::Unlocked,
+  });
+  let address = SocketAddr::from_pathname("test-controller")?;
+  let controller = Controller::register(Vec::from(shortcuts), address)
+    .map_err(|_| io::Error::other("register test shortcuts"))?;
+  let Ok(()) = scene.replace_controller(controller);
+
+  for key in keys.into_iter().chain([KeyCode::KEY_VOLUMEUP]) {
+    for press in [Press::Down, Press::Up] {
+      let event = Input::Key {
+        code: key.0,
+        press,
+        action: KeyUse::Client,
+      };
+      let Ok(()) = scene.input(event, 3);
+    }
+  }
+
+  assert_eq!(keyboard_target(scene), Ok(Some(picker.id())));
+  let Ok(delivery) = scene.shortcut_delivery();
+  let (_, received) = delivery.ok_or_else(|| io::Error::other("missing controller"))?;
+  assert_eq!(received.collect::<Vec<_>>(), [0, 1, 2, 0]);
+  Ok(())
+}
+
+#[test]
+fn a_picker_takes_focus_and_releases_the_opening_shortcut() -> io::Result<()> {
+  use super::{Binding, Bindings, Chord, DesktopAction, KeyUse, Modifiers, Press, Target};
+  use console_input_event_devices::keys::KeyCode;
+  use console_operating_system::wayland::server::Resource;
+
+  let mut test = keyboard_scene()?;
+  let scene = &mut test.scene;
+  let Ok(active) = scene.active_workspace();
+  let workspace = active.clone();
+  let chord = Chord {
+    key: KeyCode::KEY_SPACE.0,
+    modifiers: Modifiers::default(),
+  };
+  let action = Binding::Desktop(DesktopAction::ToggleFullscreen(Target::Focused));
+  let Ok(()) = scene.replace_bindings(Bindings::from([(chord, action)]));
+  let key = |press| Input::Key {
+    code: chord.key,
+    press,
+    action: KeyUse::Client,
+  };
+  let Ok(()) = scene.input(key(Press::Down), 2);
+  assert_eq!(
+    scene.workspaces.fullscreen(&workspace),
+    Ok(Some(test.window))
+  );
+
+  let Ok(focused) = keyboard_target(scene);
+  let previous = focused.ok_or_else(|| io::Error::other("missing initial focus"))?;
+  let picker = picker_layer(scene, &test.client, &test.handle)?;
+  let Ok(()) = scene.refresh_after_dispatch(3);
+  assert_eq!(keyboard_target(scene), Ok(Some(previous.clone())));
+  attach_test_frame(scene, &picker)?;
+  let Ok(()) = scene.refresh_after_dispatch(4);
+  assert_eq!(keyboard_target(scene), Ok(Some(picker.id())));
+  let Ok(()) = scene.input(key(Press::Up), 5);
+  let Ok(()) = scene.forget_surface(picker.id());
+  let Ok(()) = scene.refresh_after_dispatch(6);
+  assert_eq!(keyboard_target(scene), Ok(Some(previous)));
+  let Ok(()) = scene.input(key(Press::Down), 7);
+  assert_eq!(scene.workspaces.fullscreen(&workspace), Ok(None));
+  Ok(())
+}
+
+fn picker_layer(
+  scene: &mut Desktop,
+  client: &Client,
+  handle: &DisplayHandle,
+) -> io::Result<wl_surface::WlSurface> {
+  use crate::layer_shell::{LayerSurface, zwlr_layer_shell_v1::Layer};
+  use console_operating_system::wayland::protocols_wlr::layer_shell::v1::server::zwlr_layer_surface_v1;
+
+  let picker = client
+    .create_resource::<wl_surface::WlSurface, _, Desktop>(handle, 4, SurfaceColor::default())
+    .map_err(io::Error::other)?;
+  let wire = client
+    .create_resource::<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, _, Desktop>(handle, 4, ())
+    .map_err(io::Error::other)?;
+  let Ok(()) = scene.add_surface(&picker);
+  let Ok(selected) = scene.selected_output();
+  let output = selected.ok_or_else(|| io::Error::other("missing output"))?;
+  let Ok(mut layer) = LayerSurface::new(
+    wire,
+    picker.clone(),
+    Layer::Overlay,
+    output,
+    String::from("launcher"),
+  );
+  layer
+    .configure_picker()
+    .map_err(|_| io::Error::other("configure picker"))?;
+  scene
+    .add_layer(layer)
+    .map_err(|_| io::Error::other("add picker"))?;
+  Ok(picker)
 }
 
 #[test]

@@ -35,6 +35,7 @@ pub struct TextField {
   caret: u32,
   anchor: Option<u32>,
   history: History,
+  pub(crate) marks: Vec<crate::collaboration::Mark>,
 }
 
 #[derive(Clone, Copy)]
@@ -129,6 +130,17 @@ impl TextField {
       caret,
       anchor: None,
       history: History::default(),
+      marks: Vec::new(),
+    })
+  }
+
+  pub(crate) fn preview(&self) -> Result<Self, Never> {
+    Ok(Self {
+      text: self.text.clone(),
+      caret: self.caret,
+      anchor: self.anchor,
+      history: History::default(),
+      marks: self.marks.clone(),
     })
   }
 
@@ -378,6 +390,15 @@ impl TextField {
   }
 
   pub fn apply_input(&mut self, bytes: InputDeletion, committed: &str) -> Result<Typed, Never> {
+    self.apply_commit(bytes, committed, TextKind::Line)
+  }
+
+  pub(crate) fn apply_commit(
+    &mut self,
+    bytes: InputDeletion,
+    committed: &str,
+    kind: TextKind,
+  ) -> Result<Typed, Never> {
     let Ok(at) = boundaries::byte(&self.text, self.caret);
     let cursor = u64::from(at);
     let deletion = match deletion(&self.text, cursor, bytes) {
@@ -385,7 +406,7 @@ impl TextField {
       Err(DeletionError::Span) => cursor..cursor,
       Err(DeletionError::Caret) => return Ok(Typed::None),
     };
-    let Ok(inserted) = TextKind::Line.cleaned(committed);
+    let Ok(inserted) = kind.cleaned(committed);
     self.commit(deletion, &inserted)
   }
 
@@ -469,12 +490,17 @@ impl TextField {
     let Ok(end) = fitted(range.start.within_limits_add(inserted_bytes));
     let start = range.start;
     let before = (self.caret, self.anchor);
-    let Ok(native_range) = indices(range);
+    let Ok(native_range) = indices(range.clone());
     let removed = match self.text.get(native_range.clone()) {
       Some(removed) => removed.to_owned(),
       None => return Ok(Typed::None),
     };
     self.text.replace_range(native_range, inserted);
+
+    for mark in &mut self.marks {
+      let Ok(()) = mark.replaced(range.clone(), inserted_bytes);
+    }
+
     let Ok(caret) = boundaries::at_or_after(&self.text, end);
     self.caret = caret;
     self.anchor = None;
@@ -513,6 +539,12 @@ impl TextField {
     let Ok(bytes) = fixed_index(current.len());
     let Ok(range) = indices(edit.start..edit.start.within_limits_add(bytes));
     self.text.replace_range(range, replacement);
+    let Ok(length) = fixed_index(replacement.len());
+
+    for mark in &mut self.marks {
+      let Ok(()) = mark.replaced(edit.start..edit.start.within_limits_add(bytes), length);
+    }
+
     self.caret = caret;
     self.anchor = anchor;
 

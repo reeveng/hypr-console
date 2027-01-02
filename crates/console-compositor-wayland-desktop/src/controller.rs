@@ -223,34 +223,49 @@ impl Controller {
 }
 
 fn hardware_control(shortcut: &Shortcut) -> Result<Equality, Never> {
-  Ok(
-    match Equality::from(matches!(
-      (shortcut.locked, shortcut.held),
-      (LockBehavior::EvenThen, 0)
-    )) {
-      Equality::Equal => Equality::from(matches!(
-        KeyCode(shortcut.code),
-        KeyCode::KEY_VOLUMEUP
-          | KeyCode::KEY_VOLUMEDOWN
-          | KeyCode::KEY_MUTE
-          | KeyCode::KEY_MICMUTE
-          | KeyCode::KEY_BRIGHTNESSUP
-          | KeyCode::KEY_BRIGHTNESSDOWN
-          | KeyCode::KEY_NEXTSONG
-          | KeyCode::KEY_PREVIOUSSONG
-          | KeyCode::KEY_PLAYPAUSE
-          | KeyCode::KEY_STOPCD
-          | KeyCode::KEY_TOUCHPAD_TOGGLE
-          | KeyCode::KEY_WAKEUP
-      )),
-      Equality::Unequal => Equality::Unequal,
-    },
-  )
+  match (shortcut.locked, shortcut.held) {
+    (LockBehavior::EvenThen, 0) => hardware_key(shortcut.code),
+    (LockBehavior::EvenThen, 1..) | (LockBehavior::Unlocked, _) => Ok(Equality::Unequal),
+  }
+}
+
+pub(crate) fn hardware_key(code: u16) -> Result<Equality, Never> {
+  Ok(match KeyCode(code) {
+    KeyCode::KEY_VOLUMEUP
+    | KeyCode::KEY_VOLUMEDOWN
+    | KeyCode::KEY_MUTE
+    | KeyCode::KEY_MICMUTE
+    | KeyCode::KEY_BRIGHTNESSUP
+    | KeyCode::KEY_BRIGHTNESSDOWN
+    | KeyCode::KEY_NEXTSONG
+    | KeyCode::KEY_PREVIOUSSONG
+    | KeyCode::KEY_PLAYPAUSE
+    | KeyCode::KEY_STOPCD
+    | KeyCode::KEY_TOUCHPAD_TOGGLE
+    | KeyCode::KEY_WAKEUP => Equality::Equal,
+    KeyCode(_) => Equality::Unequal,
+  })
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn locked_hardware_shortcuts_require_opt_in_and_no_modifiers() {
+    let mut shortcut = Shortcut {
+      code: KeyCode::KEY_BRIGHTNESSUP.0,
+      held: 0,
+      about: Box::from(""),
+      repeating: RepeatMode::Once,
+      locked: LockBehavior::Unlocked,
+    };
+    assert_eq!(hardware_control(&shortcut), Ok(Equality::Unequal));
+    shortcut.locked = LockBehavior::EvenThen;
+    assert_eq!(hardware_control(&shortcut), Ok(Equality::Equal));
+    shortcut.held = 64;
+    assert_eq!(hardware_control(&shortcut), Ok(Equality::Unequal));
+  }
 
   #[test]
   fn repeat_is_bounded_and_cancelled_on_release() {

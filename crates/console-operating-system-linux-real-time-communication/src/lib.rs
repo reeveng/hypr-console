@@ -5,5 +5,6 @@
 
 pub mod screen;
 pub mod sound;
+pub use console_network_real_time_communication::{rtp, voice};
 
 pub struct Linux;

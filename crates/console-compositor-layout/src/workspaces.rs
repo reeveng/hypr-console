@@ -70,6 +70,12 @@ pub enum Request {
     window: u64,
     mode: WindowMode,
   },
+  AddFloating {
+    window: u64,
+    mode: WindowMode,
+    workspace: WorkspaceId,
+    area: Rectangle<i32>,
+  },
   Remove {
     window: u64,
   },
@@ -680,7 +686,16 @@ impl Workspaces {
         })
       }
       Request::SelectOutput(id) => self.select_output(id),
-      Request::Add { window, mode } => self.request_for_add(window, mode),
+      Request::Add { window, mode } => {
+        let Ok(current) = self.foreground();
+        self.request_for_add(window, mode, current.clone(), WindowPlacement::Tiled)
+      }
+      Request::AddFloating {
+        window,
+        mode,
+        workspace,
+        area,
+      } => self.request_for_add(window, mode, workspace, WindowPlacement::Floating(area)),
       Request::Remove { window } => self.request_for_remove(window),
       Request::Switch { workspace } => {
         let Ok(effect) = self.show(workspace);
@@ -744,15 +759,19 @@ impl Workspaces {
     Ok(())
   }
 
-  fn request_for_add(&mut self, window: u64, mode: WindowMode) -> Result<Effect, Rejected> {
-    let Ok(current) = self.foreground();
-    let workspace = current.clone();
+  fn request_for_add(
+    &mut self,
+    window: u64,
+    mode: WindowMode,
+    workspace: WorkspaceId,
+    placement: WindowPlacement,
+  ) -> Result<Effect, Rejected> {
     let entry = match self.membership.entry(window) {
       Entry::Occupied(_existing) => return Ok(Effect::Unchanged),
       Entry::Vacant(entry) => entry,
     };
     let Ok(group) = open_group(&mut self.groups, workspace.clone());
-    let Ok(()) = group.insert(window, WindowPlacement::Tiled);
+    let Ok(()) = group.insert(window, placement);
     let _inserted = entry.insert(workspace);
 
     match mode {

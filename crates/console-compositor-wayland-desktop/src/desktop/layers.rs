@@ -217,6 +217,20 @@ impl Desktop {
   }
 
   pub(super) fn arrange_layers(&mut self) -> Result<(), Never> {
+    // A configure can have been acknowledged after a second resize. In that
+    // case place the layer again even if the workspace already fits.
+    match self.arrangement {
+      Arrangement::Current
+        if self
+          .layers
+          .iter()
+          .all(|layer| layer.placement_current() == Ok(Equality::Equal)) =>
+      {
+        return Ok(());
+      }
+      Arrangement::Current | Arrangement::Pending => {}
+    }
+
     match self.layers.as_slice() {
       [] => {
         for display in &self.outputs {
@@ -430,6 +444,16 @@ impl Desktop {
       Some(visible) => visible,
       None => Visibility::Hidden,
     })
+  }
+
+  pub(super) fn layer_focus_refresh(&self) -> Result<FocusRefresh, Never> {
+    for layer in &self.layers {
+      let Ok(settings) = layer.settings();
+      if settings.keyboard != KeyboardInteractivity::None {
+        return Ok(FocusRefresh::Pending);
+      }
+    }
+    Ok(FocusRefresh::Current)
   }
 
   #[must_use]

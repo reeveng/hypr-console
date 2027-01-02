@@ -3,14 +3,14 @@
 use console_core_arithmetic::{WithinLimitsAdd, WithinLimitsDivide, WithinLimitsSubtract};
 use std::ops::Range;
 
-use console_core_color::Oklch;
+use console_core_color::{Hue, Oklch};
 use console_core_computer_concepts::Equality;
 use console_core_geometry::{Point, Size};
 use console_core_never::Never;
 use console_core_number_conversion::fitted;
 use console_core_shapes::{Edge, Font, Panel, Round, Shape, Text, Weight};
 use console_draw_painting::{Run, measure_text};
-use console_input_text::{Row, TextArea, between};
+use console_input_text::{Collaborator, LabelSlots, LabelSpace, Row, TextArea, between};
 
 pub struct Line {
   pub row: Row,
@@ -75,7 +75,20 @@ impl View<'_> {
       .background
       .at(colors.background.lightness * 0.8 + colors.text.lightness * 0.2);
 
+    let Ok(peers) = self.area.collaborators();
+    let peers: Vec<_> = peers.collect();
+
     for line in self.lines {
+      for peer in &peers {
+        let Ok(range) = peer.selection(line.row);
+        let tint = Oklch {
+          lightness: fill.lightness,
+          chroma: 0.075,
+          hue: Hue(f64::from(peer.hue)),
+        };
+        let Ok(()) = line.highlight(shapes, text, range.as_ref(), tint);
+      }
+
       let Ok(line_text) = between(text, line.row.start..line.row.end);
       let (said, ink) = match (text.is_empty(), line.row.start) {
         (true, 0) => (self.hint, colors.placeholder),
@@ -99,6 +112,23 @@ impl View<'_> {
           let Ok(()) = line.marker(shapes, offset..offset.within_limits_add(2), colors.caret);
         }
         Equality::Unequal => {}
+      }
+    }
+
+    let mut tags = LabelSlots::default();
+
+    for peer in peers {
+      let line = self
+        .lines
+        .iter()
+        .rev()
+        .find(|line| (line.row.start..=line.row.end).contains(&peer.head));
+
+      match line {
+        Some(current) => {
+          let Ok(()) = current.remote(shapes, text, peer, &mut tags);
+        }
+        None => {}
       }
     }
 
@@ -126,6 +156,66 @@ impl View<'_> {
 }
 
 impl Line {
+  fn remote(
+    &self,
+    shapes: &mut Vec<Shape>,
+    text: &str,
+    peer: Collaborator<'_>,
+    tags: &mut LabelSlots,
+  ) -> Result<(), Never> {
+    let ink = Oklch {
+      lightness: 0.52,
+      chroma: 0.16,
+      hue: Hue(f64::from(peer.hue)),
+    };
+    let Ok(at) = self.offset(text, peer.head);
+    let Ok(()) = self.marker(shapes, at..at.within_limits_add(2), ink);
+    let font = Font {
+      family: self.font.family.clone(),
+      height: self.font.height.clamp(10, 13),
+    };
+    let Ok(label) = advance(peer.label, &font, Weight::Bold);
+    let width = label.within_limits_add(8).min(self.size.width);
+    let height = font.height.within_limits_add(4);
+    let Ok(slot) = tags.place(
+      self.row,
+      LabelSpace {
+        caret: u64::from(at),
+        width: u64::from(width),
+        available: u64::from(self.size.width),
+      },
+    );
+
+    let Ok(dx) = match slot {
+      Some(x) => fitted::<_, i32>(x),
+      None => return Ok(()),
+    };
+    let Ok(dy) = fitted::<_, i32>(height);
+    let origin = Point {
+      x: self.at.x.within_limits_add(dx),
+      y: self.at.y.within_limits_subtract(dy).max(0),
+    };
+    shapes.push(Shape::Panel(Panel {
+      at: origin,
+      size: Size { width, height },
+      round: Round(3),
+      fill: ink,
+      edge: Edge::None,
+    }));
+    shapes.push(Shape::Text(Text {
+      at: Point {
+        x: origin.x.within_limits_add(4),
+        y: origin.y.within_limits_add(2),
+      },
+      width: width.within_limits_subtract(8),
+      said: peer.label.to_owned(),
+      weight: Weight::Bold,
+      font,
+      ink: Oklch::WHITE,
+    }));
+    Ok(())
+  }
+
   fn offset(&self, text: &str, position: u32) -> Result<u32, Never> {
     let Ok(before) = between(text, self.row.start..position);
     advance(before, &self.font, self.weight)
@@ -209,4 +299,71 @@ fn advance(said: &str, font: &Font, weight: Weight) -> Result<u32, Never> {
     font,
   );
   Ok(measured.width)
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use console_input_text::{Collaborator, InvalidPresence};
+
+  #[test]
+  fn two_visible_peers_get_one_label_each_in_reading_mode() -> Result<(), InvalidPresence> {
+    let Ok(mut area) = TextArea::holding("abcd");
+    area.set_collaborators(&[
+      Collaborator {
+        label: "Kim",
+        hue: 40,
+        anchor: 0,
+        head: 2,
+      },
+      Collaborator {
+        label: "Lee",
+        hue: 210,
+        anchor: 3,
+        head: 1,
+      },
+    ])?;
+    let line = |start, end, y| Line {
+      row: Row {
+        start,
+        end,
+        paragraph: 0,
+      },
+      at: Point { x: 0, y },
+      size: Size {
+        width: 200,
+        height: 20,
+      },
+      font: Font {
+        family: "Sans".into(),
+        height: 16,
+      },
+      weight: Weight::Plain,
+    };
+    let lines = [line(0, 2, 20), line(2, 4, 60)];
+    let view = View {
+      area: &area,
+      lines: &lines,
+      hint: "",
+    };
+    let colors = Colors {
+      text: Oklch::BLACK,
+      background: Oklch::WHITE,
+      caret: Oklch::BLACK,
+      placeholder: Oklch::BLACK,
+    };
+    let mut shapes = Vec::new();
+    let Ok(()) = view.paint(&mut shapes, colors, Focus::Reading);
+    let Ok(labels) = console_core_shapes::texts(&shapes);
+    assert_eq!(
+      labels
+        .iter()
+        .map(|tag| tag.said.as_str())
+        .collect::<Vec<_>>(),
+      ["ab", "cd", "Kim", "Lee"]
+    );
+    let Ok(panels) = console_core_shapes::panels(&shapes);
+    assert_eq!(panels.len(), 7);
+    Ok(())
+  }
 }

@@ -7,11 +7,10 @@ use console_core_iteration::Reject;
 use console_core_never::Never;
 use console_core_search::{Catalogue, Search, Term};
 use console_core_state_machine::Service;
-use console_device_internal_programs::InternalProgram;
 use console_device_launcher_search::{Entry, Matches, Provider, Source};
+use console_panel_user_interface::links::Destination;
 use console_panel_user_interface::page::Picture;
 use console_panel_user_interface::running::words_of;
-use console_program_contract::Command;
 
 use crate::sound::preferences::{Band, Leveling};
 use crate::{SettingsTab, defaults, power, rows};
@@ -132,7 +131,7 @@ impl Provider for Settings {
     let entries = found
       .into_iter()
       .map(|setting| {
-        let Ok(command) = Command::internal(InternalProgram::SettingsPanel, &[&setting.title]);
+        let Ok(command) = Destination::Settings(setting.tab).command();
         let Ok(words) = words_of(&command);
         let Ok(icon) = setting.tab.icon();
         Entry {

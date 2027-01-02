@@ -13,7 +13,9 @@ use console_draw_painting::{Run, measure_text};
 use console_draw_surface::{
   Composition, InputContent, KeyPress, Part, Surrounding, TextInputState,
 };
-pub use console_input_text::{InputDeletion, Row, TextArea, TextField, Typed, Way};
+pub use console_input_text::{
+  Collaborator, InputDeletion, InvalidPresence, Row, TextArea, TextField, Typed, Way, utf16,
+};
 
 use console_panel_user_interface_canvas::canvas::{Area, AreaLayout};
 use console_panel_user_interface_strip::strip;

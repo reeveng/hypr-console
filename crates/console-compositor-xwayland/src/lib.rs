@@ -16,10 +16,9 @@ use startup::{Request, Startup, State, Work};
 use console_compositor_core::{Activation, WindowMode, WindowState, window::Identity};
 use console_compositor_wayland_desktop::desktop::{
   Desktop,
-  xwayland::{self, Close},
+  xwayland::{self, Close, Placement},
 };
 use console_core_computer_concepts::Equality;
-use console_core_geometry::Rectangle;
 use console_core_never::Never;
 use console_core_randomness::{Randomness, SystemRandomness};
 use console_core_time::Duration;
@@ -94,7 +93,7 @@ enum Observation {
     serial: u64,
     identity: Identity,
     mode: WindowMode,
-    floating: Option<Rectangle<i32>>,
+    placement: Placement,
   },
   Identity(u32, Identity),
   Fullscreen(u32, WindowMode),
@@ -119,7 +118,7 @@ enum Mapping {
     serial: u64,
     identity: Identity,
     mode: WindowMode,
-    floating: Option<Rectangle<i32>>,
+    placement: Placement,
   },
   Attached {
     window: u64,
@@ -231,7 +230,7 @@ impl Server {
           serial,
           identity,
           mode,
-          floating,
+          placement,
         } => {
           let Ok(()) = self.remove(desktop, xid);
           let _previous = self.mappings.insert(
@@ -240,7 +239,7 @@ impl Server {
               serial,
               identity,
               mode,
-              floating,
+              placement,
             },
           );
         }
@@ -280,10 +279,10 @@ impl Server {
           serial,
           identity,
           mode,
-          floating,
+          placement,
         } => {
           let Ok(attached) =
-            desktop.associate_x11(display, *serial, xid, identity, *mode, *floating);
+            desktop.associate_x11(display, *serial, xid, identity, *mode, *placement);
 
           match attached {
             Some(window) => {

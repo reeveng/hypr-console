@@ -16,8 +16,12 @@ extern crate alloc;
 
 pub mod area;
 mod boundaries;
+mod collaboration;
+pub use collaboration::{Collaborator, InvalidPresence, LabelSlots, LabelSpace};
 pub mod field;
 mod input_range;
+
+pub use console_core_text_boundaries::utf16;
 
 pub use area::{Row, TextArea, Way, between};
 pub use boundaries::grapheme_count;

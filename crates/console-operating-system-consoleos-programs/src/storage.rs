@@ -53,7 +53,7 @@ pub fn settings<'a, D: Digest + Clone + 'a, Role: DocumentAccess + 'a>(
   move |provider: &mut &'a Session<D, Role>| {
     let session = *provider;
     let running = session.live(context)?;
-    let file = running.settings;
+    let file = running.storage.file()?;
     let Document { version, bytes } = run_shared(snapshot(file), &session.files)?;
     Ok(Settings {
       file,
@@ -75,7 +75,8 @@ pub fn save_settings<D: Digest + Clone, Role: DocumentAccess>(
       version: base,
       bytes,
     };
-    publish(running.settings, change).run(&mut session.files)
+    let file = running.storage.file()?;
+    publish(file, change).run(&mut session.files)
   }
 }
 
@@ -100,7 +101,12 @@ pub fn save_document<D: Digest + Clone, Role: DocumentAccess>(
 ) -> impl Effect<VersionId, Fault, Session<D, Role>> {
   move |session: &mut Session<D, Role>| {
     session.authorize_document(context, grant, file, Permission::Write)?;
-    publish(file, revision).run(&mut session.files)
+    let running = session
+      .running
+      .get_mut(&context.0)
+      .ok_or(Fault::NotRunning)?;
+    let result = publish(file, revision).run(&mut session.files);
+    running.documents.activity.finish(Permission::Write, result)
   }
 }
 
@@ -125,7 +131,9 @@ impl<D: Digest + Clone, Role: DocumentAccess> Session<D, Role> {
     file: FileId,
   ) -> Result<Document<'_>, Fault> {
     self.authorize_document(context, grant, file, Permission::Read)?;
-    run_shared(snapshot(file), &self.files)
+    let running = self.running.get_mut(&context.0).ok_or(Fault::NotRunning)?;
+    let result = run_shared(snapshot(file), &self.files);
+    running.documents.activity.finish(Permission::Read, result)
   }
 
   pub fn save_document(

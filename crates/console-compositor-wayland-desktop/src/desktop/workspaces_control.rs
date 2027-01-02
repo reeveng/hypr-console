@@ -387,6 +387,7 @@ impl Desktop {
       | workspaces::Request::ToRoot(_)
       | workspaces::Request::SelectOutput(_)
       | workspaces::Request::Add { .. }
+      | workspaces::Request::AddFloating { .. }
       | workspaces::Request::Remove { .. }
       | workspaces::Request::Switch { .. }
       | workspaces::Request::Previous

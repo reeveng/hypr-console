@@ -10,6 +10,7 @@
 
 use console_core_arithmetic::WithinLimitsAdd;
 mod properties;
+pub mod utf16;
 
 use console_core_never::Never;
 use console_core_number_conversion::fitted;

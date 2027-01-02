@@ -5,17 +5,14 @@
 //! the three are the whole question. So: the middle one, the slow tenth, and
 //! the worst there has ever been.
 //!
-//! And no ninety-ninth. With forty openings the ninety-ninth is the worst
-//! sample wearing a percentile's name, which reads as a measurement and is a
-//! coincidence. The slow tenth is not printed either until there are ten of
-//! them to take it from, because a tenth of nine is the same lie one place
-//! further along.
+//! Withhold each tail percentile until its sample includes at least one
+//! observation in the tail. Each named phase has its own sample count.
 
-use console_core_arithmetic::WithinLimitsSubtract;
+use console_core_arithmetic::{OutsideRange, WithinLimitsSubtract, checked_in};
 use console_core_never::Never;
 use console_core_number_conversion::{Float, fitted, index, toward_zero_u32};
 use console_core_schema::{Effect, Identity, Schema};
-use console_core_time::Duration;
+use console_core_time::{Duration, DurationArithmetic};
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
@@ -26,8 +23,11 @@ pub const ENOUGH: u32 = 10;
 #[derive(Debug, Clone, PartialEq)]
 pub struct Spread {
   pub many: u32,
+  pub total: Duration,
   pub middle: Duration,
   pub high: Option<Duration>,
+  pub p95: Option<Duration>,
+  pub p99: Option<Duration>,
   pub worst: Duration,
 }
 
@@ -68,13 +68,12 @@ pub fn spread(mut took: Vec<Duration>) -> Result<Spread, Never> {
   let Ok(middle) = at_share(&took, Quantile(0.5));
   let Ok(many) = fitted::<_, u32>(took.len());
 
-  let high = match ::core::cmp::PartialOrd::partial_cmp(&(many), &(ENOUGH)) {
-    Some(::core::cmp::Ordering::Greater | ::core::cmp::Ordering::Equal) => {
-      let Ok(high) = at_share(&took, Quantile(0.9));
-
-      Some(high)
+  let tail = |minimum, share| match checked_in(many, minimum..) {
+    Err(OutsideRange(_)) => None,
+    Ok(_) => {
+      let Ok(value) = at_share(&took, Quantile(share));
+      Some(value)
     }
-    Some(::core::cmp::Ordering::Less) | None => None,
   };
 
   let worst = match took.last().copied() {
@@ -84,18 +83,31 @@ pub fn spread(mut took: Vec<Duration>) -> Result<Spread, Never> {
 
   Ok(Spread {
     many,
+    total: took
+      .iter()
+      .copied()
+      .fold(Duration::ZERO, Duration::within_limits_add),
     middle,
-    high,
+    high: tail(ENOUGH, 0.9),
+    p95: tail(20, 0.95),
+    p99: tail(100, 0.99),
     worst,
   })
 }
 
 pub fn about(entries: &[Entry]) -> Result<Vec<About>, Never> {
-  let mut kinds: BTreeMap<(String, String), Vec<&Entry>> = BTreeMap::new();
+  grouped(entries.iter(), |spread| spread.middle)
+}
+
+fn grouped<'a>(
+  entries: impl Iterator<Item = &'a Entry>,
+  rank: fn(&Spread) -> Duration,
+) -> Result<Vec<About>, Never> {
+  let mut kinds: BTreeMap<(&str, &str), Vec<&Entry>> = BTreeMap::new();
 
   for entry in entries {
     kinds
-      .entry((entry.who.clone(), entry.what.clone()))
+      .entry((&entry.who, &entry.what))
       .or_default()
       .push(entry);
   }
@@ -108,28 +120,31 @@ pub fn about(entries: &[Entry]) -> Result<Vec<About>, Never> {
         .run(&mut ());
 
       let Ok(waited) = spread(mine.iter().map(|entry| entry.waited).collect());
-      let Ok(marks) = stretches(&mine);
+      let Ok(marks) = stretches(&mine, rank);
 
       About {
-        who,
-        what,
+        who: who.to_owned(),
+        what: what.to_owned(),
         waited,
         worst_load: worst.map_or(LoadAverage(0.0), |entry| entry.load),
         marks,
       }
     })
     .collect();
-  gathered.sort_by_key(|about| Reverse(about.waited.middle));
+  gathered.sort_by_key(|about| Reverse(rank(&about.waited)));
 
   Ok(gathered)
 }
 
-fn stretches(entries: &[&Entry]) -> Result<Vec<(String, Spread)>, Never> {
-  let mut named: BTreeMap<String, Vec<Duration>> = BTreeMap::new();
+fn stretches(
+  entries: &[&Entry],
+  rank: fn(&Spread) -> Duration,
+) -> Result<Vec<(String, Spread)>, Never> {
+  let mut named: BTreeMap<&str, Vec<Duration>> = BTreeMap::new();
 
   for entry in entries {
     for (name, took) in &entry.marks {
-      named.entry(name.clone()).or_default().push(*took);
+      named.entry(name).or_default().push(*took);
     }
   }
 
@@ -138,12 +153,105 @@ fn stretches(entries: &[&Entry]) -> Result<Vec<(String, Spread)>, Never> {
     .map(|(name, took)| {
       let Ok(held) = spread(took);
 
-      (name, held)
+      (name.to_owned(), held)
     })
     .collect();
-  all.sort_by_key(|(_, spread)| Reverse(spread.middle));
+  all.sort_by_key(|(_, spread)| Reverse(rank(spread)));
 
   Ok(all)
+}
+
+fn hotspot_sample(entry: &Entry) -> Result<Option<&Entry>, Never> {
+  Ok(match entry.what.as_str() {
+    "shown" => None,
+    "interaction" => {
+      let Ok(paint) = crate::observation::number(entry, "painting_ns");
+      paint.map(|_| entry)
+    }
+    _ => Some(entry),
+  })
+}
+
+#[doc = "Rank recorded waits and separately rank late frames, which can overlap input records."]
+pub fn hotspots(entries: &[Entry]) -> Result<String, Never> {
+  let samples = entries.iter().flat_map(|entry| {
+    let Ok(sample) = hotspot_sample(entry);
+    sample
+  });
+  let Ok(rows) = grouped(samples, |spread| spread.total);
+  let mut tables = HotspotTables::default();
+
+  for row in rows {
+    let Ok(()) = match row.what.as_str() {
+      "frame" => row.append_to(&mut tables.late, "Late frames only"),
+      _ => row.append_to(&mut tables.waits, "Recorded waits"),
+    };
+  }
+
+  tables.render()
+}
+
+#[derive(Default)]
+struct HotspotTables {
+  waits: String,
+  late: String,
+}
+
+impl HotspotTables {
+  fn render(mut self) -> Result<String, Never> {
+    match (self.waits.len(), self.late.len()) {
+      (0, 0) => Ok("No timed waits or late frames in this window.\n".to_owned()),
+      (0, _) => Ok(self.late),
+      (_, 0) => Ok(self.waits),
+      _ => {
+        self.waits.push('\n');
+        self.waits.push_str(&self.late);
+        Ok(self.waits)
+      }
+    }
+  }
+}
+
+impl About {
+  fn append_to(&self, table: &mut String, heading: &str) -> Result<(), Never> {
+    match table.len() {
+      0 => table.push_str(&format!(
+        "{heading} by cumulative time (ms)\n       total        n        p50        p95        p99        max  operation / phase\n"
+      )),
+      1.. => {}
+    }
+
+    let Ok(values) = self.waited.columns();
+    table.push_str(&format!("{values}  {:?} {:?}\n", self.who, self.what));
+
+    for (phase, spread) in &self.marks {
+      let Ok(times) = spread.columns();
+      table.push_str(&format!("{times}      {phase:?}\n"));
+    }
+
+    Ok(())
+  }
+}
+
+impl Spread {
+  fn columns(&self) -> Result<String, Never> {
+    let tail = |value| match value {
+      Some(duration) => {
+        let Ok(ms) = milliseconds(duration);
+        format!("{ms:.3}")
+      }
+      None => "-".to_owned(),
+    };
+    let Ok(total) = milliseconds(self.total);
+    let Ok(middle) = milliseconds(self.middle);
+    let Ok(worst) = milliseconds(self.worst);
+    Ok(format!(
+      "{total:12.3} {:8} {middle:10.3} {:>10} {:>10} {worst:10.3}",
+      self.many,
+      tail(self.p95),
+      tail(self.p99)
+    ))
+  }
 }
 
 pub fn summarize(about: &About) -> Result<String, Never> {
@@ -238,6 +346,62 @@ mod tests {
         })
         .collect(),
     )
+  }
+
+  #[test]
+  fn hotspots_rank_repeated_costs_and_only_count_observed_phases() -> Result<(), Box<dyn Error>> {
+    let Ok(mut entries) = openings(&[
+      ("rare", 10, &[]),
+      ("often", 7, &[("steady", 3), ("once", 4)]),
+      ("often", 6, &[("steady", 3)]),
+    ]);
+
+    for said in [
+      r#"{"at":1,"who":"test","what":"shown","waited":2000}"#,
+      r#"{"at":1,"who":"test","what":"frame","waited":50}"#,
+      r#"{"at":1,"who":"old","what":"interaction","waited":90}"#,
+    ] {
+      let Ok(entry) = crate::line::read(said);
+      let sample = entry.ok_or("invalid test entry")?;
+      entries.push(sample);
+    }
+
+    let Ok(table) = hotspots(&entries);
+    let rows: Vec<_> = table
+      .lines()
+      .flat_map(|line| {
+        let (values, name) = line.split_once('"')?;
+        let mut columns = values.split_whitespace();
+        let total = columns.next()?;
+        let count = columns.next()?;
+        Some((total, count, name))
+      })
+      .collect();
+    assert_eq!(
+      rows,
+      [
+        ("13.000", "2", "often\" \"opening\""),
+        ("6.000", "2", "steady\""),
+        ("4.000", "1", "once\""),
+        ("10.000", "1", "rare\" \"opening\""),
+        ("50.000", "1", "test\" \"frame\""),
+      ]
+    );
+    Ok(())
+  }
+
+  #[test]
+  fn hotspot_tails_require_enough_samples_and_use_nearest_rank() {
+    for (count, p95, p99) in [
+      (19, None, None),
+      (20, Some(19), None),
+      (99, Some(95), None),
+      (100, Some(95), Some(99)),
+    ] {
+      let Ok(stats) = spread((1..=count).rev().map(Duration::from_millis).collect());
+      assert_eq!(stats.p95, p95.map(Duration::from_millis));
+      assert_eq!(stats.p99, p99.map(Duration::from_millis));
+    }
   }
 
   #[test]

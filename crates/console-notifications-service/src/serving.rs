@@ -53,6 +53,7 @@
 
 mod countdown;
 pub mod delivery;
+pub mod posted;
 
 use console_bus_freedesktop::connection::{BUS, BUS_PATH};
 use console_bus_freedesktop::messages::{Kind, Message, Signal, Truth, ValidationError, Value};
@@ -214,7 +215,48 @@ pub struct Holding {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct ArchivedNotification {
   notification: Notification,
-  origin: Origin,
+  origin: Option<Origin>,
+}
+
+impl ArchivedNotification {
+  fn archive(held: ActiveNotification, why: Why) -> Result<Self, Never> {
+    let mut notification = held.notification;
+    notification.raised = Some(held.raised);
+    let mut entry = Self {
+      notification,
+      origin: Some(held.origin),
+    };
+
+    match why {
+      Why::RanOut => {}
+      Why::Dismissed | Why::Request => {
+        let Ok(_changed) = entry.withdraw();
+      }
+    }
+
+    Ok(entry)
+  }
+
+  #[doc = "Ordinary window focus remains repeatable. An action never falls back to a window match."]
+  fn withdraw(&mut self) -> Result<Modified, Never> {
+    Ok(match &self.origin {
+      Some(Origin {
+        action: Some(_), ..
+      }) => {
+        self.origin = None;
+        self.notification.raised = None;
+        Modified::Yes
+      }
+      Some(_) | None => Modified::No,
+    })
+  }
+
+  fn open(&mut self, turn: &mut Turn) -> Result<(), Never> {
+    turn.open = self.origin.clone();
+    let Ok(changed) = self.withdraw();
+    turn.changed = changed;
+    Ok(())
+  }
 }
 
 impl Holding {
@@ -288,7 +330,7 @@ impl Holding {
     let Ok(standing) = self.current(armed.id, armed.raised);
 
     match standing {
-      Some(held) => self.closed(held.notification.id),
+      Some(held) => self.archive(held.notification.id, Why::RanOut),
       None => Ok(Closed::No),
     }
   }
@@ -366,7 +408,7 @@ impl Holding {
     id: u32,
     mut prepared: PreparedActivation,
   ) -> Result<Turn, Never> {
-    let Ok(_closed) = self.closed(id);
+    let Ok(_closed) = self.archive(id, Why::Dismissed);
     let Ok(closed) = closed_signals(&[id], Why::Dismissed);
     prepared.signals.extend(closed);
 
@@ -384,14 +426,16 @@ impl Holding {
     match turn.changed {
       Modified::Yes => {}
       Modified::No => {
-        turn.open = self
-          .earlier
-          .iter()
-          .find(|held| {
-            (&held.notification.id, &held.notification.raised)
-              == (&target.id, &Some(target.raised))
-          })
-          .map(|held| held.origin.clone());
+        let archived = self.earlier.iter_mut().find(|held| {
+          (held.notification.id, held.notification.raised) == (target.id, Some(target.raised))
+        });
+
+        match archived {
+          Some(entry) => {
+            let Ok(()) = entry.open(&mut turn);
+          }
+          None => {}
+        }
       }
     }
 
@@ -399,6 +443,29 @@ impl Holding {
   }
 
   pub fn closed(&mut self, id: u32) -> Result<Closed, Never> {
+    self.close_request(id).map(|(closed, _changed)| closed)
+  }
+
+  fn close_request(&mut self, id: u32) -> Result<(Closed, Modified), Never> {
+    let Ok(closed) = self.archive(id, Why::Request);
+
+    match closed {
+      Closed::Yes => return Ok((Closed::Yes, Modified::Yes)),
+      Closed::No => {}
+    }
+
+    let archived = self
+      .earlier
+      .iter_mut()
+      .find(|entry| entry.notification.id == id);
+    let Ok(changed) = match archived {
+      Some(entry) => entry.withdraw(),
+      None => Ok(Modified::No),
+    };
+    Ok((Closed::No, changed))
+  }
+
+  fn archive(&mut self, id: u32, why: Why) -> Result<Closed, Never> {
     let held = match self
       .waiting
       .extract_if(
@@ -418,15 +485,8 @@ impl Holding {
 
     match held.history {
       History::Retain => {
-        let mut notification = held.notification;
-        notification.raised = Some(held.raised);
-        self.earlier.insert(
-          0,
-          ArchivedNotification {
-            notification,
-            origin: held.origin,
-          },
-        );
+        let Ok(entry) = ArchivedNotification::archive(held, why);
+        self.earlier.insert(0, entry);
         let Ok(earlier) = console_core_number_conversion::index(EARLIER);
         self.earlier.truncate(earlier);
       }
@@ -442,17 +502,17 @@ impl Holding {
     let every = waiting.iter().map(|held| held.notification.id).collect();
     let Ok(limit) = console_core_number_conversion::index(EARLIER);
 
+    for entry in &mut self.earlier {
+      let Ok(_changed) = entry.withdraw();
+    }
+
     self.earlier = waiting
       .into_iter()
       .rev()
       .reject(|held| held.history != History::Retain)
       .map(|held| {
-        let mut notification = held.notification;
-        notification.raised = Some(held.raised);
-        ArchivedNotification {
-          notification,
-          origin: held.origin,
-        }
+        let Ok(entry) = ArchivedNotification::archive(held, Why::Dismissed);
+        entry
       })
       .chain(std::mem::take(&mut self.earlier))
       .take(limit)
@@ -604,7 +664,7 @@ fn notification_method(
   member: &str,
 ) -> Result<Turn, Never> {
   match member {
-    "Notify" => notifying(holding, message),
+    "Notify" => notifying(holding, message, None),
     CLOSE_NOTIFICATION => closing(holding, message),
     "GetCapabilities" => capabilities(message),
     "GetServerInformation" => server_information(message),
@@ -771,7 +831,11 @@ fn quiet_owner_lost(holding: &mut Holding, message: &Message) -> Result<Turn, Ne
   })
 }
 
-fn notifying(holding: &mut Holding, message: &Message) -> Result<Turn, Never> {
+fn notifying(
+  holding: &mut Holding,
+  message: &Message,
+  action: Option<console_notifications_client::activation::Action>,
+) -> Result<Turn, Never> {
   let Ok(reading) = parse_request(&message.values);
 
   let mut asked = match reading {
@@ -789,6 +853,7 @@ fn notifying(holding: &mut Holding, message: &Message) -> Result<Turn, Never> {
     }
   };
 
+  asked.origin.action = action;
   let Ok(()) = asked.origin.record_sender(message.sender.as_deref());
 
   let Ok(armed) = holding.raised(&asked);
@@ -830,25 +895,19 @@ fn opening(holding: &mut Holding, message: &Message) -> Result<Turn, Never> {
 
 fn closing(holding: &mut Holding, message: &Message) -> Result<Turn, Never> {
   let Ok(id) = closing_id(message);
-  let Ok(closed) = holding.closed(id);
+  let Ok((closed, changed)) = holding.close_request(id);
   let Ok(answer) = message.answering();
+  let Ok(signals) = match closed {
+    Closed::Yes => closed_signals(&[id], Why::Request),
+    Closed::No => Ok(Vec::new()),
+  };
 
-  match closed {
-    Closed::No => Ok(Turn {
-      say: Some(answer),
-      ..Turn::default()
-    }),
-    Closed::Yes => {
-      let Ok(messages) = closed_signals(&[id], Why::Request);
-
-      Ok(Turn {
-        say: Some(answer),
-        signals: messages,
-        changed: Modified::Yes,
-        ..Turn::default()
-      })
-    }
-  }
+  Ok(Turn {
+    say: Some(answer),
+    signals,
+    changed,
+    ..Turn::default()
+  })
 }
 
 fn closing_id(message: &Message) -> Result<u32, Never> {

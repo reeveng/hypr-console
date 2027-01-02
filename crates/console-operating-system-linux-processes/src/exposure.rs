@@ -2,7 +2,9 @@
 //! tables describe a namespace, so only report inodes actually held by the
 //! chosen process tree. Never resolve names or retain paths and traffic.
 
-use super::{Effect, FileSystem, Never, ProcessId, filesystem, io};
+use super::{
+  Effect, FileSystem, Never, ProcessId, descriptor_target, filesystem, io, socket_inode,
+};
 use std::collections::BTreeSet;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
@@ -11,6 +13,13 @@ const DESCRIPTOR_LIMIT: u16 = 4096;
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum Exposure {
+  MachineId,
+  BootId,
+  HardwareId,
+  CpuInfo,
+  InputDevice,
+  RawHidDevice,
+  SensorDevice,
   VideoDevice,
   AudioCaptureDevice,
   Tcp(SocketAddr),
@@ -162,18 +171,12 @@ impl Handles {
   }
 
   fn observe(&mut self, target: &str) -> Result<(), Never> {
-    let socket = target
-      .strip_prefix("socket:[")
-      .and_then(|id| id.strip_suffix(']'));
-
-    match socket {
-      Some(id) => match id.parse::<u64>() {
-        Ok(inode) => {
-          self.sockets.insert(inode);
-        }
-        Err(_invalid_inode) => return Ok(()),
-      },
-      None => {
+    match socket_inode(target) {
+      Ok(Some(inode)) => {
+        self.sockets.insert(inode);
+      }
+      Err(_malformed_socket) => self.snapshot.coverage = Coverage::Partial,
+      Ok(None) => {
         let Ok(device) = device(target);
         self.snapshot.observed.extend(device);
       }
@@ -240,36 +243,68 @@ impl Handles {
   }
 }
 
-fn descriptor_target(
-  entry: io::Result<filesystem::DirectoryEntry>,
-  files: &mut impl FileSystem,
-) -> io::Result<std::path::PathBuf> {
-  let descriptor = entry?;
-  filesystem::read_link(descriptor.path()).run(files)
-}
-
-fn video_device(file: &str) -> Result<Option<Exposure>, Never> {
-  match file.strip_prefix("video").map(str::parse::<u32>) {
-    Some(Ok(_number)) => Ok(Some(Exposure::VideoDevice)),
-    Some(Err(_invalid_number)) => Ok(None),
-    None => Ok(None),
-  }
-}
-
+#[doc = "Classify link names without opening devices or reading identifiers."]
 fn device(target: &str) -> Result<Option<Exposure>, Never> {
-  let path = std::path::Path::new(target);
-  let name = path.file_name().and_then(|part| part.to_str());
-
-  match (path.parent().and_then(|parent| parent.to_str()), name) {
-    (Some("/dev"), Some(file)) => video_device(file),
-    (Some("/dev/snd"), Some(file)) => Ok(
-      file
-        .strip_prefix("pcmC")
-        .and_then(|device| device.strip_suffix('c'))
-        .map(|_| Exposure::AudioCaptureDevice),
-    ),
-    _ => Ok(None),
+  let Ok(identity) = identity_source(target);
+  match identity {
+    Some(source) => return Ok(Some(source)),
+    None => {}
   }
+
+  for (prefix, kind) in [
+    ("/dev/video", Exposure::VideoDevice),
+    ("/dev/input/event", Exposure::InputDevice),
+    ("/dev/input/js", Exposure::InputDevice),
+    ("/dev/hidraw", Exposure::RawHidDevice),
+    ("/dev/iio:device", Exposure::SensorDevice),
+  ] {
+    match target.strip_prefix(prefix).and_then(|suffix| {
+      let Ok(number) = decimal(suffix);
+      number
+    }) {
+      Some(()) => return Ok(Some(kind)),
+      None => {}
+    }
+  }
+
+  let capture = target
+    .strip_prefix("/dev/snd/pcmC")
+    .and_then(|device| device.strip_suffix('c'))
+    .and_then(|device| device.split_once('D'))
+    .and_then(|(card, device)| {
+      let Ok(first) = decimal(card);
+      let Ok(second) = decimal(device);
+      first.and(second)
+    });
+  Ok(capture.map(|()| Exposure::AudioCaptureDevice))
+}
+
+fn decimal(value: &str) -> Result<Option<()>, Never> {
+  Ok((!value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit())).then_some(()))
+}
+
+fn identity_source(target: &str) -> Result<Option<Exposure>, Never> {
+  const SOURCES: &[(&str, Exposure)] = &[
+    ("/etc/machine-id", Exposure::MachineId),
+    ("/var/lib/dbus/machine-id", Exposure::MachineId),
+    ("/proc/sys/kernel/random/boot_id", Exposure::BootId),
+    ("/proc/cpuinfo", Exposure::CpuInfo),
+  ];
+  let known = SOURCES
+    .iter()
+    .find_map(|&(path, kind)| (target == path).then_some(kind));
+  let serial = target
+    .strip_prefix("/sys/devices/virtual/dmi/id/")
+    .is_some_and(|name| {
+      [
+        "product_uuid",
+        "product_serial",
+        "board_serial",
+        "chassis_serial",
+      ]
+      .contains(&name)
+    });
+  Ok(known.or(serial.then_some(Exposure::HardwareId)))
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -310,6 +345,41 @@ mod tests {
   use super::*;
 
   use std::net::{TcpListener, TcpStream, UdpSocket};
+
+  #[test]
+  fn distinguish_identifier_and_device_paths_from_lookalikes() {
+    for (path, expected) in [
+      ("/etc/machine-id", Exposure::MachineId),
+      ("/var/lib/dbus/machine-id", Exposure::MachineId),
+      ("/proc/sys/kernel/random/boot_id", Exposure::BootId),
+      (
+        "/sys/devices/virtual/dmi/id/product_uuid",
+        Exposure::HardwareId,
+      ),
+      ("/proc/cpuinfo", Exposure::CpuInfo),
+      ("/dev/input/event12", Exposure::InputDevice),
+      ("/dev/input/js0", Exposure::InputDevice),
+      ("/dev/hidraw7", Exposure::RawHidDevice),
+      ("/dev/iio:device2", Exposure::SensorDevice),
+    ] {
+      assert_eq!(device(path), Ok(Some(expected)));
+    }
+
+    for path in [
+      "/home/me/etc/machine-id",
+      "/etc/machine-id.backup",
+      "/proc/cpuinfo (deleted)",
+      "/sys/devices/virtual/dmi/id/product_name",
+      "/dev/input/event",
+      "/dev/input/event-1",
+      "/dev/hidraw+1",
+      "/dev/iio:device2/other",
+      "/dev/snd/pcmC0D1p",
+      "/dev/snd/pcmCabc",
+    ] {
+      assert_eq!(device(path), Ok(None));
+    }
+  }
 
   #[test]
   fn children_are_unique_and_the_root_counts_toward_the_process_budget() {

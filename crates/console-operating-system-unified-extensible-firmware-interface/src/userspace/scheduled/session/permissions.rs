@@ -6,6 +6,7 @@ use console_core_state_machine::identity::{Context, Grant};
 use console_operating_system_consoleos::interprocess_communication::storage::{Access, Request};
 use console_operating_system_consoleos::programs::{
   Decision, Desktop, Exit, Fault, Lifetime, Permission, Session, Term,
+  activity::{Coverage, DocumentActivity},
 };
 use console_operating_system_consoleos::software::StorePath;
 use core::fmt::Write;
@@ -87,7 +88,8 @@ fn review(
 ) -> Result<Option<Grant>, Fault> {
   let shown = programs.request_document(context, RECORD, permission)?;
   let path = programs.review_path(shown)?;
-  let Ok(choice) = prompt(permission, &path.0);
+  let activity = programs.document_activity(context)?;
+  let Ok(choice) = prompt(permission, &path.0, activity);
   let grant = programs.decide_document(shown, choice)?;
 
   match choice {
@@ -98,7 +100,11 @@ fn review(
   Ok(grant)
 }
 
-fn prompt(permission: Permission, path: &str) -> Result<Decision, Never> {
+fn prompt(
+  permission: Permission,
+  path: &str,
+  activity: &DocumentActivity,
+) -> Result<Decision, Never> {
   let mut port = PrimarySerialPort;
   let Ok(()) = port.discard_input();
   let folder = match path.rsplit_once('/') {
@@ -109,12 +115,40 @@ fn prompt(permission: Permission, path: &str) -> Result<Decision, Never> {
     Permission::Read => ("read [r once, R until exit", "D read"),
     Permission::Write => ("write [w once, W until exit", "E write"),
   };
-  let _written = writeln!(
+  let _hint = writeln!(
     Serial,
+    "console-kernel: ? shows recent editor permissions\r"
+  );
+  let question = format_args!(
     "console-kernel: editor requests {path} {options}, {parent} {folder} until exit, n deny]\r"
   );
+  let _written = writeln!(Serial, "{question}");
   let Ok(input) = port.answer();
-  decision(permission, input)
+  match input {
+    Some(b'?') => {
+      let Ok(()) = show_activity(activity);
+      let Ok(()) = port.discard_input();
+      let _again = writeln!(Serial, "{question}");
+      let Ok(answer) = port.answer();
+      decision(permission, answer)
+    }
+    other => decision(permission, other),
+  }
+}
+
+fn show_activity(activity: &DocumentActivity) -> Result<(), Never> {
+  let Ok(coverage) = activity.coverage();
+  match coverage {
+    Coverage::EarlierEventsDropped => {
+      let _gap = writeln!(Serial, "console-kernel: Earlier decisions dropped\r");
+    }
+    Coverage::SinceClear => {}
+  }
+  let Ok(events) = activity.events();
+  for event in events {
+    let _row = writeln!(Serial, "console-kernel: editor history {event}\r");
+  }
+  Ok(())
 }
 
 fn decision(permission: Permission, input: Option<u8>) -> Result<Decision, Never> {

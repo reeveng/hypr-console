@@ -10,13 +10,14 @@ use console_core_state_machine::identity::Tagged;
 use console_core_state_machine::latest::{Effect, Latest, Request, State};
 use console_core_state_machine::{EffectDependencies, Never, Service, SingleEffectMachine};
 use console_panel_user_interface::ui::painting::text::FontCatalogue;
+use console_panel_user_interface::ui::surface::standing::AnimationFrame;
 use console_panel_user_interface::ui::surface::{
   Hover, PointerCursor, RepaintHover, Scale, Surface, SurfaceError, Visible,
 };
 use console_operating_system::latch;
 use console_panel_user_interface::settings::SettingsTab;
 use console_application_status_bar::arrangement::Widget;
-use console_application_status_bar::preferences::Preferences;
+use console_application_status_bar::preferences::{Item, Preferences, Visibility};
 use console_application_status_bar::reading::StatusItem;
 use console_application_status_bar::retained::{HoverFrame, Scene, Volume, VolumeTiles};
 use console_application_status_bar::showing::{
@@ -68,59 +69,82 @@ impl Snapshot {
   }
 
   fn compare(&self, scene: Scene<'_>, scale: Scale) -> Result<SceneChange, Never> {
-    let Ok(model) = compare_model(&self.held, scene.held);
-
     let previous = (
       self.scale,
       self.wearing,
       self.room,
       self.fitting,
-      self.filling,
       self.focus,
       &self.preferences,
       self.slots.as_slice(),
-      model,
     );
     let current = (
       scale,
       scene.wearing,
       scene.room,
       scene.fitting,
-      scene.filling,
       scene.focus,
       scene.preferences,
       scene.slots,
-      SceneChange::Same,
     );
 
-    Ok(SceneChange::from(previous == current))
+    match Equality::from(previous == current) {
+      Equality::Unequal => return Ok(SceneChange::Configuration),
+      Equality::Equal => {}
+    }
+
+    let Ok(model) = compare_model(&self.held, scene.held, scene.preferences);
+    Ok(
+      match (model, Equality::from(self.filling == scene.filling)) {
+        (Equality::Equal, Equality::Equal) => SceneChange::Same,
+        (Equality::Unequal, _) | (_, Equality::Unequal) => SceneChange::Readings,
+      },
+    )
   }
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(Clone, Copy)]
+pub(super) enum Turn {
+  Input,
+  Refresh,
+}
+
 enum SceneChange {
   Same,
-  Modified,
+  Configuration,
+  Readings,
 }
 
-impl From<bool> for SceneChange {
-  fn from(selected: bool) -> Self {
-    match selected {
-      true => Self::Same,
-      false => Self::Modified,
-    }
+#[derive(Debug, PartialEq, Eq)]
+enum Drawing {
+  Reuse,
+  Rebuild,
+  Defer,
+}
+
+impl SceneChange {
+  fn drawing(self, turn: Turn, frame: AnimationFrame) -> Result<Drawing, Never> {
+    Ok(match (self, turn, frame) {
+      (Self::Same, _, _) => Drawing::Reuse,
+      (Self::Readings, Turn::Refresh, AnimationFrame::Waiting) => Drawing::Defer,
+      (Self::Configuration, _, _)
+      | (Self::Readings, Turn::Input, _)
+      | (Self::Readings, Turn::Refresh, AnimationFrame::Ready) => Drawing::Rebuild,
+    })
   }
 }
 
-fn compare_model(before: &BarState, after: &BarState) -> Result<SceneChange, Never> {
-  let readings = |(item, _): &&(StatusItem, _)| *item != StatusItem::Sound;
+fn compare_model(
+  before: &BarState,
+  after: &BarState,
+  preferences: &Preferences,
+) -> Result<Equality, Never> {
   let same_model = (
     &before.clock,
     &before.front,
     &before.panels,
     &before.bell,
     &before.music,
-    &before.resources,
     &before.workspaces,
   ) == (
     &after.clock,
@@ -128,22 +152,28 @@ fn compare_model(before: &BarState, after: &BarState) -> Result<SceneChange, Nev
     &after.panels,
     &after.bell,
     &after.music,
-    &after.resources,
     &after.workspaces,
   );
 
-  match SceneChange::from(same_model) {
-    SceneChange::Modified => return Ok(SceneChange::Modified),
-    SceneChange::Same => {}
+  match Equality::from(same_model) {
+    Equality::Unequal => return Ok(Equality::Unequal),
+    Equality::Equal => {}
   }
 
-  let same = before
-    .readings
-    .iter()
-    .reject(|item| !readings(item))
-    .eq(after.readings.iter().reject(|item| !readings(item)));
+  if before.readings != after.readings {
+    let hidden_or_sound = |(item, _): &&(StatusItem, _)| {
+      let Ok(tab) = item.settings_tab();
+      *item == StatusItem::Sound || preferences.settings_visibility(tab) == Ok(Visibility::Hidden)
+    };
+    let previous = before.readings.iter().reject(hidden_or_sound);
+    if previous.ne(after.readings.iter().reject(hidden_or_sound)) {
+      return Ok(Equality::Unequal);
+    }
+  }
 
-  Ok(SceneChange::from(same))
+  before
+    .resources
+    .compare_visible(after.resources, preferences)
 }
 
 struct Task {
@@ -211,9 +241,17 @@ impl Last {
   }
 
   fn unchanged(&self, scene: &Scene<'_>, volume: Option<Volume>) -> Result<Equality, Never> {
+    if scene.preferences.visibility(Item::Sound) == Ok(Visibility::Hidden) {
+      return Ok(Equality::Equal);
+    }
     Ok(match (self.volume, volume) {
       (Some(before), Some(after)) => Equality::from(before == after),
-      (None, None) => Equality::from(self.scene.held.readings == scene.held.readings),
+      (None, None) => {
+        let sound = |(item, _): &&(StatusItem, _)| *item == StatusItem::Sound;
+        Equality::from(
+          self.scene.held.readings.iter().find(sound) == scene.held.readings.iter().find(sound),
+        )
+      }
       (Some(_), None) | (None, Some(_)) => Equality::Unequal,
     })
   }
@@ -383,14 +421,16 @@ fn redraw(
   wearing: Wearing,
 ) -> Result<(Presentation, Option<HoverFrame>), SurfaceError> {
   let mut cached = None;
-  let draw = Surface::draw_retained_with(|retained, size, cache: &mut Option<HoverFrame>| {
-    let frame = HoverFrame::new(drawn, size)?;
-    frame.show(target, wearing, retained)?;
-    *cache = Some(frame);
+  let draw =
+    Surface::draw_retained_paced_with(|retained, size, cache: &mut Option<HoverFrame>| {
+      let frame = HoverFrame::new(drawn, size)?;
+      frame.show(target, wearing, retained)?;
+      *cache = Some(frame);
 
-    Ok(())
-  });
-  let visible = console_panel_user_interface::ui::surface::Effect::run(draw, &mut (surface, &mut cached))?;
+      Ok(())
+    });
+  let visible =
+    console_panel_user_interface::ui::surface::Effect::run(draw, &mut (surface, &mut cached))?;
   let Ok(path) = frame_visibility(surface, visible);
 
   Ok((path, cached))
@@ -466,10 +506,11 @@ impl Painter {
   pub(super) fn draw(
     &mut self,
     surface: &mut Surface,
+    turn: Turn,
     scene: Scene<'_>,
     services: &mut impl WorkerServices,
   ) -> Result<(), SurfaceError> {
-    self.draw_scene(surface, scene, services)?;
+    self.draw_scene(surface, turn, scene, services)?;
     let hovered = self.last.as_ref().and_then(|last| {
       let Ok(target) = last.hover.target();
 
@@ -486,6 +527,7 @@ impl Painter {
   fn draw_scene(
     &mut self,
     surface: &mut Surface,
+    turn: Turn,
     scene: Scene<'_>,
     services: &mut impl WorkerServices,
   ) -> Result<(), SurfaceError> {
@@ -493,12 +535,20 @@ impl Painter {
     let Ok(change) = self
       .last
       .as_ref()
-      .map_or(Ok(SceneChange::Modified), |last| {
+      .map_or(Ok(SceneChange::Configuration), |last| {
         last.scene.compare(scene, scale)
       });
 
-    match change {
-      SceneChange::Same => {
+    let Ok(frame) = surface.animation_frame();
+    let Ok(drawing) = change.drawing(turn, frame);
+    match drawing {
+      // The live model keeps taking samples. Leave the displayed snapshot and
+      // hit targets intact until the callback wakes us with the latest model.
+      Drawing::Defer => {
+        let Ok(()) = self.finished(services);
+        return Ok(());
+      }
+      Drawing::Reuse => {
         let Ok(()) = self.finished(services);
 
         match self.last.as_mut() {
@@ -509,7 +559,7 @@ impl Painter {
           None => {}
         }
       }
-      SceneChange::Modified => {}
+      Drawing::Rebuild => {}
     }
 
     self.rebuild(surface, scene, scale, services)
@@ -537,9 +587,16 @@ impl Painter {
     let (path, hover_frame) = redraw(surface, &drawn, target, scene.wearing)?;
 
     let Ok(snapshot) = Snapshot::of(scene, scale);
+    let task = match scene.preferences.visibility(Item::Sound) {
+      Ok(Visibility::Shown) => Some(Task {
+        scene: Box::new(snapshot.clone()),
+        device,
+      }),
+      Ok(Visibility::Hidden) => None,
+    };
 
     self.last = Some(Last {
-      scene: snapshot.clone(),
+      scene: snapshot,
       drawn,
       actions,
       hover,
@@ -555,17 +612,15 @@ impl Painter {
         return Ok(());
       }
     };
-    let job = Task {
-      scene: Box::new(snapshot),
-      device,
-    };
-    let Ok(()) = self.request(
-      Request::Submit(Tagged {
-        id: self.generation,
-        value: job,
-      }),
-      services,
-    );
+    if let Some(job) = task {
+      let Ok(()) = self.request(
+        Request::Submit(Tagged {
+          id: self.generation,
+          value: job,
+        }),
+        services,
+      );
+    }
     let Ok(()) = self.finished(services);
 
     Ok(())
@@ -675,4 +730,75 @@ fn deliver_tiles(
   }
 
   Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use console_application_status_bar::preferences::Resource;
+  use console_application_status_bar::resources::ResourceReadings;
+  use console_operating_system_resource_usage::{Percent, Usage};
+
+  #[test]
+  fn an_outstanding_frame_only_defers_background_changes() {
+    let waiting = AnimationFrame::Waiting;
+    assert_eq!(
+      SceneChange::Readings.drawing(Turn::Refresh, waiting),
+      Ok(Drawing::Defer)
+    );
+    assert_eq!(
+      SceneChange::Readings.drawing(Turn::Refresh, AnimationFrame::Ready),
+      Ok(Drawing::Rebuild)
+    );
+    assert_eq!(
+      SceneChange::Readings.drawing(Turn::Input, waiting),
+      Ok(Drawing::Rebuild)
+    );
+    assert_eq!(
+      SceneChange::Configuration.drawing(Turn::Refresh, waiting),
+      Ok(Drawing::Rebuild)
+    );
+    assert_eq!(
+      SceneChange::Same.drawing(Turn::Refresh, waiting),
+      Ok(Drawing::Reuse)
+    );
+  }
+
+  #[test]
+  fn hidden_sensor_updates_do_not_rebuild_the_bar_or_its_sound_tiles() {
+    let Ok(before) = super::super::readings::initial(String::from("12:00"));
+    let mut after = before.clone();
+    let Ok(processor) = Percent::of(35);
+    let Ok(resources) = ResourceReadings::of(Usage {
+      processor,
+      ..Usage::default()
+    });
+    after.resources = resources;
+    let mut preferences = Preferences::default();
+    let Ok(()) = preferences.toggle_resource(Resource::Graphics);
+    assert_eq!(
+      compare_model(&before, &after, &preferences),
+      Ok(Equality::Equal)
+    );
+    let Ok(()) = preferences.toggle_resource(Resource::Processor);
+    assert_eq!(
+      compare_model(&before, &after, &preferences),
+      Ok(Equality::Unequal)
+    );
+    after.resources = before.resources;
+    for (item, reading) in &mut after.readings {
+      if *item == StatusItem::Bluetooth {
+        reading.icon.push('!');
+      }
+    }
+    assert_eq!(
+      compare_model(&before, &after, &preferences),
+      Ok(Equality::Unequal)
+    );
+    let Ok(()) = preferences.toggle(Item::Bluetooth);
+    assert_eq!(
+      compare_model(&before, &after, &preferences),
+      Ok(Equality::Equal)
+    );
+  }
 }

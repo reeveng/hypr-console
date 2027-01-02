@@ -17,7 +17,9 @@ use std::os::fd::OwnedFd;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-pub use console_network_real_time_communication::screen::{ChooseScreen, Decode, HEIGHT, WIDTH};
+pub use console_network_real_time_communication::screen::{
+  ChooseScreen, Decode, Fragments, HEIGHT, Resulting, WIDTH,
+};
 
 const PIXELS: u32 = {
   let Ok(partial) = WithinLimits(WIDTH).multiply(HEIGHT);
@@ -125,6 +127,29 @@ pub struct Capture {
 #[doc = "Request fresh user consent and return a Matroska stream on standard output."]
 pub trait ScreenPortal {
   fn select(&mut self) -> io::Result<Command>;
+}
+
+impl ScreenPortal for Linux {
+  fn select(&mut self) -> io::Result<Command> {
+    let Ok(mut selector) = Program::GpuScreenRecorder.command_from(Path::new("/usr/bin"));
+    selector.args([
+      "-w",
+      "portal",
+      "-restore-portal-session",
+      "no",
+      "-f",
+      "10",
+      "-s",
+      "1280x720",
+      "-k",
+      "h264",
+      "-encoder",
+      "cpu",
+      "-c",
+      "mkv",
+    ]);
+    Ok(selector)
+  }
 }
 
 impl<Host: ScreenPortal> Effect<Capture, io::Error, Host> for ChooseScreen {
@@ -340,5 +365,26 @@ impl Viewer {
   pub fn picture(&mut self) -> io::Result<Option<Vec<u8>>> {
     self.flush()?;
     self.reader.next(PIXELS)
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn linux_always_requests_a_fresh_portal_selection() -> io::Result<()> {
+    let selection = Linux.select()?;
+    let Ok(recorder) = Program::GpuScreenRecorder.name();
+    assert_eq!(
+      selection.get_program(),
+      Path::new("/usr/bin").join(recorder)
+    );
+    let mut args = selection.get_args();
+    assert_eq!(args.next(), Some("-w".as_ref()));
+    assert_eq!(args.next(), Some("portal".as_ref()));
+    assert_eq!(args.next(), Some("-restore-portal-session".as_ref()));
+    assert_eq!(args.next(), Some("no".as_ref()));
+    Ok(())
   }
 }

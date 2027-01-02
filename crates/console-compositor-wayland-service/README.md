@@ -370,11 +370,22 @@ cargo run --locked -p console-compositor-wayland-service -- --native /dev/fb0 "$
 ```
 
 The native Wayland seat handles keyboards, relative mice, indirect touchpads,
-and direct touchscreens. On a laptop touchpad, slide one finger to move the
-pointer, tap to click, or hold the physical button to drag. You can hold
-the click with your thumb and move another finger to drag or select text.
-With the button up, slide two fingers vertically or horizontally to scroll. Lift both before starting a new stroke.
+and direct touchscreens. The native compositor reads `pointer-speed` and
+`pointer-acceleration` from the same Console preferences as Hyprland and
+responds to edits during the session. Flat uses a constant multiplier.
+Adaptive and the native default increase the gain smoothly with movement
+speed. The native curve uses the touchpad's reported resolution when available.
+Nested sessions leave acceleration to the host. Relative-pointer clients
+still receive the original device counts alongside accelerated movement.
+
+On a laptop touchpad, slide one finger to move the pointer and tap to click.
+To drag, tap once, touch again within 180 ms, then slide and lift to release.
+You can also hold the physical button with your thumb and move another
+finger to drag or select text. With the button up, slide two fingers
+vertically or horizontally to scroll. Lift both before starting a new stroke.
 Button transitions and large position discontinuities reset the motion baseline.
+Touching the screen hides the cursor without moving it. Pointer motion,
+a button press or scrolling brings it back if the application shows a cursor.
 The KMS session opens the touchpad through the same seat lease as a
 mouse. The Legion controller's thumb pad still uses `controller-desktop`.
 
@@ -385,8 +396,15 @@ Shake the pointer back and forth to enlarge it temporarily, up to 2.5 times
 its size. The compositor keeps the hotspot in place and draws the enlarged
 cursor in software until it returns to normal size.
 
-Click a window to focus its keyboard. Settings takes keyboard focus when
-it opens. Page Up and Page Down switch tabs without a click.
+The launcher, Settings and other interactive panels take keyboard focus
+when their first frame appears. You can leave the pointer over another
+window and start typing in the launcher while results load. Use the arrow
+keys or controller D-pad to move through results. Press Enter or the
+controller's confirm button, click or tap to open a result. In Settings,
+Page Up and Page Down switch tabs. Volume, brightness and media shortcuts
+remain available while the panel has focus. Closing the panel returns
+input to the active window.
+
 The physical keyboard starts with the user's saved layout. With
 `caps-lock=super` in the Console defaults, Caps Lock acts as left Super for
 shortcuts and applications. A changed setting applies on the next press.
@@ -677,6 +695,9 @@ committed surface with the X window using `WL_SURFACE_SERIAL`. This requires
 an XWayland version supporting that protocol. The X11 worker handles
 window metadata, configuration, focus, fullscreen, and close events.
 The desktop owns placement, workspaces and output scheduling.
+Visible managed dialogs and transient windows take focus when mapped,
+even if their first frame arrived before the X window was identified.
+Override-redirect popups keep the current keyboard focus.
 
 The X11 and Wayland clipboards and drag-and-drop selections are separate.
 X11 launch tags, complex transient menus and game-specific pointer grabs

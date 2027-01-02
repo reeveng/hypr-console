@@ -1,7 +1,7 @@
 //! X11 policy adapter. The Wayland thread owns layout, focus and placement.
 //! This worker owns the X connection and all requests that need a round trip.
 
-use super::{Close, Instruction, Observation, Target, channel::Channel};
+use super::{Close, Instruction, Observation, Placement, Target, channel::Channel};
 use console_compositor_core::{WindowMode, WindowState, window::Identity};
 use console_core_computer_concepts::Equality;
 use console_core_effect_hosted::Step;
@@ -449,41 +449,54 @@ impl Manager {
     let identity = self.identity(xid)?;
     let property_fullscreen = self.property(xid, a._NET_WM_STATE)?;
     let Ok(mode) = Self::map_fullscreen(a, &property_fullscreen);
-    let property_dialog = self.property(xid, a._NET_WM_WINDOW_TYPE)?;
-    let dialog = property_dialog
-      .value32()
-      .is_some_and(|mut atoms| atoms.any(|atom| atom == a._NET_WM_WINDOW_TYPE_DIALOG));
-    let transient = self.property(xid, AtomEnum::WM_TRANSIENT_FOR)?;
-    let floating = match (
-      Equality::from(attributes.override_redirect),
-      Equality::from(dialog),
-      Equality::from(!transient.value.is_empty()),
-    ) {
-      (Equality::Equal, _, _) | (_, Equality::Equal, _) | (_, _, Equality::Equal) => {
-        let query = c.get_geometry(xid)?;
-        let geometry = query.reply()?;
-        Some(Rectangle {
-          origin: Point {
-            x: i32::from(geometry.x),
-            y: i32::from(geometry.y),
-          },
-          size: Size {
-            width: i32::from(geometry.width),
-            height: i32::from(geometry.height),
-          },
-        })
+    let placement = match Equality::from(attributes.override_redirect) {
+      Equality::Equal => {
+        let area = self.initial_area(xid)?;
+        Placement::OverrideRedirect(area)
       }
-      (Equality::Unequal, Equality::Unequal, Equality::Unequal) => None,
+      Equality::Unequal => self.managed_placement(xid)?,
     };
     self.channel.post(Observation::Associate {
       xid,
       serial,
       identity,
       mode,
-      floating,
+      placement,
     })?;
     let _previous = self.clients.insert(xid, Client { serial, sent: None });
     self.client_list()
+  }
+
+  fn managed_placement(&self, xid: Window) -> Result<Placement> {
+    let a = &self.atoms;
+    let property = self.property(xid, a._NET_WM_WINDOW_TYPE)?;
+    let dialog = property
+      .value32()
+      .is_some_and(|mut atoms| atoms.any(|atom| atom == a._NET_WM_WINDOW_TYPE_DIALOG));
+    let transient = self.property(xid, AtomEnum::WM_TRANSIENT_FOR)?;
+    let area = match (Equality::from(dialog), transient.value.as_slice()) {
+      (Equality::Unequal, []) => None,
+      (Equality::Equal, _) | (Equality::Unequal, [_, ..]) => {
+        let area = self.initial_area(xid)?;
+        Some(area)
+      }
+    };
+    Ok(Placement::Managed(area))
+  }
+
+  fn initial_area(&self, xid: Window) -> Result<Rectangle<i32>> {
+    let query = self.connection.get_geometry(xid)?;
+    let geometry = query.reply()?;
+    Ok(Rectangle {
+      origin: Point {
+        x: i32::from(geometry.x),
+        y: i32::from(geometry.y),
+      },
+      size: Size {
+        width: i32::from(geometry.width),
+        height: i32::from(geometry.height),
+      },
+    })
   }
 
   fn map_fullscreen(

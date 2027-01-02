@@ -23,6 +23,7 @@ console-core-time.workspace = true
 console-core-bytes = { workspace = true, features = ["alloc"] }
 console-program-executables.workspace = true
 console-core-never.workspace = true
+console-core-schema.workspace = true
 console-core-state-machine = { path = "../console-core-state-machine", features = ["alloc"], default-features = false }
 
 [dev-dependencies]

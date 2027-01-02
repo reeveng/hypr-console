@@ -150,6 +150,8 @@ pub struct Frames {
   since: Option<Duration>,
   frames: u64,
   presented: u64,
+  presented_paint: Duration,
+  presented_wait: Duration,
   late: u64,
   discarded: u64,
   held: u64,
@@ -229,6 +231,8 @@ impl Frames {
       since,
       frames: 0,
       presented: 0,
+      presented_paint: Duration::ZERO,
+      presented_wait: Duration::ZERO,
       late: 0,
       discarded: 0,
       held: 0,
@@ -594,6 +598,8 @@ impl Frames {
       refresh: presented.refresh,
     };
     let took = timed.painted.within_limits_add(timed.composited);
+    self.presented_paint = self.presented_paint.within_limits_add(timed.painted);
+    self.presented_wait = self.presented_wait.within_limits_add(timed.composited);
 
     let Ok(()) = self.note_first(committed, presented, timed, services);
     self.last_presented = Some((committed.at, presented.at));
@@ -748,8 +754,14 @@ impl Frames {
   }
 
   fn frame_notes(&self) -> Result<Vec<(String, Value)>, Never> {
+    let Ok(paint) = microseconds(self.presented_paint);
+    let Ok(wait) = microseconds(self.presented_wait);
+    let timed = self.presented.within_limits_subtract(self.invalid);
     Ok(vec![
       ("frames".to_string(), Value::Count(self.frames)),
+      ("timed_frames".to_string(), Value::Count(timed)),
+      ("frame_paint_us".to_string(), Value::Count(paint)),
+      ("frame_commit_to_present_us".to_string(), Value::Count(wait)),
       ("late".to_string(), Value::Count(self.late)),
       (
         "missed_refreshes".to_string(),

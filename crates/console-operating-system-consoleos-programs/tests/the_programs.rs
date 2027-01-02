@@ -6,13 +6,14 @@ use console_operating_system_consoleos_file_versions::{
   ContentHash, Digest, FileId, Files, FilesError, Operation, Path,
 };
 use console_operating_system_consoleos_programs::{
-  Candidate, DocumentKind, Exit, Fault, Lifetime, Session, Started,
+  Candidate, DocumentKind, Exit, Fault, Lifetime, ProgramStorage, Session, Started,
 };
 use console_operating_system_consoleos_software::{
   Kind, Name, Object, Right, Store, StoreError, StorePath,
 };
 
 mod bubblewrap;
+mod privacy;
 
 const FIRST: Generation = Generation(1);
 const SECOND: Generation = Generation(2);
@@ -241,14 +242,14 @@ fn boot(
     generation: FIRST,
     program: CALCULATOR,
     path: &installed.calculator,
-    settings: SETTINGS,
+    storage: ProgramStorage::PrivateSettings(SETTINGS),
     kinds: &[CALCULATION],
   })?;
   session.admit(Candidate {
     generation: FIRST,
     program: NOTES,
     path: &installed.notes,
-    settings: NOTES_FILE,
+    storage: ProgramStorage::PrivateSettings(NOTES_FILE),
     kinds: &[NOTE],
   })?;
 
@@ -271,7 +272,8 @@ fn a_launch_holds_the_programs_closure_and_nothing_else() -> Result<(), Check> {
     let execute = started.closure.get(&world.calculator).cloned();
 
     assert_eq!(started.generation, FIRST);
-    assert_eq!(started.settings, SETTINGS);
+    let opened = world.session.settings(started.context)?;
+    assert_eq!(opened.file, SETTINGS);
     assert_eq!(
       started.closure.keys().cloned().collect::<BTreeSet<_>>(),
       BTreeSet::from([world.calculator.clone(), world.library.clone()])
@@ -319,7 +321,7 @@ fn handlers_are_unique_and_require_admitted_programs() -> Result<(), Check> {
       generation: FIRST,
       program: REPLACEMENT,
       path: &world.library,
-      settings: SETTINGS,
+      storage: ProgramStorage::PrivateSettings(SETTINGS),
       kinds: &[],
     }),
     Err(Fault::NotAProgram)
@@ -329,7 +331,7 @@ fn handlers_are_unique_and_require_admitted_programs() -> Result<(), Check> {
       generation: FIRST,
       program: REPLACEMENT,
       path: &world.stranger,
-      settings: SETTINGS,
+      storage: ProgramStorage::PrivateSettings(SETTINGS),
       kinds: &[],
     }),
     Err(Fault::OutsideGeneration)
@@ -339,7 +341,7 @@ fn handlers_are_unique_and_require_admitted_programs() -> Result<(), Check> {
       generation: FIRST,
       program: Program(10),
       path: &world.calculator,
-      settings: SETTINGS,
+      storage: ProgramStorage::PrivateSettings(SETTINGS),
       kinds: &[CALCULATION],
     }),
     Err(Fault::ConflictingHandler)
@@ -497,7 +499,7 @@ fn a_trial_keeps_the_generation_a_context_started_on() -> Result<(), Check> {
       generation: SECOND,
       program: REPLACEMENT,
       path: &world.replacement,
-      settings: REPLACEMENT_FILE,
+      storage: ProgramStorage::PrivateSettings(REPLACEMENT_FILE),
       kinds: &[CALCULATION],
     })?;
     world.session.activate()?;
@@ -561,7 +563,7 @@ fn a_rollback_returns_the_boot_root_and_leaves_the_running_program() -> Result<(
       generation: SECOND,
       program: REPLACEMENT,
       path: &world.replacement,
-      settings: REPLACEMENT_FILE,
+      storage: ProgramStorage::PrivateSettings(REPLACEMENT_FILE),
       kinds: &[CALCULATION],
     })?;
     world.session.activate()?;
@@ -1054,5 +1056,268 @@ fn an_empty_session_rejects_a_missing_root_without_starting_a_trial() -> Result<
   assert_eq!(session.activate(), Err(Fault::NothingStaged));
   assert_eq!(session.confirm(), Ok(()));
   assert_eq!(session.rollback(), Err(Fault::NothingToRollBack));
+  Ok(())
+}
+
+#[test]
+fn refused_delivery_preserves_the_visible_ticket_and_cannot_activate_a_retry() -> Result<(), Check>
+{
+  use console_core_state_machine::portable::Effect;
+  use console_operating_system_consoleos_notifications::Output;
+  use console_operating_system_consoleos_programs::notifications::{
+    Activation, Notice, PostError,
+  };
+  use std::num::NonZeroU64;
+
+  let mut session = world()?.session;
+  let source = session.launch(NOTES, Lifetime::Bound)?;
+  let current = session.arm_notification(source.context, 7, NonZeroU64::MIN)?;
+  let mut failed = None;
+  let result = session
+    .post_notification(source.context, 7, NonZeroU64::MAX, "replacement")
+    .run(&mut Output(|notice: &Notice<&str>| {
+      failed = Some(notice.id);
+      Err("full")
+    }));
+  assert_eq!(result, Err(PostError::Output("full")));
+  assert_eq!(
+    session.activate_notification(current)?,
+    Activation::Running {
+      context: source.context,
+      action: NonZeroU64::MIN
+    }
+  );
+  let retry = session
+    .post_notification(source.context, 7, NonZeroU64::MAX, "retry")
+    .run(&mut Output(|notice: &Notice<&str>| {
+      assert_eq!(notice.value, "retry");
+      Ok::<(), Never>(())
+    }))
+    .map_err(|error| match error {
+      PostError::Session(fault) => fault,
+      PostError::Output(never) => match never {},
+    })?;
+  let stale = failed.ok_or(Fault::Stale)?;
+  assert_eq!(session.activate_notification(stale), Err(Fault::Denied));
+  assert_eq!(
+    session.activate_notification(retry)?,
+    Activation::Running {
+      context: source.context,
+      action: NonZeroU64::MAX
+    }
+  );
+  Ok(())
+}
+
+#[test]
+fn notification_tickets_target_one_live_or_relaunched_context() -> Result<(), Check> {
+  use console_operating_system_consoleos_programs::notifications::Activation;
+  use std::num::NonZeroU64;
+  let world = world()?;
+  let Ok(mut session) = world.session.into_desktop();
+  let source = session.launch(NOTES, Lifetime::Bound)?;
+  let action = NonZeroU64::MIN;
+  let old = session.arm_notification(source.context, 7, action)?;
+  let current = session.arm_notification(source.context, 7, action)?;
+  assert_eq!(session.activate_notification(old), Err(Fault::Denied));
+  assert_eq!(
+    session.activate_notification(current)?,
+    Activation::Running {
+      context: source.context,
+      action
+    }
+  );
+  let removed = session.arm_notification(source.context, 9, action)?;
+  session.withdraw_notification(removed)?;
+  assert_eq!(session.activate_notification(removed), Err(Fault::Denied));
+  let held = session.arm_notification(source.context, 8, action)?;
+  session.stop(source.context)?;
+  session.join(source.context)?;
+  assert_eq!(
+    session.arm_notification(source.context, 7, action),
+    Err(Fault::NotRunning)
+  );
+  let next = match session.activate_notification(held)? {
+    Activation::Running { .. } => return Err(Check::Session(Fault::StillRunning)),
+    Activation::Started {
+      launch,
+      action: received,
+    } => {
+      assert_eq!(received, action);
+      assert_eq!(launch.program, NOTES);
+      assert_ne!(launch.context, source.context);
+      launch.context
+    }
+  };
+  assert_eq!(session.activate_notification(held), Err(Fault::Denied));
+  session.stop(next)?;
+  session.join(next)?;
+  Ok(())
+}
+
+#[test]
+fn a_generation_rollback_cannot_restore_an_old_notification() -> Result<(), Check> {
+  use std::num::NonZeroU64;
+
+  let mut world = world()?;
+  let session = &mut world.session;
+  let notes = session.launch(NOTES, Lifetime::Bound)?;
+  let old = session.arm_notification(notes.context, 7, NonZeroU64::MIN)?;
+  session.stage(SECOND, world.replacement_system)?;
+  session.admit(Candidate {
+    generation: SECOND,
+    program: REPLACEMENT,
+    path: &world.replacement,
+    storage: ProgramStorage::PrivateSettings(REPLACEMENT_FILE),
+    kinds: &[CALCULATION],
+  })?;
+  session.activate()?;
+  let trial = session.launch(REPLACEMENT, Lifetime::Bound)?;
+  let trial_ticket = session.arm_notification(trial.context, 7, NonZeroU64::MIN)?;
+  assert_eq!(
+    session.arm_notification(notes.context, 7, NonZeroU64::MIN),
+    Err(Fault::Denied)
+  );
+  session.rollback()?;
+  assert_eq!(session.activate_notification(old), Err(Fault::Denied));
+  assert_eq!(
+    session.withdraw_notification(trial_ticket),
+    Err(Fault::Denied)
+  );
+  let fresh = session.arm_notification(notes.context, 7, NonZeroU64::MIN)?;
+  assert_ne!(fresh, old);
+  assert_eq!(session.activate(), Err(Fault::NothingStaged));
+  assert_eq!(session.rollback(), Err(Fault::NothingToRollBack));
+  session.withdraw_notification(fresh)?;
+  Ok(())
+}
+
+#[test]
+fn notification_capacity_recovers_after_withdrawal_and_reboot() -> Result<(), Check> {
+  use std::num::NonZeroU64;
+
+  let mut world = world()?;
+  let session = &mut world.session;
+  let notes = session.launch(NOTES, Lifetime::Bound)?;
+  let first = session.arm_notification(notes.context, 0, NonZeroU64::MIN)?;
+
+  for slot in 1..256 {
+    let _held = session.arm_notification(notes.context, slot, NonZeroU64::MIN)?;
+  }
+
+  assert_eq!(
+    session.arm_notification(notes.context, 256, NonZeroU64::MIN),
+    Err(Fault::Exhausted)
+  );
+  let replacement = session.arm_notification(notes.context, 0, NonZeroU64::MAX)?;
+  assert_eq!(session.withdraw_notification(first), Err(Fault::Denied));
+  session.withdraw_notification(replacement)?;
+  let last = session.arm_notification(notes.context, 256, NonZeroU64::MAX)?;
+  session.reboot()?;
+  assert_eq!(session.activate_notification(last), Err(Fault::Denied));
+  Ok(())
+}
+
+#[test]
+fn an_ephemeral_notification_cannot_reopen_private_settings() -> Result<(), Check> {
+  use console_operating_system_consoleos_programs::notifications::Activation;
+  use std::num::NonZeroU64;
+
+  let mut world = world()?;
+  let session = &mut world.session;
+  let private = session.launch(NOTES, Lifetime::Bound)?;
+  let transient = session.launch_ephemeral(NOTES, Lifetime::Bound)?;
+  let ticket = session.arm_notification(transient.context, 7, NonZeroU64::MIN)?;
+  session.stop(transient.context)?;
+  session.join(transient.context)?;
+  let activated = session.activate_notification(ticket)?;
+
+  match activated {
+    Activation::Running { .. } => return Err(Check::Session(Fault::StillRunning)),
+    Activation::Started { launch, .. } => {
+      assert_ne!(launch.context, private.context);
+      assert!(matches!(session.settings(launch.context), Err(Fault::Denied)));
+    }
+  }
+
+  Ok(())
+}
+
+#[test]
+fn links_open_only_the_registered_window_and_preserve_its_storage() -> Result<(), Check> {
+  use console_operating_system_consoleos_programs::links::{Delivery, Link, Window};
+
+  let mut session = world()?.session;
+  let open = Link::parse("console://notes/open").map_err(|_| Fault::Denied)?;
+  let new = Link::parse("console://notes/new").map_err(|_| Fault::Denied)?;
+  session.register_link(FIRST, NOTES, open.clone(), Window::Reuse)?;
+  assert_eq!(
+    session.register_link(FIRST, CALCULATOR, new.clone(), Window::New),
+    Err(Fault::ConflictingHandler)
+  );
+  session.register_link(FIRST, NOTES, new.clone(), Window::New)?;
+  assert_eq!(
+    session.register_link(FIRST, NOTES, open.clone(), Window::New),
+    Err(Fault::ConflictingHandler)
+  );
+
+  let Ok(mut session) = session.into_desktop();
+  let source = session.launch(CALCULATOR, Lifetime::Bound)?.context;
+  let other = session.launch_ephemeral(NOTES, Lifetime::Bound)?.context;
+  let hidden = Link::parse("console://notes/delete").map_err(|_| Fault::Denied)?;
+  assert_eq!(session.open_link(source, hidden), Err(Fault::Denied));
+  let Delivery::Started { launch, link } = session.open_link(source, open.clone())? else {
+    return Err(Fault::Denied.into());
+  };
+  assert_eq!(link, open);
+  assert_eq!(launch.program, NOTES);
+  assert_ne!(launch.context, other);
+  assert_eq!(
+    session.open_link(source, open.clone())?,
+    Delivery::Running {
+      context: launch.context,
+      link: open.clone()
+    }
+  );
+  let Delivery::Started { launch: second, .. } = session.open_link(launch.context, new)? else {
+    return Err(Fault::Denied.into());
+  };
+  assert_ne!(launch.context, second.context);
+  session.stop(launch.context)?;
+  assert_eq!(
+    session.open_link(launch.context, open.clone()),
+    Err(Fault::NotRunning)
+  );
+  assert_eq!(
+    session.open_link(source, open.clone())?,
+    Delivery::Running {
+      context: second.context,
+      link: open
+    }
+  );
+  Ok(())
+}
+
+#[test]
+fn links_do_not_cross_a_generation_switch() -> Result<(), Check> {
+  use console_operating_system_consoleos_programs::links::{Link, Window};
+
+  let mut world = world()?;
+  let session = &mut world.session;
+  let open = Link::parse("console://notes/open").map_err(|_| Fault::Denied)?;
+  session.register_link(FIRST, NOTES, open.clone(), Window::Reuse)?;
+  let old = session.launch(CALCULATOR, Lifetime::Bound)?.context;
+  session.stage(SECOND, world.replacement_system)?;
+  session.admit(Candidate {
+    generation: SECOND,
+    program: REPLACEMENT,
+    path: &world.replacement,
+    storage: ProgramStorage::PrivateSettings(REPLACEMENT_FILE),
+    kinds: &[CALCULATION],
+  })?;
+  session.activate()?;
+  let fresh = session.launch(REPLACEMENT, Lifetime::Bound)?.context;
+  assert_eq!(session.open_link(old, open.clone()), Err(Fault::Denied));
+  assert_eq!(session.open_link(fresh, open), Err(Fault::Denied));
   Ok(())
 }

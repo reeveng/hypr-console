@@ -312,6 +312,16 @@ composition. The native scheduling milestone supplies the evidence below.
 
 ### Confidentiality
 
+The [privacy contract](os_contracts.md#privacy-of-every-effect) also limits
+authorized disclosures. At every boundary identify which observer can learn
+each fact, including from enumeration, error details, stable identifiers and
+diagnostic records. A privileged provider must preserve the identity of the
+initiating context across delegation. Keep grants and operation identities
+local to their protection domains. The kernel supplies isolation and
+revocation. Services interpret data categories, mediate disclosures and
+explain them to the person. The kernel has no need to inspect traffic or
+maintain a central browsing history.
+
 Start two runs with equal state visible to a chosen process and arbitrary
 differences in state it lacks authority to read. Give the observer the same
 inputs in both runs and compare its observations. The traces must agree up to
